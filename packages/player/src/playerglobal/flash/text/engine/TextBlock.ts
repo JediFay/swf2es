@@ -1,6 +1,7 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument, coerceInstance } from "../../display/InteractiveObject.js";
+import { boundary, reportUnformatted } from "./boundaries.js";
 import { contentLength, invalidateLines } from "./ContentElement.js";
 import { compose } from "./compose.js";
 import { makeLine, releaseRange } from "./TextLine.js";
@@ -21,6 +22,9 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
     declare $nonLinear: boolean;
     declare $rotation: string;
     declare $justifier: avm2.AsObject;
+    declare $boundaries: Value;
+    declare $graphicPresence: Value;
+    declare $composedThrough: number;
     declare $tabs: avm2.AsObject[] | null;
 
     get content(): Value {
@@ -202,8 +206,26 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       return null;
     }
 
+    findNextAtomBoundary(index: number): number {
+      return boundary(s, this, index, false, false);
+    }
+
+    findPreviousAtomBoundary(index: number): number {
+      return boundary(s, this, index, false, true);
+    }
+
+    findNextWordBoundary(index: number): number {
+      return boundary(s, this, index, true, false);
+    }
+
+    findPreviousWordBoundary(index: number): number {
+      return boundary(s, this, index, true, true);
+    }
+
     releaseLineCreationData(): void {
-      // compose() already discards its cursor and wrapping state on return.
+      this.$composedThrough = 0;
+      this.$boundaries = undefined;
+      this.$graphicPresence = undefined;
     }
 
     releaseLines(start: Value, end: Value): void {
@@ -249,12 +271,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
 
       const data = compose(this, begin, width, offset, fit);
       if (data === "unformatted") {
-        // Flash reports #2175 to the debugger and returns no line.
-        if (s.rt.debugger) {
-          const error = s.rt.error("Error", 2175);
-          s.rt.print(s.rt.callProperty(error, s.rt.publicName("getStackTrace")));
-        }
-
+        reportUnformatted(s);
         return null;
       }
 
@@ -267,6 +284,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
         return null;
       }
 
+      this.$composedThrough = data.end;
       this.$result = data.emergency ? "emergency" : "success";
       return makeLine(s, this, previous, data, reuse);
     }

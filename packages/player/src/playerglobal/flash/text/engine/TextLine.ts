@@ -6,6 +6,7 @@ import { apply, invert } from "../../../../display/geometry.js";
 import { TextLineObject } from "../../../../display/textline.js";
 import { listenersChanged } from "../../../../scripting/events.js";
 import type { Scripting } from "../../../../scripting.js";
+import { wordOnLeft } from "./boundaries.js";
 import { ComposedLine, interval } from "./compose.js";
 
 type Value = avm2.Value;
@@ -47,6 +48,9 @@ export function releaseRange(first: Value, last: Value): void {
     }
 
     block.$invalidTail = next;
+    if (block.$boundaries) {
+      block.$boundaries.line = null;
+    }
   }
 }
 
@@ -98,6 +102,21 @@ function resetLine(s: Scripting, line: Value, block: Value, data: ComposedLine):
   display.setMatrix(IDENTITY);
 }
 
+function preceding(line: ComposedLine, atom: number): number | undefined {
+  if (atom < 0) {
+    return line.before;
+  }
+
+  for (let i = line.runs.length - 1; i >= 0; i--) {
+    const run = line.runs[i];
+    if (run.firstAtom <= atom) {
+      return run.text.codePointAt(line.starts[atom] - line.starts[run.firstAtom]);
+    }
+  }
+
+  return undefined;
+}
+
 export function makeLine(
   s: Scripting,
   block: Value,
@@ -117,6 +136,14 @@ export function makeLine(
     line.$line = data;
     line.$rawLength = data.end - data.starts[0];
     line.$textBlock = block;
+  }
+
+  if (previous?.$line.after !== undefined) {
+    const prior: ComposedLine = previous.$line;
+    data.before = preceding(prior, prior.count - 1);
+    if (data.before !== undefined) {
+      data.earlier = preceding(prior, prior.count - 2);
+    }
   }
 
   // AIR defaults tabChildren to true through SWF 10, false from SWF 11.
@@ -139,6 +166,9 @@ export function makeLine(
 
   if (removed) {
     old.$previous = removed.$next = null;
+    if (block.$boundaries) {
+      block.$boundaries.line = null;
+    }
   }
 
   block.$invalidTail = block.$invalidTail === old ? next : null;
@@ -305,6 +335,15 @@ export function textLineNatives(s: Scripting): avm2.Natives {
 
     get atomCount(): number {
       return this.$line.count;
+    }
+
+    flushAtomData(): void {
+      this.$line.words = undefined;
+    }
+
+    getAtomWordBoundaryOnLeft(index: number): boolean {
+      check(this.$line, index);
+      return wordOnLeft(this.$line, index);
     }
 
     getAtomIndexAtCharIndex(index: number): number {
