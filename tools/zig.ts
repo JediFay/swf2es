@@ -63,7 +63,6 @@ export function findZig(): string {
     return join(install, executable);
   }
 
-  mkdirSync(cache, { recursive: true });
   const work = mkdtempSync(join(cache, `${name}-`));
   try {
     const archive = join(work, file);
@@ -99,9 +98,11 @@ export function findZig(): string {
   return join(install, executable);
 }
 
-/** ~/.cache/swf2es, or under $XDG_CACHE_HOME. */
+/** Callers create temporary directories here before runZig or findZig runs. */
 export function swf2esCache(): string {
-  return join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "swf2es");
+  const cache = join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "swf2es");
+  mkdirSync(cache, { recursive: true });
+  return cache;
 }
 
 /**
@@ -109,7 +110,6 @@ export function swf2esCache(): string {
  * ones removed after, so that nothing of an earlier build is reused.
  */
 export function runZig(cwd: string, args: string[], cache?: string): void {
-  mkdirSync(swf2esCache(), { recursive: true });
   const work = cache ?? mkdtempSync(join(swf2esCache(), "zig-build-"));
   try {
     execFileSync(findZig(), args, {
