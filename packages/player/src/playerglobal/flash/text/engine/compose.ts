@@ -9,8 +9,14 @@ import { contentLength } from "./ContentElement.js";
 
 type Element = avm2.AsObject;
 
+type LineRun = DeviceItem & { firstAtom: number };
+
 export class ComposedLine implements LineDrawing {
-  readonly runs: DeviceItem[] = [];
+  readonly runs: LineRun[] = [];
+  words?: number[];
+  earlier?: number;
+  before?: number;
+  after?: number;
   readonly bounds = { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
   readonly starts: number[];
   readonly edges = [0];
@@ -57,11 +63,25 @@ export function interval(starts: number[], value: number): number {
   return lo;
 }
 
+// AIR freezes whether a graphic occupies an atom until the block drops
+// its creation data. The holder's contents, in contrast, stay live.
+export function includesGraphic(block: Element, element: Element): boolean {
+  const presence = block.$graphicPresence ?? new WeakMap<Element, boolean>();
+  block.$graphicPresence = presence;
+  let present = presence.get(element);
+  if (present === undefined) {
+    present = !!element.$holder?.$graphic;
+    presence.set(element, present);
+  }
+
+  return present;
+}
+
 // Stream leaves twice, for measuring and for drawing. A length walk has
 // already indexed ordinary groups. Detached views can share whole subtrees,
 // including billions of positions occupied only by empty graphics. Remember
 // their lengths for this composition alone and skip empty subtrees in bulk.
-class Cursor {
+export class Cursor {
   private readonly parents: Element[] = [];
   private readonly views?: Map<Element, number>;
   private chains?: Map<Element, Element>;
@@ -70,9 +90,13 @@ class Cursor {
   private base = 0;
   private lastInk = -1;
   private work = 0;
+  exhausted = false;
   position = 0;
 
-  constructor(root: Element) {
+  constructor(
+    root: Element,
+    private readonly block: Element,
+  ) {
     this.group = root;
     if (root.$elements && root.$groupLength === undefined) {
       this.views = new Map();
@@ -84,12 +108,14 @@ class Cursor {
     this.parents.length = 0;
     this.index = this.base = this.position = this.work = 0;
     this.lastInk = -1;
+    this.exhausted = false;
   }
 
   seek(target: number): Element {
     while (this.group.$elements) {
       // Bound the walk as well as the atom list for repeated deep views.
       if (this.views && ++this.work > 4000000) {
+        this.exhausted = true;
         return null;
       }
 
@@ -168,7 +194,8 @@ class Cursor {
       const length = contentLength(child);
       if (
         !length ||
-        (child.$traits.name === "flash.text.engine::GraphicElement" && !child.$holder?.$graphic)
+        (child.$traits.name === "flash.text.engine::GraphicElement" &&
+          !includesGraphic(this.block, child))
       ) {
         this.position += length;
         continue;
@@ -188,6 +215,19 @@ class Cursor {
 
 const mark = /\p{Mark}/u;
 
+export function extendsAtom(last: number, code: number): boolean {
+  if (code < 0x300) {
+    return last === 13 && code === 10;
+  }
+
+  return (
+    code === 0x200c ||
+    code === 0x200d ||
+    (code >= 0x1f1e6 && code <= 0x1f1ff && last >= 0x1f1e6 && last <= 0x1f1ff) ||
+    mark.test(String.fromCodePoint(code))
+  );
+}
+
 function atomEnd(text: string, start: number, code: number): number {
   if (code === 13 && text.charCodeAt(start + 1) === 10) {
     return start + 2;
@@ -196,7 +236,7 @@ function atomEnd(text: string, start: number, code: number): number {
   let end = start + (code > 0xffff ? 2 : 1);
   while (end < text.length && text.charCodeAt(end) >= 0x300) {
     const next = text.codePointAt(end) ?? 0;
-    if (!mark.test(String.fromCodePoint(next))) {
+    if (!extendsAtom(code, next)) {
       break;
     }
 
@@ -224,25 +264,37 @@ export function compose(
   if (
     !root.$elements &&
     root.$traits.name === "flash.text.engine::GraphicElement" &&
-    !root.$holder?.$graphic
+    !includesGraphic(block, root)
   ) {
     return "complete";
   }
 
   const line = new ComposedLine(begin, width);
-  const cursor = root.$elements ? new Cursor(root) : null;
+  const cursor = root.$elements ? new Cursor(root, block) : null;
   let stop = 0;
   let at = begin;
   let pen = 0;
   let wrap = 0;
   let wrapWidth = 0;
+  let wrapAnywhere = false;
+  let previousCode = -1;
+  let continuations: Map<number, string> | undefined;
+  let extra = 0;
   // Make progress even on a shared tree spanning billions of zero-width
   // characters. No one line can ask for more than MAX_LINE_WIDTH pixels.
   const limit = 1000000;
-  scan: while (at < length && line.count < limit) {
+  scan: while (at < length) {
     const child = cursor ? cursor.seek(at) : root;
     if (!child || (cursor && cursor.position >= length)) {
       break;
+    }
+
+    // Even a forced fit must finish an atom split across leaves.
+    if (line.emergency || line.count >= limit) {
+      const first = child.$contentText?.codePointAt(0);
+      if (cursor?.position !== at || first === undefined || !extendsAtom(previousCode, first)) {
+        break;
+      }
     }
 
     if (cursor && cursor.position > at) {
@@ -270,9 +322,31 @@ export function compose(
       cursor.position = until;
     }
 
-    while (at < until && line.count < limit) {
+    while (at < until) {
       const i = at - base;
       const code = text.codePointAt(i) ?? 0;
+
+      // A combining mark at the start of the next leaf extends the
+      // preceding atom even when the elements have different formats.
+      if (i === 0 && line.count && extendsAtom(previousCode, code)) {
+        const count = atomEnd(text, i, code);
+        if (extra + count > limit) {
+          break scan;
+        }
+
+        extra += count;
+        continuations ??= new Map();
+        const atom = line.count - 1;
+        continuations.set(atom, (continuations.get(atom) ?? "") + text.slice(0, count));
+        at = base + count;
+        line.starts[line.count] = at;
+        if ((line.emergency || line.count >= limit) && at < until) {
+          break scan;
+        }
+
+        continue;
+      }
+
       const hard = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
       const tab = code === 9;
       const space = code === 32 || hard;
@@ -313,6 +387,14 @@ export function compose(
       }
 
       at = base + end;
+      previousCode = code;
+      if (cursor && code === 13 && at === until && text.charCodeAt(i + 1) !== 10) {
+        const following = cursor.seek(at);
+        if (cursor.position === at && following?.$contentText?.charCodeAt(0) === 10) {
+          at++;
+        }
+      }
+
       pen = right;
       line.starts.push(at);
       line.edges.push(pen);
@@ -320,19 +402,28 @@ export function compose(
         line.width = pen;
       }
 
-      if (hard || line.emergency) {
+      if (hard || ((line.emergency || line.count >= limit) && (!cursor || at < until))) {
         break scan;
       }
 
       if (space || tab || graphic || code === 45 || format.breakOpportunity === "any") {
         wrap = line.count;
         wrapWidth = line.width;
+        wrapAnywhere = format.breakOpportunity === "any";
       }
     }
   }
 
   if (!line.count) {
     return "complete";
+  }
+
+  // Word punctuation can bridge two letters even when a forced
+  // break separates them. Keep only the neighbours, never the block.
+  if ((line.emergency || wrapAnywhere) && line.end < length) {
+    cursor?.rewind(root);
+    const next = cursor ? cursor.seek(line.end) : root;
+    line.after = next?.$contentText?.codePointAt(line.end - (cursor?.position ?? 0));
   }
 
   // Only allocate runs for text that stayed on this line. A soft wrap
@@ -345,7 +436,7 @@ export function compose(
       break;
     }
 
-    if (child.$holder?.$graphic) {
+    if (child.$traits.name === "flash.text.engine::GraphicElement") {
       if (cursor) {
         cursor.position++;
       }
@@ -374,7 +465,8 @@ export function compose(
     if (cursor) {
       cursor.position = until;
     }
-    let run: DeviceItem | undefined;
+
+    let run: LineRun | undefined;
     let start = 0;
     while (atom < line.count && line.starts[atom] < until) {
       const i = line.starts[atom] - base;
@@ -390,6 +482,7 @@ export function compose(
           start = i;
           run = {
             kind: "device",
+            firstAtom: atom,
             text: "",
             family,
             size,
@@ -417,6 +510,14 @@ export function compose(
 
     if (run) {
       run.text = text.slice(start, line.starts[atom] - base);
+      const marks = continuations?.get(atom - 1);
+      if (marks) {
+        run.text += marks;
+        const x = run.pens[run.pens.length - 1];
+        for (let j = 0; j < marks.length; j++) {
+          run.pens.push(x);
+        }
+      }
     }
   }
 

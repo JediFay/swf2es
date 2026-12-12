@@ -7,7 +7,15 @@ import { engineString, rotations } from "./values.js";
 type Value = avm2.Value;
 
 export function invalidateLines(block: avm2.AsObject): void {
-  for (let line = block?.$firstLine; line; line = line.$next) {
+  if (!block) {
+    return;
+  }
+
+  block.$composedThrough = 0;
+  block.$boundaries = undefined;
+  block.$graphicPresence = undefined;
+  block.$result = null;
+  for (let line = block.$firstLine; line; line = line.$next) {
     line.$validity = "invalid";
   }
 }
