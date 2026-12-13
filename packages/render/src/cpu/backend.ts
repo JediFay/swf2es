@@ -272,6 +272,13 @@ export class CpuBackend implements Backend {
   private readonly stage = new Float32Array(4);
   /** Owners to ask for pixels only after the whole plan passed the feature probe. */
   private readonly needed: number[] = [];
+  /** Only a shared, single-threaded draw can use the instance's copy alone. */
+  private readonly reuse: boolean;
+  private sources: Textures | null = null;
+  private readonly load = (id: number): Uint8Array | null => {
+    const bytes = this.sources?.read(id)?.pixels;
+    return bytes instanceof Uint8Array ? bytes : null;
+  };
   /** A shared view returns its borrowed pixels after each snapshot. */
   private readonly borrowed: number[] = [];
   /** Each texture as the kernel is told of it, by id: one object a texture, filled as it is named. */
@@ -288,6 +295,7 @@ export class CpuBackend implements Backend {
 
     this.textureLimit = textureLimit;
     this.drains = drainsRegistries;
+    this.reuse = !this.drains && !kernel.threads;
     this.kernel = new RasterKernel(kernel);
   }
 
@@ -687,6 +695,7 @@ export class CpuBackend implements Backend {
         }
       }
 
+      this.sources = textures;
       return this.drawArgb(
         commands,
         scene,
@@ -700,6 +709,7 @@ export class CpuBackend implements Backend {
         samples,
       );
     } finally {
+      this.sources = null;
       if (!this.drains) {
         for (const id of this.borrowed) {
           const texture = this.told[id];
@@ -1571,17 +1581,45 @@ export class CpuBackend implements Backend {
   }
 
   /**
+   * A fill can reuse its descriptor after WebGL releases the upload.
+   * Keep the loader even if a filtered layer evicts the instance between
+   * the probe and the fill. The kernel can then reload or refuse the draw.
+   * Filter maps still need JS bytes in chainRuns.
+   */
+  private deferred(textures: Textures, id: number): boolean {
+    const texture = this.told[id];
+    if (!texture?.load) {
+      return false;
+    }
+
+    const data = textures.get(id);
+    return (
+      !!data?.recover &&
+      !data.ramp &&
+      data.fill === null &&
+      texture.width === data.width &&
+      texture.height === data.height &&
+      texture.version === textures.version(id) &&
+      texture.generation === textures.generation(id)
+    );
+  }
+
+  /**
    * Texture `id` as the kernel takes it, its pixels where the registry holds
    * them now, or for a ramp's record the ramp built from it; null for one
    * that is gone.
    */
   private textureOf(textures: Textures, id: number): RasterTexture | null {
+    let texture = this.told[id];
+    if (texture && this.deferred(textures, id)) {
+      return texture;
+    }
+
     const data = textures.read(id);
     if (!data) {
       return null;
     }
 
-    let texture = this.told[id];
     if (!texture) {
       texture = { id, generation: 0, version: 0, width: 0, height: 0, pixels: null, fill: 0 };
       this.told[id] = texture;
@@ -1597,6 +1635,9 @@ export class CpuBackend implements Backend {
     texture.pixels = data.ramp
       ? this.builtRamp(id, data.pixels as Uint8Array, texture.version)
       : (data.pixels as Uint8Array | null);
+    // Retain no owner or upload bytes. After the draw, load can get
+    // the same version back should an instance be discarded mid-draw.
+    texture.load = this.reuse && data.recover && !data.ramp && data.pixels ? this.load : undefined;
     texture.fill = data.fill ?? 0;
     return texture;
   }
@@ -1717,7 +1758,9 @@ export class CpuBackend implements Backend {
         return false;
       }
       if (!texture.pixels && texture.fill === null && texture.recover) {
-        this.needed.push(scene.texture[i]);
+        if (!this.deferred(textures, scene.texture[i])) {
+          this.needed.push(scene.texture[i]);
+        }
       } else if (!readable(texture)) {
         return false;
       }

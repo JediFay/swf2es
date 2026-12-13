@@ -427,6 +427,11 @@ export class RasterPool {
     let fresh = 0;
     for (const texture of textures) {
       if (!texture.pixels) {
+        // A lazy texture may have bytes only in the caller's instance.
+        if (texture.load) {
+          return false;
+        }
+
         continue;
       }
 
@@ -515,6 +520,7 @@ export interface SharedTextureSource {
   width: number;
   height: number;
   pixels: Uint8Array | null;
+  load?: (id: number) => Uint8Array | null;
   fill: number;
 }
 
