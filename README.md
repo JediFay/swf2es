@@ -37,7 +37,10 @@ It needs Node 22.18 or later; the first run downloads Electron, about
   filters, blends and fills), each checked against Flash under AIR's
   `adl`. Stage3D covers every profile and AGAL 1 to 3: on in the desktop
   app, an opt-in on a page.
-- **Not yet:** video, printing, and Pixel Bender's shader lines.
+- **Gamepads and printing** work in ActionScript 3. `GameInput` reads
+  controllers exposed by the browser. `PrintJob` opens the system print
+  dialog in the browser or desktop app.
+- **Not yet:** video streams and Pixel Bender's shader lines.
   Compatibility is incomplete.
 
 ## Quick start
@@ -76,7 +79,7 @@ that defines the element (CSP, isolation and self-hosting in
 [the guide](docs/guide.md#from-a-cdn)):
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.56"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.57"></script>
 ```
 
 Or turn an existing page's Flash tags into players:
