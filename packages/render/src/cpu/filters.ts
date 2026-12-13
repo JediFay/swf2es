@@ -7,7 +7,7 @@
 // its byte again, an offset a whisker off whole is whole, as the player's
 // applyFilter has it, and what applyFilter brings within its kernels'
 // ranges (its `kept`) is brought within them here.
-import type { BitmapKernel, BitmapSource, LayerFilter } from "@swf2es/native/render";
+import type { BitmapKernel, BitmapRect, BitmapSource, LayerFilter } from "@swf2es/native/render";
 import {
   BEVEL,
   BLUR,
@@ -18,6 +18,7 @@ import {
   GLOW,
   GRADIENT,
 } from "../filters.js";
+import { layerSide } from "../layer-size.js";
 import type { TextureData, Textures } from "../textures.js";
 
 /**
@@ -125,6 +126,8 @@ function textureRuns(
   if (
     data.source ||
     data.ramp ||
+    !Number.isInteger(data.width) ||
+    !Number.isInteger(data.height) ||
     !(data.width >= 1 && data.height >= 1 && data.width <= 2 ** 27 && data.height <= 2 ** 27) ||
     (width > 0 && (data.width !== width || data.height !== height))
   ) {
@@ -462,7 +465,7 @@ function convolution(
   at: number,
   source: BitmapSource,
 ): Uint32Array | null {
-  const { width, height, pixels } = source;
+  const { width, height } = source;
   const cols = v[at];
   const rows = v[at + 1];
   const box = boxOf(v, at + 11, width, height, 0);
@@ -483,9 +486,30 @@ function convolution(
   }
 
   const area = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  // An object entirely off the target can still have padding in it
+  // (measure.ts, filteredRect). Even an empty or inverted box has taps
+  // within reach. Without clamping they all read the filter's colour,
+  // so ask the kernel for an area wholly past the right edge. Clamping
+  // to an empty axis selects its upper bound, the texel before the end.
+  const clamp = v[at + 9] > 0.5;
+  let input: BitmapSource;
+  if (box.width > 0 && box.height > 0) {
+    input = cut(source, box);
+  } else if (clamp) {
+    input = cut(source, {
+      x: box.width > 0 ? box.x : Math.max(0, box.x + box.width - 1),
+      y: box.height > 0 ? box.y : Math.max(0, box.y + box.height - 1),
+      width: Math.max(1, box.width),
+      height: Math.max(1, box.height),
+    });
+  } else {
+    input = source;
+    area.x = width + hx;
+  }
+
   const matrix = Array.from(v.subarray(at + 15, at + 15 + cols * rows));
   const convolved = kernel.convolve(
-    { width: box.width, height: box.height, transparent: true, pixels: cut(pixels, width, box) },
+    input,
     area,
     {
       matrixX: cols,
@@ -497,7 +521,7 @@ function convolution(
         (channelByte(v[at + 2]) << 16) | (channelByte(v[at + 3]) << 8) | channelByte(v[at + 4]),
       // The record's alpha is in whole 255ths, which the kernel floors from a fraction.
       alpha: (v[at + 5] + 0.5) / 255,
-      clamp: v[at + 9] > 0.5,
+      clamp,
       preserveAlpha: v[at + 10] > 0.5,
     },
     true,
@@ -507,8 +531,8 @@ function convolution(
   }
 
   place(out, width, convolved, {
-    x: area.x + box.x,
-    y: area.y + box.y,
+    x: x0 + box.x,
+    y: y0 + box.y,
     width: area.width,
     height: area.height,
   });
@@ -548,12 +572,56 @@ function displacement(
   const a = byteOf(v[at + 14]);
   const straight = (c: number) => (a > 0 ? byteOf((v[at + c] * 255) / a) : 0);
   const mode = v[at + 10];
+  // The colour can reach the target even when the object misses it.
+  if (mode > 2.5) {
+    const color =
+      ((a << 24) | (byteOf(v[at + 11]) << 16) | (byteOf(v[at + 12]) << 8) | byteOf(v[at + 13])) >>>
+      0;
+    fillRing(out, width, height, box, v[at + 15], v[at + 16], color);
+  }
+
+  if (box.width <= 0 || box.height <= 0 || box.x >= width || box.y >= height) {
+    return out;
+  }
+
+  // Wrapping and clamping use the full box, even when its extra row or
+  // column lies outside the output. Only write the intersection.
+  const right = box.x + box.width;
+  const bottom = box.y + box.height;
+  const area = {
+    x: box.x,
+    y: box.y,
+    width: Math.min(width, right) - box.x,
+    height: Math.min(height, bottom) - box.y,
+  };
+  const input =
+    right > width || bottom > height
+      ? cut(source, { x: 0, y: 0, width: Math.max(right, width), height: Math.max(bottom, height) })
+      : source;
+  // A map can be far larger than the draw and held as a single colour.
+  // Each output pixel reads just the map texel at its offset from the
+  // map point. Convert only those texels, moving the point along by the
+  // rows and columns cut from the start. A point off the layer in either
+  // direction may leave no map at all.
+  let px = v[at + 21];
+  let py = v[at + 22];
+  const sx = Math.max(0, -px);
+  const sy = Math.max(0, -py);
+  const w = Math.min(data.width - sx, area.width - Math.max(0, px));
+  const h = Math.min(data.height - sy, area.height - Math.max(0, py));
+  let map: BitmapSource | null = null;
+  if (w > 0 && h > 0 && Number.isInteger(px) && Number.isInteger(py)) {
+    map = { width: w, height: h, transparent: true, pixels: wordsOf(data, w, h, sx, sy) };
+    px += sx;
+    py += sy;
+  }
+
   const displaced = kernel.displace(
-    source,
+    input,
     box,
-    box,
+    area,
     {
-      mapPoint: [v[at + 21], v[at + 22]],
+      mapPoint: [px, py],
       componentX: channelOf(v, at),
       componentY: channelOf(v, at + 4),
       scaleX: v[at + 8],
@@ -563,25 +631,13 @@ function displacement(
       color: (straight(11) << 16) | (straight(12) << 8) | straight(13),
       alpha: (a + 0.5) / 255,
     },
-    {
-      width: data.width,
-      height: data.height,
-      transparent: true,
-      pixels: wordsOf(data, data.width * data.height),
-    },
+    map,
   );
   if (!displaced) {
     return null;
   }
 
-  if (mode > 2.5) {
-    const color =
-      ((a << 24) | (byteOf(v[at + 11]) << 16) | (byteOf(v[at + 12]) << 8) | byteOf(v[at + 13])) >>>
-      0;
-    fillRing(out, width, height, box, v[at + 15], v[at + 16], color);
-  }
-
-  place(out, width, displaced, box);
+  place(out, width, displaced, area);
   return out;
 }
 
@@ -610,6 +666,9 @@ function fillRing(
   const y0 = Math.max(0, box.y - gy);
   const x1 = Math.min(width, box.x + box.width + gx);
   const y1 = Math.min(height, box.y + box.height + gy);
+  if (!(x1 > x0)) {
+    return;
+  }
   for (let y = y0; y < y1; y++) {
     out.fill(color, y * width + x0, y * width + x1);
   }
@@ -619,9 +678,10 @@ function fillRing(
  * The object's pixels in a layer `width` by `height`: the box the record
  * keeps from `from` on, its left, top, right and bottom insets, and `extra`
  * pixels more right and down, as a displacement's pass reads a pixel past
- * it; null where none are left, or where an inset is no whole pixel, which
- * only a target of several pixels a stage pixel gives, where the CPU does
- * not run.
+ * it. When padding is capped, this logical box can reach one pixel past
+ * the layer. The shaders keep that pixel in the box for addressing.
+ * An object outside the target can leave a zero or negative extent
+ * between the insets. Its filter's reach can still overlap the layer.
  */
 function boxOf(
   v: Float32Array,
@@ -629,7 +689,7 @@ function boxOf(
   width: number,
   height: number,
   extra: number,
-): { x: number; y: number; width: number; height: number } | null {
+): BitmapRect | null {
   const left = v[from];
   const top = v[from + 1];
   const w = width - left - v[from + 2] + extra;
@@ -640,27 +700,47 @@ function boxOf(
     Number.isInteger(h) &&
     left >= 0 &&
     top >= 0 &&
-    w > 0 &&
-    h > 0 &&
-    left + w <= width &&
-    top + h <= height
+    left + w <= width + 1 &&
+    top + h <= height + 1
     ? { x: left, y: top, width: w, height: h }
     : null;
 }
 
-/** `rect` of `pixels`, `width` wide, as pixels of its own. */
-function cut(
-  pixels: Uint32Array,
-  width: number,
-  rect: { x: number; y: number; width: number; height: number },
-): Uint32Array {
-  const out = new Uint32Array(rect.width * rect.height);
-  for (let y = 0; y < rect.height; y++) {
-    const from = (rect.y + y) * width + rect.x;
-    out.set(pixels.subarray(from, from + rect.width), y * rect.width);
+/**
+ * The shader sees the layer in a texture rounded up by layerSide. Its
+ * extra pixel reads clear in the unused margin, or the nearest texel if
+ * the layer fills the texture (webgl/filters.ts, withinRects).
+ */
+function cut(source: BitmapSource, rect: BitmapRect): BitmapSource {
+  const { width, height, pixels } = source;
+  const across = layerSide(width);
+  const down = layerSide(height);
+  const x = Math.min(rect.x, across - 1);
+  const top = Math.min(rect.y, down - 1);
+  const w = Math.min(rect.width, width - x);
+  const h = Math.min(rect.height, height - top);
+  if (rect.width === width && w === width && h === rect.height) {
+    const from = top * width;
+    return { width, height: h, transparent: true, pixels: pixels.subarray(from, from + h * width) };
   }
 
-  return out;
+  const out = new Uint32Array(rect.width * rect.height);
+  const clampX = w < rect.width && width === across;
+  for (let y = 0; y < h; y++) {
+    const from = (top + y) * width + x;
+    const at = y * rect.width;
+    out.set(pixels.subarray(from, from + w), at);
+    if (clampX) {
+      out[at + w] = out[at + w - 1];
+    }
+  }
+
+  if (h < rect.height && height === down) {
+    const last = h * rect.width;
+    out.copyWithin(last, last - rect.width, last);
+  }
+
+  return { width: rect.width, height: rect.height, transparent: true, pixels: out };
 }
 
 /** `part`, covering `rect`, into `out`, `width` wide. */
@@ -675,18 +755,22 @@ function place(
   }
 }
 
-/** A texture's first `count` texels as premultiplied ARGB words, from its RGBA bytes or its one colour. */
-function wordsOf(data: TextureData, count: number): Uint32Array {
-  const words = new Uint32Array(count);
+/** A rectangle of premultiplied ARGB words from a texture's RGBA bytes or its one colour. */
+function wordsOf(data: TextureData, width: number, height = 1, x = 0, y = 0): Uint32Array {
+  const words = new Uint32Array(width * height);
   const pixels = data.pixels as Uint8Array | null;
   if (!pixels) {
     words.fill((data.fill ?? 0) >>> 0);
     return words;
   }
 
-  for (let k = 0, at = 0; k < count; k++, at += 4) {
-    words[k] =
-      ((pixels[at + 3] << 24) | (pixels[at] << 16) | (pixels[at + 1] << 8) | pixels[at + 2]) >>> 0;
+  for (let j = 0, k = 0; j < height; j++) {
+    let at = ((j + y) * data.width + x) * 4;
+    for (let i = 0; i < width; i++, at += 4) {
+      words[k++] =
+        ((pixels[at + 3] << 24) | (pixels[at] << 16) | (pixels[at + 1] << 8) | pixels[at + 2]) >>>
+        0;
+    }
   }
 
   return words;

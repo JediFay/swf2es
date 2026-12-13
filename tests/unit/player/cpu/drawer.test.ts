@@ -392,6 +392,89 @@ test("a texture limit below the draw's samples takes fewer, as on a GPU", () => 
   coarse.destroy();
 });
 
+test("an identity filter on a shape at the texture limit still draws every pixel", () => {
+  const shape = square(undefined, 0, 0);
+  const scene = new Container();
+  scene.addChildAt(shape, 0);
+  for (const filter of [
+    { ...filterDefaults("convolution"), matrixX: 1, matrixY: 1, matrix: [1], divisor: 1 },
+    {
+      ...filterDefaults("displacementMap"),
+      mapBitmap: { $store: new BitmapStore(10, 10, true, 0xff808080) },
+      componentX: 1,
+      componentY: 2,
+      scaleX: 1,
+      scaleY: 1,
+    },
+  ]) {
+    shape.filters = [filter];
+    for (const n of [1, 2, 4]) {
+      for (const limit of [10, 15, 16]) {
+        const drawer = cpuDrawer({ textureLimit: limit * n });
+        const pixels = drawer.snapshot(scene, identity, 10, 10, n);
+        assert.equal(drawer.unsupported + drawer.refused, 0);
+        assert.ok(
+          pixels.every((p) => p === RED),
+          `${filter.kind} at ${n}, room ${limit}`,
+        );
+        drawer.destroy();
+      }
+    }
+  }
+});
+
+test("a filter's border can reach the bitmap from a shape outside it", () => {
+  const green = 0xff00ff00;
+  const shift = {
+    ...filterDefaults("displacementMap"),
+    mapBitmap: { $store: new BitmapStore(10, 10, true, 0xff808080) },
+    componentX: 1,
+    componentY: 2,
+    scaleX: 8,
+    scaleY: 0,
+    mode: "color",
+    color: 0x00ff00,
+    alpha: 1,
+  };
+  const convolve = {
+    ...filterDefaults("convolution"),
+    matrixX: 5,
+    matrixY: 1,
+    matrix: [0, 0, 1, 0, 0],
+    divisor: 1,
+    preserveAlpha: false,
+    clamp: false,
+    color: 0x00ff00,
+    alpha: 1,
+  };
+  const biased = { ...convolve, clamp: true, bias: 120 };
+  // SwiftShader at this cap leaves a box zero pixels wide on the
+  // right, or one pixel inside out on the left. Its padding is visible.
+  for (const n of [1, 2, 4]) {
+    const drawer = cpuDrawer({ textureLimit: 20 * n });
+    for (const [x, filter, from, to, color] of [
+      [11, shift, 8, 10, green],
+      [-12, shift, 0, 1, green],
+      [11, convolve, 9, 10, green],
+      [-12, convolve, 0, 1, green],
+      [11, biased, 9, 10, 0x78383838],
+      [-12, biased, 0, 1, 0x78383838],
+    ] as const) {
+      const scene = new Container();
+      const shape = square(undefined, x, 0);
+      shape.filters = [filter];
+      scene.addChildAt(shape, 0);
+      const pixels = drawer.snapshot(scene, identity, 10, 10, n);
+      assert.equal(drawer.unsupported + drawer.refused, 0);
+      assert.ok(
+        pixels.every((p, i) => p === (i % 10 >= from && i % 10 < to ? color : 0)),
+        `${filter.kind} at x=${x}, ${n} samples a side`,
+      );
+    }
+    drawer.destroy();
+  }
+});
+
 test("a distant shadow cannot allocate a layer larger than the raster arena", () => {
   const drawer = cpuDrawer();
   const scene = new Container();

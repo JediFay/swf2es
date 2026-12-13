@@ -69,6 +69,8 @@ interface Result {
   threadBands: number;
   cases: number;
   leftOut: number;
+  probes: number;
+  edges: string[];
   held: number;
   nested: number;
   modes: Record<string, number>;
@@ -368,8 +370,13 @@ const { value, exception } = await withPage(
     const LEVELS = ${JSON.stringify(LEVELS)};
     const measure = () => ({ draws: 0, pixels: 0, outliers: 0, share: 0, furthest: 0, shares: LEVELS.map(() => 0) });
     const result = { renderer, cases: ${cases}, leftOut: 0, held: 0, nested: 0, modes: {}, all: measure(), plain: measure(), first: measure(), after: measure(), stepped: measure(),
-      kinds: {}, examples: [], digest: 0x811c9dc5, threadBands: 0 };
+      kinds: {}, examples: [], probes: 0, edges: [], digest: 0x811c9dc5, threadBands: 0 };
 
+    const digest = (pixels) => {
+      for (let i = 0; i < pixels.length; i++) {
+        result.digest = Math.imul(result.digest ^ pixels[i], 16777619) >>> 0;
+      }
+    };
     for (let k = 0; k < ${cases}; k++) {
       const n = 1 << (k % 3);
       const ids = [];
@@ -455,12 +462,8 @@ const { value, exception } = await withPage(
       const filteredBefore = cpu.filteredPixels;
       const own = cpu.snapshot(commands, scene, rows, cpuGeometries, cpuTextures, filters, cpuKeeps, target, w, h, n);
       const filtered = cpu.filteredPixels - filteredBefore;
-      for (let i = 0; i < own.length; i++) {
-        result.digest = Math.imul(result.digest ^ own[i], 16777619) >>> 0;
-      }
-
+      digest(own);
       const missed = cpu.unsupported + cpu.refused - leftOut;
-      result.leftOut += missed;
       if (missed && result.examples.length < 12) {
         result.examples.push("case " + k + " left out: " + records.map((f) => f.kind).join(", "));
       }
@@ -538,6 +541,62 @@ const { value, exception } = await withPage(
       }
     }
 
+    // No room to pad the layer. The Shape's logical box still reaches one
+    // pixel past its right and bottom. Probe both a texture edge and a
+    // clear margin on each axis, with filters that read that extra pixel.
+    const edges = { solid: [1,1], edge: [1,1], whole: [1,1] };
+    for (const [w,h] of [[10,10], [16,10], [10,16], [16,16], [129,128]]) {
+      const map = new BitmapStore(w, h, true, 0xffc0c080);
+      const shift = (scaleX, scaleY, mode) => ({
+        ...filterDefaults("displacementMap"), mapBitmap: { $store: map },
+        componentX: 1, componentY: 2, scaleX, scaleY, mode, color: 0x00ff00, alpha: 1,
+      });
+      const tap = (matrixX, matrixY) => ({
+        ...filterDefaults("convolution"), matrixX, matrixY, matrix: [0,0,1], divisor: 1,
+        preserveAlpha: false, clamp: true,
+      });
+      const probes = [tap(3,1), tap(1,3), shift(4,4,"wrap"), shift(-4,0,"wrap"),
+        shift(8,0,"clamp"), shift(8,0,"ignore"), shift(8,0,"color")];
+      for (const n of [1,2,4]) {
+        for (const probe of probes) {
+          scene.reset();
+          rows.reset();
+          filters.reset();
+          const plan = planFilters([probe], 1, 0, null, { drawing: true, edges });
+          const layer = scene.layerBegin(0);
+          scene.layerRect(layer, 0, 0, w*n, h*n);
+          const data = {
+            positions: Float32Array.of(0,0,w,0,w,h,0,h), colors: new Uint32Array(4).fill(0xff0000ff),
+            indices: Uint32Array.of(0,1,2,0,2,3),
+          };
+          const id = geometries.add({ ...data }).id;
+          if (cpuGeometries.add({ ...data }).id !== id) {
+            throw new Error("edge geometry ids differ");
+          }
+          scene.draw(id, rows.add(1,0,0,1,0,0,null), R.NORMAL);
+          scene.layerEnd(R.NORMAL, -1, chainOf(plan));
+          R.plan(scene, 0, commands);
+          const target = { width:w*n, height:h*n, scale:n, x:0, y:0, resolution:1, pixel:n, filterPixel:n };
+          const pixels = backend.snapshot(commands, scene, rows, geometries, textures, filters, keeps, target, w, h, n);
+          const own = cpu.snapshot(commands, scene, rows, cpuGeometries, cpuTextures, filters, cpuKeeps, target, w, h, n);
+          digest(own);
+          const at = own.findIndex((byte, i) => byte !== pixels[i]);
+          if (at >= 0) {
+            result.edges.push(w + "x" + h + " at " + n + ", " + probe.kind + ", byte " + at +
+              " got " + own[at] + " for " + pixels[at]);
+          }
+          result.probes++;
+          geometries.remove(id);
+          cpuGeometries.remove(id);
+          geometries.endFrame();
+          cpuGeometries.endFrame();
+          textures.endFrame();
+          cpuTextures.endFrame();
+        }
+      }
+    }
+
+    result.leftOut = cpu.unsupported + cpu.refused;
     result.threadBands = cpu.threadBands;
     return result;
   })()`),
@@ -593,6 +652,8 @@ for (const example of result.examples) {
   console.log(`  ${example}`);
 }
 
+console.log(`  unpadded layers, ${result.probes} draws, ${result.edges.length} differ`);
+assert.equal(result.probes, 105, "five layer sizes at three rates with seven filters");
 assert.equal(result.leftOut, 0, "the CPU backend drew every draw");
 assert.ok(result.held > result.cases / 10 && result.nested > result.cases / 3, "held and nested");
 for (const kind of [
@@ -611,6 +672,7 @@ for (const kind of [
 
 if (!gpu) {
   assert.match(result.renderer, /SwiftShader/, "software GL is SwiftShader");
+  assert.deepEqual(result.edges, [], "unpadded convolutions and displacement maps");
 }
 
 if (!gpu) {

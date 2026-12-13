@@ -1,7 +1,10 @@
 import type { GlState } from "@swf2es/context3d/device";
 import type { KernelObject } from "../filter-plan.js";
+import { LAYER_STEP, layerSide } from "../layer-size.js";
 import { SizedPool, trimTogether } from "./pool.js";
 import { LAYER_UNIT } from "./programs.js";
+
+export { LAYER_STEP, layerSide };
 
 /**
  * A target a layer is drawn into: a texture at least its rectangle's size,
@@ -69,14 +72,6 @@ export function fittingSamples(width: number, height: number, samples: number, l
   return fitting;
 }
 
-/** The sizes a layer's texture is made in: rounded up to a multiple, so that one serves many. */
-export const LAYER_STEP = 128;
-/**
- * The sizes a small layer's side is made in, under LAYER_STEP: a glow of a
- * few dozen pixels took a texture of 128 a side, and a crowd keeps
- * thousands of them as their filters' outputs.
- */
-const SMALL_STEP = 16;
 /**
  * The free layers and multisampled buffers kept between frames past what
  * the last frame drew with, the least lately freed going first as a frame
@@ -87,13 +82,6 @@ const SMALL_STEP = 16;
  */
 const FREE_BYTES = 128 * 1024 * 1024;
 const WORKING_BYTES = 512 * 1024 * 1024;
-
-/** A side of a layer made for `n` pixels: rounded up to SMALL_STEP, past LAYER_STEP to that. */
-export function layerSide(n: number): number {
-  return n <= LAYER_STEP
-    ? Math.max(SMALL_STEP, Math.ceil(n / SMALL_STEP) * SMALL_STEP)
-    : Math.ceil(n / LAYER_STEP) * LAYER_STEP;
-}
 
 /** The bytes multisampled buffers take: colour and depth-stencil, 8 a sample. */
 function msaaBytes(msaa: { width: number; height: number; samples: number }): number {
