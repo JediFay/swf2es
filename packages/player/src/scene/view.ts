@@ -474,7 +474,20 @@ export class RenderView implements Drawer {
             const { backend, choice, frame } = automatic(this.backend.textureLimit);
             this.companion = backend;
             this.paints.choice = choice;
-            this.frame = frame;
+
+            // The player can tick without rendering (a hidden stage). Age
+            // the registries once then too. On resuming, Spans.kept checks
+            // the generation of every id before taking the old entries.
+            let rendered = -1;
+            this.frame = () => {
+              if (rendered === this.frames) {
+                this.endFrame();
+              }
+
+              rendered = this.frames;
+              frame();
+            };
+
             return true;
           })
           .catch(() => false);
@@ -2342,6 +2355,11 @@ export class RenderView implements Drawer {
     height: number,
     n: number,
   ): Uint32Array | null {
+    const choice = this.paints.choice;
+    if (choice && (this.backend.lost || this.backend.stale)) {
+      return null;
+    }
+
     const { scene, geometries } = this;
     let rebuild = false;
     for (let i = 0; i < scene.length; i++) {
@@ -2370,19 +2388,19 @@ export class RenderView implements Drawer {
       height,
       n,
     );
-    const choice = this.paints.choice;
     if (pixels) {
-      choice?.drawnOnCpu();
       if (choice && this.checked) {
-        choice.check(
-          pixels,
-          this.snapshotOnBackend(width, height, n),
-          width,
-          height,
-          cpu.filteredRects,
-        );
+        const reference = this.snapshotOnBackend(width, height, n);
+        // A context lost during the reference returns clear pixels. Keep
+        // WebGL's usual fallback, since there is no draw to compare with.
+        if (this.backend.lost || this.backend.stale) {
+          return null;
+        }
+
+        choice.check(pixels, reference, width, height, cpu.filteredRects);
       }
 
+      choice?.drawnOnCpu();
       for (let i = 0; i < scene.length; i++) {
         if (scene.kind[i] === DRAW) {
           geometries.hold(scene.geometry[i]);

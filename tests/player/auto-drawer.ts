@@ -102,10 +102,84 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       history.destroy();
     }
 
+    // A hidden stage plays many frames without a render. Use fresh ids
+    // and real upload bytes. A checked draw would itself drain the lists.
+    const { IDLE_FRAMES, KEEP_FRAMES } = await import("@swf2es/render");
+    const hidden = new RenderView({ ...auto, checked: false, preserveDrawingBuffer: true });
+    assert(await hidden.drawerReady, "no hidden drawer");
+    const t = hidden.textures;
+    const stage = () => {
+      const gl = hidden.gl;
+      const bytes = new Uint8Array(400);
+      gl.readPixels(0, 0, 10, 10, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+      return bytes;
+    };
+    hidden.render(o);
+    const original = stage();
+    hidden.frame();
+    const at = t.frame;
+    hidden.render(o);
+    hidden.frame();
+    assert(t.frame === at + 1, "a rendered frame aged the registries twice");
+    for (let i = 0; i < IDLE_FRAMES * 4; i++) {
+      const src = store();
+      src.setPixel32(4, 4, 0xff00ff00);
+      hidden.snapshot(new BitmapObject(src), m, 10, 10, 1);
+      hidden.frame();
+    }
+    const peak = t.count;
+    for (let i = 0; i < IDLE_FRAMES + KEEP_FRAMES + 3; i++) {
+      hidden.frame();
+    }
+    const retained = t.heldBytes;
+    hidden.render(o);
+    same({ readable: stage() }, original);
+    assert(!t.pending.length, "resumed frame left pending uploads");
+    hidden.destroy();
+
     const view = new RenderView(auto);
     view.render(o);
     assert(await view.drawerReady, "failed to install after an early upload");
     try {
+      let lose = view.gl.getExtension("WEBGL_lose_context");
+      const event = name => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("timed out waiting for " + name)), 5000);
+        view.canvas.addEventListener(name, () => {
+          clearTimeout(timer);
+          // Let the browser finish delivering the event before asking for the next one.
+          setTimeout(resolve, 0);
+        }, { once: true });
+      });
+      const expectedSnapshot = view.snapshot(o, m, 5, 4, 1);
+      const lost = event("webglcontextlost");
+      lose.loseContext();
+      await lost;
+      assert(!view.drawInto(store(), o, m, 2, 3, 5, 4, 2), "drew into a lost context");
+      assert(!view.snapshot(o, m, 5, 4, 1).some(Boolean), "changed context loss fallback");
+      const restored = event("webglcontextrestored");
+      lose.restoreContext();
+      await restored;
+      same({ readable: view.snapshot(o, m, 5, 4, 1) }, expectedSnapshot);
+
+      // Loss while taking the checked reference must not turn a clear
+      // fallback into a mismatch with a successful CPU draw.
+      lose = view.gl.getExtension("WEBGL_lose_context");
+      const during = event("webglcontextlost");
+      const snapshotGpu = view.backend.snapshot;
+      view.backend.snapshot = function(...args) {
+        view.backend.snapshot = snapshotGpu;
+        lose.loseContext();
+        return snapshotGpu.apply(this, args);
+      };
+      view.snapshot(o, m, 5, 4, 1);
+      view.backend.snapshot = snapshotGpu;
+      await during;
+      const again = event("webglcontextrestored");
+      lose.restoreContext();
+      await again;
+      same({ readable: view.snapshot(o, m, 5, 4, 1) }, expectedSnapshot);
+      assert(peak <= IDLE_FRAMES + 2 && !retained, "hidden uploads " + peak + ", bytes " + retained);
+
       testSwitch(view, false);
       const opaque = draw(view, o, store(false));
       assert(!opaque.newerOnGpu, "opaque CPU draw missed");
