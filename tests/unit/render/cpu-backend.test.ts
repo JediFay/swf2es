@@ -988,6 +988,33 @@ test("its texture limit may be a GPU's, and another backend may take the registr
   assert.deepEqual(f.textures.removed, [texture]);
 });
 
+test("support checks and unsupported draws never acquire an earlier GPU texture", () => {
+  const f = frame({ drainsRegistries: false });
+  const image = f.textures.addFilled(1, 1, BLUE);
+  const texture = f.textures.get(image.id);
+  assert.ok(texture);
+  texture.fill = null;
+  let reads = 0;
+  f.textures.provide(image.id, () => {
+    reads++;
+    return BLUE;
+  });
+  fill(f, textured(0, 0, 1, 1), undefined, null, 0, image.id);
+  assert.ok(supports(f));
+  assert.equal(reads, 0);
+  fill(f, { ...rectangle(0, 0, 1, 1), depths: new Float32Array(4) });
+  assert.ok(!supports(f));
+  assert.deepEqual(draw(f, 1, 1), [0]);
+  assert.equal(f.backend.unsupported, 1);
+  assert.equal(reads, 0);
+  f.scene.truncate(1);
+  assert.deepEqual(draw(f, 1, 1), [BLUE]);
+  assert.equal(reads, 1);
+  f.textures.provide(image.id, () => new Uint8Array(3));
+  assert.deepEqual(draw(f, 1, 1), [0], "invalid recovered bytes refused");
+  assert.equal(f.backend.unsupported, 2);
+});
+
 test("its kernel's instance is made by a draw and let go of by release, for the next to make again", () => {
   const f = frame();
   assert.equal(f.backend.held, false);

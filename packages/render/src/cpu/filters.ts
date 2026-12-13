@@ -45,7 +45,12 @@ const CHANNELS = [1, 2, 4, 8];
  * ShaderFilter, whose kernel is the GPU's, nor a filter worked out at
  * other units, whose passes the GPU runs at its target's texels.
  */
-export function chainRuns(filters: Filters, chain: number, textures: Textures): boolean {
+export function chainRuns(
+  filters: Filters,
+  chain: number,
+  textures: Textures,
+  needed?: number[],
+): boolean {
   const v = filters.values;
   for (let i = filters.chains[chain]; i < filters.chains[chain + 1]; i++) {
     const at = filters.start[i];
@@ -59,7 +64,10 @@ export function chainRuns(filters: Filters, chain: number, textures: Textures): 
 
         break;
       case GRADIENT:
-        if (v[at + 3] !== 1 || !textureRuns(textures, filters.texture[i], GRADIENT_TEXELS, 1)) {
+        if (
+          v[at + 3] !== 1 ||
+          !textureRuns(textures, filters.texture[i], GRADIENT_TEXELS, 1, needed)
+        ) {
           return false;
         }
 
@@ -83,7 +91,7 @@ export function chainRuns(filters: Filters, chain: number, textures: Textures): 
       }
 
       case DISPLACEMENT:
-        if (!textureRuns(textures, filters.texture[i], 0, 0)) {
+        if (!textureRuns(textures, filters.texture[i], 0, 0, needed)) {
           return false;
         }
 
@@ -100,8 +108,14 @@ export function chainRuns(filters: Filters, chain: number, textures: Textures): 
  * Whether texture `id` is gone, or one whose texels the CPU reads: bytes for
  * its size, or one colour; `width` by `height` where they are not 0.
  */
-function textureRuns(textures: Textures, id: number, width: number, height: number): boolean {
-  const data = id < 0 ? null : textures.read(id);
+function textureRuns(
+  textures: Textures,
+  id: number,
+  width: number,
+  height: number,
+  needed?: number[],
+): boolean {
+  const data = id < 0 ? null : textures.get(id);
   if (!data) {
     return true;
   }
@@ -111,6 +125,10 @@ function textureRuns(textures: Textures, id: number, width: number, height: numb
   }
 
   const { pixels } = data;
+  if (needed && !pixels && data.fill === null && data.recover) {
+    needed.push(id);
+    return data.width >= 1 && data.height >= 1;
+  }
   return (
     data.width >= 1 &&
     data.height >= 1 &&

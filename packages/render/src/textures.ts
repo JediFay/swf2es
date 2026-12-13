@@ -273,6 +273,10 @@ export class Textures extends Registry {
   provide(id: number, recover: () => Uint8Array | number | null): void {
     const data = this.data[id];
     if (data) {
+      if (this.borrowed[id]) {
+        this.giveBack(id);
+        this.borrowed[id] = null;
+      }
       data.recover = recover;
     }
   }

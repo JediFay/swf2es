@@ -273,6 +273,8 @@ export class CpuBackend implements Backend {
   private drawSamples = 1;
   /** The stage fill program's uStage for the draw begun. */
   private readonly stage = new Float32Array(4);
+  /** Owners to ask for pixels only after the whole plan passed the feature probe. */
+  private readonly needed: number[] = [];
   /** A shared view returns its borrowed pixels after each snapshot. */
   private readonly borrowed: number[] = [];
   /** Each texture as the kernel is told of it, by id: one object a texture, filled as it is named. */
@@ -420,6 +422,7 @@ export class CpuBackend implements Backend {
     filters: Filters | null = null,
     target: Target | null = null,
   ): boolean {
+    this.needed.length = 0;
     const ops = commands.ops;
     const params = commands.params;
     // A draw that says none halves nothing, as the WebGL backend's filters take it.
@@ -675,6 +678,16 @@ export class CpuBackend implements Backend {
       if (!this.supports(commands, scene, rows, geometries, textures, filters, target)) {
         this.unsupported++;
         return null;
+      }
+
+      // Only now may a source trigger a GPU readback. A later feature
+      // sending the draw to WebGL must leave earlier sources there.
+      for (const id of this.needed) {
+        const texture = textures.read(id);
+        if (!texture || !readable(texture)) {
+          this.unsupported++;
+          return null;
+        }
       }
 
       return this.drawArgb(
@@ -988,7 +1001,7 @@ export class CpuBackend implements Backend {
       target.filterPixel === target.pixel &&
       target.scale === target.pixel &&
       target.resolution === 1 &&
-      chainRuns(filters, chain, textures)
+      chainRuns(filters, chain, textures, this.needed)
     );
   }
 
@@ -1695,12 +1708,14 @@ export class CpuBackend implements Backend {
         return false;
       }
 
-      const texture = scene.texture[i] < 0 ? null : textures.read(scene.texture[i]);
+      const texture = scene.texture[i] < 0 ? null : textures.get(scene.texture[i]);
       if (!texture) {
         continue;
       }
 
-      if (!readable(texture)) {
+      if (!texture.pixels && texture.fill === null && texture.recover && !texture.source) {
+        this.needed.push(scene.texture[i]);
+      } else if (!readable(texture)) {
         return false;
       }
 

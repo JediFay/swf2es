@@ -38,10 +38,10 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
       return bytes;
     };
-    const gpu = (o, n = 1) => {
+    const gpu = (o, n = 1, width = w, height = h) => {
       view.companion = null;
       try {
-        return view.snapshot(o, identity, w, h, n);
+        return view.snapshot(o, identity, width, height, n);
       } finally {
         view.companion = cpu;
       }
@@ -160,11 +160,28 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       assert(changed[0] === 0xff0000ff, "stale CPU update");
       same(gpu(object), changed, "pending CPU update");
       same(snapshot(object), changed, "after upload");
+      // A later source with no CPU pixels, like a video. No earlier
+      // source should have been read back during the capability probe.
+      const mixed = new Container();
+      mixed.addChildAt(object, 0);
+      mixed.addChildAt(new BitmapObject(from), 1);
+      gpu(mixed);
+      const onlyGpu = ts.get(view.paints.storeTexture(from).id);
+      onlyGpu.recover = undefined;
+      into();
+      const mixedGpu = gpu(mixed);
+      const skipped = cpu.unsupported;
+      same(view.snapshot(mixed, identity, w, h, 1), mixedGpu, "GPU-only source");
+      assert(cpu.unsupported === skipped + 1, "unsupported source accepted");
+      assert(store.newerOnGpu, "fallback read an earlier GPU texture");
+
+      const after = gpu(object);
+
       // A refused draw must use the existing plan on the GPU.
       const attempts = cpuDraws;
       cpu.trySnapshotArgb = () => null;
       walks = 0;
-      same(view.snapshot(object, identity, w, h, 1), changed, "refusal fallback");
+      same(view.snapshot(object, identity, w, h, 1), after, "refusal fallback");
       assert(cpuDraws === attempts && walks === 1, "fallback walked again");
       return gone + " geometries released, " + cpuDraws + " CPU draws";
     } finally {
