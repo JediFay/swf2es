@@ -96,22 +96,16 @@ for nothing. A rasterizer starting from shape records would have to do the
 walk, curve flattening, stroking and nine-slice again, and parity would
 suffer.
 
-Changes:
+The components fit together as follows.
 
-1. A `Backend` interface in `packages/render/src/backend.ts` (core, no DOM
-   types) for what `RenderView` asks of a backend. Today the view holds a
-   `WebGLBackend` and calls it in about 20 places: `execute`, `snapshot`,
-   `drawIntoTexture` (with the `margin` `drawTexels` passes), `readTexture`,
-   `fillTexture`, `copyTexture`, `uploadOutlines`, `drawPlane`, `restore`,
-   `destroy`, `samples`, `stale` and `resume`. It also reads the context
-   itself: `isContextLost` in five places, `MAX_TEXTURE_SIZE`, the drawing
-   buffer's size, and the canvas's size, events and `WEBGL_lose_context`.
-   Those become the interface's texture limit, a lost flag and a target
-   size, so that the view touches no `gl`.
-2. Making the canvas and the WebGL context moves out of the `RenderView`
-   constructor into a factory; `new RenderView(options)` keeps making the
-   WebGL one, as `packages/web/src/playback.ts` and the tests use it, and a
-   view made with another backend has no canvas (`bindPointer` refuses).
+1. The `Backend` interface in `packages/render/src/backend.ts` covers
+   what `RenderView` asks of a renderer, including drawing, texture
+   access and limits, outline uploads and context loss. It lives in
+   the render core, which has no DOM types.
+2. Unless given a backend, `new RenderView(options)` calls
+   `WebGLBackend.onCanvas`, which creates the WebGL context and
+   supplies a canvas if needed. A view with a CPU backend has no
+   canvas. Its `canvas`, `gl` and `bindPointer` throw.
 3. `CpuBackend` in `packages/render/src/cpu/`, published as
    `@swf2es/render/cpu`, built by a `tsconfig.cpu.json` with the core's
    settings (ES2022, no DOM or node types). It executes `Commands`, and
@@ -567,7 +561,7 @@ shadow, bevel and the gradient filters (`BitmapKernel.blur` and `layer`),
 colour matrix, and `displace.zig` for the displacement map
 (`BitmapKernel.displace`), which slice 4b moved there from the player's
 JS, which `render` cannot import, to the bit. The output is then sampled a
-texel a pixel by the band pass (HELD, COMPOSITE of a layer), so its
+texel a pixel by the band pass (`HELD` or `LAYER_POP`), so its
 resolve gives it back exactly.
 
 Flash filters a draw's layers at whole pixels. Before D1 the GPU
@@ -971,9 +965,10 @@ The test asserts `PLAIN_OUTLIERS` and `PLAIN_FURTHEST` for this group.
 
 The other groups are reported. A colour matrix, a convolution or a
 displacement can divide by a very small alpha at an antialiased edge
-or a blur's fringe. The `ALPHA` and `ERASE` blend modes can jump from
-keeping to dropping nearly all the colour below at a one-level alpha
-change. These modes are separate from an `ALPHA_MASK` composite.
+or a blur's fringe. For a non-solid layer `ALPHA` keeps the colour
+below at zero alpha and drops nearly all of it at one. `ERASE` scales
+the colour below by one minus the source alpha. Both blend modes are
+separate from an `ALPHA_MASK` composite.
 
 The checking drawer compares the pixels of a draw's filtered layers (the
 backend's `filteredRects`, a nested layer's pixels counted once) at 3 a
