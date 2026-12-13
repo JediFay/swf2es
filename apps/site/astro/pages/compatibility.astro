@@ -14,8 +14,6 @@ const source = (path: string) => `${blob}${path}`;
 const bar = (done: number, of: number) => `--done: ${of === 0 ? 0 : (100 * done) / of}%`;
 /** Members a group of unimplemented natives leaves missing, or none once the group is gone. */
 const natives = (group: string) => groups[group]?.natives ?? 0;
-const pkg = (name: string) => api.packages.find((p) => p.name === name);
-const printing = pkg("flash.printing");
 const varyingClause =
   tamarin.varying.length > 0
     ? `, and ${tamarin.varying.length} because swf2es' result varies from run to run`
@@ -103,6 +101,12 @@ const features: { name: string; status: Status; note: string; href: string }[] =
     href: source("docs/architecture/input.md"),
   },
   {
+    name: "Gamepads",
+    status: "supported",
+    note: "ActionScript 3 can read buttons and axes through GameInput. You may need to press a button before the browser shows the controller.",
+    href: source("docs/architecture/player.md"),
+  },
+  {
     name: "ExternalInterface",
     status: "supported",
     note: "Calls between the SWF and the page.",
@@ -146,11 +150,9 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   },
   {
     name: "Printing",
-    status: "missing",
-    note: printing
-      ? `flash.printing: ${printing.members.of - printing.members.done} of its ${printing.members.of} members not supported yet.`
-      : "PrintJob.",
-    href: "#the-flash-api",
+    status: "partial",
+    note: "ActionScript 3 can start a PrintJob from a user gesture. The browser and desktop app send rasterized pages to the system print dialog. Silent printing and AVM1 printing are unavailable.",
+    href: source("docs/architecture/player.md"),
   },
   {
     name: "Pixel Bender shaders",
