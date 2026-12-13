@@ -69,6 +69,7 @@ test("deep mirrors refuse an oversized line before installing a partial region v
     items.push(rt.construct(text, "a", format));
   }
 
+  rt.setProperty(items[1], rt.publicName("text"), "a\u200b");
   for (let depth = 0; depth < 256; depth++) {
     const children = vector.$it.instance();
     children.$a = items;
@@ -86,4 +87,21 @@ test("deep mirrors refuse an oversized line before installing a partial region v
   // The same content is usable at a width that fits a single leaf.
   const line = rt.callProperty(block, create, null, 1, 0, true);
   assert.equal(rt.getProperty(line, rt.publicName("mirrorRegions")).$a.length, 256);
+
+  // With the outermost mirror off, the whole line just fits. A handler
+  // switching it back on during reuse must leave the prior result intact.
+  const eventMirror = rt.publicName("eventMirror");
+  rt.setProperty(items[0], eventMirror, null);
+  const child = rt.construct(rt.classNamed("flash.display::Sprite"));
+  rt.callProperty(line, rt.publicName("addChild"), child);
+  rt.callProperty(child, rt.publicName("addEventListener"), "removed", {
+    $f: () => rt.setProperty(items[0], eventMirror, mirror),
+  });
+  assert.throws(
+    () => rt.callProperty(block, rt.publicName("recreateTextLine"), line),
+    (error) => rt.toString(error).includes("#1000"),
+  );
+  assert.equal(rt.getProperty(block, rt.publicName("firstLine")), null);
+  assert.equal(rt.getProperty(block, rt.publicName("textLineCreationResult")), "emergency");
+  assert.equal(rt.callProperty(block, rt.publicName("findNextAtomBoundary"), 1), 2);
 });

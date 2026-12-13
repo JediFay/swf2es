@@ -287,8 +287,6 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
         return null;
       }
 
-      this.$composedThrough = data.end;
-      this.$result = data.emergency ? "emergency" : "success";
       return makeLine(s, this, previous, data, reuse);
     }
   }

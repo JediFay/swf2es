@@ -210,6 +210,10 @@ export function makeLine(
     }
   }
 
+  // REMOVED handlers still see the previous creation result and
+  // can make this line fail before it contributes any boundaries.
+  block.$composedThrough = data.end;
+  block.$result = data.emergency ? "emergency" : "success";
   line.$validity = "valid";
   if (next && remaining && line.$next === next) {
     next.$rawLength -= remaining;
