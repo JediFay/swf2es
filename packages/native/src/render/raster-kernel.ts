@@ -913,9 +913,13 @@ export class RasterKernel {
       answer = this.attempt(into, bytes, extra(BAND_SAMPLES), false, pool, false);
     }
 
-    // Out of memory, perhaps for the copies of textures this draw names none of: once more
-    // without them. Not a draw refused as invalid, which is that alone too.
-    if (answer === OUT_OF_MEMORY && this.idle()) {
+    if (answer !== OUT_OF_MEMORY) {
+      return answer === READY;
+    }
+
+    // Try the short bands without idle texture and geometry copies.
+    const evict = this.idle();
+    if (evict) {
       // A stalled worker can still write the first attempt's shared buffers.
       answer = this.attempt(
         into,
@@ -925,6 +929,13 @@ export class RasterKernel {
         pool?.broken ? null : pool,
         false,
       );
+    }
+
+    // Each triangle needs a reference in every band it spans. Tall, thin
+    // triangles can cost more in references than short bands save in
+    // samples. Retry tall bands alone if we have yet to do so without idle copies.
+    if (answer === OUT_OF_MEMORY && (pool || evict)) {
+      answer = this.attempt(into, bytes, extra(BAND_SAMPLES_ALONE), true, null, true);
     }
 
     return answer === READY;
