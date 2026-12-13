@@ -30,6 +30,7 @@ export {
   type DrawResult,
 } from "./draw-kernel.js";
 export { DxtEncoder } from "./dxt-encoder.js";
+export type { RasterGlyphs } from "./glyph-input.js";
 export { LineBuilder, type LineBuilderOptions, type LineGeometry } from "./lines.js";
 export {
   RASTER_GL_ADD,

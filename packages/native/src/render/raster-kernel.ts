@@ -34,6 +34,7 @@
 // With threads (RasterKernelOptions.threads), a large draw's bands are drawn
 // on them as well as on the caller's thread (raster-pool.ts), each thread's
 // instance set up with the same input, the textures' copies its own.
+import { GLYPHS, GlyphInput, type RasterGlyphs } from "./glyph-input.js";
 import { measureInstance, renderInstance } from "./module.js";
 import {
   BAND_WORDS,
@@ -284,6 +285,7 @@ export class RasterKernel {
 
   // Its fills, each list's i-th one's.
   private count = 0;
+  private glyphInput: GlyphInput | null = null;
   private readonly positions: Float32Array[] = [];
   /** None for a mask's fill. */
   private readonly colors: (Uint32Array | null)[] = [];
@@ -495,6 +497,57 @@ export class RasterKernel {
 
     this.bytes +=
       colors.length * 12 + indices.length * 4 + ROW_FLOATS * 4 + (sampled ? sampled.length * 4 : 0);
+  }
+
+  /**
+   * Advanced text's quads through the row, reading up to `count` segments
+   * of `outlines`, four floats a segment. With `push`, a mask's glyphs
+   * pushed or popped as in `mask`. Only the ink counts, whatever its alpha.
+   */
+  glyphs(
+    glyphs: RasterGlyphs,
+    indices: Uint32Array,
+    rows: Float32Array,
+    row: number,
+    outlines: Float32Array,
+    count: number,
+    masks = 0,
+    push?: boolean,
+  ): void {
+    const at = row * ROW_FLOATS;
+    if (
+      !Number.isInteger(row) ||
+      at < 0 ||
+      at + ROW_FLOATS > rows.length ||
+      !counted(masks) ||
+      (push !== undefined && masks === MASKS_MOST)
+    ) {
+      this.invalid = true;
+      return;
+    }
+
+    const i = this.count;
+    this.glyphInput ??= new GlyphInput();
+    const bytes = this.glyphInput.add(i, glyphs, outlines, count);
+    if (bytes < 0) {
+      this.invalid = true;
+      return;
+    }
+
+    this.count++;
+    this.positions[i] = glyphs.vertices;
+    this.colors[i] = null;
+    this.indices[i] = indices;
+    this.rows[i] = rows;
+    this.rowAt[i] = at;
+    this.fillFlags[i] = 0;
+    this.texels[i] = null;
+    this.textures[i] = null;
+    this.stencils[i] =
+      push === undefined ? masks : push ? MASK_PUSH | masks : MASK_POP | (masks + 1);
+    this.stencilled ||= push !== undefined || masks > 0;
+    this.note(i, GLYPHS, null, null);
+    this.bytes += bytes + glyphs.vertices.byteLength + indices.byteLength + ROW_FLOATS * 4;
   }
 
   /**
@@ -925,6 +978,10 @@ export class RasterKernel {
     floats.set(this.stage, p + 13);
 
     let block = fills + count * FILL;
+    if (this.glyphInput) {
+      block = this.glyphInput.writeSegments(floats, block);
+    }
+
     for (let i = 0; i < count; i++) {
       const positions = this.positions[i] as Float32Array;
       const colors = this.colors[i] as Uint32Array | null;
@@ -969,6 +1026,10 @@ export class RasterKernel {
       const op = this.ops[i] as number;
       const blended = this.blends[i] as number;
       words[f + 12] = op;
+      if (op === GLYPHS) {
+        block = (this.glyphInput as GlyphInput).write(i, words, floats, f, block);
+      }
+
       for (let k = 0; k < 4; k++) {
         words[f + 13 + k] = (this.rects[i * 4 + k] as number) | 0;
       }
@@ -1291,6 +1352,7 @@ export class RasterKernel {
     this.coarsest = 1;
     this.layerRowsTaken = 0;
     this.named.clear();
+    this.glyphInput?.clear();
     if (count > FILLS_KEPT) {
       this.positions.length = 0;
       this.colors.length = 0;

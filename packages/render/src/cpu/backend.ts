@@ -265,6 +265,8 @@ export class CpuBackend implements Backend {
   private height = 0;
   private readonly kernel: RasterKernel;
   private readonly drains: boolean;
+  private outlines: Float32Array | null = null;
+  private segments = 0;
   /** The fill program's uView for the draw begun, as the WebGL backend's drawInto sets it. */
   private readonly view = new Float32Array(4);
   private unit = 1;
@@ -328,6 +330,8 @@ export class CpuBackend implements Backend {
    * coming, as the player lets its draw kernel go once idle.
    */
   release(): void {
+    this.outlines = null;
+    this.segments = 0;
     this.kernel.release();
     this.bitmaps?.dispose();
     this.bitmaps = null;
@@ -378,12 +382,13 @@ export class CpuBackend implements Backend {
 
   /**
    * Whether it draws every command of a frame as the GPU does: CLEAR, of
-   * the draw's own target alone; STENCIL_PUSH and STENCIL_POP of entries
-   * that are no advanced text, meshes among them, which a mask covers as
-   * fills, each pop after a push of its own on the same target; and
-   * RUN in the normal blend of entries that are no mesh, plane, shader
-   * fill or advanced text, whose geometries' arrays are held or whose
-   * geometries are gone (the GPU draws nothing for those), and whose
+   * the draw's own target alone; STENCIL_PUSH and STENCIL_POP, including
+   * meshes, which a mask covers as fills, and advanced text,
+   * which covers its ink alone, each pop after a push on the same target.
+   * RUN draws normal blends, including advanced text with its outlines,
+   * excluding meshes, planes and shader fills. It draws entries whose
+   * geometries' arrays are held or whose geometries are gone (the GPU
+   * draws nothing for those), and whose
    * textures, where they name any, are gone (nothing again) or hold bytes,
    * one colour or a ramp's record here: no host image, no floats. A line of
    * the lines' texture, as a gradient's ramp is, must be read on its own
@@ -968,7 +973,18 @@ export class CpuBackend implements Backend {
           level.depth -= push ? 0 : 1;
           for (let i = ops[at + 1], last = i + ops[at + 2]; i < last; i++) {
             const data = scene.kind[i] === DRAW ? geometries.get(scene.geometry[i]) : null;
-            if (data) {
+            if (data?.glyphs) {
+              kernel.glyphs(
+                data.glyphs,
+                data.indices,
+                rows.data,
+                scene.row[i],
+                this.outlines as Float32Array,
+                this.segments,
+                level.depth,
+                push,
+              );
+            } else if (data) {
               kernel.mask(
                 data.positions,
                 data.indices,
@@ -1296,6 +1312,19 @@ export class CpuBackend implements Backend {
         continue;
       }
 
+      if (data.glyphs) {
+        kernel.glyphs(
+          data.glyphs,
+          data.indices,
+          rows.data,
+          scene.row[i],
+          this.outlines as Float32Array,
+          this.segments,
+          depth,
+        );
+        continue;
+      }
+
       const sampler = scene.sampler[i];
       const snap = sampler & SNAP ? RASTER_SNAP : 0;
       const id = scene.texture[i];
@@ -1412,8 +1441,11 @@ export class CpuBackend implements Backend {
     this.take(geometries, textures, keeps);
   }
 
-  /** Not kept: advanced text, which reads them, is not supported. */
-  uploadOutlines(_data: Float32Array, _count: number, _epoch: number): void {}
+  /** The player's current outlines. The kernel copies just those used by each draw. */
+  uploadOutlines(data: Float32Array, count: number, _epoch: number): void {
+    this.outlines = count > 0 ? data : null;
+    this.segments = count;
+  }
 
   /** The kernel's instance let go of, and its memory with it, as `release` lets it go. */
   destroy(): void {
@@ -1538,8 +1570,8 @@ export class CpuBackend implements Backend {
    * Whether entries `first` up to `end`, a mask's, are covered as the GPU
    * covers them: by their triangles, as the fill program draws any of them
    * into the stencil whatever its texture and its sampling, a mesh's too.
-   * Not advanced text's glyphs, whose program covers their shapes alone,
-   * nor a geometry whose arrays its registry let go of.
+   * Advanced text needs its outlines even here. A geometry whose arrays
+   * its registry let go of must first be rebuilt.
    */
   private maskSupported(
     scene: SceneList,
@@ -1554,7 +1586,7 @@ export class CpuBackend implements Backend {
 
       const id = scene.geometry[i];
       const data = geometries.get(id);
-      if (data ? data.glyphs : geometries.holds(id)) {
+      if (data ? data.glyphs && !this.outlines : geometries.holds(id)) {
         return false;
       }
     }
@@ -1592,7 +1624,7 @@ export class CpuBackend implements Backend {
         continue;
       }
 
-      if (data.glyphs || data.depths) {
+      if ((data.glyphs && !this.outlines) || data.depths) {
         return false;
       }
 

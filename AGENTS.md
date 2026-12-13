@@ -211,6 +211,9 @@ node tests/player/raster-filters.ts [--gpu] [cases, 600]   # and its filtered la
                               # filter's within the checking drawer's bounds, chains' measured
                               # and reported (part of pnpm test);
                               # --bench [--runs N] times filtered draws, CPU against GPU, by size
+node tests/player/raster-glyphs.ts [--gpu] [cases, 600]   # advanced text against the glyph
+                              # program, turned, reflected, grid fitted and as a stencil, at 1,
+                              # 2 and 4 samples a side before and after halving (part of pnpm test)
 node tests/player/pixel-bender.ts [--gpu]   # Pixel Bender kernels as GLSL in Chrome against the CPU
                               # interpreter on random images (part of pnpm test)
 node tests/player/native-images.ts [--update]   # the images node decodes with Wuffs

@@ -409,6 +409,114 @@ function inline(count: number, draw: (message: unknown, kernel: RasterKernel) =>
   return { host, started };
 }
 
+test("a worker draws both outlines of a glyph run, packed across the bands", () => {
+  const target: RasterTarget = {
+    width: 256,
+    height: 256,
+    samples: 4,
+    view: [1 / 128, 1 / 128, -1, -1],
+    unit: 1,
+    clear: 0,
+  };
+  // Square and triangle. The first segment is unused and falls out of the copy.
+  const outlines = Float32Array.of(
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    8,
+    0,
+    8,
+    0,
+    8,
+    8,
+    8,
+    8,
+    0,
+    8,
+    0,
+    8,
+    0,
+    0,
+    0,
+    0,
+    8,
+    0,
+    8,
+    0,
+    0,
+    8,
+    0,
+    8,
+    0,
+    0,
+  );
+  const vertices = new Float32Array(8 * 18);
+  for (let i = 0; i < 8; i++) {
+    const right = i % 4 === 1 || i % 4 === 2;
+    const bottom = i % 4 >= 2;
+    vertices.set(
+      [
+        0,
+        0,
+        i < 4 ? 8 : 136,
+        80,
+        64,
+        64,
+        right ? 8 : 0,
+        bottom ? 8 : 0,
+        right ? 1 : -1,
+        bottom ? 1 : -1,
+        i < 4 ? 1 : 5,
+        i < 4 ? 4 : 3,
+        12,
+        96,
+        1,
+        0,
+        0,
+        1,
+      ],
+      i * 18,
+    );
+  }
+
+  const glyphs = { vertices, mode: new Float32Array(4), table: new Float32Array(48 * 4) };
+  const indices = Uint32Array.of(0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7);
+  const steps: Step[] = [(kernel) => kernel.glyphs(glyphs, indices, identityRow(), 0, outlines, 8)];
+  const expected = drawScene(new RasterKernel(), target, steps);
+  assert.equal(expected[150 * 256 + 90], 0xffff0000);
+  assert.equal(expected[100 * 256 + 150], 0xffff0000);
+  assert.equal(expected[150 * 256 + 220], 0);
+  const all = inline(1, (message, kernel) =>
+    kernel.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]),
+  );
+  const shared = new RasterKernel({ threads: all.host });
+  // Keep a texture on the caller alone. Its input now lies at a different
+  // address from the worker's, so missing relocation cannot pass by chance.
+  const quad = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
+  const texture: RasterTexture = {
+    id: 1,
+    generation: 1,
+    version: 1,
+    width: 8,
+    height: 8,
+    pixels: new Uint8Array(256),
+    fill: 0,
+  };
+  drawScene(shared, { ...target, width: 1, height: 1 }, [
+    (k) =>
+      k.fill(quad, new Uint32Array(4), indices.subarray(0, 6), identityRow(), 0, 0, quad, texture),
+  ]);
+  assert.equal(shared.textureBytes, 256);
+  drawScene(shared, target, steps);
+  const before = shared.threadBands;
+  assert.deepEqual(drawScene(shared, target, steps), expected);
+  assert.ok(shared.threadBands > before);
+  shared.dispose();
+});
+
 test("bands a thread draws are taken from it, and those it fails drawn by the caller", () => {
   const target = bigTarget();
   const steps = scene(target.width, target.height, target.samples);

@@ -361,7 +361,11 @@ within, across and past the target and over several bands, filtered
 layers of no filters halved to a bitmap's pixels, some held, and layers
 of one flat fill drawn straight; and commands no planner writes; each
 formula mutated in turn, which must change the samples of the scenes that
-hold it. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
+hold it. `node tests/player/raster-glyphs.ts [--gpu] [cases]` compares
+advanced text with the glyph program. Its outlines have holes and slanted
+edges. It draws them under rotations, reflections and colour transforms,
+with each grid fit and both cutoff tables, as ink and as stencils.
+`node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
 known without a GPU: meshes whose triangles share edges cover each sample
 once, as the top-left rule read a sample at a time in whole numbers, and
 those a side of the target cuts do but within a sub-pixel unit and a half
