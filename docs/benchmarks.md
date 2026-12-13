@@ -200,7 +200,7 @@ checks its lines other than the times against avmshell's:
 | Benchmark | Times |
 |---|---|
 | `tests/bench/untyped/run.ts` | names read, written and called on values typed `*`, through the runtime's lookup |
-| `tests/bench/typed/run.ts` | `new` of known classes, calls through interfaces and `super`, static `astype` and `istype`, and `astypelate` |
+| `tests/bench/typed/run.ts` | `new` of known classes, calls through interfaces, `super` and bound methods, static `astype` and `istype`, and `astypelate` |
 | `tests/bench/enumeration/run.ts` | for-in and for each over every kind of collection |
 | `tests/bench/native-collections/run.ts` | the natives that walk Arrays and Vectors: map, filter, sort, conversion |
 | `tests/bench/vector/run.ts` | indexed Vector and Array access |

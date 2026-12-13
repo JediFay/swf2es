@@ -730,6 +730,7 @@ export class WebGLContext3D implements Context3D {
       vertexValues: new Uint32Array(0),
       fragmentValues: new Uint32Array(0),
       vertexVersion: -1,
+      fragmentVersion: -1,
     };
     const program: Program3D = {
       get outputs() {
@@ -1983,22 +1984,28 @@ export class WebGLContext3D implements Context3D {
 
     state.samplersSet = true;
 
-    if (state.vertexBank) {
-      if (this.vertexConstants.writing || state.vertexVersion !== this.vertexConstants.version) {
+    // Skip even the register scan until a setter touches this stage. A source
+    // getter can draw partway through a setter, before it advances the version.
+    if (this.vertexConstants.writing || state.vertexVersion !== this.vertexConstants.version) {
+      if (state.vertexBank) {
         gl.uniform4fv(state.vertexBank, this.vertexConstants.data, 0, INDIRECT_BANK * 4);
-        state.vertexVersion = this.vertexConstants.version;
       }
-    }
-    // An indirect program's own uniforms are only the registers past its bank.
-    if (state.vertex.length) {
+      // An indirect program's own uniforms are only the registers past its bank.
       this.uniforms(state.vertex, this.vertexConstants, state.vertexVersions, state.vertexValues);
+      state.vertexVersion = this.vertexConstants.version;
     }
-    this.uniforms(
-      state.fragment,
-      this.fragmentConstants,
-      state.fragmentVersions,
-      state.fragmentValues,
-    );
+    if (
+      this.fragmentConstants.writing ||
+      state.fragmentVersion !== this.fragmentConstants.version
+    ) {
+      this.uniforms(
+        state.fragment,
+        this.fragmentConstants,
+        state.fragmentVersions,
+        state.fragmentValues,
+      );
+      state.fragmentVersion = this.fragmentConstants.version;
+    }
     if (maximum === 0xffff && index.indices) {
       this.indexBuffer = null;
       this.highIndices ??= new HighIndices(gl);
@@ -2063,6 +2070,7 @@ export class WebGLContext3D implements Context3D {
     previous: Float64Array,
     values: Uint32Array,
   ): void {
+    let first = -1;
     for (let i = 0; i < locations.length; i++) {
       if (locations[i] && (bank.writing || previous[i] !== bank.versions[i])) {
         const offset = i * 4;
@@ -2070,22 +2078,34 @@ export class WebGLContext3D implements Context3D {
         const b = bank.bits[offset + 1];
         const c = bank.bits[offset + 2];
         const d = bank.bits[offset + 3];
+        const fresh = previous[i] < 0;
+        previous[i] = bank.versions[i];
         // Compare float32 bits so signed zero and NaN payloads keep reaching GL unchanged.
         if (
-          previous[i] < 0 ||
+          fresh ||
           values[offset] !== a ||
           values[offset + 1] !== b ||
           values[offset + 2] !== c ||
           values[offset + 3] !== d
         ) {
-          this.gl.uniform4fv(locations[i], bank.data, offset, 4);
+          if (first < 0) {
+            first = i;
+          }
           values[offset] = a;
           values[offset + 1] = b;
           values[offset + 2] = c;
           values[offset + 3] = d;
+          continue;
         }
-        previous[i] = bank.versions[i];
       }
+
+      if (first >= 0) {
+        this.gl.uniform4fv(locations[first], bank.data, first * 4, (i - first) * 4);
+        first = -1;
+      }
+    }
+    if (first >= 0) {
+      this.gl.uniform4fv(locations[first], bank.data, first * 4, (locations.length - first) * 4);
     }
   }
 

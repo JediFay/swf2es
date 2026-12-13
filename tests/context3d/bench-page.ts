@@ -272,9 +272,14 @@ export function bench(name: string, options: Options): Result {
         context.setCulling(enabled ? "front" : "none");
       }
 
-      if (name === "transform" || name === "material" || name === "all-changing") {
+      if (
+        name === "transform" ||
+        name === "matrix" ||
+        name === "material" ||
+        name === "all-changing"
+      ) {
         matrix[3] = ((frame + i) % 16) / 1024;
-        if (name === "all-changing") {
+        if (name === "matrix" || name === "all-changing") {
           for (let j = 0; j < 4; j++) {
             matrix[j * 5] = 1 + ((frame + i) % 16) / 1024;
           }
