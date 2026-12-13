@@ -608,6 +608,64 @@ test("the filtered outputs must fit together before any is drawn or a source rea
   f.backend.destroy();
 });
 
+test("neither completed nor refused draws retain the output of a filter", () => {
+  for (const held of [true, false]) {
+    for (const fail of [false, true]) {
+      const f = frame();
+      const layer = f.scene.layerBegin(3);
+      f.scene.layerRect(layer, 0, 0, 6, 6);
+      fill(f, rectangle(0, 0, 6, 6));
+      if (!held) {
+        // Nest a blend to force FILTER in the outer draw instead of a held texture.
+        const nested = f.scene.layerBegin(-1, -1, undefined, true);
+        f.scene.layerRect(nested, 0, 0, 6, 6);
+        fill(f, rectangle(0, 0, 6, 6));
+        f.scene.layerEnd(NORMAL, -1);
+      }
+
+      f.filters.add(BLUR, [2, 2, 1, 1]);
+      f.scene.layerEnd(NORMAL, -1, f.filters.close());
+      if (fail) {
+        // A malformed fill refuses the outer draw after making the filtered texture.
+        fill(f, { ...rectangle(1, 1, 2, 2), colors: new Uint32Array(2) });
+      }
+
+      const pixels = draw(f, 6, 6);
+      assert.equal(
+        f.commands.ops.some((op, i) => i % 4 === 0 && i < f.commands.length * 4 && op === HELD),
+        held,
+      );
+      assert.equal(pixels[3 * 6 + 3], fail ? 0 : WHITE);
+      assert.equal(f.backend.refused, fail ? 1 : 0);
+      assert.equal(f.backend.textureBytes, 0);
+      const backend = f.backend as unknown as {
+        heldOutputs: unknown[];
+        layerOutputs: Map<number, unknown>;
+      };
+      assert.equal(backend.heldOutputs.length, 0);
+      assert.equal(backend.layerOutputs.size, 0);
+      f.backend.destroy();
+    }
+  }
+});
+
+test("the CPU-only backend leaves pixel ownership with the registry after a draw", () => {
+  const f = frame();
+  const source = Uint8Array.from(RED_BLUE);
+  const id = f.textures.add(2, 1, source).id;
+  fill(f, textured(0, 0, 2, 1), undefined, null, 0, id);
+  assert.deepEqual(draw(f, 2, 1), [RED, BLUE]);
+  assert.equal(f.textures.get(id)?.pixels, source);
+  f.backend.release();
+  assert.deepEqual(draw(f, 2, 1), [RED, BLUE]);
+  f.textures.remove(id);
+  f.backend.release();
+  // No later draw need come to drain the registry's removed list.
+  const { told } = f.backend as unknown as { told: { pixels: Uint8Array | null }[] };
+  assert.ok(!told[id]?.pixels);
+  f.backend.destroy();
+});
+
 test("a filtered layer's chain runs at the bitmap's pixels as applyFilter's kernels run it, held or not", () => {
   const kernel = new BitmapKernel();
   const shadow = {

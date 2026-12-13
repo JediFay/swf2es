@@ -291,7 +291,7 @@ export class CpuBackend implements Backend {
     const bytes = this.sources?.read(id)?.pixels;
     return bytes instanceof Uint8Array ? bytes : null;
   };
-  /** A shared view returns its borrowed pixels after each snapshot. */
+  /** Only the registry owns these pixels once the snapshot ends. */
   private readonly borrowed: number[] = [];
   /** Each texture as the kernel is told of it, by id: one object a texture, filled as it is named. */
   private readonly told: (RasterTexture | undefined)[] = [];
@@ -354,6 +354,7 @@ export class CpuBackend implements Backend {
   release(): void {
     this.outlines = null;
     this.segments = 0;
+    this.ramps.length = 0;
     this.kernel.release();
     this.bitmaps?.dispose();
     this.bitmaps = null;
@@ -734,17 +735,23 @@ export class CpuBackend implements Backend {
         over,
       );
     } finally {
+      // There may never be another draw to replace a filtered layer or
+      // drain the registry's removals. Drop these references even on refusal.
       this.sources = null;
-      if (!this.drains) {
-        for (const id of this.borrowed) {
-          const texture = this.told[id];
-          if (texture) {
-            texture.pixels = null;
-          }
+      this.target = null;
+      this.blend.rows = null;
+      this.forgetOutputs();
+      this.heldOutputs.length = 0;
+      this.layerOutputs.clear();
+      this.filterAt.clear();
+      for (const id of this.borrowed) {
+        const texture = this.told[id];
+        if (texture) {
+          texture.pixels = null;
         }
-        this.borrowed.length = 0;
-        textures.endReads();
       }
+      this.borrowed.length = 0;
+      textures.endReads();
     }
   }
 
@@ -824,7 +831,6 @@ export class CpuBackend implements Backend {
       pixels = new Uint32Array(width * height);
       drawn = kernel.finish(pixels);
     }
-    this.forgetOutputs();
     this.filteredPixels += coveredPixels(this.filteredRects, width, height);
     if (!drawn) {
       this.refused++;
@@ -854,9 +860,6 @@ export class CpuBackend implements Backend {
   ): boolean {
     const ops = commands.ops;
     this.outputs = 0;
-    this.layerOutputs.clear();
-    this.filterAt.clear();
-    this.heldOutputs.length = holds;
     for (let h = 0; h < holds; h++) {
       const first = this.holdFirst[h] as number;
       const end = this.holdEnd[h] as number;
@@ -1690,7 +1693,7 @@ export class CpuBackend implements Backend {
 
     texture.generation = textures.generation(id);
     texture.version = textures.version(id);
-    if (!this.drains && !texture.pixels && data.pixels) {
+    if (!texture.pixels && data.pixels) {
       this.borrowed.push(id);
     }
     texture.width = data.width;
