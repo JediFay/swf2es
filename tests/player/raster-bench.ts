@@ -32,6 +32,8 @@ const names = [
   "solid2",
   "varied",
   "varied2",
+  "filtered",
+  "filtered4",
   "into",
   "into4",
   "intoSmall",
@@ -200,7 +202,18 @@ async function measure(dir: string | null): Promise<Result[]> {
           ink.drawRect(0, 0, side, side);
           ink.endFill();
           o.invalidate(CONTENT);
-          if (over) {
+          if (name === "filtered" || name === "filtered4") {
+            const { Container } = await import("/player/display/container.js");
+            const { filterDefaults } = await import("/player/display/filters.js");
+            const container = new Container();
+            o.filters = [{ ...filterDefaults("blur"), blurX: 4, blurY: 4 }];
+            container.addChildAt(o, 0);
+            const n = name === "filtered4" ? 4 : 1;
+            measure(name, 4, () => cpu.snapshot(container, m, size, size, n));
+            if (cpu.filteredRects.length !== 4) {
+              throw new Error("expected one filtered output");
+            }
+          } else if (over) {
             // Time the composition too, with a known opaque destination.
             // Inset and strip exercise shorter rows with a stride.
             const dst = new BitmapStore(size, size, false, 0xff809040);

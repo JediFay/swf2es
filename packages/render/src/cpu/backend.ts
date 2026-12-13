@@ -72,6 +72,9 @@ import { chainRuns, runChain } from "./filters.js";
  */
 const TEXTURE_LIMIT = 32768;
 
+/** Limit all the filtered textures retained by a draw to one render arena (arena.zig). */
+const OUTPUT_BYTES = 128 << 20;
+
 /**
  * The most masks a sample's count holds, the eight bits of the WebGL
  * backend's stencil (draws.ts, STENCIL_MOST): masks pushed past it are left
@@ -226,6 +229,8 @@ export class CpuBackend implements Backend {
   private outputVersion = 0;
   /** The draw's outputs made so far, which their ids count. */
   private outputs = 0;
+  /** Bytes the nonempty chains need together, counted before recovering any pixels. */
+  private outputBytes = 0;
   /**
    * Where the kernel's target lies on the draw's, in its samples: the draw's
    * own at none, or a filtered layer's drawn alone (filtered), which its
@@ -286,7 +291,7 @@ export class CpuBackend implements Backend {
     const bytes = this.sources?.read(id)?.pixels;
     return bytes instanceof Uint8Array ? bytes : null;
   };
-  /** A shared view returns its borrowed pixels after each snapshot. */
+  /** Only the registry owns these pixels once the snapshot ends. */
   private readonly borrowed: number[] = [];
   /** Each texture as the kernel is told of it, by id: one object a texture, filled as it is named. */
   private readonly told: (RasterTexture | undefined)[] = [];
@@ -311,9 +316,9 @@ export class CpuBackend implements Backend {
     return this.drains;
   }
 
-  /** Whether the kernel holds an instance, with its memory, which a draw makes as it needs one. */
+  /** A failed raster draw can leave the filter instance or shared buffers to release when idle. */
   get held(): boolean {
-    return this.kernel.held;
+    return this.kernel.held || !!this.bitmaps?.capacity || this.kernel.sharedBytes > 0;
   }
 
   /** The bytes of the textures' copies the kernel's instance holds. */
@@ -349,6 +354,7 @@ export class CpuBackend implements Backend {
   release(): void {
     this.outlines = null;
     this.segments = 0;
+    this.ramps.length = 0;
     this.kernel.release();
     this.bitmaps?.dispose();
     this.bitmaps = null;
@@ -435,6 +441,7 @@ export class CpuBackend implements Backend {
     target: Target | null = null,
   ): boolean {
     this.needed.length = 0;
+    this.outputBytes = 0;
     const ops = commands.ops;
     const params = commands.params;
     // A draw that says none halves nothing, as the WebGL backend's filters take it.
@@ -509,11 +516,8 @@ export class CpuBackend implements Backend {
         case FILTER:
           if (
             pushed.length === 1 ||
-            !(
-              emptyChain(filters, ops[at + 1]) ||
-              this.chainRuns(filters, ops[at + 1], textures, target)
-            ) ||
-            !onPixels(params, rects[rects.length - 1], pixel)
+            !onPixels(params, rects[rects.length - 1], pixel) ||
+            !this.chainRuns(filters, ops[at + 1], textures, target, params, rects[rects.length - 1])
           ) {
             return false;
           }
@@ -564,7 +568,7 @@ export class CpuBackend implements Backend {
           const chain = ops[end * 4 + 1];
           if (
             end === commands.length ||
-            !(emptyChain(filters, chain) || this.chainRuns(filters, chain, textures, target))
+            !this.chainRuns(filters, chain, textures, target, params, ops[at + 1])
           ) {
             return false;
           }
@@ -619,16 +623,7 @@ export class CpuBackend implements Backend {
       height,
       samples,
     );
-    const bytes = new Uint8Array(words.length * 4);
-    for (let i = 0, at = 0; i < words.length; i++, at += 4) {
-      const pixel = words[i];
-      bytes[at] = pixel >>> 16;
-      bytes[at + 1] = pixel >>> 8;
-      bytes[at + 2] = pixel;
-      bytes[at + 3] = pixel >>> 24;
-    }
-
-    return bytes;
+    return asRgba(words);
   }
 
   /**
@@ -701,6 +696,11 @@ export class CpuBackend implements Backend {
         return null;
       }
 
+      if (this.outputBytes >= OUTPUT_BYTES) {
+        this.refused++;
+        return null;
+      }
+
       // Only now may a source trigger a GPU readback. A later feature
       // sending the draw to WebGL must leave earlier sources there.
       for (const id of this.needed) {
@@ -725,18 +725,29 @@ export class CpuBackend implements Backend {
         samples,
         over,
       );
+    } catch (error) {
+      // The walk or the destination allocation can fail after begin and
+      // before finish has a chance to release the geometry and textures.
+      this.kernel.cancel();
+      throw error;
     } finally {
+      // There may never be another draw to replace a filtered layer or
+      // drain the registry's removals. Drop these references even on refusal.
       this.sources = null;
-      if (!this.drains) {
-        for (const id of this.borrowed) {
-          const texture = this.told[id];
-          if (texture) {
-            texture.pixels = null;
-          }
+      this.target = null;
+      this.blend.rows = null;
+      this.forgetOutputs();
+      this.heldOutputs.length = 0;
+      this.layerOutputs.clear();
+      this.filterAt.clear();
+      for (const id of this.borrowed) {
+        const texture = this.told[id];
+        if (texture) {
+          texture.pixels = null;
         }
-        this.borrowed.length = 0;
-        textures.endReads();
       }
+      this.borrowed.length = 0;
+      textures.endReads();
     }
   }
 
@@ -816,7 +827,6 @@ export class CpuBackend implements Backend {
       pixels = new Uint32Array(width * height);
       drawn = kernel.finish(pixels);
     }
-    this.forgetOutputs();
     this.filteredPixels += coveredPixels(this.filteredRects, width, height);
     if (!drawn) {
       this.refused++;
@@ -846,9 +856,6 @@ export class CpuBackend implements Backend {
   ): boolean {
     const ops = commands.ops;
     this.outputs = 0;
-    this.layerOutputs.clear();
-    this.filterAt.clear();
-    this.heldOutputs.length = holds;
     for (let h = 0; h < holds; h++) {
       const first = this.holdFirst[h] as number;
       const end = this.holdEnd[h] as number;
@@ -989,15 +996,6 @@ export class CpuBackend implements Backend {
     }
 
     this.filteredRects.push(x / n, y / n, w, h);
-    const bytes = new Uint8Array(w * h * 4);
-    for (let i = 0, at = 0; i < output.length; i++, at += 4) {
-      const pixel = output[i];
-      bytes[at] = pixel >>> 16;
-      bytes[at + 1] = pixel >>> 8;
-      bytes[at + 2] = pixel;
-      bytes[at + 3] = pixel >>> 24;
-    }
-
     // An id no registry's texture has, as the kernel keeps its copies by id.
     this.outputVersion++;
     return {
@@ -1006,7 +1004,7 @@ export class CpuBackend implements Backend {
       version: this.outputVersion,
       width: w,
       height: h,
-      pixels: bytes,
+      pixels: asRgba(output),
       fill: 0,
     };
   }
@@ -1030,17 +1028,35 @@ export class CpuBackend implements Backend {
     chain: number,
     textures: Textures,
     target: Target | null,
+    params: Float32Array,
+    p: number,
   ): boolean {
-    return (
-      filters !== null &&
-      target !== null &&
-      chain >= 0 &&
-      chain + 1 < filters.chains.length &&
-      target.filterPixel === target.pixel &&
-      target.scale === target.pixel &&
-      target.resolution === 1 &&
-      chainRuns(filters, chain, textures, this.needed)
-    );
+    if (emptyChain(filters, chain)) {
+      return true;
+    }
+
+    if (
+      !filters ||
+      !target ||
+      !(chain >= 0 && chain + 1 < filters.chains.length) ||
+      target.filterPixel !== target.pixel ||
+      target.scale !== target.pixel ||
+      target.resolution !== 1 ||
+      !chainRuns(filters, chain, textures, this.needed)
+    ) {
+      return false;
+    }
+
+    // Even a tiny target can have a shadow many thousands of pixels away.
+    // The full layer becomes an RGBA texture, however small its visible part.
+    const w = params[p + 2] / target.filterPixel;
+    const h = params[p + 3] / target.filterPixel;
+    const side = Math.min(TEXTURE_SIDE, TEXTURE_LIMIT / target.filterPixel);
+    this.outputBytes +=
+      Number.isInteger(w) && Number.isInteger(h) && w > 0 && h > 0 && w <= side && h <= side
+        ? w * h * 4
+        : OUTPUT_BYTES;
+    return true;
   }
 
   /**
@@ -1660,7 +1676,7 @@ export class CpuBackend implements Backend {
 
     texture.generation = textures.generation(id);
     texture.version = textures.version(id);
-    if (!this.drains && !texture.pixels && data.pixels) {
+    if (!texture.pixels && data.pixels) {
       this.borrowed.push(id);
     }
     texture.width = data.width;
@@ -1824,6 +1840,26 @@ export class CpuBackend implements Backend {
 
     return true;
   }
+}
+
+/**
+ * A snapshot or a filter chain gives us the words to keep, even for a
+ * chain that did nothing. Turn them into RGBA bytes in their own buffer.
+ */
+function asRgba(words: Uint32Array): Uint8Array {
+  if (LITTLE_ENDIAN) {
+    for (let i = 0; i < words.length; i++) {
+      const p = words[i];
+      words[i] = (p & 0xff00ff00) | ((p & 0xff) << 16) | ((p >>> 16) & 0xff);
+    }
+  } else {
+    for (let i = 0; i < words.length; i++) {
+      const p = words[i];
+      words[i] = (p << 8) | (p >>> 24);
+    }
+  }
+
+  return new Uint8Array(words.buffer, words.byteOffset, words.byteLength);
 }
 
 /** The widest and tallest texture the kernel reads (raster.zig's max_texture). */

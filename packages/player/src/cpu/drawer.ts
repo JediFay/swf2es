@@ -132,7 +132,7 @@ export class CpuDrawer implements Drawer {
     return this.backend.startThreads();
   }
 
-  /** Whether the raster kernel holds an instance, with its memory, till idle (`frame`). */
+  /** Whether the drawer holds kernel or shared memory till idle (`frame`). */
   get held(): boolean {
     return this.backend.held;
   }

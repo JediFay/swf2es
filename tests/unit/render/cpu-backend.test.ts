@@ -586,6 +586,135 @@ test("a filtered layer of no filters, held or not, is halved to the bitmap's pix
   assert.equal(f.backend.unsupported, 1);
 });
 
+test("the filtered outputs must fit together before any is drawn or a source read back", () => {
+  for (const [width, height, samples, count] of [
+    // The pair of filtered textures would need the entire arena.
+    [4096, 4096, 1, 2],
+    // The resolved texture would fit, but the raster target is too wide or tall.
+    [32770, 2, 2, 1],
+    [4, 32772, 4, 1],
+  ] as const) {
+    const f = frame({ drainsRegistries: false });
+    const texture = f.textures.addFilled(1, 1, BLUE);
+    const data = f.textures.get(texture.id);
+    assert.ok(data);
+    data.fill = null;
+    f.textures.provide(texture.id, () => assert.fail("read back a source for an impossible draw"));
+    for (let i = 0; i < count; i++) {
+      const layer = f.scene.layerBegin(3);
+      f.scene.layerRect(layer, 0, 0, width, height);
+      fill(f, textured(0, 0, 1, 1), undefined, null, 0, texture.id);
+      f.filters.add(BLUR, [2, 3, 2, 1]);
+      f.scene.layerEnd(NORMAL, -1, f.filters.close());
+    }
+
+    assert.deepEqual(draw(f, 1, 1, samples), [0]);
+    assert.equal(f.backend.refused, 1);
+    assert.equal(f.backend.held, false);
+    f.backend.destroy();
+  }
+});
+
+test("the output of a filter is let go even on refusal or exception", () => {
+  for (const held of [true, false]) {
+    for (const result of ["success", "refusal", "exception"]) {
+      const f = frame();
+      const layer = f.scene.layerBegin(3);
+      f.scene.layerRect(layer, 0, 0, 6, 6);
+      fill(f, rectangle(0, 0, 6, 6));
+      if (!held) {
+        // Nest a blend to force FILTER in the outer draw instead of a held texture.
+        const nested = f.scene.layerBegin(-1, -1, undefined, true);
+        f.scene.layerRect(nested, 0, 0, 6, 6);
+        fill(f, rectangle(0, 0, 6, 6));
+        f.scene.layerEnd(NORMAL, -1);
+      }
+
+      f.filters.add(BLUR, [2, 2, 1, 1]);
+      f.scene.layerEnd(NORMAL, -1, f.filters.close());
+      if (result === "refusal") {
+        // A malformed fill refuses the outer draw after making the filtered texture.
+        fill(f, { ...rectangle(1, 1, 2, 2), colors: new Uint32Array(2) });
+      }
+
+      if (result === "exception") {
+        // Fail the destination allocation after the layer has been named to the kernel.
+        const original = globalThis.Uint32Array;
+        try {
+          globalThis.Uint32Array = new Proxy(original, {
+            construct(target, args) {
+              if (args[0] === 17 * 19) {
+                throw new RangeError("test allocation");
+              }
+              return Reflect.construct(target, args);
+            },
+          });
+          assert.throws(() => draw(f, 17, 19), /test allocation/);
+        } finally {
+          globalThis.Uint32Array = original;
+        }
+      } else {
+        const pixels = draw(f, 6, 6);
+        assert.equal(pixels[3 * 6 + 3], result === "success" ? WHITE : 0);
+      }
+
+      assert.equal(
+        f.commands.ops.some((op, i) => i % 4 === 0 && i < f.commands.length * 4 && op === HELD),
+        held,
+      );
+      assert.equal(f.backend.refused, result === "refusal" ? 1 : 0);
+      assert.equal(f.backend.textureBytes, 0);
+      const backend = f.backend as unknown as {
+        heldOutputs: unknown[];
+        layerOutputs: Map<number, unknown>;
+        kernel: { named: Map<number, unknown>; textures: unknown[] };
+      };
+      assert.equal(backend.heldOutputs.length, 0);
+      assert.equal(backend.layerOutputs.size, 0);
+      assert.equal(backend.kernel.named.size, 0);
+      assert.ok(backend.kernel.textures.every((texture) => !texture));
+      f.backend.destroy();
+    }
+  }
+});
+
+test("the filter instance can still be released as idle after losing the raster instance", () => {
+  const f = frame();
+  const layer = f.scene.layerBegin(3);
+  f.scene.layerRect(layer, 0, 0, 6, 6);
+  fill(f, rectangle(0, 0, 6, 6));
+  f.filters.add(BLUR, [2, 2, 1, 1]);
+  f.scene.layerEnd(NORMAL, -1, f.filters.close());
+  assert.equal(draw(f, 6, 6)[21], WHITE);
+  const state = f.backend as unknown as { kernel: RasterKernel; bitmaps: BitmapKernel };
+  const filter = state.bitmaps;
+  // The raster instance can be lost separately on a failed allocation.
+  state.kernel.release();
+  assert.ok(filter.capacity > 0);
+  assert.ok(f.backend.held);
+  f.backend.release();
+  assert.equal(filter.capacity, 0);
+  assert.equal(f.backend.held, false);
+  f.backend.destroy();
+});
+
+test("the CPU-only backend leaves pixel ownership with the registry after a draw", () => {
+  const f = frame();
+  const source = Uint8Array.from(RED_BLUE);
+  const id = f.textures.add(2, 1, source).id;
+  fill(f, textured(0, 0, 2, 1), undefined, null, 0, id);
+  assert.deepEqual(draw(f, 2, 1), [RED, BLUE]);
+  assert.equal(f.textures.get(id)?.pixels, source);
+  f.backend.release();
+  assert.deepEqual(draw(f, 2, 1), [RED, BLUE]);
+  f.textures.remove(id);
+  f.backend.release();
+  // No later draw need come to drain the registry's removed list.
+  const { told } = f.backend as unknown as { told: { pixels: Uint8Array | null }[] };
+  assert.ok(!told[id]?.pixels);
+  f.backend.destroy();
+});
+
 test("a filtered layer's chain runs at the bitmap's pixels as applyFilter's kernels run it, held or not", () => {
   const kernel = new BitmapKernel();
   const shadow = {

@@ -392,6 +392,36 @@ test("a texture limit below the draw's samples takes fewer, as on a GPU", () => 
   coarse.destroy();
 });
 
+test("a distant shadow cannot allocate a layer larger than the raster arena", () => {
+  const drawer = cpuDrawer();
+  const scene = new Container();
+  const child = square();
+  scene.addChildAt(child, 0);
+  child.filters = [{ ...filterDefaults("dropShadow"), distance: 50000 }];
+  const original = globalThis.Uint32Array;
+  try {
+    // Intercept the request before a regression could try to touch almost 4 GiB.
+    globalThis.Uint32Array = new Proxy(original, {
+      construct(target, args) {
+        if (typeof args[0] === "number" && args[0] >= 32 << 20) {
+          assert.fail(`requested ${args[0]} pixels`);
+        }
+
+        return Reflect.construct(target, args);
+      },
+    });
+    assert.ok(drawer.snapshot(scene, identity, 20, 20, 1).every((p) => p === 0));
+    assert.equal(drawer.refused, 1);
+    assert.equal(drawer.unsupported, 0);
+    assert.equal(drawer.held, false);
+    child.filters = [];
+    assert.equal(drawer.snapshot(scene, identity, 20, 20, 1)[4 * 20 + 4], RED);
+  } finally {
+    globalThis.Uint32Array = original;
+    drawer.destroy();
+  }
+});
+
 test("a draw's filtered layers are its own, none for one too large to draw", () => {
   const drawer = cpuDrawer({ textureLimit: 40 });
   const blurred = new Container();
