@@ -62,6 +62,17 @@ and the player's paths in this document are relative to it:
   After `pnpm build`, run `node tests/player/game-input.ts` to compare a
   controller's values in a SWF with the buttons the browser reports. The
   page also offers the SWF for download.
+- `printing.ts` captures each `PrintJob.addPage` from the renderer. The
+  browser and desktop player offer one virtual printer, initially A4
+  portrait. A user gesture starts the job. The system dialog opens at
+  `send()`, when the pages are ready, so `start()` cannot report a later
+  cancellation. Paper selection, orientation and copies apply to the
+  document. The dialog owns the final printer, page range and margins.
+  AIR cannot print silently or open a separate page setup dialog.
+  Pages are raster images at up to 144 ppi, including vector content.
+  One job holds up to 32 million pixels or 256 sheets, counting copies.
+  After `pnpm build`, run `node tests/web/printing.ts --serve` to print
+  two sample pages or save them as a PDF.
 - `scene/`: the view that drives `@swf2es/render` (`view.ts`,
   `RenderView`, `@swf2es/player/scene`: the display list's walk, its
   passes for `BitmapData.draw` and 3D objects, the canvas and its

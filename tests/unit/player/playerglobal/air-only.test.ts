@@ -191,3 +191,35 @@ test("a class that extends one links in AIR alone", { skip }, async () => {
   await assert.rejects(play(swf, false), /VerifyError #1014/);
   assert.equal((await play(swf, true)).length, 14);
 });
+
+test("only AIR adds a setter to PrintJob.orientation", { skip }, async () => {
+  const abc = compiler(out)(
+    "Orientation",
+    `package {
+    import flash.display.Sprite;
+    import flash.printing.PrintJob;
+
+    public class Orientation extends Sprite {
+      public function Orientation() {
+        var job:PrintJob = new PrintJob();
+        try {
+          job.orientation = "landscape";
+          trace(job.orientation);
+        } catch (e:Error) {
+          trace(e.name, e.errorID);
+        }
+        var obj:Object = job;
+        try {
+          obj.orientation = "portrait";
+          trace(obj.orientation);
+        } catch (e:Error) {
+          trace(e.name, e.errorID);
+        }
+      }
+    }
+  }`,
+  );
+  const swf = bare(abc, 1, "Orientation", 100, 100, 32);
+  assert.deepEqual(await play(swf, false), ["ReferenceError 1074", "ReferenceError 1074"]);
+  assert.deepEqual(await play(swf, true), ["landscape", "portrait"]);
+});
