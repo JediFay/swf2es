@@ -1,6 +1,6 @@
 # A CPU rasterizer for display objects
 
-Status: design for stacked work, not begun. Read against `dev` at
+Status: implemented through the opt-in choice and parallel bands. First read against `dev` at
 3ab080e4 (the merge of #1313) on 2026-12-05; first drafted against
 c97e4296 (#1012) in November. The open questions of the first draft were
 decided on 2026-12-05 (section 7). Where this says "assumed", it is the
@@ -152,21 +152,32 @@ let go of: no backend copies a geometry, so `Geometries` keeps every
 geometry's arrays (`geometry.ts` says so), and the CPU backend takes a
 texture's pending pixels as the GPU would upload them.
 
-**When the browser or desktop uses it.** Without WebGL 2, always. With
-it, per draw, after the walk and plan and before `draw(n)`: the scene list
-then shows the features the draw uses (`CpuBackend.supports` reads the
-commands, the entries' flags, the textures' kinds and the filters'), and a
-draw needing one the CPU backend lacks goes to the GPU. One view holds
-both backends and shares its registries. The choice is by the drawn
-`DisplayObject` (a WeakMap), with a drawer-wide prior for objects not seen
-before:
+**When a WebGL view uses it.** A host opts in with
+`new RenderView({ width, height, drawer: "auto" })` or the web element's
+`configure({ drawer: "auto" })`. The stage stays on WebGL. The default,
+`"gpu"`, loads no CPU drawer. With `"auto"`, the view keeps pixel sources
+from the first upload and imports the companion in a separate chunk.
+`drawerReady` resolves to true on installation. Draws before then, on
+failure or through context loss follow the usual WebGL path. Hosts
+without a stage can use `cpuDrawer()` directly.
 
-- **R (read back):** `StoreCopy.read` pulls back a texture a GPU `drawInto`
-  wrote, before the store was drawn again or shown. `Paints.drawn`, which
-  calls `BitmapStore.drawnOnGpu`, records the drawn object's key so that
-  `read` can report it.
-- **U (upload):** `Paints.storeTexture` uploads a store whose newest version
-  came from a CPU draw, with no CPU read between.
+One view shares its registries between the two backends. The choice
+comes after the walk and plan. A snapshot already needs its pixels on the
+CPU, so the view tries the CPU within budget. A plain source-over draw can
+stay in the destination texture. For these the view learns by drawn
+`DisplayObject`, with a drawer-wide prior for new objects. Two weak maps
+hold the counters by object and the last write by destination. The latter
+has just the counters and serial numbers, so keeping a store cannot keep
+the object it came from. A store texture taken during the walk only
+counts as shown once the GPU takes the draw.
+
+- **R (read back):** `StoreCopy.read` successfully pulls back a texture
+  a GPU `drawInto` wrote, before another write or display. A delayed read
+  of an older store can count towards the prior but cannot extend a
+  streak interrupted by a newer draw of that object.
+- **U (upload):** `Paints.storeTexture` uploads the version a CPU draw
+  wrote, without an intervening CPU read. A store used by another CPU
+  draw counts as read. Reading texels to upload them does not.
 - GPU to CPU after 2 R in a row for the key. A key not seen before starts
   on the CPU when at least 12 of the drawer's last 16 GPU draws were read
   back: the measured SWF draws into a new store every frame, so a rule by
@@ -223,7 +234,10 @@ same view then needs again:
   Only after the entire plan passes can a source cause a readback. If
   the stage stays hidden, each registry compacts duplicate changes by
   id once a list exceeds both 256 entries and twice its slot count.
-  Removals stay separate from additions for reused ids.
+  Removals stay separate from additions for reused ids. An automatic
+  view ages the registries on player ticks without a stage render. It
+  first drops stage spans, since a gradient slot refilled in place keeps
+  its generation. After 120 idle frames the CPU instance can go too.
   Context loss uses `lostOnGpu` → `texels` as
   before.
 
@@ -1283,12 +1297,18 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   A GPU-only source later in the plan sent the whole draw to WebGL
   without an earlier readback. The unmodified `context-loss.ts` and
   `draw-counts.ts` passed.
-- **5b. The choice.** The R/U heuristic, off by default: a host opts in
-  with a `RenderViewOptions` flag (`drawer: "auto"`, `"gpu"` the default),
-  and the test page with `?drawer=auto`; `bench.ts --drawer`, the checked
-  comparison and its mutation check. Accepted by `check` and
-  `?drawer=auto` on every case, `draw-counts.ts` and every player case
-  unchanged without the flag, and the mutation failing a test.
+- **5b. The choice.** Opt-in through `drawer: "auto"`, `?drawer=auto`
+  or `bench.ts --drawer auto`. The browser build loads a separate 22 KiB
+  chunk. With the provisional 1,048,576-sample cap, all 513 cases
+  passed in ordinary and checked runs. The latter compared all 343 CPU
+  selections with WebGL and left 240 draws there. The default passed
+  `draw-counts.ts` unchanged. The Chrome test caught a dropped readback
+  and a one-bit pixel error. It also covers delayed reads, 15 unread
+  uploads across an interrupted streak, loss before and during the
+  checked reference, and 1,200 fresh sources on a hidden stage. After
+  the idle period upload storage fell from 480,000 bytes to zero, and
+  the resumed stage matched. A second resumption uses all eight slots
+  of one gradient, one refilled while hidden.
 - **5c. Measured thresholds.** The main-thread budget and the heuristic's
   thresholds set from `bench.ts --readback` under SwiftShader and `--gpu`
   and a node run, written into section 2 and docs/benchmarks.md.
@@ -1356,8 +1376,8 @@ Decided on 2026-12-05:
      `tsconfig.cpu.json` has the core's settings.
    - The browser build: the core and `webgl` entries import nothing new,
      so the scene chunk is unchanged. `@swf2es/player/cpu` is reached only
-     by an import of its own; phase 5 loads it by dynamic import where the
-     choice is opted into, a chunk holding render/cpu's TypeScript. The
+     by an import of its own. A WebGL view opting in imports a separate
+     companion dynamically, a chunk holding render/cpu's TypeScript. The
      kernels themselves are in native's `render` binary, which every page
      loads already for fills and lines (decision 12).
    - The workers' tree (`player-hosts/build-thread.ts`) follows imports
