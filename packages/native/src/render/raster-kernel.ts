@@ -34,7 +34,7 @@
 // With threads (RasterKernelOptions.threads), a large draw's bands are drawn
 // on them as well as on the caller's thread (raster-pool.ts), each thread's
 // instance set up with the same input, the textures' copies its own.
-import { renderInstance } from "./module.js";
+import { measureInstance, renderInstance } from "./module.js";
 import {
   BAND_WORDS,
   BANDS_MOST,
@@ -712,6 +712,7 @@ export class RasterKernel {
       this.letGo();
       return false;
     } finally {
+      measureInstance(this.wasm);
       this.forget();
     }
   }
@@ -739,6 +740,7 @@ export class RasterKernel {
 
   /** The caller's instance alone let go of. */
   private letGo(): void {
+    measureInstance(this.wasm);
     this.wasm = null;
     this.buffer = null;
     this.words = new Uint32Array(0);
@@ -1174,6 +1176,7 @@ export class RasterKernel {
     } catch {
       this.letGo();
     } finally {
+      measureInstance(this.wasm);
       this.forget();
     }
   }
