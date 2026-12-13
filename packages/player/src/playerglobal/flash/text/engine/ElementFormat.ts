@@ -3,6 +3,7 @@ import type { PlayerglobalClasses } from "../../../../as3/types.js";
 import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument } from "../../display/InteractiveObject.js";
 import { lockFontDescription } from "./FontDescription.js";
+import { faceMetrics } from "./metrics.js";
 import { baselines, engineString, rotations } from "./values.js";
 
 type ElementFormat = PlayerglobalClasses["flash.text.engine::ElementFormat"];
@@ -79,6 +80,34 @@ export function elementFormatNatives(s: Scripting): avm2.Natives {
   }
 
   class ElementFormatNatives {
+    getFontMetrics(): avm2.Value {
+      const state = data(this);
+      const description: avm2.AsObject | null = state.fontDescription;
+      const size = state.fontSize;
+      const m = faceMetrics(description?.$fontDescription, false);
+      const height = size * (m.ascent + m.descent);
+      const box = s.rt.construct(
+        s.rt.classNamed("flash.geom::Rectangle"),
+        0,
+        -size * m.ascent,
+        height,
+        height,
+      );
+      return s.rt.construct(
+        s.rt.classNamed("flash.text.engine::FontMetrics"),
+        box,
+        size * m.strike,
+        size * m.weight,
+        size * m.underline,
+        size * m.thickness,
+        m.sub,
+        m.scale,
+        m.sup,
+        m.scale,
+        size * m.gap,
+      );
+    }
+
     get fontDescription(): avm2.Value {
       const state = data(this);
       if (state.fontDescription === null) {
