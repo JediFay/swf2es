@@ -378,13 +378,14 @@ export function byteArrayNatives(rt: Runtime): Natives {
       // cannot grow leaves the position where it was.
       const to = bytesOf(rt, bytes);
       const source = b.buffer;
+      const view = b.view;
       const from = b.position;
       if (offset + count >= to.length) {
         to.extend(offset + count);
       }
 
       b.position = (from + count) >>> 0;
-      copyBytes(to.buffer, offset, source, from, count);
+      copyBytes(to, offset, source, from, count, view);
     }
 
     // Writes.
@@ -479,7 +480,7 @@ export function byteArrayNatives(rt: Runtime): Natives {
       }
 
       if (count > 0) {
-        b.write(from.buffer, offset, count);
+        b.write(from.buffer, offset, count, from.view);
       }
     }
 
