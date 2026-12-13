@@ -9,7 +9,9 @@ import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument } from "../../display/InteractiveObject.js";
 import { wordOnLeft } from "./boundaries.js";
 import { ComposedLine, interval, refreshMirrors } from "./compose.js";
+import { baselinePosition } from "./metrics.js";
 import { makeRegions } from "./TextLineMirrorRegion.js";
+import { baselines, engineString } from "./values.js";
 
 type Value = avm2.Value;
 
@@ -353,6 +355,12 @@ export function textLineNatives(s: Scripting): avm2.Natives {
 
     get ascent(): number {
       return this.$line.ascent;
+    }
+
+    getBaselinePosition(baseline: string | null): number {
+      const name = engineString(s, "baseline", baseline, baselines);
+      const line = this.$line;
+      return name === "roman" ? line.roman : baselinePosition(name, line);
     }
 
     get descent(): number {

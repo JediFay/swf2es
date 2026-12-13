@@ -240,12 +240,10 @@
   "textEngine": {
     "why": "Flash Player's text engine (flash.text.engine), not implemented yet: a layout engine of its own.",
     "natives": [
-      "flash.text.engine::ElementFormat#getFontMetrics",
       "flash.text.engine::TextBlock#dump",
       "flash.text.engine::TextLine#dump",
       "flash.text.engine::TextLine#getAtomBidiLevel",
-      "flash.text.engine::TextLine#getAtomTextRotation",
-      "flash.text.engine::TextLine#getBaselinePosition"
+      "flash.text.engine::TextLine#getAtomTextRotation"
     ]
   },
   "authoring": {

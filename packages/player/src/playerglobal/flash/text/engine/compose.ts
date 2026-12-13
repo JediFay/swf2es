@@ -6,6 +6,7 @@ import type { LineDrawing } from "../../../../display/textline.js";
 import type { DeviceItem } from "../../../../text/fonts.js";
 import { deviceMetrics } from "../../../../text/fonts.js";
 import { contentLength } from "./ContentElement.js";
+import { baselinePosition, deviceFamily, faceMetrics } from "./metrics.js";
 
 type Element = avm2.AsObject;
 
@@ -27,6 +28,8 @@ export class ComposedLine implements LineDrawing {
   hasTabs = false;
   ascent = 0;
   descent = 0;
+  roman = 0;
+  center = 0;
   totalAscent = 0;
   width = 0;
   specified: number;
@@ -409,10 +412,10 @@ export function compose(
     const graphic = child.$traits.name === "flash.text.engine::GraphicElement";
     const text: string = graphic ? "\ufdef" : child.$contentText;
     const font = format.fontDescription?.$fontDescription;
-    const family = font?.fontName ?? "_serif";
+    const family = deviceFamily(font);
     const bold = font?.fontWeight === "bold";
     const italic = font?.fontPosture === "italic";
-    const size = Number.isFinite(format.fontSize) ? format.fontSize : 0;
+    const size = Number.isFinite(format.fontSize) ? format.fontSize || 12 : 0;
     const metrics = deviceMetrics(family, size, bold, italic);
     const spacing = format.trackingLeft + format.trackingRight;
     const base = cursor?.position ?? 0;
@@ -530,6 +533,7 @@ export function compose(
   const mirrors = block.$hasMirrors !== false;
   cursor?.rewind(root, mirrors);
   let atom = 0;
+  let baselineSize = 0;
   while (atom < line.count) {
     const child = cursor ? cursor.seek(line.starts[atom]) : root;
     if (!child) {
@@ -558,16 +562,21 @@ export function compose(
 
     const format = child.$contentFormat.$elementFormat;
     const font = format.fontDescription?.$fontDescription;
-    const family = font?.fontName ?? "_serif";
+    const family = deviceFamily(font);
     const bold = font?.fontWeight === "bold";
     const italic = font?.fontPosture === "italic";
-    const size = Number.isFinite(format.fontSize) ? format.fontSize : 0;
+    const size = Number.isFinite(format.fontSize) ? format.fontSize || 12 : 0;
     const metrics = deviceMetrics(family, size, bold, italic);
-    // AIR's default serif face uses these em fractions at every size.
-    const serif = family === "_serif" && !bold && !italic;
     const shift = format.baselineShift;
-    line.ascent = Math.max(line.ascent, (serif ? (size * 710) / 1024 : metrics.ascent) + shift);
-    line.descent = Math.max(line.descent, (serif ? (size * 221) / 1024 : metrics.descent) - shift);
+    // The first face at the largest size supplies all the baselines.
+    // Baseline shifts move ink, leaving those positions alone.
+    if (size > baselineSize) {
+      const face = faceMetrics(font);
+      baselineSize = size;
+      line.ascent = size * face.ascent;
+      line.descent = size * face.descent;
+      line.center = size * face.center;
+    }
     const text: string = child.$contentText;
     const base = cursor?.position ?? 0;
     const until = base + text.length;
@@ -631,6 +640,31 @@ export function compose(
           run.pens.push(x);
         }
       }
+    }
+  }
+
+  const font = block.$font?.$fontDescription;
+  if (font) {
+    const face = faceMetrics(font);
+    const size = block.$fontSize ?? 12;
+    line.ascent = size * face.ascent;
+    line.descent = size * face.descent;
+    line.center = size * face.center;
+  }
+  if (block.$baseline && block.$baseline !== "roman") {
+    line.roman = -baselinePosition(block.$baseline, line);
+    line.ascent -= line.roman;
+    line.descent += line.roman;
+    line.center += line.roman;
+    if (line.graphics) {
+      line.totalAscent -= line.roman;
+      for (const graphic of line.graphics.values()) {
+        graphic.height -= line.roman;
+      }
+    }
+
+    for (const run of line.runs) {
+      run.top += line.roman;
     }
   }
 
