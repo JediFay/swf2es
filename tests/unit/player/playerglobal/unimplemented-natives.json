@@ -25,23 +25,7 @@
       "flash.system::SystemUpdater#cancel",
       "flash.system::SystemUpdater#update",
       "flash.text::TextField#getXMLText",
-      "flash.text::TextField#insertXMLText",
-      "flash.ui::GameInputControl#get:device",
-      "flash.ui::GameInputControl#get:id",
-      "flash.ui::GameInputControl#get:maxValue",
-      "flash.ui::GameInputControl#get:minValue",
-      "flash.ui::GameInputControl#get:value",
-      "flash.ui::GameInputDevice#get:enabled",
-      "flash.ui::GameInputDevice#get:id",
-      "flash.ui::GameInputDevice#get:name",
-      "flash.ui::GameInputDevice#get:numControls",
-      "flash.ui::GameInputDevice#get:sampleInterval",
-      "flash.ui::GameInputDevice#getCachedSamples",
-      "flash.ui::GameInputDevice#getControlAt",
-      "flash.ui::GameInputDevice#set:enabled",
-      "flash.ui::GameInputDevice#set:sampleInterval",
-      "flash.ui::GameInputDevice#startCachingSamples",
-      "flash.ui::GameInputDevice#stopCachingSamples"
+      "flash.text::TextField#insertXMLText"
     ]
   },
   "media": {

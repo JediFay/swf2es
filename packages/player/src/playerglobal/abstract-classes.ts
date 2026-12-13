@@ -33,6 +33,7 @@ const ABSTRACT = [
   "flash.system::Worker",
   "flash.system::WorkerDomain",
   "flash.text.engine::TextLineMirrorRegion",
+  "flash.ui::GameInputDevice",
   "flash.ui::Keyboard",
   "flash.ui::Mouse",
   "flash.ui::Multitouch",
