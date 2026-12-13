@@ -46,9 +46,10 @@ in wasm SIMD.
 
 First: solid fills and lines, per-vertex colour, colour transforms, the
 normal blend, and the 1, 2 and 4 sample grids. Then gradients and bitmap
-fills, then masks and scroll rectangles, then blend layers and filters.
+fills, then masks and scroll rectangles, then blend layers, filters
+and advanced text.
 
-Later: advanced text's glyph program, `drawTriangles` meshes (`MESH`),
+Left for phase 6 are `drawTriangles` meshes (`MESH`)
 and the CPU backend drawing whole stage frames: in node, and in the
 desktop app and the browser where there is no usable GPU, in place of
 SwiftShader's WebGL. Chromium has been retiring its automatic fallback to
@@ -417,8 +418,8 @@ What the kernel and `CpuBackend` reproduce, each held by a mutation that
   `SHADED`, a geometry of no colours) cover as a fill of one colour does.
   The kernel's mask fills carry no colours for that reason. Advanced
   text's glyph geometries are the one exception, drawn by the glyph
-  program, which discards: `CpuBackend.supports` refuses a mask of them
-  until slice 4d.
+  program. It discards uncovered samples before changing the stencil, even
+  where the glyph's ink is fully transparent.
 - Pushed, a mask raises by one (`INCR`) the samples it covers that equal
   the count of the masks before it (`EQUAL`), so once however its draws
   overlap and only within those masks; popped, it lowers them (`DECR`)
@@ -582,10 +583,15 @@ convolution after a shadow reads the object grown all round by the
 shadow's padding, where adl grows it to the shadow's side alone (64 off);
 both are left as they are, the case's comment names them.
 
-**Text.** Advanced text: a CPU port of `glyphsFragment`, coverage by the
-distance to the glyph's segments (the outlines `uploadOutlines` hands the
-backend), per sample. Device text in the browser is a texture already,
-whose page the pixel source gives; in node it is not drawn.
+**Text.** The CPU reads the same advanced glyphs, grid fit, thickness,
+sharpness and cutoff tables as `glyphsVertex`. It copies each outline
+used in a draw once, with its quads' segment starts adjusted in the copy,
+so worker bands need no other input. At a sample it interpolates the
+position and finds the signed distance to the outline at the centre of
+that Flash pixel, as `glyphsFragment` does. Multiplying the inverse matrix
+by a single reciprocal matters. Dividing each of its entries separately
+can pick the other edge at a corner and change the stretch there. Device
+text uses a canvas in the browser and is left out in node.
 
 **A path rasterizer, as an alternative for fills.** `validate.zig` already
 finds each scanline's crossings and decides coverage under even-odd and
@@ -801,7 +807,7 @@ runs report but do not fail on.
 | Masks, scroll rectangles | 0 (measured, 3a) | 3a |
 | Blend layers | 0 (measured, 4a; the starting value was 1 a channel) | 4a |
 | Filtered layers | 3 a channel within them, outliers up to 1 in 1,000 of their pixels, none past 8 (measured, 4c; the target was 1 a channel); see below | 4c |
-| Advanced text | the case's tolerance against Flash | 4d |
+| Advanced text | 0 against SwiftShader, the case's tolerance against Flash | 4d |
 
 Each starting value is replaced, in the slice named, by what was measured
 on SwiftShader, and is never loosened later without a line here saying
@@ -1243,8 +1249,14 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   with no differences past the bounds, including 112 filtered draws
   (maximum channel difference 3). The four TextLine cases need a canvas
   for device fonts in the browser. Node matched 454 traces.
-- **4d. Advanced text.** The glyph program's port. Accepted by
-  `text-advanced-draw` under `?drawer=cpu` at its tolerance.
+- **4d. Advanced text.** Both `text-advanced-draw` and `short-text-field`
+  pass on the CPU. Their floors rose from 0 to 1 and 14 to 28 respectively.
+  The latter also passes in node (455 traces). `raster-glyphs.ts` matched
+  SwiftShader in 12,000 scenes, 2,400 with glyphs as masks, before and
+  after halving at 1, 2 and 4 samples a side. All 423,936,000 channels
+  matched. On a Radeon RX 7900 XTX, 140,736 of 21,196,800 channels
+  differed over the first 600 scenes, by up to 255. As in decision 8,
+  hardware comparisons are diagnostic.
 
 **Phase 5, the browser's choice and speed** (2 to 3 weeks):
 
@@ -1441,6 +1453,10 @@ Decided on 2026-12-05:
     brotli +198), the layer push holding a texture; first-load decode and
     compile 0.88 → 0.92 ms with a native base64 decode (medians of 31
     runs; 19.9 → 20.1 decoding by `atob`).
+    Slice 4d over #1427 grew `render.wasm` from 282,876 to 289,081 bytes
+    (+6,205 raw, +2,342 gzip, +2,080 Brotli). First decode and compile
+    in Chrome took 0.825 → 0.850 ms (medians of 31 alternating runs,
+    interquartile ranges 0.77–0.93 and 0.795–0.97 ms).
 13. **References for new cases are drawn locally** (decided 2026-12-05):
     adl runs on a developer's machine (`node tests/player/run.ts --update`,
     `oracle/flash.ts`), not in CI, so whoever adds a case draws its
