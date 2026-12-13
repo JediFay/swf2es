@@ -55,6 +55,26 @@ package
 			trace("mixed", line.getAtomBounds(4).width > line.getAtomBounds(1).width,
 					line.getAtomGraphic(3).parent.x > width + 10, line.textWidth);
 
+			for each (var text:String in ["a b\u3000", "ab\u3000", "a b \u3000 "])
+			{
+				line = compose(text, justifier, 100);
+				var before:TextLine = compose(text, plain, 100);
+				var at:int = text.indexOf("\u3000");
+				trace("hanging", line.textWidth, line.unjustifiedTextWidth == before.textWidth,
+						Math.round(line.getAtomBounds(text.indexOf("b")).right),
+						line.getAtomBounds(at).width == before.getAtomBounds(at).width);
+			}
+
+			var first:Sprite = new Sprite();
+			var last:Sprite = new Sprite();
+			content = new GroupElement(new <ContentElement>[
+						new GraphicElement(first, 10, 10, new ElementFormat()),
+						new GraphicElement(last, 10, 10, new ElementFormat())]);
+			var rtl:TextBlock = new TextBlock(content, null, justifier);
+			rtl.bidiLevel = 1;
+			line = rtl.createTextLine(null, 100);
+			trace("rtl", first.parent.x, last.parent.x, line.dump().match(/<graphic child='[0-9]+' x='[0-9.]+'/g));
+
 			justifier.letterSpacing = true;
 			line = compose("a b", justifier, 40);
 			trace("both", line.getAtomBounds(0).width > natural.getAtomBounds(0).width,
@@ -66,16 +86,18 @@ package
 			line = compose("a b ", plain);
 			trace("optimum", line.getAtomBounds(1).width == 2 * space, line.getAtomBounds(3).width == space);
 
-			trace("right ink", rightInk("A B"), rightInk("A\u0301 B"), rightInk("\u05d0 \u05d1"));
+			trace("right ink", hasInk("A B"), hasInk("A\u0301 B"), hasInk("\u05d0 \u05d1"),
+					hasInk("\u05d0\u05d1"));
+			trace("left ink", hasInk("\u05d0\u05d1", 0));
 		}
 
-		private function rightInk(text:String):Boolean
+		private function hasInk(text:String, start:int = 75):Boolean
 		{
 			var pixels:BitmapData = new BitmapData(100, 25, true, 0);
 			pixels.draw(compose(text, new SpaceJustifier("en", "allIncludingLast")),
 					new Matrix(1, 0, 0, 1, 0, 16));
 			var ink:Boolean = false;
-			for (var x:int = 75; x < 95; x++)
+			for (var x:int = start; x < start + 20; x++)
 			{
 				for (var y:int = 0; y < 25; y++)
 				{

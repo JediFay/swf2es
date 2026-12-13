@@ -62,9 +62,15 @@ export class ComposedLine implements LineDrawing {
     this.specified = width;
   }
 
-  inset(index: number): number {
+  inset(index: number, level?: number): number {
     const gap = this.spacing;
-    return gap && index > gap.first && index < gap.end ? gap.half : 0;
+    if (!gap) {
+      return 0;
+    }
+
+    // At an odd level the atom's left edge follows it in logical order.
+    const edge = index + ((level ?? this.bidi?.levels[index] ?? 0) & 1);
+    return edge > gap.first && edge < gap.end ? gap.half : 0;
   }
 
   logical(index: number): number {

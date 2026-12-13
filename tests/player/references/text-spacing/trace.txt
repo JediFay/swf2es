@@ -14,7 +14,12 @@ tab true 41 true 90
 equal true 90
 letters true 90 true
 mixed true true 120
+hanging 100 true 100 true
+hanging 100 true 100 true
+hanging 100 true 100 true
+rtl 90 0 <graphic child='0' x='0.00000000000',<graphic child='1' x='90.00000000000'
 both true true 40
 minimum 2
 optimum true true
-right ink true true true
+right ink true true true true
+left ink true

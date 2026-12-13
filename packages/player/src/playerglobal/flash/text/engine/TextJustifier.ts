@@ -182,28 +182,28 @@ export class SpaceLayout {
       spaces--;
     }
 
-    while (
-      spaces &&
-      this.indices[spaces - 1] === end - 1 &&
-      (edges[end] > line.width || this.optimum === 0)
-    ) {
-      end--;
-      spaces--;
-    }
-
-    let trailing = 0;
-    for (let i = spaces; i < this.indices.length; i++) {
-      const index = this.indices[i];
-      if (index >= line.count) {
+    // Ideographic spaces hang too, without taking part in justification.
+    while (end > this.first) {
+      const space = spaces > 0 && this.indices[spaces - 1] === end - 1;
+      if (edges[end] <= line.width && !(space && this.optimum === 0)) {
         break;
       }
 
-      trailing += this.widths[i] * (1 - this.optimum);
-      edges[index + 1] += trailing;
+      if (space) {
+        spaces--;
+      }
+
+      end--;
     }
 
-    if (hard && trailing) {
-      edges[line.count] += trailing;
+    let trailing = 0;
+    let next = spaces;
+    for (let i = end; i < line.count; i++) {
+      if (this.indices[next] === i) {
+        trailing += this.widths[next++] * (1 - this.optimum);
+      }
+
+      edges[i + 1] += trailing;
     }
 
     const extra = line.specified - line.width;
