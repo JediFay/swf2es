@@ -109,6 +109,7 @@ import { tabStopNatives } from "./flash/text/engine/TabStop.js";
 import { textBlockNatives } from "./flash/text/engine/TextBlock.js";
 import { textJustifierNatives } from "./flash/text/engine/TextJustifier.js";
 import { textLineNatives } from "./flash/text/engine/TextLine.js";
+import { textLineMirrorRegionNatives } from "./flash/text/engine/TextLineMirrorRegion.js";
 import { fontHooks, fontNatives } from "./flash/text/Font.js";
 import { staticTextNatives } from "./flash/text/StaticText.js";
 import { styleSheetNatives } from "./flash/text/StyleSheet.js";
@@ -228,6 +229,7 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...tabStopNatives(s),
     ...textBlockNatives(s),
     ...textLineNatives(s),
+    ...textLineMirrorRegionNatives(s),
     ...textJustifierNatives(s),
     ...textFieldNatives(s),
     ...textRendererNatives(s),

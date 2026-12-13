@@ -2,7 +2,7 @@ import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument, coerceInstance } from "../../display/InteractiveObject.js";
 import { boundary, reportUnformatted } from "./boundaries.js";
-import { contentLength, invalidateLines } from "./ContentElement.js";
+import { contentLength, hasMirrors, invalidateLines } from "./ContentElement.js";
 import { compose } from "./compose.js";
 import { dumpLine, header } from "./dump.js";
 import { makeLine, releaseRange } from "./TextLine.js";
@@ -26,6 +26,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
     declare $boundaries: Value;
     declare $graphicPresence: Value;
     declare $composedThrough: number;
+    declare $hasMirrors: boolean | undefined;
     declare $tabs: avm2.AsObject[] | null;
 
     get content(): Value {
@@ -235,6 +236,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       this.$composedThrough = 0;
       this.$boundaries = undefined;
       this.$graphicPresence = undefined;
+      this.$hasMirrors = undefined;
     }
 
     releaseLines(start: Value, end: Value): void {
@@ -278,10 +280,14 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
         releaseRange(reuse, reuse);
       }
 
+      this.$hasMirrors ??= hasMirrors(s, this.$content);
       const data = compose(this, begin, width, offset, fit);
-      if (data === "unformatted") {
-        reportUnformatted(s);
-        return null;
+      switch (data) {
+        case "unformatted":
+          reportUnformatted(s);
+          return null;
+        case "tooManyRegions":
+          throw s.rt.error("flash.errors::MemoryError", 1000);
       }
 
       if (typeof data === "string") {
@@ -293,8 +299,6 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
         return null;
       }
 
-      this.$composedThrough = data.end;
-      this.$result = data.emergency ? "emergency" : "success";
       return makeLine(s, this, previous, data, reuse);
     }
   }

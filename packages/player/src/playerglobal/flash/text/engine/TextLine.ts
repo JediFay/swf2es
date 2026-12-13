@@ -6,10 +6,12 @@ import { apply, invert } from "../../../../display/geometry.js";
 import { TextLineObject } from "../../../../display/textline.js";
 import { listenersChanged } from "../../../../scripting/events.js";
 import type { Scripting } from "../../../../scripting.js";
+import { coerceArgument } from "../../display/InteractiveObject.js";
 import { wordOnLeft } from "./boundaries.js";
-import { ComposedLine, interval } from "./compose.js";
+import { ComposedLine, interval, refreshMirrors } from "./compose.js";
 import { dumpLine, header } from "./dump.js";
 import { baselinePosition } from "./metrics.js";
+import { makeRegions } from "./TextLineMirrorRegion.js";
 import { baselines, engineString } from "./values.js";
 
 type Value = avm2.Value;
@@ -62,16 +64,29 @@ function resetLine(s: Scripting, line: Value, block: Value, data: ComposedLine):
   const display: TextLineObject = line.$display;
   line.$textBlock = block;
   line.$line = data;
+  line.$mirrorRegions = null;
   line.$rawLength = data.end - data.starts[0];
   display.line = data;
   display.invalidate(CONTENT);
   if (display.children.length) {
+    const changes = s.mirrorChanges;
     s.rt.callProperty(line, s.rt.publicName("removeChildren"));
     // A REMOVED handler may have released earlier lines, putting this
     // one into an invalid suffix just before it becomes valid again.
     block.$invalidTail = null;
     if (line.$line !== data) {
       throw s.rt.error("ArgumentError", 2004);
+    }
+
+    if (
+      changes !== s.mirrorChanges &&
+      block.$hasMirrors !== false &&
+      line.$lineList === block &&
+      !refreshMirrors(block, data)
+    ) {
+      data.mirrors = undefined;
+      releaseRange(line, line);
+      throw s.rt.error("flash.errors::MemoryError", 1000);
     }
   }
 
@@ -199,10 +214,18 @@ export function makeLine(
     }
   }
 
+  // REMOVED handlers still see the previous creation result and
+  // can make this line fail before it contributes any boundaries.
+  block.$composedThrough = data.end;
+  block.$result = data.emergency ? "emergency" : "success";
   line.$validity = "valid";
   if (next && remaining && line.$next === next) {
     next.$rawLength -= remaining;
     next.$validity = "invalid";
+  }
+
+  if (data.mirrors) {
+    makeRegions(s, line, data);
   }
 
   if (data.graphics) {
@@ -241,6 +264,7 @@ export function textLineNatives(s: Scripting): avm2.Natives {
     declare $lineList: Value;
     declare $next: Value;
     declare $previous: Value;
+    declare $mirrorRegions: Value;
 
     get textBlock(): Value {
       return this.$textBlock;
@@ -252,6 +276,32 @@ export function textLineNatives(s: Scripting): avm2.Natives {
 
     get nextLine(): Value {
       return this.$next;
+    }
+
+    get mirrorRegions(): Value {
+      return this.$mirrorRegions ?? null;
+    }
+
+    getMirrorRegion(value: Value): Value {
+      const mirror = coerceArgument(s, value, "flash.events::EventDispatcher");
+      const regions = this.$mirrorRegions?.$a;
+      // AIR reads the mutable vector directly, even when it is null.
+      if (!regions) {
+        throw s.rt.error("TypeError", 1009);
+      }
+
+      for (let i = 0; i < regions.length; i++) {
+        const region = regions[i];
+        if (!region) {
+          throw s.rt.error("TypeError", 1009);
+        }
+
+        if (region.$mirror === mirror) {
+          return region;
+        }
+      }
+
+      return null;
     }
 
     get validity(): string {

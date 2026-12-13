@@ -1252,6 +1252,15 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "text-line-mirrors",
+    swf: (abc) => bare(abc, 1, "TextLineMirrors"),
+    script: "TextLineMirrors",
+    frames: 3,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "text-line-reuse",
     swf: (abc) => bare(abc, 1, "TextLineReuseTest", 120, 45),
     script: "TextLineReuseTest",

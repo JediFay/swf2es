@@ -2,7 +2,7 @@
 // numeric runs can include punctuation depending on both its neighbours.
 import type { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
-import { contentLength } from "./ContentElement.js";
+import { contentLength, hasMirrors } from "./ContentElement.js";
 import { type ComposedLine, Cursor, extendsAtom, includesGraphic } from "./compose.js";
 
 const OTHER = 0;
@@ -189,6 +189,7 @@ class Boundaries {
 
 function scan(s: Scripting, block: avm2.AsObject, length: number): Boundaries | null {
   const root = block.$content;
+  block.$hasMirrors ??= hasMirrors(s, root);
   const result = new Boundaries();
   const cursor = root.$elements ? new Cursor(root, block) : null;
   let at = 0;
