@@ -129,9 +129,18 @@ async function measure(dir: string | null): Promise<Result[]> {
           }
           store.changed();
           const source = new BitmapObject(store);
-          source.smoothing = true;
           const n = name === "varied2" ? 2 : 4;
-          measure(name, n === 2 ? 12 : 3, () => cpu.snapshot(source, m, size, size, n));
+          // A bitmap at its own size is snapped and read nearest even
+          // when it asks for smoothing. Scale it and check both samplers.
+          const scale = { ...m, a: 1.125, d: 1.125 };
+          const draw = () => cpu.snapshot(source, scale, size, size, n);
+          const nearest = draw();
+          source.smoothing = true;
+          source.invalidate(CONTENT);
+          if (draw().every((p, i) => p === nearest[i])) {
+            throw new Error("smoothing made no difference");
+          }
+          measure(name, n === 2 ? 12 : 3, draw);
           if (cpu.unsupported || cpu.refused) {
             throw new Error("bitmap draw refused");
           }
