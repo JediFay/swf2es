@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/context3d",
-  "version": "0.1.55",
+  "version": "0.1.56",
   "description": "Experimental Context3D resource contracts, AGAL translation and an optional WebGL2 backend",
   "keywords": [
     "flash",
