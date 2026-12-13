@@ -302,6 +302,14 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       cpu.trySnapshotArgb = snapshot;
       assert(refused.newerOnGpu && view.drawerCounts.fallbacks === 1, "missing fallback");
       same(refused);
+      for (let i = 0; i < 2; i++) {
+        const retrain = draw(view, p);
+        assert(retrain.newerOnGpu, "fallback did not start a fresh GPU streak");
+        same(retrain);
+      }
+      const back = draw(view, p);
+      assert(!back.newerOnGpu, "never recovered from the fallback");
+      same(back);
 
       const big = new BitmapStore(768, 768, true, 0);
       assert(view.drawInto(big, p, m, 0, 0, 768, 768, 4) && big.newerOnGpu, "ignored budget");
