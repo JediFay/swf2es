@@ -85,6 +85,8 @@ export function legacy(box: string, bitmap: boolean, level: boolean, labels = tr
     .op("Stop")
     .getUrl(url, "_level0")
     .defineFunction("onMouseDown", [], body)
+    .push("ready")
+    .trace()
     .end();
 
   return w.swf({
@@ -95,11 +97,11 @@ export function legacy(box: string, bitmap: boolean, level: boolean, labels = tr
     tags: [
       square(1, 0xff0000),
       square(2, 0x0000ff),
-      ...(labels ? [w.frameLabel("#p")] : []),
+      ...(labels ? [w.frameLabel("title"), w.frameLabel("#p"), w.frameLabel("#p")] : []),
       w.place({ depth: 1, character: 1 }),
       w.doAction([...first.bytes()]),
       w.showFrame(),
-      ...(labels ? [w.frameLabel("#b")] : []),
+      ...(labels ? [w.frameLabel("area"), w.frameLabel("#b")] : []),
       w.remove(1),
       w.place({ depth: 1, character: 1, matrix: { a: 4, d: 2 } }),
       actions('trace("ran #b");'),

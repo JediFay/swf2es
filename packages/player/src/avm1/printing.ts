@@ -33,13 +33,19 @@ export function printFrames(
 ): void {
   const pages: number[] = [];
   let boundary = 0;
-  for (const [frame, label] of clip.timeline.frameLabels) {
-    if (label === "#p") {
+  // A frame can have several names. A print label may be an alias,
+  // and repeated #p labels on a frame still select only one page.
+  for (const { frame, name } of clip.timeline.gotoLabels) {
+    if (frame < 1 || frame > clip.totalFrames) {
+      continue;
+    }
+
+    if (name === "#p" && pages.at(-1) !== frame) {
       pages.push(frame);
       if (pages.length > MAX_PAGES) {
         return;
       }
-    } else if (label === "#b") {
+    } else if (name === "#b") {
       boundary = frame;
     }
   }

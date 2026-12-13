@@ -68,7 +68,7 @@ if (process.argv.includes("--serve")) {
   const white = [255, 255, 255, 255];
   await check(
     legacy("bframe", false, false),
-    [],
+    ["ready"],
     ["printed"],
     [
       [1190, 1190, red, red, red],
@@ -78,7 +78,7 @@ if (process.argv.includes("--serve")) {
   );
   await check(
     legacy("bmax", true, true),
-    [],
+    ["ready"],
     ["printed"],
     [
       [1190, 595, red, red, white],
@@ -88,7 +88,7 @@ if (process.argv.includes("--serve")) {
   );
   await check(
     legacy("bmovie", false, true),
-    [],
+    ["ready"],
     ["printed"],
     [
       [1190, 595, red, white, white],
@@ -99,7 +99,7 @@ if (process.argv.includes("--serve")) {
   const host = bare(compiler(out)("PrintHost", hostSource), 1, "PrintHost", 320, 160, 32);
   await check(
     host,
-    [],
+    ["ready"],
     ["printed"],
     [
       [1190, 298, red, outside, outside],
@@ -147,6 +147,11 @@ async function check(
         };
       };
       await p.load(Uint8Array.from(${JSON.stringify([...movie])}));
+      // loadBytes in the AS3 wrapper may attach its AVM1 child on a later frame.
+      const until = performance.now() + 5000;
+      while (!lines.length && performance.now() < until) {
+        await new Promise(requestAnimationFrame);
+      }
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       return lines;
     })()`);
