@@ -476,11 +476,13 @@ export class RenderView implements Drawer {
             this.paints.choice = choice;
 
             // The player can tick without rendering (a hidden stage). Age
-            // the registries once then too. On resuming, Spans.kept checks
-            // the generation of every id before taking the old entries.
+            // the registries once then too. Drop the stage spans first:
+            // a gradient slot can be refilled in place once its last use
+            // is more than one texture frame ago, with the same generation.
             let rendered = -1;
             this.frame = () => {
               if (rendered === this.frames) {
+                this.spans.drop();
                 this.endFrame();
               }
 
