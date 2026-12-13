@@ -913,7 +913,7 @@ export class RasterKernel {
 
       // The short attempt can discard a large instance, including the
       // idle copies that kept the taller bands from fitting.
-      retryTall = this.idle() || this.geometry?.mayRepeat === true;
+      retryTall = this.idle() || this.geometry?.offered === true;
     }
 
     let answer = this.attempt(into, bytes, extra(BAND_SAMPLES), false, pool, false);
@@ -922,7 +922,7 @@ export class RasterKernel {
     }
 
     // Try the short bands without idle copies, packing repeated triangles once.
-    if (this.idle() || this.geometry?.mayRepeat) {
+    if (this.idle() || this.geometry?.offered) {
       // A stalled worker can still write the first attempt's shared buffers.
       answer = this.attempt(
         into,
@@ -964,20 +964,19 @@ export class RasterKernel {
 
     const end = this.write(input, tall);
     const wasm = this.wasm as RasterExports;
-    // Posted before this instance sets it up, so that the threads set it up meanwhile.
-    const seq = pool
-      ? pool.post(
-          this.buffer as ArrayBuffer,
-          input,
-          end - input,
-          extra,
-          this.width,
-          this.height,
-          this.named.values(),
-          (words, index) => this.relocate(words, input, index),
-        )
-      : 0;
-    if (pool) {
+    // A retry can fit the caller's layout after the textures more
+    // tightly than a self-contained worker input. Draw it here then.
+    if (pool && !this.geometry?.size) {
+      const seq = pool.post(
+        this.buffer as ArrayBuffer,
+        input,
+        end - input,
+        extra,
+        this.width,
+        this.height,
+        this.named.values(),
+        (words, index) => this.relocate(words, input, index),
+      );
       return this.shareBands(into, pool, seq, input);
     }
 
@@ -1074,12 +1073,10 @@ export class RasterKernel {
     }
 
     const wasm = this.wasm as RasterExports;
-    // Worker inputs must be self-contained. Only the caller drawing
-    // alone uses the cache. A retry can pack copies in the input for both.
-    const geometry = this.host && !alone ? null : this.geometry;
+    const geometry = this.geometry;
     if (geometry) {
       const was = geometry.size;
-      const saved = geometry.plan(alone);
+      const saved = geometry.plan(this.host !== null, alone, this.kept, bytes);
       if (geometry.size !== was) {
         const at = wasm.rasterKeep(this.kept + geometry.size);
         if (at) {

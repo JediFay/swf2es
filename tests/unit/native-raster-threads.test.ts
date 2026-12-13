@@ -556,9 +556,7 @@ test("a shared draw carries immutable triangles even when the caller can keep a 
 
   // With only 300 KB for input, samples and setup, the two fills
   // have to share their geometry even in the workers' input.
-  const wasm = exportsOf(shared);
-  const base = (wasm.resetArena as (n: number) => number)(0);
-  (wasm.setLimit as (n: number) => void)(base + 300_000);
+  limitArena(shared, 300_000);
   const shifted = identityRow();
   shifted[4] = 50;
   const again: Step = (k) =>
@@ -946,6 +944,13 @@ test("disposing a thread before its first reply settles startup", { timeout: 200
   assert.equal(await loading, 0);
 });
 
+/** Set the space available after the module's own data. */
+function limitArena(kernel: RasterKernel, bytes: number): void {
+  const wasm = exportsOf(kernel);
+  const base = (wasm.resetArena as (n: number) => number)(0);
+  (wasm.setLimit as (n: number) => void)(base + bytes);
+}
+
 /** At this width each 64K band holds one pixel row, each 256K band four. */
 function sliverTarget(height: number): RasterTarget {
   const width = 4096;
@@ -953,12 +958,17 @@ function sliverTarget(height: number): RasterTarget {
 }
 
 /** A reference to each triangle in every band but very little ink. */
-function slivers(target: RasterTarget, count: number, key: object | null = null): Step {
+function slivers(
+  target: RasterTarget,
+  count: number,
+  key: object | null = null,
+  texture: RasterTexture | null = null,
+): Step {
   const positions = Float32Array.of(0, 0, 0.25, 0, 0, target.height);
   const colors = new Uint32Array(3).fill(~0);
   const indices = Uint32Array.from({ length: 3 * count }, (_, i) => i % 3);
   return (k) =>
-    k.fill(positions, colors, indices, identityRow(), 0, 0, null, null, 0, null, null, key);
+    k.fill(positions, colors, indices, identityRow(), 0, 0, null, texture, 0, null, null, key);
 }
 
 test("tall triangles fit with workers and with idle texture copies as they do alone", () => {
@@ -1001,6 +1011,51 @@ test("tall triangles fit with workers and with idle texture copies as they do al
     assert.deepEqual(draw(true, false, twice), expected);
     assert.deepEqual(draw(false, true, twice), expected);
     assert.deepEqual(draw(true, true, twice), expected);
+  }
+});
+
+test("the last 16 bytes of space can depend on where the geometry lies", () => {
+  const target = sliverTarget(64);
+  const white: RasterTexture = {
+    id: 2,
+    generation: 1,
+    version: 1,
+    width: 1,
+    height: 1,
+    pixels: null,
+    fill: 0xffffffff,
+  };
+
+  // At these two limits only a short or a tall band fits, respectively.
+  // Both need the geometry to use the space after the four texture bytes.
+  for (const [count, bytes] of [
+    [1367, 1_132_864],
+    [3999, 2_057_536],
+  ] as const) {
+    const fill = slivers(target, count, {}, white);
+    const expected = drawScene(new RasterKernel(), target, [fill, fill]);
+    for (const shared of [false, true]) {
+      const threads = inline(1, (message, worker) =>
+        worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]),
+      );
+      const kernel = new RasterKernel(shared ? { threads: threads.host } : {});
+      kernel.prepare();
+      limitArena(kernel, bytes);
+      if (!shared) {
+        drawScene(kernel, onePixel, [texturedPixel(0, 1, 1, new Uint8Array(256 * 256 * 4), 256)]);
+      }
+
+      assert.deepEqual(drawScene(kernel, target, [fill, fill]), expected);
+      if (shared) {
+        // With room to share again, the worker gets the full geometry.
+        limitArena(kernel, 8 << 20);
+        const bands = kernel.threadBands;
+        assert.deepEqual(drawScene(kernel, target, [fill, fill]), expected);
+        assert.ok(kernel.threadBands > bands);
+      }
+
+      kernel.dispose();
+    }
   }
 });
 

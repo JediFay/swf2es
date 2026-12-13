@@ -10,6 +10,11 @@ interface Block {
   ready: boolean;
 }
 
+/** The arena rounds the kept region and the input to 16 bytes each. */
+function aligned(bytes: number): number {
+  return (bytes + 15) & ~15;
+}
+
 export class GeometryCopies {
   private held = new WeakMap<object, Block>();
   size = 0;
@@ -26,9 +31,9 @@ export class GeometryCopies {
     this.sizes.push(bytes);
   }
 
-  /** Whether a retry could save space by copying a repeated block just once. */
-  get mayRepeat(): boolean {
-    return this.keys.length > 1;
+  /** Whether the draw has blocks whose layout a retry can change. */
+  get offered(): boolean {
+    return this.keys.length > 0;
   }
 
   /** After the draw, let go of every key, keeping only the weak references. */
@@ -46,20 +51,40 @@ export class GeometryCopies {
     this.size = 0;
   }
 
-  /**
-   * The bytes to leave out of the input. On a retry, keep nothing
-   * across draws but let fills share one copy within the input itself.
-   */
-  plan(alone: boolean): number {
-    if (alone || this.inputBytes) {
+  /** Bytes to leave out of the input. Worker inputs must be self-contained. */
+  plan(threads: boolean, retry: boolean, kept: number, bytes: number): number {
+    if (this.inputBytes || (this.size && (threads || retry))) {
       this.reset();
     }
 
-    if (alone && !this.mayRepeat) {
+    if (!retry || !this.offered) {
+      return threads ? 0 : this.layout(false);
+    }
+
+    // Pack repeated blocks once in the input. If padding costs a whole
+    // extra alignment unit, the caller's cold layout may still be smaller.
+    const packed = this.layout(true);
+    const total = aligned(kept) + aligned(bytes - packed);
+    if (total === aligned(kept + bytes - packed)) {
+      return packed;
+    }
+
+    this.reset();
+    const cached = this.layout(false);
+    if (aligned(kept + this.size) + aligned(bytes - cached) < total) {
+      return cached;
+    }
+
+    this.reset();
+    return this.layout(true);
+  }
+
+  private layout(inInput: boolean): number {
+    if (inInput && this.keys.length < 2) {
       return 0;
     }
 
-    const blocks = alone ? new Map<object, Block>() : this.held;
+    const blocks = inInput ? new Map<object, Block>() : this.held;
     let size = this.size;
     let saved = 0;
     for (let i = 0; i < this.keys.length; i++) {
@@ -67,10 +92,10 @@ export class GeometryCopies {
       const bytes = this.sizes[i] as number;
       let block = blocks.get(key);
       if (!block || block.bytes !== bytes) {
-        if (!alone && size + bytes > MAX_COPY) {
+        if (!inInput && size + bytes > MAX_COPY) {
           if (this.size) {
             this.reset();
-            return this.plan(false);
+            return this.layout(false);
           }
           continue;
         }
@@ -82,7 +107,7 @@ export class GeometryCopies {
       saved += bytes;
     }
 
-    if (alone) {
+    if (inInput) {
       this.inputBytes = size;
       return saved - size;
     }
