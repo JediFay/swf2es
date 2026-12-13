@@ -3,7 +3,10 @@ import { CpuBackend } from "@swf2es/render/cpu";
 import { DrawChoice } from "../scene/choice.js";
 
 export function automatic(limit: number) {
-  const backend = new CpuBackend({ textureLimit: Math.min(32768, limit), drainsRegistries: false });
+  const backend = new CpuBackend({
+    textureLimit: limit > 0 ? Math.min(32768, limit) : undefined,
+    drainsRegistries: false,
+  });
   const choice = new DrawChoice();
   let idle = 0;
   let last = 0;
