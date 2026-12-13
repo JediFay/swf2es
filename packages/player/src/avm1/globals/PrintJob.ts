@@ -3,7 +3,6 @@
 // (c) 2018-2022 Ruffle LLC and Ruffle contributors.
 import { avm1 } from "@swf2es/runtime";
 import { MovieClip } from "../../display/movieclip.js";
-import type { Drawer } from "../../hosts.js";
 import { A4, canPrint, MAX_PPI, PrintDocument } from "../../printing.js";
 import type { Avm1 } from "../avm1.js";
 import { printFrames, stageArea } from "../printing.js";
@@ -44,13 +43,6 @@ function area(value: Value, version: number) {
 }
 
 export class Avm1Printing {
-  /** A Loader may attach the movie before the AS3 player's renderer is ready. */
-  host?: { readonly drawer: Drawer | null };
-
-  private get drawer() {
-    return this.host?.drawer ?? this.movie.drawer;
-  }
-
   private inGesture = false;
   private active?: Job;
   private readonly started = new WeakMap<avm1.Avm1Object, boolean>();
@@ -74,7 +66,9 @@ export class Avm1Printing {
   }
 
   private available(): boolean {
-    return this.inGesture && !this.active && !!this.drawer && canPrint() && !PrintDocument.busy;
+    return (
+      this.inGesture && !this.active && !!this.movie.drawer && canPrint() && !PrintDocument.busy
+    );
   }
 
   printMovie(target: string, box: string, bitmap: boolean, version: number): void {
@@ -83,8 +77,8 @@ export class Avm1Printing {
     }
 
     const clip = this.movie.resolve(target, version);
-    if (clip instanceof MovieClip && this.drawer && this.available()) {
-      printFrames(this.movie, this.drawer, clip, box, bitmap);
+    if (clip instanceof MovieClip && this.movie.drawer && this.available()) {
+      printFrames(this.movie, this.movie.drawer, clip, box, bitmap);
     }
   }
 
@@ -100,7 +94,7 @@ export class Avm1Printing {
 
   private addPage(owner: avm1.Avm1Object, args: Value[], v: number): boolean {
     const job = this.active;
-    const drawer = this.drawer;
+    const drawer = this.movie.drawer;
     if (!job || job.owner !== owner || job.failed || !drawer) {
       return false;
     }

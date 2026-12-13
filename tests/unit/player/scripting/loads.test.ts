@@ -11,6 +11,7 @@ import { type Codegen, createCodegen } from "@swf2es/codegen";
 import { avm2 } from "@swf2es/runtime";
 import { containerEngine, runOracle } from "../../../../oracle/oracle.ts";
 import type { DecodedImage } from "../../../../packages/player/dist/bitmap/images.js";
+import { cpuDrawer } from "../../../../packages/player/dist/cpu/index.js";
 import type { Container, MovieClip } from "../../../../packages/player/dist/display/display.js";
 import type {
   FetchProgress,
@@ -790,6 +791,50 @@ test("an AVM1 SWF from a URL comes as an AS3 one's content does, its INIT and CO
 });
 
 for (const bytes of [false, true]) {
+  test(`an AVM1 SWF loaded from ${bytes ? "bytes" : "a URL"} draws through the AS3 player's current drawer`, {
+    skip,
+  }, async () => {
+    const lines: string[] = [];
+    const actions = script(
+      `var d = this.createEmptyMovieClip("paint", 42);
+d.beginFill(0x123456);
+d.moveTo(0, 0); d.lineTo(8, 0); d.lineTo(8, 8); d.lineTo(0, 8); d.endFill();
+function paintFrame() {
+  var b = new flash.display.BitmapData(12, 12, true, 0);
+  trace("draw " + b.draw(d) + " " + b.getPixel(3, 3) + " " + b.getPixel(10, 10));
+}
+paintFrame();
+this.onEnterFrame = paintFrame;`,
+      8,
+    )(flashAssembler());
+    const inner = avm1Swf([w.doAction([...actions.end().bytes()])]);
+    const { scripting, player, loader } = await avm1Loading({
+      print: (line) => lines.push(line),
+      fetch: async () => ({ bytes: inner, status: 200, headers: [] }),
+    });
+    const drawer = cpuDrawer();
+    try {
+      if (bytes) {
+        scripting.loads.requestLoad(loader, inner);
+        player.tick(); // Attached now, before the host installs its renderer.
+      } else {
+        scripting.loads.requestLoadUrl(loader, "avm1.swf");
+        await scripting.settled();
+      }
+
+      scripting.drawer = drawer;
+      player.tick();
+      assert.deepEqual(lines.splice(0), ["draw 0 1193046 0"]);
+
+      scripting.drawer = null;
+      player.tick();
+      assert.deepEqual(lines, ["draw 0 0 0"]);
+    } finally {
+      player.destroy();
+      drawer.destroy();
+    }
+  });
+
   test(`an AVM1 SWF loaded from ${bytes ? "bytes" : "a URL"} reads the outer player's Stage dimensions and capabilities without a main timeline's $version`, {
     skip,
   }, async () => {

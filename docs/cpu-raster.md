@@ -127,8 +127,10 @@ The components fit together as follows.
    canvas-less `RenderView` over a `CpuBackend`. A node or Deno embedder
    sets `scripting.drawer` and `player.avm1.drawer` to it, as
    `packages/web/src/playback.ts` (about lines 127 and 133) does with the
-   WebGL view. It is kept off `@swf2es/player/scene`, so that the scene
-   chunk the browser loads does not carry it.
+   WebGL view. An AVM1 movie loaded through an AS3 `Loader` reads
+   `scripting.drawer` at each draw, even if it was attached before the
+   renderer was ready. The CPU drawer stays out of `@swf2es/player/scene`
+   and the scene chunk the browser loads.
 
 **The Drawer's methods on the CPU.** `snapshot` returns premultiplied
 ARGB directly. A colour transform or an outer blend mode other than
