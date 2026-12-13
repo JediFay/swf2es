@@ -1968,11 +1968,10 @@ export const timelineCases: PlayerCase[] = [
     script: "AlphaMasks",
     frames: 2,
     capture: [2],
-    // Flash rounds a mask's alpha on whole bytes, a level or two from the
-    // GPU's: a half-transparent mask leaves 129 of green and blue over the
-    // white where swf2es leaves 127, the container's overlap 66 where it
-    // leaves 64. No edge differs.
-    tolerance: 2,
+    // Masked as adl masks, (c × m) >> 8 (alpha-mask-arithmetic), but for
+    // a level where adl draws a filled mask's alpha a level under its byte.
+    // No edge differs.
+    tolerance: 1,
     maxOutliers: 0,
   },
   {
@@ -1980,9 +1979,8 @@ export const timelineCases: PlayerCase[] = [
     swf: alphaMasksAvm1,
     frames: 2,
     capture: [2],
-    // The half-transparent mask's alpha rounded as alpha-masks' is: 129
-    // of green and blue in Flash, 128 here.
-    tolerance: 1,
+    // Masked as adl masks, as in alpha-masks.
+    tolerance: 0,
     maxOutliers: 0,
   },
   {

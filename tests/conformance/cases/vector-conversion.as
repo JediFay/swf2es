@@ -102,3 +102,48 @@ trace("proxy reads", proxy.reads);
 
 var same:Vector.<int> = new <int>[1, 2];
 trace("identity", Vector.<int>(same) === same);
+
+// A numeric copy owns its storage and preserves the values of doubles.
+var numbers:Array = [];
+for (var i:int = 0; i < 8192; i++)
+{
+	numbers.push(i + 0.25);
+}
+numbers[0] = -0.0;
+numbers[1] = NaN;
+numbers[2] = Infinity;
+var copied:Vector.<Number> = Vector.<Number>(numbers);
+numbers[3] = 100;
+copied[4] = 200;
+trace("numbers", copied.length, copied.fixed, 1 / copied[0], copied[1], copied[2], copied[3], numbers[4], copied[8191]);
+trace("same numbers", Vector.<Number>(copied) === copied);
+
+// Crossing the initial reservation still copies and converts the tail.
+var largeNumbers:Array = [];
+for (i = 0; i < 262144; i++)
+{
+	largeNumbers.push(i + 0.25);
+}
+largeNumbers.push("42.5", -0.0);
+copied = Vector.<Number>(largeNumbers);
+trace("number tail", copied.length, copied[262143], copied[copied.length - 2], 1 / copied[copied.length - 1]);
+
+delete numbers[100];
+delete numbers[101];
+Array.prototype[100] = 7.5;
+copied = Vector.<Number>(numbers);
+delete Array.prototype[100];
+trace("number holes", copied[99], copied[100], copied[101], copied[102]);
+
+// Capture the original length but read each element after converting the last.
+var conversions:int = 0;
+numbers[10] = {valueOf: function():Number
+	{
+		conversions++;
+		numbers.length = 0;
+		numbers[11] = "12.5";
+		return 10.5;
+	}
+};
+copied = Vector.<Number>(numbers);
+trace("number conversion", conversions, copied.length, copied[9], copied[10], copied[11], copied[12]);

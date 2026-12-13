@@ -1,5 +1,5 @@
 import { decodeBase64 } from "../base64.js";
-import { track } from "../memory.js";
+import { measured, track } from "../memory.js";
 import { binary } from "./binary.js";
 
 let module: WebAssembly.Module | null = null;
@@ -30,4 +30,14 @@ export function renderInstance(failure: () => never): Record<string, unknown> {
   const exports = new WebAssembly.Instance(renderModule(), renderImports(failure)).exports;
   track(exports.memory as WebAssembly.Memory);
   return exports;
+}
+
+/**
+ * An instance's memory measured again for nativeMemory, after calls that
+ * may have grown it: none where there is no instance.
+ */
+export function measureInstance(exports: { memory: WebAssembly.Memory } | null): void {
+  if (exports) {
+    measured(exports.memory);
+  }
 }

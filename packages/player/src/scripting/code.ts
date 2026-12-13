@@ -208,7 +208,7 @@ export class Code {
     return unique.href;
   }
   /**
-   * The SWF each module's code came from, its URL and library, for codeUrl
+   * The SWF each module's code came from, its URL and library, for runningUrl
    * and codeLibrary: by its script name, the module's Abc, and that.
    * Weakly: a module's code keeps its Abc for as long as it can run, and
    * once the SWF is let go, the Abc goes, its origin and entry with it.
@@ -985,14 +985,6 @@ export class Code {
   }
 
   /**
-   * The URL of the SWF whose code asks, the innermost on the stack, as
-   * Flash's code context has it; the main SWF's when only the player's is.
-   */
-  codeUrl(): string {
-    return this.codeOrigin(new Error().stack)?.url ?? this.s.url;
-  }
-
-  /**
    * The URL of the SWF whose code called a gated native, for a security
    * check; null where that cannot be told, never the main SWF's for want
    * of better. `own` counts the player's frames between this one and the
@@ -1080,6 +1072,19 @@ export class Code {
     return [...new Set([this.s.url, ...this.loadedUrls])];
   }
 
+  /** Whether more than one SWF URL has ever had code loaded, the main SWF's included. */
+  hasMultipleUrls(): boolean {
+    if (this.loadedUrls.size === 0) {
+      return false;
+    }
+
+    if (this.loadedUrls.size > 1) {
+      return true;
+    }
+
+    return !this.loadedUrls.has(this.s.url);
+  }
+
   /**
    * Whom a security check asks about, `own` being the player's frames
    * above the caller's, the native's included (callerUrl): the calling SWF's URL, or, where the
@@ -1103,24 +1108,12 @@ export class Code {
    * native and the method that called it, take most of those.
    */
   runningLibrary(): Library | null {
-    const engine = Error as ErrorConstructor & { stackTraceLimit?: number };
-    const limit = engine.stackTraceLimit;
-    engine.stackTraceLimit = 48;
-    const stack = new Error().stack;
-    engine.stackTraceLimit = limit;
-
-    return this.codeOrigin(stack)?.library ?? null;
+    return this.codeOrigin(captureStack(48))?.library ?? null;
   }
 
   /** The URL of the SWF whose code is running, as runningLibrary finds it; null when only the player's is. */
   runningUrl(): string | null {
-    const engine = Error as ErrorConstructor & { stackTraceLimit?: number };
-    const limit = engine.stackTraceLimit;
-    engine.stackTraceLimit = 48;
-    const stack = new Error().stack;
-    engine.stackTraceLimit = limit;
-
-    return this.codeOrigin(stack)?.url ?? null;
+    return this.codeOrigin(captureStack(48))?.url ?? null;
   }
 
   /**
@@ -1297,6 +1290,34 @@ interface Ready {
 /** The SHA-256 of `text`'s UTF-8, a cache key of fixed length however many ABCs it names. */
 function sha256Text(text: string): Promise<string> {
   return sha256(textEncoder.encode(text));
+}
+
+/**
+ * Capture a stack trace with up to `maxFrames` frames; falls back to the
+ * engine's default depth when Error is frozen (e.g. SES lockdown).
+ */
+function captureStack(maxFrames: number): string | undefined {
+  const engine = Error as ErrorConstructor & { stackTraceLimit?: number };
+  const limit = engine.stackTraceLimit;
+  let raised = false;
+  try {
+    engine.stackTraceLimit = maxFrames;
+    raised = true;
+  } catch {
+    // Frozen Error: keep the engine's default frame limit.
+  }
+
+  try {
+    return new Error().stack;
+  } finally {
+    if (raised) {
+      try {
+        engine.stackTraceLimit = limit;
+      } catch {
+        // Ignore if Error was frozen concurrently.
+      }
+    }
+  }
 }
 
 /**

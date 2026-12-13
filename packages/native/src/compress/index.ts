@@ -123,6 +123,14 @@ function decoded(x: Exports, status: number, options: DecodeOptions): Decoded {
   return { status, bytes, used, message };
 }
 
+function clampU32(value: number): number {
+  if (Number.isNaN(value) || value <= 0) {
+    return 0;
+  }
+
+  return Math.min(Math.trunc(value), 0xffffffff);
+}
+
 function cString(x: Exports, at: number): string | null {
   if (at === 0) {
     return null;
@@ -130,7 +138,7 @@ function cString(x: Exports, at: number): string | null {
 
   const memory = new Uint8Array(x.memory.buffer);
   let end = at;
-  while (memory[end] !== 0) {
+  while (end < memory.length && memory[end] !== 0) {
     end++;
   }
 
@@ -150,9 +158,7 @@ export function inflate(
   return call((x) => {
     const at = input(x, data);
     const status =
-      at === 0
-        ? NO_MEMORY
-        : x.inflateData(at, data.length, raw ? -15 : 15, Math.min(limit, 2 ** 32 - 1));
+      at === 0 ? NO_MEMORY : x.inflateData(at, data.length, raw ? -15 : 15, clampU32(limit));
     return decoded(x, status, options);
   });
 }
@@ -277,7 +283,7 @@ export function lzmaDecode(
             at + properties - from,
             at + start - from,
             data.length - start,
-            Math.min(size, 2 ** 32 - 1),
+            clampU32(size),
           );
     return decoded(x, status, options);
   });

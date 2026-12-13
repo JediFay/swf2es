@@ -61,6 +61,7 @@ const VECTORS: [string, Convert, Value, (length: number) => Value[], ElementStor
 for (const [kind, , , elementsOf, store] of VECTORS) {
   const c = `${VEC}::${kind}`;
   const own = `${VEC}:${kind}`;
+  const objects = store === storeObject;
   vectorNatives[`${c}#get:length`] = plain(function (this: AsObject) {
     return this.$a.length;
   });
@@ -93,32 +94,60 @@ for (const [kind, , , elementsOf, store] of VECTORS) {
   vectorNatives[`${c}#set:fixed`] = plain(function (this: AsObject, fixed: Value) {
     this.$fixed = !!fixed;
   });
+  // The compiler writes a push of one value and a pop in place on a Vector
+  // that is not a float's or a Vector.<*>, where it is not fixed and, for
+  // the pop, not empty, from `$fixed` and `$a`, and calls these for the
+  // rest (codegen's src/avm2/emit/objects/vectors.zig): the two must do
+  // the same.
   vectorNatives[`${c}#${AS3}::push`] = (rt) =>
     function (this: AsObject, ...args: Value[]) {
       if (this.$fixed) {
         throw rt.error("RangeError", 1126);
       }
 
-      // Each at the length there is before it, set as an element: after
-      // its conversion, which can run AS3 that changes the Vector.
+      // As TypedVectorObject::AS3_push, a splice at the end: room made for
+      // them all, then each converted and written in its place, so that a
+      // conversion that throws leaves the default in its place and the
+      // rest's, and one that runs AS3 sees the room. A conversion that runs
+      // none cannot see it: such a value is converted first and stored
+      // once, the room for the rest made if it throws. The room is stored
+      // through the kind's own site, as the elements are.
       const cls = this.$traits.cls;
-      const convert = cls.$convert;
-      for (let k = 0; k < args.length; k++) {
-        const i: number = this.$a.length;
-        const x = convert(rt, cls, args[k]);
-        const a: Value[] = this.$a;
-        if (i > a.length || (i === a.length && this.$fixed)) {
-          throw rt.error("RangeError", 1125, i, a.length);
+      const a = this.$a;
+      const n = args.length;
+      if (a instanceof FloatVector) {
+        const at: number = a.length;
+        a.resizeSplice(at, 0, n);
+        for (let k = 0; k < n; k++) {
+          writeElement(this, at + k, cls.$convert(rt, cls, args[k]), store);
         }
 
-        if (a instanceof FloatVector) {
-          setFloatElement(rt, this, i, x);
-        } else {
-          store(a, i, x);
-        }
+        return this.$a.length;
       }
 
-      return this.$a.length;
+      // Only a String's conversion of an object, among the others', runs AS3.
+      const plain = objects && cls.$param !== "String";
+      for (let k = 0; k < n; k++) {
+        const v = args[k];
+        if (!plain && ((typeof v === "object" && v !== null) || typeof v === "function")) {
+          return pushRoomFirst(rt, this, args, k, store);
+        }
+
+        let x: Value;
+        try {
+          x = cls.$convert(rt, cls, v);
+        } catch (e) {
+          for (let j = k; j < n; j++) {
+            store(a, a.length, cls.$fill);
+          }
+
+          throw e;
+        }
+
+        store(a, a.length, x);
+      }
+
+      return a.length;
     };
   vectorNatives[`${c}#${AS3}::pop`] = (rt) =>
     function (this: AsObject) {
@@ -175,9 +204,16 @@ for (const [kind, , , elementsOf, store] of VECTORS) {
         throw rt.error("RangeError", 1126);
       }
 
-      // Room made first, then each converted and written in its place.
+      // As avmshell's, a splice at 0: room made as splice makes it (see
+      // makeRoom), then each converted and written in its place.
       const cls = this.$traits.cls;
-      this.$a.unshift(...args.map(() => cls.$fill));
+      const a = this.$a;
+      if (a instanceof FloatVector) {
+        a.resizeSplice(0, 0, args.length);
+      } else {
+        makeRoom(a, 0, 0, args.length, cls.$fill, objects);
+      }
+
       for (let k = 0; k < args.length; k++) {
         writeElement(this, k, cls.$convert(rt, cls, args[k]), store);
       }
@@ -200,14 +236,23 @@ for (const [kind, , , elementsOf, store] of VECTORS) {
       args: Value,
       offset: Value,
     ) {
-      // As unshift: room made, then each item converted, as the Vector's
-      // type does, and written in its place.
+      // Room made (see makeRoom), then each item converted, as the
+      // Vector's type does, and written in its place. _splice clamps the
+      // insertion point already; clamped here too, the items go where the
+      // room is.
       const cls = this.$traits.cls;
-      const at = rt.toUint(insert);
+      const a = this.$a;
+      const at = Math.min(rt.toUint(insert), a.length);
       const count = rt.toUint(insertCount);
+      const del = rt.toUint(deleteCount);
       const from = rt.toUint(offset);
       const items: Value[] = args?.$a ?? [];
-      this.$a.splice(at, rt.toUint(deleteCount), ...new Array(count).fill(cls.$fill));
+      if (a instanceof FloatVector) {
+        a.resizeSplice(at, del, count);
+      } else {
+        makeRoom(a, at, del, count, cls.$fill, objects);
+      }
+
       for (let k = 0; k < count; k++) {
         const value =
           items instanceof FloatVector
@@ -341,6 +386,12 @@ for (const [kind, convert, fill, elementsOf, store] of VECTORS) {
       // the source: past a Vector's end, a RangeError.
       const o = cls.$it.instance();
       const length = lengthOf(rt, source);
+      // For short Arrays the fill costs more than growing the result.
+      if (length >= 256 && kind === "Vector$double" && source.$traits === rt.arrayTraits) {
+        o.$a = numberElements(rt, source, length);
+        return o;
+      }
+
       const a: Value[] | FloatVector = cls.$param === "float" ? new FloatVector() : elementsOf(0);
       for (let i = 0; i < length; i++) {
         // The storage read here too, where only this loop's sources are
@@ -355,6 +406,120 @@ for (const [kind, convert, fill, elementsOf, store] of VECTORS) {
       return o;
     },
   };
+}
+
+/**
+ * Fill once for packed doubles in V8, even from integers or a source
+ * with holes. Limit the reservation to 2 MiB as a sparse Array can have
+ * any length and a conversion can throw before we reach its end.
+ */
+function numberElements(rt: Runtime, source: AsObject, length: number): number[] {
+  const first = rt.toNumber(getElement(rt, source, 0));
+  const a = new Array<number>(Math.min(length, 1 << 18)).fill(0.5);
+  a[0] = first;
+  for (let i = 1; i < length; i++) {
+    const elements: Value[] = source.$a;
+    const value = i in elements ? elements[i] : getElement(rt, source, i);
+    a[i] = typeof value === "number" ? value : rt.toNumber(value);
+  }
+
+  return a;
+}
+
+/**
+ * Room for `count` elements in place of the `remove` at `start`, made as
+ * avmshell's splice and unshift make it before they convert what goes
+ * there: the elements after the room moved to follow it, and the room left
+ * holding what the move leaves, which a conversion that throws shows.
+ * Growing, the elements from `start` on move up, and the room keeps the
+ * ones that were in it, as a move of numbers leaves them, or the fill value
+ * where the move left them behind, as a move of objects clears them;
+ * shrinking or level, it keeps the removed elements it covers. Past the old
+ * length avmshell leaves whatever its buffer held, stale or uninitialized;
+ * there the room holds the fill value, 0 or null.
+ */
+function makeRoom(
+  a: Value[],
+  at: number,
+  remove: number,
+  count: number,
+  fill: Value,
+  objects: boolean,
+): void {
+  const start = Math.min(at, a.length);
+  const removed = Math.min(remove, a.length - start);
+  const delta = count - removed;
+  if (delta < 0) {
+    a.splice(start + count, -delta);
+    return;
+  }
+
+  if (delta === 0) {
+    return;
+  }
+
+  const length = a.length;
+  // At 0, as unshift makes room, Array.prototype.unshift: V8's is quicker there than splice.
+  if (delta === 1) {
+    const x = objects || start === length ? fill : a[start];
+    if (start === 0) {
+      a.unshift(x);
+    } else {
+      a.splice(start, 0, x);
+    }
+  } else if (delta <= 1024) {
+    const room = objects ? [] : a.slice(start, start + delta);
+    while (room.length < delta) {
+      room.push(fill);
+    }
+
+    if (start === 0) {
+      a.unshift(...room);
+    } else {
+      a.splice(start, 0, ...room);
+    }
+  } else {
+    // Moved by hand, not spread into a call's arguments.
+    for (let k = 0; k < delta; k++) {
+      a.push(fill);
+    }
+
+    for (let k = length - 1; k >= start; k--) {
+      a[k + delta] = a[k];
+    }
+
+    if (objects) {
+      const end = Math.min(start + delta, length);
+      for (let k = start; k < end; k++) {
+        a[k] = fill;
+      }
+    }
+  }
+}
+
+/**
+ * The rest of push's values from the `from`th: room made for them all,
+ * then each converted, which may run AS3, and written in its place.
+ */
+function pushRoomFirst(
+  rt: Runtime,
+  o: AsObject,
+  args: Value[],
+  from: number,
+  store: ElementStore,
+): number {
+  const cls = o.$traits.cls;
+  const a: Value[] = o.$a;
+  const at = a.length;
+  for (let k = from; k < args.length; k++) {
+    store(a, a.length, cls.$fill);
+  }
+
+  for (let k = from; k < args.length; k++) {
+    writeElement(o, at + k - from, cls.$convert(rt, cls, args[k]), store);
+  }
+
+  return o.$a.length;
 }
 
 /**

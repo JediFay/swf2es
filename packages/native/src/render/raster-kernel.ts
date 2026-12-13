@@ -184,7 +184,7 @@ export interface RasterBlend {
   row: number;
 }
 
-/** GL's blendings a RasterBlend names: none, normal's, add's, screen's, multiply's, an alpha mask's. */
+/** WebGL's composite paths, including the separate program for alpha masks. */
 export const RASTER_GL_OFF = 0;
 export const RASTER_GL_OVER = 1;
 export const RASTER_GL_ADD = 2;

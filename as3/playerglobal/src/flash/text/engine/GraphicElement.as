@@ -10,6 +10,10 @@ package flash.text.engine
 	{
 		public function GraphicElement(graphic:DisplayObject = null, elementWidth:Number = 15, elementHeight:Number = 15, elementFormat:ElementFormat = null, eventMirror:EventDispatcher = null, textRotation:String = "rotate0")
 		{
+			super(elementFormat, eventMirror, textRotation);
+			this.graphic = graphic;
+			this.elementWidth = elementWidth;
+			this.elementHeight = elementHeight;
 		}
 
 		public native function get graphic():DisplayObject;

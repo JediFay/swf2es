@@ -95,10 +95,94 @@ const abcs = compileScripts(
       source: readFileSync(`${here}scripts/RelativeUrlsTest.as`, "utf8"),
     },
     { name: "ProgressTest", source: readFileSync(`${here}scripts/ProgressTest.as`, "utf8") },
+    { name: "BytesSelfLoad", source: readFileSync(`${here}scripts/BytesSelfLoad.as`, "utf8") },
+    {
+      name: "BytesSharedObject",
+      source: `package {
+  import flash.display.Sprite;
+  import flash.net.SharedObject;
+  public class BytesSharedObject extends Sprite {
+    public function BytesSharedObject() {
+      var so:SharedObject = SharedObject.getLocal("bytesProbe", "/");
+      so.data.ok = true;
+      trace("bytes-so: " + so.data.ok);
+    }
+  }
+}`,
+    },
+    {
+      name: "AutoAirTest",
+      source: `package {
+  import flash.data.EncryptedLocalStore;
+  import flash.desktop.NativeApplication;
+  import flash.display.Sprite;
+  import flash.display.StageDisplayState;
+  import flash.events.IOErrorEvent;
+  import flash.events.MouseEvent;
+  import flash.filesystem.File;
+  import flash.filesystem.FileMode;
+  import flash.filesystem.FileStream;
+  import flash.utils.ByteArray;
+  import flash.utils.getDefinitionByName;
+
+  public class AutoAirTest extends Sprite {
+    public function AutoAirTest() {
+      graphics.beginFill(0x336699);
+      graphics.drawRect(0, 0, 120, 80);
+      graphics.endFill();
+      trace("autoair: id " + NativeApplication.nativeApplication.applicationID);
+      trace("autoair: url " + loaderInfo.url);
+      trace("autoair: title " + stage.nativeWindow.title);
+      trace("autoair: allows " + stage.allowsFullScreen);
+
+      var file:File = File.applicationStorageDirectory.resolvePath("probe.txt");
+      trace("autoair: file " + (file.exists ? "existed" : "missing"));
+      var stream:FileStream = new FileStream();
+      stream.open(file, FileMode.WRITE);
+      stream.writeUTFBytes("written");
+      stream.close();
+
+      var prev:ByteArray = EncryptedLocalStore.getItem("probe");
+      trace("autoair: item " + (prev != null ? "existed" : "missing"));
+      var item:ByteArray = new ByteArray();
+      item.writeUTFBytes("secret");
+      EncryptedLocalStore.setItem("probe", item);
+
+      var WebSocketClass:Class = getDefinitionByName("air.net.WebSocket") as Class;
+      var ws:Object = new WebSocketClass();
+      ws.addEventListener(IOErrorEvent.IO_ERROR, function(e:IOErrorEvent):void {
+        trace("autoair: ws ioError");
+      });
+      ws.connect("ws://example.invalid/");
+
+      stage.addEventListener(MouseEvent.CLICK, function(e:MouseEvent):void {
+        try {
+          stage.displayState = StageDisplayState.FULL_SCREEN;
+          trace("autoair: fs ok");
+        } catch (err:Error) {
+          trace("autoair: fs refused " + err.errorID);
+        }
+      });
+    }
+  }
+}`,
+    },
   ],
   out,
 );
 mkdirSync(site, { recursive: true });
+writeFileSync(
+  `${site}bytes-shared-object.swf`,
+  bare(abcs.get("BytesSharedObject") as Uint8Array, 1, "BytesSharedObject", 20, 20),
+);
+writeFileSync(
+  `${site}bytes-self-load.swf`,
+  bare(abcs.get("BytesSelfLoad") as Uint8Array, 1, "BytesSelfLoad", 20, 20),
+);
+writeFileSync(
+  `${site}auto-air-test.swf`,
+  bare(abcs.get("AutoAirTest") as Uint8Array, 1, "AutoAirTest", 120, 80),
+);
 writeFileSync(
   `${site}native-bitmap-as3.swf`,
   bare(abcs.get("NativeBitmapTest") as Uint8Array, 1, "NativeBitmapTest", 16, 16),
@@ -1514,6 +1598,24 @@ check("a SWF that names AIR's classes plays alone as an AIR application", async 
   assert.equal(r.exit, 5);
 });
 
+check(
+  "hostile width and height attributes cannot inject CSS rules while valid CSS lengths still apply",
+  async (evaluate) => {
+    const r = await call<{
+      hostile: { width: string; height: string; background: string; rules: number };
+      valid: { width: string; height: string };
+      fallbackWidth: string;
+    }>(evaluate, "sizingCssCheck()");
+    assert.equal(r.hostile.width, "550px");
+    assert.equal(r.hostile.height, "400px");
+    assert.equal(r.hostile.background, "rgba(0, 0, 0, 0)");
+    assert.equal(r.hostile.rules, 1);
+    assert.equal(r.valid.width, "120px");
+    assert.equal(r.valid.height, "90px");
+    assert.equal(r.fallbackWidth, "550px");
+  },
+);
+
 check("an embedder's fetch loads the SWF, asked for as the movie", async (evaluate) => {
   assert.deepEqual(await call(evaluate, "embedderFetch()"), {
     asked: [["/web-test/shapes.swf", "movie"]],
@@ -1725,6 +1827,106 @@ check("an AVM1 SWF's ExternalInterface calls the page and takes its calls", asyn
   assert.deepEqual(ei.triple, { n: 15, s: "a<b" });
   assert.equal(ei.never, false);
 });
+
+check(
+  "bytes and blob: loads are denied ExternalInterface by default while keeping SharedObject /",
+  async (evaluate) => {
+    const r = await call<{
+      bytesDefault: boolean;
+      bytesAlways: boolean;
+      bytesWithBase: boolean;
+      blobDefault: boolean;
+      blobAlways: boolean;
+      soTraces: string[];
+      soErrors: string[];
+      selfDefault: { traces: string[]; errors: string[] };
+      selfAlways: { traces: string[]; errors: string[] };
+      selfWithBase: { traces: string[]; errors: string[] };
+    }>(evaluate, "bytesAndBlobAccess()");
+    assert.equal(r.bytesDefault, false);
+    assert.equal(r.bytesAlways, true);
+    assert.equal(r.bytesWithBase, true);
+    assert.equal(r.blobDefault, false);
+    assert.equal(r.blobAlways, true);
+    assert.deepEqual(r.soErrors, []);
+    assert.deepEqual(r.soTraces, ["bytes-so: true"]);
+    // A loadBytes child is its loader's (bytesOwner): opaque with it, allowed with it.
+    assert.deepEqual(r.selfDefault, {
+      traces: ["bytes-self: root false", "bytes-self: child false"],
+      errors: [],
+    });
+    assert.deepEqual(r.selfAlways, {
+      traces: ["bytes-self: root true", "bytes-self: child true"],
+      errors: [],
+    });
+    assert.deepEqual(r.selfWithBase, {
+      traces: ["bytes-self: root true", "bytes-self: child true"],
+      errors: [],
+    });
+  },
+);
+
+// After the churn's socket count: autoAirDefaultsRun opens one WebSocket with opt-in.
+check(
+  "auto-promoted AIR honours fullscreen, gates WebSocket and isolates bytes loads",
+  async (evaluate, send) => {
+    const r = await call<{
+      first: { traces: string[]; errors: string[]; sockets: number };
+      second: { traces: string[]; errors: string[]; sockets: number };
+      withWs: { traces: string[]; errors: string[]; sockets: number };
+      withBase: { traces: string[]; errors: string[]; exit: number | null };
+    }>(evaluate, "autoAirDefaultsRun()");
+    assert.deepEqual(r.first.errors, []);
+    assert.deepEqual(r.second.errors, []);
+    assert.deepEqual(r.withWs.errors, []);
+    assert.deepEqual(r.withBase.errors, []);
+    // Bytes loads without base get the defaults, memory-only storage and no WebSocket.
+    assert.deepEqual(r.first.traces, [
+      "autoair: id swf2es.Main",
+      "autoair: url app:/Main.swf",
+      "autoair: title Main",
+      "autoair: allows false",
+      "autoair: file missing",
+      "autoair: item missing",
+      "autoair: ws ioError",
+    ]);
+    assert.equal(r.first.sockets, 0);
+    // A second bytes load does not see the first load's files or EncryptedLocalStore items.
+    assert.deepEqual(r.second.traces, r.first.traces);
+    assert.equal(r.second.sockets, 0);
+    // Opting in via autoAirWebSockets lets air.net.WebSocket open a connection.
+    assert.equal(r.withWs.sockets, 1);
+    // Bytes loaded with an explicit base keep its app name and load sibling app: files.
+    assert.deepEqual(r.withBase.traces, [
+      "alone: url app:/air-alone.swf",
+      "alone: sandbox application",
+      "alone: id swf2es.air-alone",
+      "alone: title air-alone",
+      "alone: listing air-alone.swf",
+      "alone: beside hello from beside it",
+      "alone: no file refused ",
+    ]);
+    assert.equal(r.withBase.exit, 5);
+
+    // Auto-promoted AIR refuses full screen with allowfullscreen="false" even on a click.
+    const at = await call<number[]>(evaluate, "autoAirFullscreenStart()");
+    try {
+      const point = { x: at[0] + 40, y: at[1] + 40, button: "left", clickCount: 1 };
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, button: "none" });
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point });
+      await call(evaluate, "frames(2).then(() => true)");
+      const fs = await call<{ traces: string[]; fullscreen: boolean }>(
+        evaluate,
+        "autoAirFullscreenEnd()",
+      );
+      assert.equal(fs.fullscreen, false);
+      assert.ok(fs.traces.includes("autoair: fs refused 2152"), fs.traces.join("\n"));
+    } finally {
+      await call(evaluate, "autoAirFullscreenCleanup()");
+    }
+  },
+);
 
 check(
   "an AVM1 movie an AS3 host loads reaches the page by ExternalInterface and fscommand, as the host does",

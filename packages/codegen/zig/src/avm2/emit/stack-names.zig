@@ -97,6 +97,12 @@ pub fn stackName(dom: *Domain, gpa: Allocator, index: u32, m: u32) Allocator.Err
 
 /// Class `owner` of ABC `index`'s name, as shown: its namespace's URI only where it is public.
 fn className(dom: *Domain, gpa: Allocator, out: *Units, index: u32, owner: u32) Allocator.Error!void {
+    const name = classNameOf(dom, index, owner);
+    try shown(dom, gpa, out, name.ns, name.id);
+}
+
+/// Class `owner` of ABC `index`'s interned namespace and name.
+pub fn classNameOf(dom: *Domain, index: u32, owner: u32) struct { ns: u32, id: u32 } {
     const abc = dom.abcs.get(index);
     const pool = &abc.pool;
     var mn = abc.instanceName[owner];
@@ -109,14 +115,19 @@ fn className(dom: *Domain, gpa: Allocator, out: *Units, index: u32, owner: u32) 
         ns = domain_.firstMember(pool, ns);
     }
 
-    try shown(dom, gpa, out, dom.abcNs.get(index)[ns], dom.abcString.get(index)[pool.mnB[mn]]);
+    return .{ .ns = dom.abcNs.get(index)[ns], .id = dom.abcString.get(index)[pool.mnB[mn]] };
+}
+
+/// Whether a name in interned namespace `ns` is shown with the namespace's URI: where it is public and has one.
+pub fn showsUri(dom: *Domain, ns: u32) bool {
+    const uri = dom.nsUri.get(ns);
+    return dom.nsType.get(ns) == .public and uri != domain_.URI_None and dom.stringLength.get(uri) != 0;
 }
 
 /// Interned name `name` in interned namespace `ns`, as shown.
 fn shown(dom: *Domain, gpa: Allocator, out: *Units, ns: u32, name: u32) Allocator.Error!void {
-    const uri = dom.nsUri.get(ns);
-    if (dom.nsType.get(ns) == .public and uri != domain_.URI_None and dom.stringLength.get(uri) != 0) {
-        try out.appendSlice(gpa, try output.decodeUnits(gpa, dom.stringOf(uri)));
+    if (showsUri(dom, ns)) {
+        try out.appendSlice(gpa, try output.decodeUnits(gpa, dom.stringOf(dom.nsUri.get(ns))));
         try ascii(gpa, out, "::");
     }
 

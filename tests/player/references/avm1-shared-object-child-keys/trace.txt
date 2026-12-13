@@ -1,0 +1,5 @@
+child own flush true
+child shared flush true
+child main's path null
+main own undefined
+main shared child

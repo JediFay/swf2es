@@ -21,8 +21,12 @@ type Obj = avm1.Avm1Object;
 /** What SharedObject reads of the movie. */
 export interface SharedObjectHost {
   readonly realm: avm1.Realm;
-  /** The SWF's URL, which the key is made of. */
+  /** The main SWF's URL, used to migrate same-origin child default saves. */
   readonly url: string;
+  /** The SWF whose code is running, whose URL keys its objects. */
+  currentSwf(): { readonly url: string };
+  /** The sandbox the host placed the main SWF in, to separate localWithNetwork saves. */
+  readonly sandboxType: string;
   readonly storage: SharedObjectStorage;
   /** The name Object.registerClass gave `constr`, which AMF0 writes an object of as typed; null for none. */
   registeredName(constr: Value): string | null;
@@ -100,6 +104,12 @@ function deserialize(bytes: Uint8Array, realm: avm1.Realm, version: number): Obj
 }
 
 const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
+/**
+ * Marker suffix recording that a child's default save no longer falls back to a same-origin
+ * loader's key: a zero-length value, so a storage host must keep an empty value as present.
+ */
+const MIGRATED_KEY = "#migrated";
+const MIGRATED = new Uint8Array(0);
 
 /** `_global.SharedObject`, and what writes its objects changed since read or written, as a player goes. */
 export function sharedObjectClass(host: SharedObjectHost): {
@@ -113,8 +123,14 @@ export function sharedObjectClass(host: SharedObjectHost): {
     (self) => self,
     () => undefined,
   );
-  /** The objects getLocal made, by key, and what each was last read or written as. */
-  const open = new Map<string, { o: Obj; name: string; saved: Uint8Array }>();
+  /**
+   * The objects getLocal made, by key, and what each was last read or written as; whether it
+   * is a loaded child's default save, and whether it may fall back to its loader's now.
+   */
+  const open = new Map<
+    string,
+    { o: Obj; name: string; saved: Uint8Array; childDefault: boolean; migrates: boolean }
+  >();
   const entryOf = (self: Obj) => {
     for (const entry of open.values()) {
       if (entry.o === self) {
@@ -135,9 +151,10 @@ export function sharedObjectClass(host: SharedObjectHost): {
         return null;
       }
 
+      const currentUrl = host.currentSwf().url;
       let url: URL;
       try {
-        url = new URL(host.url, "file:///");
+        url = new URL(currentUrl, "file:///");
       } catch {
         return null;
       }
@@ -149,9 +166,10 @@ export function sharedObjectClass(host: SharedObjectHost): {
 
       // The SWF's own path by default; a path it names must lead to the SWF, as AS3's.
       const own = url.pathname.endsWith("/") ? `${url.pathname}[swf]` : url.pathname;
+      const explicitPath = args.length > 1 && typeof args[1] === "string";
       let path = own;
-      if (args.length > 1 && typeof args[1] === "string") {
-        path = args[1];
+      if (explicitPath) {
+        path = args[1] as string;
         if (path === "") {
           return null;
         }
@@ -162,7 +180,10 @@ export function sharedObjectClass(host: SharedObjectHost): {
         }
       }
 
-      const key = `${url.host}${path.startsWith("/") ? "" : "/"}${path}/${name}${secure ? "#secure" : ""}`;
+      // Flash puts localWithNetwork saves under #localWithNet, apart from localWithFile.
+      const localNet = host.sandboxType === "localWithNetwork" && !/^https?:$/i.test(url.protocol);
+      const domain = localNet ? "#localWithNet" : url.host;
+      const key = `${domain}${path.startsWith("/") ? "" : "/"}${path}/${name}${secure ? "#secure" : ""}`;
       if (key.split("/").some((part) => part.startsWith("."))) {
         return null;
       }
@@ -173,16 +194,75 @@ export function sharedObjectClass(host: SharedObjectHost): {
       }
 
       const o = new avm1.Avm1Object(avm1.get(constr, "prototype", v));
-      let stored: Uint8Array | null = null;
-      try {
-        stored = host.storage.get(key);
-      } catch {
-        stored = null;
+      // Only a same-origin child's default save can fall back to its loader's key now. Whether
+      // a child is same-origin is its loader's to decide, so any child's clear marks its key
+      // (a same-origin loader may open it later), but only one that may fall back marks it
+      // as it writes.
+      const childDefault = !explicitPath && currentUrl !== host.url;
+      let mainUrl: URL | null = null;
+      if (childDefault) {
+        try {
+          const main = new URL(host.url, "file:///");
+          mainUrl = sameOrigin(main, url) ? main : null;
+        } catch {
+          // A malformed main URL has no save to fall back to.
+        }
+      }
+
+      let stored = readStorage(host.storage, key);
+      // Desktop localWithNetwork SWFs previously wrote under their host (e.g.
+      // file/<token>/x.swf/name); move only default own-path saves, never "/"
+      // or directory keys, so clear() sticks.
+      if (stored === null && !explicitPath && localNet) {
+        const legacyKey = `${url.host}${own.startsWith("/") ? "" : "/"}${own}/${name}${secure ? "#secure" : ""}`;
+        if (legacyKey !== key && !legacyKey.split("/").some((part) => part.startsWith("."))) {
+          stored = readStorage(host.storage, legacyKey);
+          if (stored !== null) {
+            try {
+              host.storage.set(key, stored);
+              host.storage.remove(legacyKey);
+              dropAmf3(host.storage, legacyKey);
+            } catch {
+              // Keep the read bytes without deleting the old key if storage refuses writes.
+            }
+          }
+        }
+      }
+
+      // Same-origin child SWFs loaded via loadMovie previously wrote default saves under
+      // the main SWF's path; read that own-path save as a fallback until the child writes
+      // or clears its own key, never "/" or directories.
+      if (
+        stored === null &&
+        mainUrl !== null &&
+        readStorage(host.storage, key + MIGRATED_KEY) === null
+      ) {
+        const mainOwn = mainUrl.pathname.endsWith("/")
+          ? `${mainUrl.pathname}[swf]`
+          : mainUrl.pathname;
+        const mainSuffix = `${mainOwn.startsWith("/") ? "" : "/"}${mainOwn}/${name}${secure ? "#secure" : ""}`;
+        const candidates = localNet
+          ? [`${domain}${mainSuffix}`, `${mainUrl.host}${mainSuffix}`]
+          : [`${mainUrl.host}${mainSuffix}`];
+        for (const legacyKey of candidates) {
+          if (legacyKey !== key && !legacyKey.split("/").some((part) => part.startsWith("."))) {
+            stored = readStorage(host.storage, legacyKey);
+            if (stored !== null) {
+              break;
+            }
+          }
+        }
       }
 
       const data = (stored && deserialize(stored, realm, v)) ?? realm.newObject(v);
       o.define("data", data, avm1.DONT_DELETE);
-      open.set(key, { o, name, saved: serialize(host, name, data, v) });
+      open.set(key, {
+        o,
+        name,
+        saved: serialize(host, name, data, v),
+        childDefault,
+        migrates: mainUrl !== null,
+      });
       return o;
     }),
     0,
@@ -220,6 +300,9 @@ export function sharedObjectClass(host: SharedObjectHost): {
         }
 
         dropAmf3(host.storage, key);
+        if (e.migrates) {
+          markMigrated(host.storage, key);
+        }
       }
     }
 
@@ -258,6 +341,9 @@ export function sharedObjectClass(host: SharedObjectHost): {
         }
 
         dropAmf3(host.storage, key);
+        if (e.childDefault) {
+          markMigrated(host.storage, key);
+        }
 
         e.saved = new Uint8Array(0);
       }
@@ -280,6 +366,10 @@ export function sharedObjectClass(host: SharedObjectHost): {
           if (file.length && !sameBytes(file, entry.saved)) {
             host.storage.set(key, file);
             dropAmf3(host.storage, key);
+            if (entry.migrates) {
+              markMigrated(host.storage, key);
+            }
+
             entry.saved = file;
           }
         } catch {
@@ -304,11 +394,38 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+/** Read from storage without throwing if the host refuses access. */
+function readStorage(storage: SharedObjectStorage, key: string): Uint8Array | null {
+  try {
+    return storage.get(key);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether two SWF URLs share an origin (for same-origin loader migration). */
+function sameOrigin(a: URL, b: URL): boolean {
+  if (/^https?:$/i.test(a.protocol) || /^https?:$/i.test(b.protocol)) {
+    return a.origin === b.origin;
+  }
+
+  return a.protocol === b.protocol && a.host === b.host;
+}
+
 /** The AMF3 file AS3 may have kept for `key`, which the AMF0 one written there now replaces. */
 function dropAmf3(storage: SharedObjectStorage, key: string): void {
   try {
     storage.remove(key + AMF3_KEY);
   } catch {
     // Storage the host refuses keeps nothing to remove.
+  }
+}
+
+/** Record that a child's default save no longer falls back to a same-origin loader's key. */
+function markMigrated(storage: SharedObjectStorage, key: string): void {
+  try {
+    storage.set(key + MIGRATED_KEY, MIGRATED);
+  } catch {
+    // Storage the host refuses keeps nothing to mark.
   }
 }

@@ -43,6 +43,7 @@
     "tests/context3d/checks",
     "tests/context3d/stress-page.ts",
     "tests/context3d/reclamation-page.ts",
-    "tests/context3d/host-page.ts"
+    "tests/context3d/host-page.ts",
+    "tests/context3d/constants-bench-page.ts"
   ]
 }

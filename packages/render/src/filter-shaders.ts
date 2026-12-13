@@ -349,8 +349,10 @@ void main(void) {
 }`;
 
 /**
- * A colour matrix of a pixel's straight colour, its offsets in 255ths,
- * transparent pixels too, over uBox, the object grown by the filters
+ * A colour matrix of a pixel's straight colour, its offsets in 255ths, in
+ * whole 255ths as pixels.zig's matrixOf maps a bitmap's (but at exact halves
+ * that float32 cannot tell from the values beside them), transparent pixels
+ * too, over uBox, the object grown by the filters
  * before it, as adl maps its bitmap; clear past it, which an alpha offset
  * would otherwise fill to the layer's edge. Each texel read at its centre:
  * a read a float's error off it takes a trace of its neighbours, which over
@@ -372,10 +374,15 @@ void main(void) {
     return;
   }
   vec4 src = texture(uTexture, (floor(vTextureCoord * uInputPixel.xy) + 0.5) * uInputPixel.zw);
-  vec4 straight = src.a > 0.0 ? vec4(src.rgb / src.a, src.a) : vec4(0.0);
-  vec4 s = clamp(uMatrix * straight + uOffset, 0.0, 1.0);
-  vec4 c = vec4(s.rgb * s.a, s.a);
-  finalColor = ${TRUNCATE};
+  ivec4 b = ivec4(floor(src * 255.0 + 0.5));
+  vec4 straight = b.a > 0 ? vec4(vec3(b.rgb) / float(b.a), float(b.a) / 255.0) : vec4(0.0);
+  // Mapped, rounded a half up to whole 255ths and clamped, then premultiplied by the new alpha
+  // truncating, as pixels.zig's matrixOf and adl do, but where f64 gives 127.4999… and f32 127.5,
+  // a level apart: truncated straight from the float, a thin pixel's colour under an alpha offset
+  // may lose a level that the new alpha magnifies. Clamped as floats, as ivec4 of one out of an
+  // int's range or of NaN (a huge coefficient, or Infinity times 0) is undefined.
+  ivec4 v = ivec4(clamp(floor((uMatrix * straight + uOffset) * 255.0 + 0.5), 0.0, 255.0));
+  finalColor = vec4(ivec4(v.rgb * v.a / 255, v.a)) / 255.0;
 }`;
 
 /**

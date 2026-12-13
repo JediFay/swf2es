@@ -1,5 +1,5 @@
 import { LineBuilder } from "./lines.js";
-import { renderInstance, renderModule } from "./module.js";
+import { measureInstance, renderInstance, renderModule } from "./module.js";
 
 /**
  * Buffers are owned by the caller; subsequent calls and disposal cannot change them, but for a
@@ -191,6 +191,7 @@ export class Tessellator {
 
   /** The instance let go of, and the views that would keep its memory. */
   private release(): void {
+    measureInstance(this.instance);
     this.instance = null;
     this.viewed = null;
     this.f64 = new Float64Array(0);
@@ -202,6 +203,7 @@ export class Tessellator {
 
   /** An instance grown past what is kept, let go. */
   private trim(): void {
+    measureInstance(this.instance);
     if ((this.instance?.memory.buffer.byteLength ?? 0) > this.keep) {
       this.release();
     }

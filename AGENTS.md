@@ -366,9 +366,9 @@ node tests/bench/vector/run.ts [<dir A> <dir B>] [runs]   # indexed reads, write
 node tests/bench/primitives/run.ts [<dir A> <dir B>] [runs]   # the methods of String, int and
                               # Number on values typed as them (charCodeAt, charAt, indexOf,
                               # substring, toString, toFixed), as the ones above
-node tests/bench/bytearray/run.ts [<dir A> <dir B>] [runs]   # ByteArray's reads and writes of a
-                              # fixed size on values typed ByteArray (each method, vertices,
-                              # varints, growth, appends, an overriding subclass), as the ones above
+node tests/bench/bytearray/run.ts [<dir A> <dir B>] [runs]   # ByteArray's fixed-size reads and writes
+                              # and copies between buffers on values typed ByteArray (each method,
+                              # vertices, varints, growth, appends, an overriding subclass)
 node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash] [bench...]
                               # the enumeration and dictionary benchmarks as SWFs, timed in swf2es
                               # and Ruffle's web build (DIR, or SWF2ES_RUFFLE) in Chrome and in adl

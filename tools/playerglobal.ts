@@ -311,9 +311,11 @@ const NEWER_CLASSES = new Set([
   "flash.media::AVResult",
 ]);
 
-// Harman AIR additions to classes also present in Flash Player, with their AIR-only marks.
+// AIR additions to classes also present in Flash Player, with their AIR-only marks.
 // AIR 51 exposes ignoreResourceLimits to SWF 13, the first version with Context3D.
 const AIR_NEWER = new Set([
+  "flash.display::Stage instance getter {package:@v51}::vsyncEnabled",
+  "flash.display::Stage instance setter {package:@v51}::vsyncEnabled",
   "flash.display3D::Context3D instance getter {package:@v15}::ignoreResourceLimits",
   "flash.display3D::Context3D instance setter {package:@v15}::ignoreResourceLimits",
   "flash.media::Camera static getter {package:@v41}::permissionStatus",

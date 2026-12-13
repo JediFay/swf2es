@@ -5,7 +5,7 @@
 // goes, or its process does (page-end.ts), and their events go to it
 // gathered, a message a millisecond at most (relay.ts), each message an
 // event of its own.
-import { type IpcMainEvent, ipcMain, type WebContents } from "electron";
+import type { IpcMain, IpcMainEvent, WebContents } from "electron";
 import type { WebSocketEvent } from "../shared/api.js";
 import { webSocketDataLine, webSocketLine } from "./netlog.ts";
 import { onPageEnd } from "./page-end.ts";
@@ -33,16 +33,20 @@ export function bridgeWebSockets(
   trusted: (event: IpcMainEvent) => boolean,
   permit: (url: string) => boolean,
   options: WebSocketOptions,
+  ipcMain: Pick<IpcMain, "on">,
   log: ((line: string) => void) | null = null,
   data = false,
   via = "",
-): void {
-  const pages = new Map<WebContents, WebSocketConnections>();
+): () => void {
+  const pages = new Map<
+    WebContents,
+    { connections: WebSocketConnections; relay: Relay<WebSocketEvent> }
+  >();
 
   const connectionsOf = (contents: WebContents): WebSocketConnections => {
     const known = pages.get(contents);
     if (known) {
-      return known;
+      return known.connections;
     }
 
     const relay = new Relay<WebSocketEvent>((batch) => {
@@ -78,7 +82,7 @@ export function bridgeWebSockets(
 
       relay.push(id, event, event.type === "message" ? event.data.length : 0);
     }, options);
-    pages.set(contents, connections);
+    pages.set(contents, { connections, relay });
     // A crashed page's too: its server would otherwise keep talking to no one, for hours.
     onPageEnd(contents, (how) => {
       connections.closeAll();
@@ -118,14 +122,24 @@ export function bridgeWebSockets(
         log(webSocketDataLine(id, true, opcode, payload));
       }
 
-      pages.get(event.sender)?.frame(id, opcode, payload);
+      pages.get(event.sender)?.connections.frame(id, opcode, payload);
     }
   });
 
   ipcMain.on("websocket:certificate", (event, id: unknown, accepted: unknown) => {
     if (trusted(event) && validId(id) && typeof accepted === "boolean") {
       log?.(webSocketLine(id, accepted ? "certificate accepted" : "certificate refused"));
-      pages.get(event.sender)?.certificate(id, accepted);
+      pages.get(event.sender)?.connections.certificate(id, accepted);
     }
   });
+
+  return () => {
+    for (const { connections, relay } of pages.values()) {
+      const closed = connections.closeAll();
+      relay.drop();
+      for (const id of closed) {
+        relay.push(id, { type: "close", code: 1006 });
+      }
+    }
+  };
 }

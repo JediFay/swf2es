@@ -631,6 +631,13 @@ function shaderPass(
 ): void {
   const use = f.shaderUse as NonNullable<FilterRecord["shaderUse"]>;
   const glsl = kernelGlslOf(use.kernel);
+  if (!glsl) {
+    pass.values = Float32Array.from([units, inset, padding, ...f.extensions, 0, 0, ...box]);
+    pass.ints = NO_INTS;
+    pass.kernel = null;
+    return;
+  }
+
   const { floats, ints } = kernelParameters(glsl, use.values);
   const first = use.kernel.inputs[0]?.index ?? -1;
   const values = [units, inset, padding, ...f.extensions, glsl.textures.length];

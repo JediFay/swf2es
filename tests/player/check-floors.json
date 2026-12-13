@@ -29,6 +29,10 @@
   "short-text-field": 14,
   "text-advanced-draw": 0,
   "text-autosize-text-later": 2,
+  "text-direction": 2,
+  "text-line": 1,
+  "text-line-reuse": 2,
   "text-snapshot-selection": 7,
+  "text-spacing": 5,
   "three-d-mixed": 0
 }

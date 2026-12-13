@@ -5,9 +5,11 @@
 import type {
   AsObject,
   ClassDesc,
+  InstanceConstructor,
   Metadata,
   Signature,
   SlotFill,
+  SlotMake,
   TraitsDesc,
   TypeRef,
   Value,
@@ -89,6 +91,14 @@ export class Traits {
   /** Once an instance is made: the fill these traits' objects use, if any, and its values by slot. */
   private filler: SlotFill | null = null;
   private slotValues: Value[] = [];
+  /** What the module compiled to make its objects' constructor, if it did (TraitsDesc.make). */
+  private make: SlotMake | null = null;
+  /**
+   * The constructor of its objects, once its class is made, if it has one
+   * (makeConstructor): compiled code's `new` of the class calls it, as
+   * `instance` does.
+   */
+  objectConstructor: InstanceConstructor | null = null;
   /** The JavaScript prototype of objects with these traits. */
   proto: AsObject;
   /** The object its methods go into now (methodHome): its prototype, or one chained below it. */
@@ -248,7 +258,14 @@ export class Traits {
         this.bindings.set(name, list);
       }
 
-      list.push({ ns, version, value });
+      // A later API can add the other half of an accessor (AIR adds
+      // PrintJob.orientation's setter). Try the pair first, so an older
+      // caller still falls through to the single accessor it can see.
+      if ((value & 7) === BIND_GetSet && list.length > 0) {
+        list.unshift({ ns, version, value });
+      } else {
+        list.push({ ns, version, value });
+      }
     }
 
     for (const [slot, value, type] of desc.defaults) {
@@ -269,7 +286,42 @@ export class Traits {
     }
 
     this.fill = desc.fill ?? null;
+    this.make = desc.make ?? null;
+    this.objectConstructor = null;
     this.allDefaults = null;
+  }
+
+  /**
+   * Make the constructor of its objects from its module's make, once its
+   * class has its base, its hooks and whether it is dynamic: not for a
+   * class whose objects a hook allocates, nor one of a slot kept in `$S`.
+   * Every allocation of the class calls it, `new` in compiled code and
+   * `instance` alike, so that the class's objects take one shape from one
+   * constructor, as V8 allocates in place where it is called by name.
+   */
+  makeConstructor(): void {
+    this.objectConstructor = null;
+    if (this.make === null || this.create !== null || this.spillsAny()) {
+      return;
+    }
+
+    this.prepare();
+    const made = this.make(this.slotValues, DynamicProperties);
+    made.prototype = this.proto;
+    this.objectConstructor = made;
+  }
+
+  /** Its slots' initial values, the base's first, found with the fill that sets them, once. */
+  private prepare(): [string, Value][] {
+    let defaults = this.allDefaults;
+    if (!defaults) {
+      defaults = this.base ? [...this.base.defaultsOf(), ...this.own] : this.own.slice();
+      this.allDefaults = defaults;
+      this.filler = this.fillOf();
+      this.slotValues = this.filler || this.make ? valuesBySlot(defaults) : [];
+    }
+
+    return defaults;
   }
 
   /**
@@ -391,14 +443,14 @@ export class Traits {
    * `properties` as its dynamic ones where given, which these must allow.
    */
   instance(properties?: DynamicProperties): AsObject {
-    const o = this.create ? this.create(this) : Object.create(this.proto);
-    o.$d = this.dynamic ? (properties ?? new DynamicProperties()) : null;
-    if (!this.allDefaults) {
-      this.allDefaults = this.base ? [...this.base.defaultsOf(), ...this.own] : this.own.slice();
-      this.filler = this.fillOf();
-      this.slotValues = this.filler ? valuesBySlot(this.allDefaults) : [];
+    const made = this.objectConstructor;
+    if (made !== null) {
+      return new made(properties);
     }
 
+    const o = this.create ? this.create(this) : Object.create(this.proto);
+    o.$d = this.dynamic ? (properties ?? new DynamicProperties()) : null;
+    const defaults = this.prepare();
     if (this.filler) {
       this.filler(o, this.slotValues);
     } else {
@@ -409,7 +461,6 @@ export class Traits {
 
       // Traits no module compiled a fill for: a catch scope's, or past
       // FILL_SLOTS, where V8 keeps no object fast anyway.
-      const defaults = this.allDefaults;
       for (let i = 0; i < defaults.length; i++) {
         o[defaults[i][0]] = defaults[i][1];
       }

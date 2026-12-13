@@ -393,7 +393,15 @@ stepping a stage pixel's texels instead, on a stage shown at three times
 its size, it strode over texels past its padding and cut a soft shadow
 off square (the `blurred-shadow` case). A
 BitmapData's pixel is a screen pixel to a draw into it, rendered at its
-samples a side. The object goes into its filter layer multisampled as
+samples a side. So is the stage's where the host draws each pixel as
+samples a side that it averages, as the test page draws Flash's grid at
+zoom 1 (`screenScale`): each filtered layer is halved to the pixels,
+filtered there and drawn back, as in a draw ([bitmaps.md](bitmaps.md)),
+since Flash filters a half-covered pixel once, covered in part. Filtered
+at the samples and averaged, an alpha offset after a thin glow filled a
+corner pixel's clear samples black where Flash's took the glow's colour,
+23 a channel off (`filter-chain-edges`). A host that draws a pixel as
+one, multisampled, filters at it as it is. The object goes into its filter layer multisampled as
 the target is, as a filtered caption's edges would otherwise be stepped
 beside its unfiltered neighbours' smooth ones; the passes themselves
 draw single-sampled ([renderer.md](../renderer.md#the-backend)).
@@ -536,9 +544,24 @@ off the list, clips by the shape; so does a timeline's mask, even with
 both cached by their places (`alpha-masks-avm1`). The view draws what is
 masked as a layer, then the mask, as it would be drawn where it stands,
 into a layer of its own inside it, which is composited onto it by its
-alpha (`ALPHA_MASK`, GL's blending keeping d × sa), and the masked layer
+alpha (`ALPHA_MASK`), and the masked layer
 is cut to the mask's rectangle, past which nothing of it shows
-(`measureLayers`). A filtered object is masked before its filters run,
+(`measureLayers`). Each premultiplied byte d of what is masked keeps
+(d × m) >> 8 of itself, m the mask's alpha, and all of itself where m
+is 255, as adl masks (`alpha-mask-arithmetic`): a level under the
+d × m / 255 that GL's blending rounds to at nearly every byte, which a
+glow after the mask then magnifies (`filter-masks`). No blending
+computes that, so the composite reads a copy of the masked layer below
+it, as the blend modes that read what is below do, in a program of its
+own (`maskedCompositeFragment`): SwiftShader runs a shader's branches not
+taken too, so that a branch of the composite program would cost every
+composite (and those GL's blending computes have one of their own,
+`plainCompositeFragment`). A filled
+shape's alpha in adl is a further level under its byte for some alphas
+(a fill of alpha 11 / 255 draws 10), which swf2es does not follow: the
+alphas a level down are those of 11, 13, 15, 45, 53, 59, 61 and the like
+and every one doubled, a set no rounding of k / 255 found reproduces.
+A filtered object is masked before its filters run,
 as with a mask by shape: what it masks and the mask's layer go in a
 layer of their own inside the filters', which takes its blend mode. A
 mask met while an alpha mask is drawn clips by its shape, so that no two

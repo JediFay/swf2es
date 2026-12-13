@@ -35,6 +35,22 @@ const NO_GAPS: readonly PixelRect[] = [];
 const NATIVE_OVER = 2048;
 const OVER = { op: "over" } as const;
 
+/**
+ * The round of change notices: a store tells the Bitmaps showing it of its
+ * first change in a round alone. They stay marked changed till a render
+ * reads and clears the marks, and a draw of a display object into a bitmap
+ * or a render keeps what it drew by when they were marked (the
+ * DisplayObject's `changedAt`): each starts a round and ends one
+ * (`noticesRead`), so a change after it marks them again. A setPixel loop
+ * over a bitmap shown then marks its Bitmap once, not once a pixel.
+ */
+let noticeRound = 0;
+
+/** A render or a draw of a display object starts or ends: the next change of each store is told. */
+export function noticesRead(): void {
+  noticeRound++;
+}
+
 /** The reciprocals Flash divides alpha out with, 8.8 fixed point. */
 const RECIPROCAL = new Uint32Array(256);
 for (let a = 1; a < 256; a++) {
@@ -61,6 +77,19 @@ export function premultiply(argb: number): number {
       (((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff) |
       ((g + (g >>> 8)) & 0xff00)) >>>
     0
+  );
+}
+
+/**
+ * `premultiply` of `rgb`'s colour at alpha `a`, as the int32 a typed array
+ * stores the same: setPixel's and setPixel32's, without premultiply's
+ * branch and uint32 result, which measured slower there in V8.
+ */
+function premultipliedBits(rgb: number, a: number): number {
+  const rb = (Math.imul(rgb & 0xff00ff, a) + 0x800080) | 0;
+  const g = ((rgb >>> 8) & 0xff) * a + 0x80;
+  return (
+    (a << 24) | (((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff) | ((g + (g >>> 8)) & 0xff00)
   );
 }
 
@@ -146,7 +175,8 @@ function setRunOf(
   } else if (from === 0 && n >= VIEWED_RUN) {
     // A Vector's elements from its start, as a rect as wide as the store takes them, into a view
     // of the run: V8 runs this loop a quarter faster than the one below (setVector-opaque in
-    // tests/bench/players.ts, 38 to 27 ms in Chrome).
+    // tests/bench/players.ts, 38 to 27 ms in Chrome). One loop walking two indices for every run
+    // was as fast as this in isolation, but 20% slower here in Chrome 159 (27 to 32.5 ms).
     const run = pixels.subarray(to, to + n);
     for (let i = 0; i < n; i++) {
       run[i] = values[i] | 0xff000000;
@@ -155,6 +185,17 @@ function setRunOf(
     for (let i = 0; i < n; i++) {
       pixels[to + i] = values[from + i] | 0xff000000;
     }
+  }
+}
+
+/**
+ * `n` of `values` from `from` into `words` from 0, as words: by a loop, as
+ * TypedArray.prototype.set from an array of doubles is slower than one in V8
+ * (82 against 33 ms for 100 copies of 640 by 480 in node 24).
+ */
+function wordsOf(words: Uint32Array, values: ArrayLike<number>, from: number, n: number): void {
+  for (let i = 0; i < n; i++) {
+    words[i] = values[from + i];
   }
 }
 
@@ -172,11 +213,13 @@ function valuesOf(values: number[], to: number, words: Uint32Array, from: number
 const NATIVE_WORDS = 1024;
 
 /**
- * A Vector's elements on their way from the native module, which writes
- * no array of numbers: so many at a time, as words that stay in the
- * processor's cache between the two.
+ * A Vector's elements on their way to or from the native module, which
+ * reads and writes no array of numbers: so many at a time, as words that
+ * stay in the processor's cache between the two. 256 KB measured best in
+ * Chrome 159: setVector-transparent 65 ms at 64 KB, 53-57.5 at 256 KB and
+ * 57-60.5 at 1 MB, with getVector the same way.
  */
-const SCRATCH = new Uint32Array(1 << 14);
+const SCRATCH = new Uint32Array(1 << 16);
 
 /** The bytes of `n` of `words` from `at`. */
 function bytesOf(words: Uint32Array, at: number, n: number): Uint8Array {
@@ -358,6 +401,8 @@ export class BitmapStore {
   private opaqueCopy: Uint32Array | null = null;
   private opaqueVersion = -1;
   disposed = false;
+  /** The notice round (`noticeRound`) the views were last told of a change in. */
+  private noticed = -1;
   /**
    * The Bitmaps showing the store, told of each change so the renderer
    * looks at them; held weakly, so a Bitmap taken off the display list
@@ -670,7 +715,8 @@ export class BitmapStore {
       return;
     }
 
-    this.pixels[y * this.width + x] = this.premultiplied(argb);
+    const i = y * this.width + x;
+    this.pixels[i] = this.transparent ? premultipliedBits(argb, argb >>> 24) : argb | 0xff000000;
     this.changed();
   }
 
@@ -680,8 +726,11 @@ export class BitmapStore {
       return;
     }
 
-    const alpha = unmultiply(this.pixels[y * this.width + x]) & 0xff000000;
-    this.pixels[y * this.width + x] = this.premultiplied((alpha | (rgb & 0xffffff)) >>> 0);
+    // An opaque store's pixel is the colour at alpha 255; a transparent one's keeps its alpha,
+    // which a premultiplied pixel holds as it is.
+    const pixels = this.pixels;
+    const i = y * this.width + x;
+    pixels[i] = this.transparent ? premultipliedBits(rgb, pixels[i] >>> 24) : rgb | 0xff000000;
     this.changed();
   }
 
@@ -694,9 +743,17 @@ export class BitmapStore {
     const pixel = this.premultiplied(argb);
     const before = this.version;
     const fullFill = c.width === this.width && c.height === this.height ? pixel : null;
-    if (!this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
-      for (let y = c.y; y < c.y + c.height; y++) {
-        this.pixels.fill(pixel, y * this.width + c.x, y * this.width + c.x + c.width);
+    // The GPU's copy filled only where it is newer: no closure made for a fill on the CPU.
+    if (!this.gpuNewer || !this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
+      const pixels = this.pixels;
+      const width = this.width;
+      if (c.width === width) {
+        // Rows as wide as the store follow one another: one range.
+        pixels.fill(pixel, c.y * width, (c.y + c.height) * width);
+      } else {
+        for (let y = c.y; y < c.y + c.height; y++) {
+          pixels.fill(pixel, y * width + c.x, y * width + c.x + c.width);
+        }
       }
 
       this.changed();
@@ -1039,10 +1096,31 @@ export class BitmapStore {
     const pixels = this.pixels;
     const count = Math.min(values.length, c.width * c.height);
     const run = c.width === this.width ? count : c.width;
-    // Here alone: taking an array's numbers as words costs what premultiplying them does, and
-    // the native module would then save little.
+    // A transparent store's long runs: the numbers copied as words into the scratch row, which
+    // stays in the processor's cache, then premultiplied four at a time in the native module
+    // (setVector-transparent in tests/bench/players.ts, 116 to 64 ms in Chrome). An opaque
+    // store's loop here costs what that copy alone does, so it stays.
+    const kernel = this.transparent ? wordsKernel(run) : null;
     for (let k = 0, row = c.y * this.width + c.x; k < count; k += run, row += this.width) {
-      setRunOf(pixels, row, values, k, Math.min(run, count - k), this.transparent);
+      const n = Math.min(run, count - k);
+      let done = 0;
+      while (kernel && done < n) {
+        const m = Math.min(SCRATCH.length, n - done);
+        wordsOf(SCRATCH, values, k + done, m);
+        const made =
+          kernel.words(
+            bytesOf(pixels, row + done, m),
+            bytesOf(SCRATCH, 0, m),
+            WORDS_PREMULTIPLY,
+            false,
+          ) >> 2;
+        done += made;
+        if (made < m) {
+          break;
+        }
+      }
+
+      setRunOf(pixels, row + done, values, k + done, n - done, this.transparent);
     }
 
     this.changed();
@@ -1208,11 +1286,17 @@ export class BitmapStore {
     return new BitmapStore(width, height, this.transparent, 0, pixels);
   }
 
-  /** A change: counted, and told to each Bitmap showing the store. */
+  /** A change: counted, and told to each Bitmap showing the store, but once a round (`noticeRound`). */
   changed(): void {
     this.smaller = null;
     this.mipWindow = null;
     this.version++;
+    // Disposed, they are told whatever they were told: what they show is gone.
+    if (this.noticed === noticeRound && !this.disposed) {
+      return;
+    }
+
+    this.noticed = noticeRound;
     for (const ref of this.views) {
       const view = ref.deref();
       if (view) {

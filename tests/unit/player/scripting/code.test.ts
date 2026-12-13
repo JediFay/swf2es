@@ -598,11 +598,27 @@ test("a stack limit the page froze makes a check fail closed, not throw", async 
   try {
     assert.equal(scripting.code.callerUrl(0), null);
     assert.deepEqual(scripting.code.securityUrls(0), [scripting.url]);
+    assert.equal(scripting.code.hasMultipleUrls(), false);
   } finally {
     if (descriptor) {
       Object.defineProperty(Error, "stackTraceLimit", descriptor);
     }
   }
+});
+
+test("startTimer skips stack capture while only one SWF has loaded code", async () => {
+  const scripting = new Scripting(await createCodegen(wasm), { url: "https://main.test/a.swf" });
+  let captures = 0;
+  const orig = scripting.code.runningUrl.bind(scripting.code);
+  scripting.code.runningUrl = () => {
+    captures++;
+    return orig();
+  };
+  const dummy = {} as never;
+  scripting.timers.startTimer(dummy, 10, null);
+  scripting.timers.stopTimer(dummy);
+  assert.equal(captures, 0);
+  assert.equal(scripting.code.hasMultipleUrls(), false);
 });
 
 /** A Code over a compiler whose compactStep gives `answers` in turn, and the time each call was given. */

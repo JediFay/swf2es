@@ -414,11 +414,9 @@ export const filterCases: PlayerCase[] = [
     script: "StaticTextFilters",
     frames: 1,
     capture: [1],
-    // The glyphs' edges, where the sharp shadow meets the glow, differ by
-    // up to 52 a channel along some 120 pixels: the page's four samples a
-    // pixel against adl's whole pixels, as for `filters`.
+    // Filtered at the page's pixels, as adl filters them: within 2 a channel.
     tolerance: 32,
-    maxOutliers: 200,
+    maxOutliers: 0,
   },
   {
     // A filtered Shape in a 9-slice panel whose slice moves as a sibling grows
@@ -440,7 +438,7 @@ export const filterCases: PlayerCase[] = [
     script: "FilterFarShadow",
     frames: 1,
     capture: [1],
-    // The page blurs at its four samples a pixel, as the filters case says.
+    // Filtered at the page's pixels, as the filters case says: within 2 a channel.
     tolerance: 8,
     maxOutliers: 0,
   },
@@ -483,11 +481,10 @@ export const filterCases: PlayerCase[] = [
     script: "FilteredColors",
     frames: 2,
     capture: [1, 2],
-    // Within 5 a channel but for 94 (68 pixels; the budget is that count, no margin): the corners
-    // of a glow under an alpha offset, as in blend-filtered-alpha, up to 62 off; a glow's edge
-    // along a mask's, 35; a bitmap's, 10.
+    // Within 5 a channel but for 52 (37 pixels; the budget is that count, no margin): a glow's
+    // edge along a mask's, up to 39 off; a bitmap's, 8.
     tolerance: 5,
-    maxOutliers: 94,
+    maxOutliers: 52,
   },
   {
     name: "filter-objects",
@@ -555,9 +552,7 @@ export const filterCases: PlayerCase[] = [
     script: "BevelDraw",
     frames: 1,
     capture: [1],
-    // The page blurs at its four samples a pixel, where adl blurs whole
-    // pixels, and off the axes adl reads its offset a 256th further out:
-    // within 12 a channel, most within 4.
+    // Off the axes adl reads its offset a 256th further out: within 2 a channel.
     tolerance: 12,
     maxOutliers: 0,
   },
@@ -576,11 +571,10 @@ export const filterCases: PlayerCase[] = [
     script: "GradientDraw",
     frames: 1,
     capture: [1],
-    // The page blurs at its four samples a pixel, where adl blurs whole
-    // pixels: within 12 a channel, but for the corners of a bevel at 45°,
-    // where adl reads its offset a 256th further out (5, up to 18).
+    // Within 12 a channel, at the corners of a bevel at 45°, where adl reads its offset a 256th
+    // further out.
     tolerance: 12,
-    maxOutliers: 5,
+    maxOutliers: 0,
   },
   {
     name: "displacement-map",
@@ -626,11 +620,10 @@ export const filterCases: PlayerCase[] = [
     script: "FiltersDraw",
     frames: 1,
     capture: [1],
-    // The page blurs at its four samples a pixel and averages them, where
-    // adl blurs whole pixels: within 4 a channel but along the glows'
-    // edges, up to 11, 12 channels beyond 8.
+    // The page filters each pixel once its samples are averaged, as adl filters whole pixels:
+    // within 3 a channel.
     tolerance: 8,
-    maxOutliers: 20,
+    maxOutliers: 0,
   },
   {
     // Filtered objects drawn into bitmaps at low, medium and high quality, at 1, 2 and 4 samples
@@ -654,36 +647,34 @@ export const filterCases: PlayerCase[] = [
     // A colour matrix's alpha offset and a convolution's bias, which adl fills over the object's
     // bitmap grown by the filters before them alone, a pixel wider right and down where a Shape
     // reaches that edge, in a container too, then read by a blur, a shadow or a glow; on the stage
-    // and drawn into bitmaps (scripts/FilterChainEdges.as). Within 14 a channel but at 169
-    // channels (135 pixels, the same on every run of the pinned browser; the budget is that count,
+    // and drawn into bitmaps (scripts/FilterChainEdges.as). Within 14 a channel but at 36
+    // channels (32 pixels, the same on every run of the pinned browser; the budget is that count,
     // no margin), up to 128, where an alpha offset magnifies the straight colour of a level's
-    // difference at a low alpha: after a blur or a glow, at a circle's anti-aliased edge, and on
-    // the stage, which filters its samples. Within the 14: in a draw, [alpha offset, shadow]'s
-    // shadow reaches a column past adl's rect, as the shadow's layer is not cut at it (44 pixels,
-    // up to 13).
+    // difference at a low alpha: after a blur or a glow, at a circle's anti-aliased edge. Within
+    // the 14: in a draw, [alpha offset, shadow]'s shadow reaches a column past adl's rect, as the
+    // shadow's layer is not cut at it (44 pixels, up to 13).
     name: "filter-chain-edges",
     swf: (abc) => bare(abc, 1, "FilterChainEdges", 320, 1060),
     script: "FilterChainEdges",
     frames: 1,
     capture: [1],
     tolerance: 14,
-    maxOutliers: 169,
+    maxOutliers: 36,
   },
   {
     // As "filter-chain-edges" on turned and scaled Shapes, whose bitmap in adl has a pixel more
     // right and down only where a Shape's edge lands far enough into a pixel
-    // (scripts/FilterEdgesTurned.as). Within 14 a channel but at 606 channels, up to 127, where
-    // an alpha offset or a bias magnifies a trace of coverage: along the turned squares' edges,
-    // where adl's anti-aliasing leaves a pixel clear that swf2es covers a little, and on the stage,
-    // where swf2es filters a half-covered pixel's samples, as many of them as the edges cross,
-    // which adl filters once covered. A column or row past adl's bitmap would add some 60 more.
+    // (scripts/FilterEdgesTurned.as). Within 14 a channel but at 124 channels, up to 115, where
+    // an alpha offset or a bias magnifies a trace of coverage along the turned squares' edges,
+    // where adl's anti-aliasing leaves a pixel clear that swf2es covers a little. A column or row
+    // past adl's bitmap would add some 60 more.
     name: "filter-edges-turned",
     swf: (abc) => bare(abc, 1, "FilterEdgesTurned", 320, 450),
     script: "FilterEdgesTurned",
     frames: 1,
     capture: [1],
     tolerance: 14,
-    maxOutliers: 620,
+    maxOutliers: 124,
   },
   {
     // Filtered objects in filtered objects: the renderer draws the inner ones a level before
@@ -693,8 +684,7 @@ export const filterCases: PlayerCase[] = [
     script: "FiltersNested",
     frames: 1,
     capture: [1],
-    // As "filters": the page's samples against adl's whole pixels, up to 12 a channel in the
-    // shadow of 0.6 alpha round the two glows, and along the multiplied shadow's edge.
+    // As "filters": within 1 a channel.
     tolerance: 12,
     maxOutliers: 0,
   },
@@ -717,7 +707,7 @@ export const filterCases: PlayerCase[] = [
     script: "FiltersEmpty",
     frames: 1,
     capture: [1],
-    // As "filters": the page's samples against adl's whole pixels.
+    // As "filters": within 1 a channel.
     tolerance: 8,
     maxOutliers: 0,
   },
@@ -801,10 +791,10 @@ export const filterCases: PlayerCase[] = [
     script: "FilterCache",
     frames: 7,
     capture: [1, 2, 3, 4, 5, 6, 7],
-    // As "filters": the page's samples against adl's whole pixels, here
-    // along the turned square's blurred edges, up to 12 a channel.
+    // Within 8 a channel but for 25 channels (the budget is that count, no margin), up to 13,
+    // along the turned square's blurred edges.
     tolerance: 8,
-    maxOutliers: 60,
+    maxOutliers: 25,
   },
   {
     // The clear pixels of the bitmap adl draws a display object's filters into, cleared by a child
@@ -847,6 +837,28 @@ export const filterCases: PlayerCase[] = [
       "it, though its bitmap is as wide as adl's",
   },
   {
+    // Masks by alpha of every alpha over squares of four alphas, and nested
+    // (scripts/AlphaMaskArithmetic.as): (c × m) >> 8 to the byte, as adl masks.
+    name: "alpha-mask-arithmetic",
+    swf: (abc) => bare(abc, 1, "AlphaMaskArithmetic", 512, 20),
+    script: "AlphaMaskArithmetic",
+    frames: 1,
+    capture: [1],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    // As alpha-mask-arithmetic on a colour's three channels, each of them masked so
+    // (scripts/AlphaMaskColor.as).
+    name: "alpha-mask-color",
+    swf: (abc) => bare(abc, 1, "AlphaMaskColor", 512, 20),
+    script: "AlphaMaskColor",
+    frames: 1,
+    capture: [1],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     // A script's masks on filtered objects, by shape and by alpha, which adl applies before the
     // filters, and the kept output following a mask moved, redrawn and taken off
     // (scripts/FilterMasks.as).
@@ -855,10 +867,11 @@ export const filterCases: PlayerCase[] = [
     script: "FilterMasks",
     frames: 4,
     capture: [2, 4],
-    // The glows' rounding, within 4 a channel; the turned mask's edges, anti-aliased by adl and
-    // multisampled here, up to 28 a channel along them: some 150 channels beyond 4.
+    // The glows' rounding, within 4 a channel, but for 88 channels (the budget is that count, no
+    // margin): the turned mask's edges, anti-aliased by adl and multisampled here, up to 31 a
+    // channel along them.
     tolerance: 4,
-    maxOutliers: 160,
+    maxOutliers: 88,
   },
   {
     name: "filter-clip-depth",

@@ -27,7 +27,7 @@ function bridge(paths: string[]) {
     },
   };
   let allowed = true;
-  bridgeFiles(
+  const revoke = bridgeFiles(
     () => allowed,
     () => owner,
     () => true,
@@ -44,6 +44,7 @@ function bridge(paths: string[]) {
     invoke,
     contents,
     host,
+    revoke,
     deny: () => {
       allowed = false;
     },
@@ -156,4 +157,16 @@ test("navigation revokes existing grants and untrusted callers cannot open dialo
   };
   assert.deepEqual(await b.invoke("files:browse", [], false), []);
   assert.equal(await b.invoke("files:save", "selected.txt"), null);
+});
+
+test("the reset hook returned by bridgeFiles revokes active file grants", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "swf2es-file-reset-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, "selected.txt");
+  await writeFile(file, "selected");
+  const b = bridge([file]);
+  const selected = await b.invoke("files:browse", [], false);
+  assert.equal(new TextDecoder().decode(await b.invoke("files:read", selected[0].id)), "selected");
+  b.revoke();
+  await assert.rejects(b.invoke("files:read", selected[0].id), /invalid file capability/);
 });

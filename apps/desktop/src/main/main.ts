@@ -58,6 +58,7 @@ import {
   current,
   movieFromArguments,
   networkMovie,
+  onMovieReset,
   openAir,
   openChosen,
   openEntry,
@@ -337,18 +338,20 @@ function createWindow(): void {
 }
 
 function listen(): void {
-  bridgeFiles(
-    trusted,
-    () => window,
-    () => {
-      if (performance.now() - gestureAt > GESTURE_MS) {
-        return false;
-      }
+  onMovieReset(
+    bridgeFiles(
+      trusted,
+      () => window,
+      () => {
+        if (performance.now() - gestureAt > GESTURE_MS) {
+          return false;
+        }
 
-      gestureAt = Number.NEGATIVE_INFINITY;
-      return true;
-    },
-    { ipcMain, dialog },
+        gestureAt = Number.NEGATIVE_INFINITY;
+        return true;
+      },
+      { ipcMain, dialog },
+    ),
   );
   ipcMain.handle("desktop:start", (event): StartState => {
     if (!trusted(event)) {
@@ -410,12 +413,16 @@ function listen(): void {
       void chooseLibrary(name);
     }
   });
-  bridgeSockets(trusted, permitSocket, netLog, logSockets, {
-    proxy,
-    warn,
-    application: () => sandbox.application,
-  });
-  bridgeWebSockets(trusted, permitWebSocket, webSocketOptions, netLog, logSockets, via);
+  onMovieReset(
+    bridgeSockets(trusted, permitSocket, ipcMain, netLog, logSockets, {
+      proxy,
+      warn,
+      application: () => sandbox.application,
+    }),
+  );
+  onMovieReset(
+    bridgeWebSockets(trusted, permitWebSocket, webSocketOptions, ipcMain, netLog, logSockets, via),
+  );
   ipcMain.handle("net:fetch", (event, id: unknown, request: unknown, stream: unknown) => {
     if (!trusted(event) || typeof id !== "number") {
       throw new Error("not the app's page");

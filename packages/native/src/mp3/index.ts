@@ -10,6 +10,7 @@ interface Exports {
   decode(length: number): number;
   channels(): number;
   rate(): number;
+  reset(): void;
 }
 
 let compiled: WebAssembly.Module | null = null;
@@ -48,6 +49,7 @@ export class Mp3Decoder {
     }
 
     this.wasm = new WebAssembly.Instance(compiled).exports as unknown as Exports;
+    // Its buffers are static (root.zig): measured once, as its memory never grows.
     track(this.wasm.memory);
     this.input = new Uint8Array(this.wasm.memory.buffer, this.wasm.input(), 4096);
     this.pcm = new Float32Array(this.wasm.memory.buffer, this.wasm.output(), 2304);
@@ -69,5 +71,10 @@ export class Mp3Decoder {
 
   get rate(): number {
     return this.wasm.rate();
+  }
+
+  /** Clear the bit reservoir and synthesis state so the instance can start a fresh stream. */
+  reset(): void {
+    this.wasm.reset();
   }
 }

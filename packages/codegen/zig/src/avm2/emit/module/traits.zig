@@ -7,6 +7,7 @@ const Error = Allocator.Error;
 const Diagnostics = @import("../../abc/errors.zig").Diagnostics;
 const SlotIds = @import("../../link/bindings.zig").SlotIds;
 const refs = @import("../refs.zig");
+const stack_names = @import("../stack-names.zig");
 const C = @import("../../abc/constants.zig");
 const module_ = @import("../module.zig");
 const ModuleEmitter = module_.ModuleEmitter;
@@ -14,9 +15,18 @@ const ModuleEmitter = module_.ModuleEmitter;
 /// The most slots a traits' fill sets (module.ts tells why).
 const FILL_SLOTS: u32 = 1 << 16;
 
+comptime {
+    // make() reads what fill() found, which it finds for every traits make is written for.
+    std.debug.assert(refs.SPILL_SLOTS <= FILL_SLOTS);
+}
+
+/// Whether traits() writes a constructor of the traits' objects (make),
+/// and whether it gives each its own dynamic properties.
+pub const Made = enum { none, sealed, dynamic };
+
 /// Traits t as { slots, defaults, types, bindings, methods }, resolved
 /// here; or the VerifyError resolving them gives (module.ts tells why).
-pub fn traits(self: *ModuleEmitter, t: u32) Error!void {
+pub fn traits(self: *ModuleEmitter, t: u32, made: Made) Error!void {
     const o = self.out();
     const domain = self.domain;
     const table = &domain.traits;
@@ -123,7 +133,68 @@ pub fn traits(self: *ModuleEmitter, t: u32) Error!void {
     try o.text("]");
     try self.meta(t);
     try self.fill(t);
+    if (made != .none) {
+        try self.make(t, made == .dynamic);
+    }
+
     try o.text(" }");
+}
+
+/// Instance traits t's `make`, where its objects keep every slot in a
+/// property of their own: `(v, D) => ({"name": function () { this.$d =
+/// null; this.$n = ...; ... }})["name"]`, a constructor of the class's
+/// objects, named as a stack trace names the class, so that a heap
+/// snapshot shows them by it. The runtime makes one for each class it
+/// makes, its prototype the traits', and every allocation of the class
+/// calls it: V8 inlines a constructor's allocation where it is called by
+/// name, and removes an object that does not escape, which Object.create
+/// called for every class from one place it does not. It sets `$d`, a
+/// dynamic class's from its argument or a new D, and every slot as fill
+/// does, from the values fill() found.
+pub fn make(self: *ModuleEmitter, t: u32, dynamic: bool) Error!void {
+    const table = &self.domain.traits;
+    const count = table.slotCount.get(t);
+    if (count > refs.SPILL_SLOTS) {
+        return;
+    }
+
+    const o = self.out();
+    try o.text(", make: (v, D) => ({");
+    try className(self, t);
+    try o.text(if (dynamic) ": function (d) { this.$d = d ?? new D();" else ": function () { this.$d = null;");
+    var s = count;
+    while (s > 0) {
+        s -= 1;
+        if (self.fillAbc.items[s] < 0) {
+            continue;
+        }
+
+        try o.text(" this.$");
+        try o.uint(s);
+        try o.text(" = ");
+        try self.fillValue(t, s);
+        try o.text(";");
+    }
+
+    try o.text(" }})[");
+    try className(self, t);
+    try o.text("]");
+}
+
+/// Instance traits t's class's name as a string literal, as a stack trace shows it.
+fn className(self: *ModuleEmitter, t: u32) Error!void {
+    const domain = self.domain;
+    const table = &domain.traits;
+    const o = self.out();
+    const name = stack_names.classNameOf(domain, table.abc.get(t), table.owner.get(t));
+    try o.byte('"');
+    if (stack_names.showsUri(domain, name.ns)) {
+        try o.chars(domain.stringOf(domain.nsUri.get(name.ns)));
+        try o.text("::");
+    }
+
+    try o.chars(domain.stringOf(name.id));
+    try o.byte('"');
 }
 
 /// Traits t's `fill`, when it has slots: `(o, v) => { o.$n = ...; ... }`,

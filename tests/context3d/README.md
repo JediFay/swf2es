@@ -18,6 +18,8 @@ node tests/context3d/stress.ts --loads 200
 # Backend timings, completed draws and GL call counts:
 node tests/context3d/bench.ts --gpu
 node tests/context3d/bench.ts /path/to/before /path/to/after --gpu --runs 3
+# setProgramConstantsFromByteArray before each few draws, in a SWF (ConstantsBench.as):
+node tests/context3d/constants-bench.ts [runs] [--gpu]
 ```
 
 `bench.ts` alternates two built checkouts and checks their first/last frame hashes.

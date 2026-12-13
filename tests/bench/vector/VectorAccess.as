@@ -1,10 +1,10 @@
 // Indexed access to Vectors of int, Number, String, Object and a class,
 // beside the same work on Arrays: reads in a loop to a hoisted length and to
 // v.length, writes, read-modify-write, fixed and growable Vectors, growth by
-// index, push and pop, and access through an untyped reference. Each section
-// traces what it sums, so that players are compared by their output; the
-// writes come after the reads of the same elements, so the sums read what
-// was built.
+// index, push and pop (on a Vector of uint too), and access through an
+// untyped reference. Each section traces what it sums, so that players are
+// compared by their output; the writes come after the reads of the same
+// elements, so the sums read what was built.
 
 // As mxmlc compiles by default: push and pop are the AS3 methods of Vector
 // and Array, not their prototypes' functions.
@@ -25,6 +25,7 @@ const N:int = 10000;
 var marker:Object = {};
 var ints:Vector.<int> = new Vector.<int>();
 var fixedInts:Vector.<int> = new Vector.<int>(N, true);
+var uints:Vector.<uint> = new Vector.<uint>();
 var numbers:Vector.<Number> = new Vector.<Number>();
 var fixedNumbers:Vector.<Number> = new Vector.<Number>(N, true);
 var strings:Vector.<String> = new Vector.<String>();
@@ -39,6 +40,7 @@ for (var k:int = 0; k < N; k++)
 {
 	ints.push(k);
 	fixedInts[k] = k;
+	uints.push(k);
 	numbers.push(k + 0.5);
 	fixedNumbers[k] = k + 0.5;
 	strings.push("s" + k);
@@ -110,6 +112,23 @@ function intAppend(v:Vector.<int>):int
 function intPushPop(v:Vector.<int>):int
 {
 	var sum:int = 0;
+	var n:int = v.length;
+	for (var i:int = 0; i < n; i++)
+	{
+		v.push(i);
+	}
+
+	for (var j:int = 0; j < n; j++)
+	{
+		sum += v.pop();
+	}
+
+	return sum;
+}
+
+function uintPushPop(v:Vector.<uint>):Number
+{
+	var sum:Number = 0;
 	var n:int = v.length;
 	for (var i:int = 0; i < n; i++)
 	{
@@ -573,6 +592,7 @@ bench("int-write-fixed", 6000, intWrite, fixedInts);
 bench("int-write-untyped", 1000, untypedWrite, ints);
 bench("int-append", 600, intAppend, ints);
 bench("int-push-pop", 400, intPushPop, ints);
+bench("uint-push-pop", 400, uintPushPop, uints);
 
 bench("number-read", 5000, numberRead, numbers);
 bench("number-read-length", 5000, numberReadLength, numbers);

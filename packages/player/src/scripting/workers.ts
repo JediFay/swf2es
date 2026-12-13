@@ -272,7 +272,7 @@ export class Workers {
           swf,
           url: this.s.url,
           base: this.s.base,
-          sandboxType: this.s.sandboxType,
+          sandboxType: backgroundSandbox(this.s.sandboxType),
           air: this.s.air,
           libraries: this.libraries,
           imports: this.s.imports.handed(),
@@ -1143,4 +1143,13 @@ export class Workers {
       }
     }
   }
+}
+
+/**
+ * Sandbox for a background worker: Flash keeps the primordial's URL
+ * and demotes local and application sandboxes to localWithNetwork,
+ * leaving remote as remote.
+ */
+function backgroundSandbox(sandboxType: string): string {
+  return sandboxType === "remote" ? "remote" : "localWithNetwork";
 }

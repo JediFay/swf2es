@@ -33,11 +33,12 @@ pub fn compare(em: *MethodEmitter, i: u32, op: IrOp, not: bool) Error!void {
     var runtime: []const u8 = "";
     switch (op) {
         .equals => {
-            js = if (numeric or strings or objects) " == " else "";
+            js = if (numeric or strings or objects or nullEquals(em, a, b)) " == " else "";
             runtime = "rt.equals(";
         },
         .strictequals => {
-            js = if ((af and bf) or (isPrimitive(em, a) and isPrimitive(em, b)) or objects) " === " else "";
+            js = if ((af and bf) or (isPrimitive(em, a) and isPrimitive(em, b)) or objects or
+                notFloat(em, a) or notFloat(em, b)) " === " else "";
             runtime = "rt.strictEquals(";
         },
         .lessthan => {
@@ -63,6 +64,17 @@ pub fn compare(em: *MethodEmitter, i: u32, op: IrOp, not: bool) Error!void {
             try out.text("!");
         }
 
+        if (op != .equals and op != .strictequals and guardsNumbers(em, a, b)) {
+            return numberGuard(em, i, js: {
+                break :js switch (op) {
+                    .lessthan => " < ",
+                    .lessequals => " <= ",
+                    .greaterthan => " > ",
+                    else => " >= ",
+                };
+            }, runtime);
+        }
+
         return call2(em, runtime, i);
     }
 
@@ -71,6 +83,99 @@ pub fn compare(em: *MethodEmitter, i: u32, op: IrOp, not: bool) Error!void {
     try out.text(js);
     try em.numberReg(b);
     try out.text(")");
+}
+
+/// Whether a == b is JavaScript's ==: one is null or undefined and the
+/// other of a type that cannot hold an XML or XMLList, the only values
+/// whose == hook (XMLObject's) gives something else for them; any other
+/// object is equal to neither, a number or string too, and null and
+/// undefined to each other (AvmCore::equals).
+fn nullEquals(em: *MethodEmitter, a: i32, b: i32) bool {
+    return (isNullish(em, a) and unhooked(em, b)) or (isNullish(em, b) and unhooked(em, a));
+}
+
+fn isNullish(em: *MethodEmitter, r: i32) bool {
+    return em.regType[@intCast(r)].isBuiltin(em.domain.nullType) or em.builtinOf(r) == .void;
+}
+
+/// Whether register r's type keeps out XML and XMLList: not * nor Object,
+/// and neither final class itself, which implement no interface.
+fn unhooked(em: *MethodEmitter, r: i32) bool {
+    const ty = em.regType[@intCast(r)];
+    const bt = em.builtinOf(r);
+    return bt != .any and bt != .object and
+        !ty.isBuiltin(em.domain.xmlType) and !ty.isBuiltin(em.domain.xmlListType);
+}
+
+/// Whether register r's type keeps out float, whose values are the only
+/// ones strictEquals compares otherwise than JavaScript's === does: a
+/// float beside any other value is never equal to it, as === finds a
+/// FloatValue unequal to anything but itself.
+fn notFloat(em: *MethodEmitter, r: i32) bool {
+    const ty = em.regType[@intCast(r)];
+    return switch (em.builtinOf(r)) {
+        .void, .boolean, .int, .uint, .number, .string, .namespace => true,
+        .other => ty.isTraits() and switch (em.domain.traits.kind.get(ty.index())) {
+            .instance, .class, .null => true,
+            else => false,
+        },
+        .any, .object, .float => false,
+    };
+}
+
+/// Whether register r may hold a number its type does not say: * or Object.
+fn mayBeNumber(em: *MethodEmitter, r: i32) bool {
+    const bt = em.builtinOf(r);
+    return bt == .any or bt == .object;
+}
+
+/// Whether an operation on a and b that is the runtime's may test inline
+/// for the case both are numbers, which its helper takes first: each is a
+/// number or may be one, and neither is read null checked, a read that
+/// must come first and once.
+fn guardsNumbers(em: *MethodEmitter, a: i32, b: i32) bool {
+    return (isNumeric(em, a) or mayBeNumber(em, a)) and
+        (isNumeric(em, b) or mayBeNumber(em, b)) and
+        a != em.pendingNull and b != em.pendingNull;
+}
+
+/// `(typeof a === "number" && typeof b === "number" ? a op b : rt.f(a, b))`
+/// for instruction i, testing only the operands whose types do not say
+/// they are numbers (a Boolean's too, which `op` converts as the helper
+/// does): the helper's own first case, inline, so that plain numbers in
+/// untyped code call nothing. guardsNumbers tells when it may.
+pub fn numberGuard(em: *MethodEmitter, i: u32, js: []const u8, runtime: []const u8) Error!void {
+    const out = &em.out;
+    const a = em.src(i, 0);
+    const b = em.src(i, 1);
+    try out.byte('(');
+    if (mayBeNumber(em, a)) {
+        try out.text("typeof ");
+        try em.regAgain(a);
+        try out.text(" === \"number\"");
+        if (mayBeNumber(em, b)) {
+            try out.text(" && ");
+        }
+    }
+
+    if (mayBeNumber(em, b)) {
+        try out.text("typeof ");
+        try em.regAgain(b);
+        try out.text(" === \"number\"");
+    }
+
+    try out.text(" ? ");
+    try em.regAgain(a);
+    try out.text(js);
+    try em.regAgain(b);
+    try out.text(" : ");
+    try call2(em, runtime, i);
+    try out.byte(')');
+}
+
+/// Whether add i may test for two numbers inline (numberGuard).
+pub fn addGuards(em: *MethodEmitter, i: u32) bool {
+    return guardsNumbers(em, em.src(i, 0), em.src(i, 1));
 }
 
 /// Whether register r holds null or an object that AS3's == compares by
@@ -268,6 +373,12 @@ pub fn conversion(em: *MethodEmitter, i: u32, op: IrOp, unboxed: bool) Error!voi
         .convert_d, .coerce_d => try convert(em, "", s, domain.numberType, from, false),
         .convert_b, .coerce_b => try convert(em, "", s, domain.booleanType, from, false),
         .convert_s => {
+            // A string constant is itself, as ASC converts an object literal's keys.
+            const copy = em.copyOf[@intCast(s)];
+            if (copy.isConstant() and em.ir.op[copy.instruction()] == .pushstring) {
+                return em.reg(s);
+            }
+
             // Unlike coerce_s, null and undefined become "null" and "undefined".
             try em.out.text("rt.toString(");
             try em.reg(s);
@@ -347,12 +458,31 @@ pub fn convert(em: *MethodEmitter, prefix: []const u8, r: i32, ty: TypeId, from:
         },
         .number => if (numeric) {
             try operand(em, prefix, r);
+        } else if ((fromBt == .any or fromBt == .object) and (prefix.len > 0 or r != em.pendingNull)) {
+            // toNumber's first case inline, as numberGuard.
+            try out.text("(typeof ");
+            try operandAgain(em, prefix, r);
+            try out.text(" === \"number\" ? ");
+            try operandAgain(em, prefix, r);
+            try out.text(" : rt.toNumber(");
+            try operand(em, prefix, r);
+            try out.text("))");
         } else {
             try out.text("rt.toNumber(");
             try operand(em, prefix, r);
             try out.text(")");
         },
-        .boolean => if (fromBt == .float or fromBt == .any or fromBt == .object) {
+        .boolean => if ((fromBt == .any or fromBt == .object) and (prefix.len > 0 or r != em.pendingNull)) {
+            // toBoolean's own `!!` but for objects, of which a float is not
+            // a JavaScript truth value.
+            try out.text("(typeof ");
+            try operandAgain(em, prefix, r);
+            try out.text(" !== \"object\" ? !!");
+            try operandAgain(em, prefix, r);
+            try out.text(" : rt.toBoolean(");
+            try operand(em, prefix, r);
+            try out.text("))");
+        } else if (fromBt == .float or fromBt == .any or fromBt == .object) {
             try out.text("rt.toBoolean(");
             try operand(em, prefix, r);
             try out.text(")");
@@ -406,6 +536,15 @@ fn classParameter(em: *MethodEmitter, prefix: []const u8, r: i32, ty: TypeId) Er
     try out.text(", ");
     try refs.typeRef(em, ty);
     try out.text("))");
+}
+
+/// operand, read once more after: a held text stays held (regAgain).
+fn operandAgain(em: *MethodEmitter, prefix: []const u8, r: i32) Error!void {
+    if (prefix.len > 0) {
+        return operand(em, prefix, r);
+    }
+
+    try em.regAgain(r);
 }
 
 fn operand(em: *MethodEmitter, prefix: []const u8, r: i32) Error!void {

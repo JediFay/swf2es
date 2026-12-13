@@ -174,8 +174,11 @@ export interface ShapeSpec {
     commands: PathCommand[];
     styles?: { fills: ShapeSpec["fills"]; lines?: ShapeSpec["lines"] };
   }[];
-  /** 1 DefineShape (RGB), 3 DefineShape3 (RGBA), 4 DefineShape4 (RGBA, LINESTYLE2). */
-  version?: 1 | 3 | 4;
+  /**
+   * 1 DefineShape (RGB), 2 DefineShape2 (RGB, extended style counts),
+   * 3 DefineShape3 (RGBA), 4 DefineShape4 (RGBA, LINESTYLE2).
+   */
+  version?: 1 | 2 | 3 | 4;
   /**
    * The styles brought by a style change at the records' start, the
    * shape's own lists empty, as some tools write even a DefineShape though
@@ -212,7 +215,7 @@ export interface GradientFillSpec {
   focal?: number;
 }
 
-/** A DefineShape, DefineShape3 or DefineShape4 tag. */
+/** A DefineShape, DefineShape2, DefineShape3 or DefineShape4 tag. */
 export function shape(spec: ShapeSpec): Uint8Array {
   const version = spec.version ?? 1;
   const alpha = version >= 3;
@@ -257,13 +260,16 @@ export function shape(spec: ShapeSpec): Uint8Array {
       }
     }
   };
+  // From DefineShape2, 255 or more styles take an extended count.
+  const count = (n: number) => (n >= 0xff && version >= 2 ? w.u8(0xff).u16(n) : w.u8(n));
   const styles = (fills = spec.fills, lines = spec.lines ?? []) => {
-    w.align().u8(fills.length);
+    w.align();
+    count(fills.length);
     for (const f of fills) {
       fillStyle(f);
     }
 
-    w.u8(lines.length);
+    count(lines.length);
     for (const l of lines) {
       w.u16(l.width);
       if (version === 4) {
@@ -298,7 +304,7 @@ export function shape(spec: ShapeSpec): Uint8Array {
     w.ub(4, bits[0]).ub(4, bits[1]);
     return bits;
   });
-  return tag(version === 4 ? 83 : version === 3 ? 32 : 2, w.done());
+  return tag(version === 4 ? 83 : version === 3 ? 32 : version === 2 ? 22 : 2, w.done());
 }
 
 type MatrixSpec = { a?: number; b?: number; c?: number; d?: number; tx?: number; ty?: number };

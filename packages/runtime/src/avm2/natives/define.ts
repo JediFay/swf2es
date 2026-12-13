@@ -144,7 +144,10 @@ export function copyElements(
  */
 export function lengthOf(rt: Runtime, o: AsObject): number {
   const traits: Traits = o.$traits;
-  if (traits === rt.builtinClass("Array").$it || traits.cls?.$convert !== undefined) {
+  if (
+    traits === (rt.arrayTraits ?? rt.builtinClass("Array").$it) ||
+    traits.cls?.$convert !== undefined
+  ) {
     const n: number = o.$a.length;
     return n;
   }

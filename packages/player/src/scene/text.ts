@@ -7,7 +7,7 @@ import type { Glyph } from "@swf2es/format";
 import type { StaticTextObject, TextObject } from "../display/display.js";
 import type { shapeLayers } from "../display/shapes.js";
 import { same } from "../display/value-lists.js";
-import { deviceMetrics } from "../text/fonts.js";
+import { type DeviceItem, deviceMetrics } from "../text/fonts.js";
 import { GUTTER, type LaidChar, shownLines, type TextLayout } from "../text/layout.js";
 
 /**
@@ -102,28 +102,6 @@ export interface RectItem {
   width: number;
   height: number;
   color: number;
-}
-
-/**
- * A run of a device font's characters in one format, for a canvas to draw
- * white and its row to colour, as a glyph is: its top at `x`, `top`.
- */
-export interface DeviceItem {
-  kind: "device";
-  text: string;
-  /** The device font's name, size, weight and style, as deviceMetrics measures it. */
-  family: string;
-  size: number;
-  bold: boolean;
-  italic: boolean;
-  color: number;
-  letterSpacing: number;
-  ascent: number;
-  descent: number;
-  x: number;
-  top: number;
-  /** Where the layout put each character's pen, in pixels from x. */
-  pens: number[];
 }
 
 interface HighlightItem {

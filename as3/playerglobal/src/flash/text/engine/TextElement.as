@@ -9,6 +9,8 @@ package flash.text.engine
 	{
 		public function TextElement(text:String = null, elementFormat:ElementFormat = null, eventMirror:EventDispatcher = null, textRotation:String = "rotate0")
 		{
+			super(elementFormat, eventMirror, textRotation);
+			this.text = text;
 		}
 
 		public native function set text(value:String):void;

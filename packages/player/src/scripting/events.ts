@@ -4,7 +4,11 @@
 // player's input and frame events and playerglobal's dispatchEvent all
 // go through it.
 import { avm2 } from "@swf2es/runtime";
+import type { As3 } from "../as3/types.js";
+import { toStage } from "../display/bounds.js";
+import { apply, invert } from "../display/geometry.js";
 import type { Scripting } from "../scripting.js";
+import { geomSlots } from "./geom-slots.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
@@ -49,6 +53,25 @@ export function hears(list: readonly Listener[] | undefined): boolean {
     const weak = list[i].weak;
     if (weak === undefined || weak.deref() !== undefined) {
       return true;
+    }
+  }
+
+  return false;
+}
+
+/** An event mirror contributes its own listeners to the line, even
+ * after the line becomes invalid and no longer forwards events. */
+export function listens(o: AsObject, type: string): boolean {
+  if (hears(o.$listeners?.get(type))) {
+    return true;
+  }
+
+  const regions = o.$mirrorRegions?.$a;
+  if (regions) {
+    for (let i = 0; i < regions.length; i++) {
+      if (hears(regions[i]?.$mirror?.$listeners?.get(type))) {
+        return true;
+      }
     }
   }
 
@@ -143,7 +166,7 @@ export const displayOf = (o: AsObject) => o.$display ?? null;
 // included, which returns as if none had thrown (as in Flash and Ruffle).
 // `current` is `o` but where `o` stands in for another dispatcher, which
 // its listeners see as the current target, as in Flash.
-function invoke(
+function invokeListeners(
   s: Scripting,
   f: EventFields,
   o: AsObject,
@@ -195,6 +218,127 @@ function invoke(
   }
 }
 
+function invoke(
+  s: Scripting,
+  f: EventFields,
+  o: AsObject,
+  event: AsObject,
+  phase: number,
+  current: AsObject = o,
+): void {
+  invokeListeners(s, f, o, event, phase, current);
+  if (o.$mirrorRegions && o.$validity === "valid" && event[f.stopped] === 0) {
+    mirrorEvent(s, f, o, event, phase);
+  }
+}
+
+// A mirror hears the very same event at the line in each phase, after
+// the line's own listeners. Call its listeners directly: a line can even
+// be its own mirror, without starting another dispatch.
+function mirrorEvent(
+  s: Scripting,
+  f: EventFields,
+  line: AsObject,
+  event: AsObject,
+  phase: number,
+): void {
+  const regions: AsObject[] = line.$mirrorRegions.$a;
+  const type = event[f.type];
+  const cls = s.rt.classNamed("flash.events::MouseEvent");
+  let x = 0;
+  let y = 0;
+  const fields = s.rt.isInstance(event, cls) ? geomSlots(s) : null;
+  if (fields) {
+    switch (type) {
+      case "mouseOver":
+      case "mouseOut":
+      case "rollOver":
+        return;
+    }
+
+    const e = event as As3<"flash.events::MouseEvent">;
+    if (event[f.target] === line) {
+      x = s.rt.prop(e, "localX");
+      y = s.rt.prop(e, "localY");
+    } else {
+      const matrix = invert(toStage(line.$display, s.stage));
+      if (!matrix) {
+        return;
+      }
+
+      [x, y] = apply(matrix, s.rt.prop(e, "stageX"), s.rt.prop(e, "stageY"));
+    }
+  }
+
+  // A move within the line may leave some regions and enter others.
+  // Emit the transitions after all moves, exits before entries.
+  let leaving: AsObject[] | undefined;
+  let entering: AsObject[] | undefined;
+  const count = regions.length;
+  for (let i = 0; i < count && event[f.stopped] !== 2; i++) {
+    const region = regions[i];
+    if (!region?.$mirror) {
+      continue;
+    }
+
+    if (fields) {
+      // The script can edit the rectangle. Read its slots in place,
+      // without allocating a name for every field of every region.
+      const r = region.$bounds;
+      const left = r[fields.x];
+      const top = r[fields.y];
+      const hit =
+        type !== "rollOut" &&
+        x >= left &&
+        y >= top &&
+        x < left + r[fields.width] &&
+        y < top + r[fields.height];
+      if ((type === "mouseMove" || type === "rollOut") && hit !== !!region.$over) {
+        region.$over = hit;
+        if (hit) {
+          entering ??= [];
+          entering.push(region.$mirror);
+        } else {
+          leaving ??= [];
+          leaving.push(region.$mirror);
+        }
+      }
+
+      if (!hit) {
+        continue;
+      }
+    }
+
+    invokeListeners(s, f, region.$mirror, event, phase, line);
+  }
+
+  if (leaving || entering) {
+    for (let i = 0; i < 2; i++) {
+      const targets = i === 0 ? leaving : entering;
+      if (!targets) {
+        continue;
+      }
+
+      const change = s.rt.construct(
+        cls,
+        i === 0 ? "mouseOut" : "mouseOver",
+        false,
+        false,
+        x,
+        y,
+        line,
+      );
+      change[f.target] = line;
+      for (const target of targets) {
+        invokeListeners(s, f, target, change, AT_TARGET, line);
+        if (change[f.stopped] === 2) {
+          break;
+        }
+      }
+    }
+  }
+}
+
 /**
  * Whether `target` or an object above it listens for `type`, in any phase.
  * Where none does, dispatching an event of the type runs no script, so
@@ -202,12 +346,14 @@ function invoke(
  * each object put on the list or taken off, are made only where heard.
  */
 export function heard(target: AsObject, type: string, owner: AsObject = target): boolean {
-  if (hears(target.$listeners?.get(type))) {
+  // Most display objects have no listeners. Only look for mirrors if
+  // the line has a listener map or makeRegions marked it with null.
+  if (target.$listeners !== undefined && listens(target, type)) {
     return true;
   }
 
   for (let d = displayOf(owner)?.parent; d; d = d.parent) {
-    if (hears(d.object?.$listeners?.get(type))) {
+    if (d.object?.$listeners !== undefined && listens(d.object, type)) {
       return true;
     }
   }
@@ -334,7 +480,7 @@ export function removeListenersWhere(
   drop: (fn: Value) => boolean,
 ): void {
   const picked: [string, Value, boolean][] = [];
-  for (const [type, list] of (o.$listeners as Map<string, Listener[]> | undefined) ?? []) {
+  for (const [type, list] of (o.$listeners as Map<string, Listener[]> | null | undefined) ?? []) {
     for (const listener of list) {
       const fn = handlerOf(listener);
       if (fn !== undefined && drop(fn)) {

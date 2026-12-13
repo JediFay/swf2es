@@ -112,8 +112,11 @@ const conversions = [
 
 for (const { name, mode, min, max, fast } of conversions) {
   test(`${name} writes every number as avmplus' D2A does`, () => {
-    const edges = [0, -0, 0.5, 1.5, 2.5, 0.05, 0.06, 0.006, 1.005, 1.255, 8.345, 99.995, 9.99, 999];
-    edges.push(99999.9, 1.31615, 6895.29, 0.125, 1e-7, 1e21, 1e20, 2 ** 49, 2 ** 53, 0.1 + 0.2);
+    const edges = [0, -0, 0.5, 1.5, 2.5, 0.25, 1.25, 9999.25, 0.0625, 1.125, 0.05, 0.06, 0.006];
+    edges.push(1.005, 1.255, 8.345, 99.995, 9.99, 999, 99999.9, 1.31615, 6895.29, 0.125);
+    edges.push(nudge(0.25, -1), nudge(0.25, 1), nudge(1.25, -1), nudge(1.25, 1));
+    edges.push(2 ** 50 - 0.5, nudge(2 ** 50 - 0.5, -1), nudge(2 ** 50 - 0.5, 1));
+    edges.push(1e-7, 1e21, 1e20, 2 ** 49, 2 ** 53, 0.1 + 0.2);
     edges.push(Number.NaN, Number.POSITIVE_INFINITY, Number.MIN_VALUE, Number.MAX_VALUE);
     for (let digits = min; digits <= max; digits++) {
       for (const n of [...edges, ...edges.map((e) => -e)]) {

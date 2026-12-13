@@ -613,6 +613,166 @@ async function airAloneRun() {
   return { traces: traces.filter((t) => t.startsWith("alone: ")), errors, exit };
 }
 
+/**
+ * Auto-promoted AIR bytes loads: two without base (memory-only storage and
+ * default identity), one with autoAirWebSockets opted in, and air-alone.swf
+ * loaded as bytes with an explicit base.
+ */
+async function autoAirDefaultsRun() {
+  const { web } = await loading;
+  const autoBytes = new Uint8Array(
+    await (await pageFetch("/web-test/auto-air-test.swf")).arrayBuffer(),
+  );
+  const runAuto = async (allowWs: boolean) => {
+    const beforeWs = web.configuration().autoAirWebSockets;
+    web.configure({ autoAirWebSockets: allowWs });
+    const traces: string[] = [];
+    const errors: string[] = [];
+    const { log, error } = console;
+    console.log = (...args: unknown[]) => traces.push(args.join(" "));
+    console.error = (...args: unknown[]) => errors.push(args.join(" "));
+    const beforeSockets = counts.socketsMade;
+    const p = await newPlayer();
+    document.body.append(p);
+    try {
+      await p.load(autoBytes);
+      await frames(3);
+    } finally {
+      console.log = log;
+      console.error = error;
+      p.destroy();
+      p.remove();
+      web.configure({ autoAirWebSockets: beforeWs });
+    }
+
+    return {
+      traces: traces.filter((t) => t.startsWith("autoair: ")),
+      errors,
+      sockets: counts.socketsMade - beforeSockets,
+    };
+  };
+
+  const first = await runAuto(false);
+  const second = await runAuto(false);
+  const withWs = await runAuto(true);
+
+  const aloneBytes = new Uint8Array(
+    await (await pageFetch("/web-test/air-alone.swf")).arrayBuffer(),
+  );
+  const traces: string[] = [];
+  const errors: string[] = [];
+  const { log, error } = console;
+  console.log = (...args: unknown[]) => traces.push(args.join(" "));
+  console.error = (...args: unknown[]) => errors.push(args.join(" "));
+  let exit: number | null = null;
+  const p = await newPlayer();
+  p.setAttribute("base", "/web-test/air-alone.swf");
+  p.addEventListener("airexit", (e) => {
+    exit = (e as CustomEvent<{ code: number }>).detail.code;
+  });
+  document.body.append(p);
+  try {
+    await p.load(aloneBytes);
+    const start = performance.now();
+    while (exit === null && errors.length === 0 && performance.now() - start < 20_000) {
+      await new Promise((done) => setTimeout(done, 50));
+    }
+  } finally {
+    console.log = log;
+    console.error = error;
+    p.destroy();
+    p.remove();
+  }
+
+  return {
+    first,
+    second,
+    withWs,
+    withBase: { traces: traces.filter((t) => t.startsWith("alone: ")), errors, exit },
+  };
+}
+
+let autoAirFsPlayer: Player | null = null;
+let autoAirFsTraces: string[] = [];
+let autoAirFsRestoreLog: typeof console.log | null = null;
+
+async function autoAirFullscreenStart() {
+  autoAirFsTraces = [];
+  autoAirFsRestoreLog = console.log;
+  console.log = (...args: unknown[]) => autoAirFsTraces.push(args.join(" "));
+  const p = await newPlayer();
+  p.setAttribute("allowfullscreen", "false");
+  p.style.cssText = "position: fixed; left: 0; top: 0; z-index: 1000";
+  document.body.append(p);
+  autoAirFsPlayer = p;
+  await p.load("/web-test/auto-air-test.swf");
+  await frames(2);
+  const box = p.getBoundingClientRect();
+  return [box.x, box.y];
+}
+
+function autoAirFullscreenEnd() {
+  return {
+    traces: autoAirFsTraces.filter((t) => t.startsWith("autoair: ")),
+    fullscreen: document.fullscreenElement !== null,
+  };
+}
+
+async function autoAirFullscreenCleanup() {
+  if (autoAirFsRestoreLog) {
+    console.log = autoAirFsRestoreLog;
+    autoAirFsRestoreLog = null;
+  }
+
+  if (autoAirFsPlayer) {
+    autoAirFsPlayer.destroy();
+    autoAirFsPlayer.remove();
+    autoAirFsPlayer = null;
+  }
+
+  if (document.fullscreenElement) {
+    await document.exitFullscreen();
+  }
+
+  return true;
+}
+
+/**
+ * Hostile width attributes cannot inject CSS rules, while valid CSS
+ * expressions still size the host.
+ */
+async function sizingCssCheck() {
+  const p = await newPlayer();
+  p.setAttribute("width", "100px; background-color: rgb(255, 0, 0)");
+  p.setAttribute("height", "80px} :host { background-color: rgb(255, 0, 0)");
+  document.body.append(p);
+  const hostileStyle = getComputedStyle(p);
+  const hostile = {
+    width: hostileStyle.width,
+    height: hostileStyle.height,
+    background: hostileStyle.backgroundColor,
+    rules: p.shadowRoot?.querySelectorAll("style")[1]?.sheet?.cssRules.length ?? -1,
+  };
+
+  // Valid CSS expressions like calc() still work through CSSOM.
+  p.setAttribute("width", "calc(100px + 20px)");
+  p.setAttribute("height", "min(90px, 200px)");
+  const validStyle = getComputedStyle(p);
+  const valid = {
+    width: validStyle.width,
+    height: validStyle.height,
+  };
+
+  // An invalid CSS value without separators falls back to the default size
+  // rather than keeping calc().
+  p.setAttribute("width", "not-a-length");
+  const fallbackWidth = getComputedStyle(p).width;
+
+  p.destroy();
+  p.remove();
+  return { hostile, valid, fallbackWidth };
+}
+
 /** The shapes element playing `src` if given, then its quality attribute set while it plays: where it is drawn. */
 async function requality(quality: string, src?: string) {
   const shapes = element("shapes");
@@ -820,6 +980,115 @@ async function avm1External() {
   const triple = (p as unknown as { triple(n: number): unknown }).triple(5);
   p.remove();
   return { calls: calls.avm1, triple, never };
+}
+
+/**
+ * Bytes and blob: loads under allowscriptaccess default, always and explicit base,
+ * plus SharedObject.getLocal(name, "/") on a bytes load without base, and an AS3
+ * bytes load that loadBytes itself: what ExternalInterface.available traces in each.
+ */
+async function bytesAndBlobAccess() {
+  const bytes = new Uint8Array(
+    await (await pageFetch("/web-test/avm1-external.swf")).arrayBuffer(),
+  );
+  const runCase = async (
+    source: Uint8Array | string,
+    attrs: Record<string, string>,
+  ): Promise<boolean> => {
+    const p = await newPlayer();
+    for (const [k, v] of Object.entries(attrs)) {
+      p.setAttribute(k, v);
+    }
+
+    document.body.append(p);
+    await p.load(source);
+    await frames(2);
+    const hasCallback = "triple" in p;
+    p.destroy();
+    p.remove();
+    return hasCallback;
+  };
+
+  const blob = URL.createObjectURL(new Blob([bytes], { type: "application/x-shockwave-flash" }));
+  let bytesDefault: boolean;
+  let bytesAlways: boolean;
+  let bytesWithBase: boolean;
+  let blobDefault: boolean;
+  let blobAlways: boolean;
+  try {
+    bytesDefault = await runCase(bytes, {});
+    bytesAlways = await runCase(bytes, { allowscriptaccess: "always" });
+    bytesWithBase = await runCase(bytes, { base: "/web-test/" });
+    blobDefault = await runCase(blob, {});
+    blobAlways = await runCase(blob, { allowscriptaccess: "always" });
+  } finally {
+    URL.revokeObjectURL(blob);
+  }
+
+  // SharedObject.getLocal(name, "/") on a bytes load without base still succeeds.
+  const soBytes = new Uint8Array(
+    await (await pageFetch("/web-test/bytes-shared-object.swf")).arrayBuffer(),
+  );
+  const traces: string[] = [];
+  const errors: string[] = [];
+  const { log, error } = console;
+  console.log = (...args: unknown[]) => traces.push(args.join(" "));
+  console.error = (...args: unknown[]) => errors.push(args.join(" "));
+  const p = await newPlayer();
+  document.body.append(p);
+  try {
+    await p.load(soBytes);
+    await frames(2);
+  } finally {
+    console.log = log;
+    console.error = error;
+    p.destroy();
+    p.remove();
+  }
+
+  const selfBytes = new Uint8Array(
+    await (await pageFetch("/web-test/bytes-self-load.swf")).arrayBuffer(),
+  );
+  const selfLoad = async (attrs: Record<string, string>) => {
+    const traced: string[] = [];
+    const failed: string[] = [];
+    const { log, error } = console;
+    console.log = (...args: unknown[]) => traced.push(args.join(" "));
+    console.error = (...args: unknown[]) => failed.push(args.join(" "));
+    const p = await newPlayer();
+    for (const [k, v] of Object.entries(attrs)) {
+      p.setAttribute(k, v);
+    }
+
+    document.body.append(p);
+    try {
+      await p.load(selfBytes);
+      // The child's content comes in a later frame than its loadBytes.
+      for (let i = 0; i < 20 && traced.filter((t) => t.startsWith("bytes-self:")).length < 2; i++) {
+        await frames(1);
+      }
+    } finally {
+      console.log = log;
+      console.error = error;
+      p.destroy();
+      p.remove();
+    }
+
+    return { traces: traced.filter((t) => t.startsWith("bytes-self:")), errors: failed };
+  };
+
+  return {
+    bytesDefault,
+    bytesAlways,
+    bytesWithBase,
+    blobDefault,
+    blobAlways,
+    soTraces: traces.filter((t) => t.startsWith("bytes-so:")),
+    soErrors: errors,
+    selfDefault: await selfLoad({}),
+    selfAlways: await selfLoad({ allowscriptaccess: "always" }),
+    selfWithBase: await selfLoad({ base: "/web-test/" }),
+  };
 }
 
 /**
@@ -1448,11 +1717,17 @@ Object.assign(globalThis, {
   embedderFetch,
   airRun,
   airAloneRun,
+  autoAirDefaultsRun,
+  autoAirFullscreenStart,
+  autoAirFullscreenEnd,
+  autoAirFullscreenCleanup,
+  sizingCssCheck,
   watched,
   churn,
   compileChurn,
   avm1Churn,
   avm1External,
+  bytesAndBlobAccess,
   loadedExternal,
   relativeLoads,
   survivors,

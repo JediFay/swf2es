@@ -33,6 +33,7 @@ const ABSTRACT = [
   "flash.system::Worker",
   "flash.system::WorkerDomain",
   "flash.text.engine::TextLineMirrorRegion",
+  "flash.ui::GameInputDevice",
   "flash.ui::Keyboard",
   "flash.ui::Mouse",
   "flash.ui::Multitouch",
@@ -78,15 +79,6 @@ export function withAbstractClasses(
     hooks[name] = { ...hooks[name], restricted: true };
   }
 
-  // Flash's ContentElement refuses in its AS3 constructor, which names it so; its
-  // subclasses construct. SecurityDomain refuses so too, though with no frame of
-  // its own in the error's stack trace (Ruffle's avm2/abstract_classes, from Flash).
-  hooks["flash.text.engine::ContentElement"] = {
-    ...hooks["flash.text.engine::ContentElement"],
-    construct: (rt) => {
-      throw rt.error("ArgumentError", 2012, "ContentElement");
-    },
-  };
   // A script's subclass of SecurityDomain is refused before its constructor runs, named
   // as SecurityDomain itself is, without the "$" (adl); the player's own currentDomain is
   // made of the class itself.

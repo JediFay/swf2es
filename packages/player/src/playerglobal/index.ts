@@ -100,8 +100,16 @@ import { securityNatives } from "./flash/system/Security.js";
 import { securityDomainNatives } from "./flash/system/SecurityDomain.js";
 import { systemNatives } from "./flash/system/System.js";
 import { workerHooks, workerNatives } from "./flash/system/Worker.js";
+import { contentElementNatives } from "./flash/text/engine/ContentElement.js";
+import { elementFormatNatives } from "./flash/text/engine/ElementFormat.js";
 import { fontDescriptionNatives } from "./flash/text/engine/FontDescription.js";
+import { graphicElementNatives } from "./flash/text/engine/GraphicElement.js";
+import { groupElementNatives } from "./flash/text/engine/GroupElement.js";
 import { tabStopNatives } from "./flash/text/engine/TabStop.js";
+import { textBlockNatives } from "./flash/text/engine/TextBlock.js";
+import { textJustifierNatives } from "./flash/text/engine/TextJustifier.js";
+import { textLineNatives } from "./flash/text/engine/TextLine.js";
+import { textLineMirrorRegionNatives } from "./flash/text/engine/TextLineMirrorRegion.js";
 import { fontHooks, fontNatives } from "./flash/text/Font.js";
 import { staticTextNatives } from "./flash/text/StaticText.js";
 import { styleSheetNatives } from "./flash/text/StyleSheet.js";
@@ -213,8 +221,16 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...staticTextNatives(),
     ...textSnapshotNatives(s),
     ...fontNatives(s),
+    ...contentElementNatives(s),
+    ...elementFormatNatives(s),
     ...fontDescriptionNatives(s),
+    ...graphicElementNatives(s),
+    ...groupElementNatives(s),
     ...tabStopNatives(s),
+    ...textBlockNatives(s),
+    ...textLineNatives(s),
+    ...textLineMirrorRegionNatives(s),
+    ...textJustifierNatives(s),
     ...textFieldNatives(s),
     ...textRendererNatives(s),
     ...traceNatives(),
@@ -233,7 +249,7 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...gameInputNatives(s),
     ...contextMenuNatives(s),
     ...accelerometerNatives(s),
-    ...printJobNatives(),
+    ...printJobNatives(s),
   };
 }
 

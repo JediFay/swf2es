@@ -38,6 +38,7 @@ import {
   type ShapeLayer,
 } from "./shapes.js";
 import { TagShape } from "./tag-shapes.js";
+import { TextLineObject } from "./textline.js";
 
 const TWIPS = 20;
 const IDENTITY: Matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
@@ -80,6 +81,10 @@ export function ownBounds(d: DisplayObject, lines: boolean, reported = false): R
       xMax: Math.max(d.left, right),
       yMax: Math.max(d.top, bottom),
     };
+  }
+
+  if (d instanceof TextLineObject) {
+    return d.line.bounds;
   }
 
   if (d instanceof VideoObject) {
@@ -868,6 +873,11 @@ function drawnAt(
 
   if (d instanceof StaticTextObject) {
     return hitsGlyph(d.definition, d.glyphs.glyphs, x, y, mask);
+  }
+
+  // Device text contributes no stencil coverage. Its children can still mask.
+  if (!mask && d instanceof TextLineObject && contains(d.line.bounds, x, y)) {
+    return true;
   }
 
   const drawing = d.drawing;

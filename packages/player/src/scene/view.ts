@@ -37,7 +37,7 @@ import {
   WHOLE_SMOOTH,
 } from "@swf2es/render";
 import { WebGLBackend } from "@swf2es/render/webgl";
-import { argbOf, type BitmapStore } from "../bitmap/bitmap.js";
+import { argbOf, type BitmapStore, noticesRead } from "../bitmap/bitmap.js";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { concatColorInto, IDENTITY_COLOR, sameColor } from "../display/color.js";
 import { Container } from "../display/container.js";
@@ -49,6 +49,7 @@ import { type Slice, sliceDrawn, sliceLayers } from "../display/scale9.js";
 import { cached, framePassed, ShapeObject } from "../display/shapeobject.js";
 import { facing, type GradientFill } from "../display/shapes.js";
 import { type Linear, settledStretch, stretchOf } from "../display/stretch.js";
+import { TextLineObject } from "../display/textline.js";
 import { StaticTextObject, settleFits, TextObject } from "../display/textobjects.js";
 import { VideoObject } from "../display/videoobject.js";
 import { Clips } from "../display/walk.js";
@@ -210,7 +211,13 @@ export class RenderView implements Drawer {
   static checkSpans = false;
   /** View pixels a stage pixel, before the resolution: a host showing the stage larger. */
   scale = 1;
-  /** Screen pixels a stage pixel, which hairlines will be drawn a pixel of; the scale's if null. */
+  /**
+   * Screen pixels a stage pixel, which hairlines will be drawn a pixel of; the scale's if null.
+   * Set, it also says that the host averages each screen pixel's canvas pixels down, as the test
+   * page draws Flash's grid: where it is 1, the scale 1 and the resolution a power of two, filters
+   * run at the screen's pixels, each filtered layer halved to them first (Target.filterPixel). The
+   * web element sets none, its multisampled layers resolved to its pixels before they are filtered.
+   */
   screenScale: number | null = null;
   /**
    * The focus's yellow rectangle, drawn over everything (Player.focusHighlight);
@@ -614,6 +621,16 @@ export class RenderView implements Drawer {
 
   /** Draw `root`'s display list. */
   render(root: DisplayObject): void {
+    // What it reads of the Bitmaps' marks, the stores' changes after it mark again (noticesRead).
+    noticesRead();
+    try {
+      this.renderList(root);
+    } finally {
+      noticesRead();
+    }
+  }
+
+  private renderList(root: DisplayObject): void {
     // A field a script changed since the last frame ended, or before the first, is fitted before it is drawn.
     settleFits();
     // Drawn, MorphShapes placed at a new ratio meet shape tests at it (ShapeObject.blending).
@@ -646,6 +663,23 @@ export class RenderView implements Drawer {
     target.resolution = this.resolution;
     // A pixel of the screen, where the host says what that is (screenScale).
     target.pixel = this.screenScale ? target.scale / this.screenScale : 1;
+    // Where each screen pixel is drawn as samples a side that the host averages, as the test page
+    // draws Flash's grid, filters run at the screen's pixels, as Flash filters a pixel once covered:
+    // each layer halved to them first, as a draw into a bitmap is (planChain). Filtered at the
+    // samples and averaged, an alpha offset after a glow filled a corner pixel's clear samples
+    // black where Flash's pixel took the glow's colour, 23 a channel off.
+    const pixel = target.pixel;
+    target.filterPixel =
+      this.scale === 1 &&
+      this.screenScale === 1 &&
+      pixel > 1 &&
+      Number.isInteger(Math.log2(pixel)) &&
+      target.width % pixel === 0 &&
+      target.height % pixel === 0
+        ? pixel
+        : 1;
+    // A unit's texels as the filters read them, at the pixels they run at.
+    target.resolution = this.resolution / target.filterPixel;
     // Outputs kept at another scale, with bitmaps smoothed otherwise or hairlines at another
     // width, are drawn again.
     if (
@@ -1328,6 +1362,25 @@ export class RenderView implements Drawer {
       }
     }
 
+    // A TextLine draws at its baseline, before any inline graphics or
+    // children the SWF added. The same device runs survive between frames.
+    if (!hidden && isContainer && o instanceof TextLineObject) {
+      const resolution = deviceTextResolution(this.places, this.scale * this.resolution, at + 6);
+      for (const item of o.line.runs) {
+        this.textItems.drawTextItem(
+          this.scene,
+          this.rows,
+          item,
+          this.places,
+          at + 6,
+          color,
+          resolution,
+          this.target.scale,
+          this.target.pixel,
+        );
+      }
+    }
+
     if (!hidden && isOther && (o instanceof TextObject || o instanceof StaticTextObject)) {
       // Read before any other text is walked.
       const omitted = this.omitted;
@@ -1605,7 +1658,7 @@ export class RenderView implements Drawer {
         this.scene,
         this.rows,
         this.target,
-        this.resolution,
+        this.target.resolution,
         this.scale,
         this.filterUnits,
         this.drawRoot !== null,
@@ -2576,6 +2629,7 @@ function soleChild(o: Container): DisplayObject | null {
   while (
     c instanceof Container &&
     c.children.length === 1 &&
+    !(c instanceof TextLineObject) &&
     (c === o || !c.drawing?.layers.length)
   ) {
     c = c.children[0];
@@ -2628,7 +2682,8 @@ function plain(o: DisplayObject, isContainer: boolean, isShape: boolean): boolea
     o.scale9Grid === null &&
     o.space === null &&
     o.clipDepth === 0 &&
-    !o.cachedAsBitmap
+    !o.cachedAsBitmap &&
+    !(o instanceof TextLineObject)
   );
 }
 

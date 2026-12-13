@@ -10,7 +10,7 @@ import { drawnAsStage } from "../display/perspective.js";
 import { VideoObject } from "../display/videoobject.js";
 import type { Drawer } from "../hosts.js";
 import { filtersPadding, needsBitmapEdges } from "../scene/filters.js";
-import { BitmapStore } from "./bitmap.js";
+import { BitmapStore, noticesRead } from "./bitmap.js";
 import { type Affine, type ColorTransformValues, drawBitmap } from "./composite.js";
 import type { PixelRect } from "./pixel-rect.js";
 
@@ -149,6 +149,25 @@ function unchanging(c: ColorTransformValues): boolean {
  * AS3 BitmapData's draw, and an AVM1 one's.
  */
 export function drawDisplayObject(
+  drawer: Drawer | null,
+  store: BitmapStore,
+  d: DisplayObject,
+  m: Affine,
+  c: ColorTransformValues | null,
+  blend: string,
+  r: PixelRect | null,
+  samples: number,
+): void {
+  // What a draw keeps by the Bitmaps' marks, the stores' changes after it mark again (noticesRead).
+  noticesRead();
+  try {
+    drawDisplayObjectNow(drawer, store, d, m, c, blend, r, samples);
+  } finally {
+    noticesRead();
+  }
+}
+
+function drawDisplayObjectNow(
   drawer: Drawer | null,
   store: BitmapStore,
   d: DisplayObject,

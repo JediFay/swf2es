@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/format",
-  "version": "0.1.52",
+  "version": "0.1.56",
   "description": "SWF, ABC and AVM1 action parsers shared by the compiler and the player",
   "keywords": [
     "swf",

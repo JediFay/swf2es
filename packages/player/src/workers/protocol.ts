@@ -46,7 +46,7 @@ export interface WorkerInit {
   url: string;
   /** Where its relative URLs resolve, the primordial's base; null for each SWF's own. */
   base: string | null;
-  /** Security.sandboxType, the primordial's. */
+  /** Security.sandboxType: "remote" when the primordial is remote, otherwise "localWithNetwork". */
   sandboxType: string;
   /** Whether it sees AIR's API, as the primordial does. */
   air: boolean;

@@ -34,9 +34,10 @@ export interface MeasureTarget {
   resolution: number;
   /**
    * Its pixels a side of a pixel its filters run at, where that is more
-   * than one: the samples of a draw into a bitmap, whose filtered layers
-   * are halved to the bitmap's pixels before their chains run. A filtered
-   * layer then covers whole such pixels, and is padded in them.
+   * than one: the samples of a draw into a bitmap, or of a stage whose
+   * host averages each screen pixel, whose filtered layers are halved to
+   * those pixels before their chains run. A filtered layer then covers
+   * whole such pixels, and is padded in them.
    */
   filterPixel?: number;
 }

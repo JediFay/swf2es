@@ -338,15 +338,17 @@ export class WebSocketConnections {
   }
 
   /**
-   * Drop every connection without a word, as AIR's go as it exits: the
-   * page that held them is gone, and the next numbers its own from 1.
+   * Drop every connection without a close frame, as AIR's go as it exits, and
+   * return the ids dropped so a reset on a live page can tell it each closed.
    */
-  closeAll(): void {
+  closeAll(): number[] {
+    const ids = [...this.connections.keys()];
     for (const connection of this.connections.values()) {
       this.silence(connection);
     }
 
     this.connections.clear();
+    return ids;
   }
 
   /**

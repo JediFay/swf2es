@@ -590,10 +590,15 @@ test("a background worker makes and starts a worker, even while the primordial w
         // The child notifies once it runs, holding the mutex.
         var notified:Boolean = !c.wait(10000);
         m.unlock();
-        Worker.current.setSharedProperty("made", notified + " " + child.getSharedProperty("hello") + " " + child.state);
+        Worker.current.setSharedProperty(
+          "made",
+          notified + " " + child.getSharedProperty("hello") + " " + child.state + " " +
+            (loaderInfo.url == child.getSharedProperty("url"))
+        );
       } else {
         var cc:Condition = Worker.current.getSharedProperty("c");
         Worker.current.setSharedProperty("hello", "hi");
+        Worker.current.setSharedProperty("url", loaderInfo.url);
         cc.mutex.lock();
         cc.notify();
         cc.mutex.unlock();
@@ -603,7 +608,7 @@ test("a background worker makes and starts a worker, even while the primordial w
 
   assert.deepEqual(uncaught, []);
   // The child's trace comes once the primordial is back in its event loop.
-  assert.deepEqual(lines, ["made true hi running", "child new false"]);
+  assert.deepEqual(lines, ["made true hi running true", "child new false"]);
 });
 
 test("a Mutex a terminated worker held is free to take only once its thread has stopped", {
@@ -987,4 +992,74 @@ test("a background worker links what its primordial's SWF imported, handed it as
   } finally {
     scripting.destroy();
   }
+});
+
+test("background and nested workers keep the primordial URL and demote localWithFile to localWithNetwork", {
+  skip,
+}, async () => {
+  const abc = compiler(out)(
+    "WorkerSandbox",
+    `package {
+  import flash.display.Sprite;
+  import flash.events.Event;
+  import flash.system.Security;
+  import flash.system.Worker;
+  import flash.system.WorkerDomain;
+  public class WorkerSandbox extends Sprite {
+    public function WorkerSandbox() {
+      if (Worker.current.isPrimordial) {
+        var w:Worker = WorkerDomain.current.createWorker(loaderInfo.bytes);
+        w.setSharedProperty("role", "first");
+        w.start();
+      } else if (Worker.current.getSharedProperty("role") == "first") {
+        trace("first " + loaderInfo.url + " " + Security.sandboxType);
+        var nested:Worker = WorkerDomain.current.createWorker(loaderInfo.bytes);
+        nested.setSharedProperty("role", "nested");
+        nested.start();
+      } else {
+        trace("nested " + loaderInfo.url + " " + Security.sandboxType);
+      }
+    }
+  }
+}`,
+  );
+  const swf = bare(abc, 1, "WorkerSandbox");
+  const runCase = async (url: string, sandboxType: string) => {
+    const lines: string[] = [];
+    const uncaught: string[] = [];
+    const scripting = new Scripting(await createCodegen(wasm), {
+      print: (line) => lines.push(line),
+      realTime: null,
+      url,
+      sandboxType,
+      onUncaught: (error) =>
+        uncaught.push(
+          error instanceof Error ? error.message : scripting.rt.toString(error as never),
+        ),
+      workerHost: nodeWorkerHost({ codegen: wasm }),
+    });
+    try {
+      await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+      const player = new Player(swf, scripting);
+      await player.start();
+      for (let frame = 2; frame <= 20 && lines.length < 2; frame++) {
+        await scripting.settled();
+        player.tick();
+      }
+
+      assert.deepEqual(uncaught, []);
+      return lines;
+    } finally {
+      scripting.destroy();
+    }
+  };
+
+  assert.deepEqual(await runCase("file:///app/main.swf", "localWithFile"), [
+    "first file:///app/main.swf localWithNetwork",
+    "nested file:///app/main.swf localWithNetwork",
+  ]);
+  assert.deepEqual(await runCase("https://host.test/app/main.swf", "remote"), [
+    "first https://host.test/app/main.swf remote",
+    "nested https://host.test/app/main.swf remote",
+  ]);
 });

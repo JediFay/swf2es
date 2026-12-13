@@ -8,6 +8,7 @@ package flash.text.engine
 		public function SpaceJustifier(locale:String = "en", lineJustification:String = "unjustified", letterSpacing:Boolean = false)
 		{
 			super(locale, lineJustification);
+			this.letterSpacing = letterSpacing;
 		}
 
 		public native function get letterSpacing():Boolean;
@@ -32,9 +33,13 @@ package flash.text.engine
 		[API("667")]
 		public native function set maximumSpacing(value:Number):void;
 
+		private native function cloneSpacing(source:SpaceJustifier):void;
+
 		override public function clone():TextJustifier
 		{
-			return new SpaceJustifier(locale, lineJustification, letterSpacing);
+			var copy:SpaceJustifier = new SpaceJustifier(locale, lineJustification, letterSpacing);
+			copy.cloneSpacing(this);
+			return copy;
 		}
 	}
 }

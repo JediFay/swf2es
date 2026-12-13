@@ -69,6 +69,7 @@ import {
 } from "./hosts.js";
 import type { LoadedAvm1Input } from "./input/avm1.js";
 import type { MenuItem } from "./input/context-menu.js";
+import type { GameInputs } from "./input/gamepad.js";
 import { pickChecks } from "./input/hit-test.js";
 import type { Cursor, PointerInput } from "./input/pointer.js";
 import type { TouchInput } from "./input/touch.js";
@@ -174,6 +175,21 @@ const DEFAULT_CLASS = {
   static: "flash.text::StaticText",
 };
 
+/**
+ * Where playerglobal's Rectangle and Point keep their fields: the slots of
+ * their AS3 variables, which compiled code reads directly; under a
+ * playerglobal that keeps them otherwise, names no object has, so that
+ * the natives read them by name.
+ */
+export interface GeomSlots {
+  x: string;
+  y: string;
+  width: string;
+  height: string;
+  pointX: string;
+  pointY: string;
+}
+
 export class Scripting {
   readonly rt: avm2.Runtime;
   /**
@@ -205,6 +221,9 @@ export class Scripting {
   hostCalls = 0;
   /** Calls to an event's updateAfterEvent, and Stage.color set: a redraw asked for before the next frame. */
   updates = 0;
+  /** Mirrors can change while a TextLine removes its old children.
+   * Shared elements need one counter across all their text blocks. */
+  mirrorChanges = 0;
   /** The requests already prepared by a frame or an intermediate render. */
   private renderedUpdates = 0;
   /** How many goto cycles run inside one another now. */
@@ -378,6 +397,8 @@ export class Scripting {
   readonly platform: PlatformCapabilities;
   /** How many touches the host's screen takes at once: none where it has no touch screen. */
   readonly maxTouchPoints: number;
+  /** Polled only once the SWF asks for game controllers. */
+  gameInputs?: GameInputs;
   /**
    * Multitouch.inputMode: "gesture" where the host takes touches, as Flash
    * starts on a touch screen; "none" where it does not, which Flash keeps
@@ -388,6 +409,8 @@ export class Scripting {
   mapTouchToMouse = true;
   /** Where its events keep what dispatch reads and writes (scripting/events.ts's eventFields). */
   eventFields: EventFields | null = null;
+  /** Where Rectangle and Point keep their fields, found by geomSlots. */
+  geomSlots: GeomSlots | null = null;
   /** The display object the next DisplayObject allocation is for, while the player constructs a timeline child's class. */
   pending: DisplayObject | null = null;
   /** The stage, once the player has made it, and the root it holds. */
@@ -789,6 +812,7 @@ export class Scripting {
     }
 
     this.destroyed = true;
+    this.gameInputs?.destroy();
     this.captureLifetime.abort();
     this.captureGiven?.release?.();
     this.loads.destroyAvm1();
@@ -2025,6 +2049,7 @@ export class Scripting {
     finishSounds(this);
     if (entered) {
       this.frames++;
+      this.gameInputs?.frame();
       this.broadcast("enterFrame");
       this.timers.frameTimers();
       this.loads.tickAvm1();

@@ -280,17 +280,19 @@ export function scroll(store: BitmapStore, x: number, y: number): void {
     return;
   }
 
-  const old = store.pixels.slice();
-  for (let row = 0; row < height; row++) {
-    const sy = row - y;
-    if (sy < 0 || sy >= height) {
-      continue;
-    }
-
-    for (let col = 0; col < width; col++) {
-      const sx = col - x;
-      if (sx >= 0 && sx < width) {
-        store.pixels[row * width + col] = old[sy * width + sx];
+  const pixels = store.pixels;
+  if (moved) {
+    // Each row a memmove, taken in the order that reads every row before it is written over:
+    // from the bottom up for a move down. Rows as wide as the store follow one another, one move.
+    const at = moved.y * width + moved.x;
+    const to = at + y * width + x;
+    if (moved.width === width) {
+      pixels.copyWithin(to, at, at + moved.height * width);
+    } else {
+      for (let r = 0; r < moved.height; r++) {
+        const row = y > 0 ? moved.height - 1 - r : r;
+        const from = at + row * width;
+        pixels.copyWithin(to + row * width, from, from + moved.width);
       }
     }
   }
@@ -298,14 +300,8 @@ export function scroll(store: BitmapStore, x: number, y: number): void {
   store.changed();
 }
 
-const OPERATIONS: Record<string, (a: number, b: number) => boolean> = {
-  "<": (a, b) => a < b,
-  "<=": (a, b) => a <= b,
-  ">": (a, b) => a > b,
-  ">=": (a, b) => a >= b,
-  "==": (a, b) => a === b,
-  "!=": (a, b) => a !== b,
-};
+/** The operations threshold takes, by name, as the codes its loop tests by. */
+const OPERATIONS: Record<string, number> = { "<": 0, "<=": 1, ">": 2, ">=": 3, "==": 4, "!=": 5 };
 
 /** Whether `op` is one threshold takes. */
 export function isThresholdOperation(op: string): boolean {
@@ -339,7 +335,7 @@ export function threshold(
   copySource: boolean,
   premultiplied = false,
 ): number {
-  const test = OPERATIONS[op];
+  const code = OPERATIONS[op];
   const target = (value & mask) >>> 0;
   let count = 0;
   const s = source.clip(rect);
@@ -363,15 +359,36 @@ export function threshold(
   const fill = premultiplied
     ? (premultiply(color >>> 0) | opaque) >>> 0
     : store.premultiplied(color >>> 0);
+  // Flash compares an opaque source's stored pixel as it is, not unmultiplied, even where
+  // colorTransform left its alpha below 255 (adl); one that holds alpha from a draw or a readback
+  // is unmultiplied, as a transparent one is. Under a mask of alpha alone, unmultiplying changes
+  // nothing compared.
+  const kept =
+    premultiplied || (!source.transparent && !source.holdsAlpha) || (mask & 0xffffff) === 0;
   for (let row = 0; row < d.height; row++) {
+    const to = (d.y + row) * store.width + d.x;
+    const from = (sy + row) * source.width + sx;
     for (let i = 0; i < d.width; i++) {
-      const to = (d.y + row) * store.width + d.x + i;
-      const raw = pixels[(sy + row) * source.width + sx + i];
-      if (test(((premultiplied ? raw : unmultiply(raw)) & mask) >>> 0, target)) {
-        into[to] = fill;
+      const raw = pixels[from + i];
+      const v = ((kept ? raw : unmultiply(raw)) & mask) >>> 0;
+      // The same test each pixel, which the processor predicts: no call, as through a table.
+      if (
+        code === 2
+          ? v > target
+          : code === 0
+            ? v < target
+            : code === 3
+              ? v >= target
+              : code === 1
+                ? v <= target
+                : code === 4
+                  ? v === target
+                  : v !== target
+      ) {
+        into[to + i] = fill;
         count++;
       } else if (copySource) {
-        into[to] = (raw | opaque) >>> 0;
+        into[to + i] = (raw | opaque) >>> 0;
       }
     }
   }
@@ -456,39 +473,88 @@ export function floodFill(store: BitmapStore, x: number, y: number, color: numbe
     return;
   }
 
-  const from = store.pixels[y * width + x];
+  const pixels = store.pixels;
+  const from = pixels[y * width + x];
   const to = store.premultiplied(color >>> 0);
   if (from === to) {
     return;
   }
 
-  const stack = [y * width + x];
-  while (stack.length) {
-    const i = stack.pop() as number;
-    if (store.pixels[i] !== from) {
+  // A scanline fill: each run of the start's value found from a pixel of it is filled whole,
+  // and the rows above and below it searched for the runs it touches, whose first pixels are
+  // pushed as (x, y). The same region as a pixel at a time, as `to` is not `from`.
+  let stack = fillStack;
+  let top = 0;
+  stack[top++] = x;
+  stack[top++] = y;
+  while (top > 0) {
+    const sy = stack[--top];
+    const sx = stack[--top];
+    const row = sy * width;
+    if (pixels[row + sx] !== from) {
       continue;
     }
 
-    store.pixels[i] = to;
-    const px = i % width;
-    if (px > 0) {
-      stack.push(i - 1);
+    let left = sx;
+    while (left > 0 && pixels[row + left - 1] === from) {
+      left--;
     }
 
-    if (px < width - 1) {
-      stack.push(i + 1);
+    let right = sx + 1;
+    while (right < width && pixels[row + right] === from) {
+      right++;
     }
 
-    if (i >= width) {
-      stack.push(i - width);
+    pixels.fill(to, row + left, row + right);
+    // At most a run start for every other pixel of the span, in each of two rows.
+    if (top + (right - left + 1) * 2 > stack.length) {
+      stack = growFillStack(top + (right - left + 1) * 2);
     }
 
-    if (i + width < width * height) {
-      stack.push(i + width);
+    for (let ny = sy - 1; ny <= sy + 1; ny += 2) {
+      if (ny < 0 || ny >= height) {
+        continue;
+      }
+
+      const next = ny * width;
+      let inRun = false;
+      for (let nx = left; nx < right; nx++) {
+        if (pixels[next + nx] === from) {
+          if (!inRun) {
+            stack[top++] = nx;
+            stack[top++] = ny;
+            inRun = true;
+          }
+        } else {
+          inRun = false;
+        }
+      }
     }
   }
 
+  // A stack grown for a fill of a huge bitmap is not held on to.
+  if (fillStack.length > KEPT_FILL_STACK) {
+    fillStack = new Int32Array(KEPT_FILL_STACK);
+  }
+
   store.changed();
+}
+
+/** The longest stack floodFill keeps between fills. */
+const KEPT_FILL_STACK = 1 << 16;
+/** floodFill's stack of (x, y) pairs, kept for the next fill; grown as a fill needs. */
+let fillStack: Int32Array = new Int32Array(1024);
+
+function growFillStack(needed: number): Int32Array {
+  let length = fillStack.length * 2;
+  while (length < needed) {
+    length *= 2;
+  }
+
+  const grown = new Int32Array(length);
+  grown.set(fillStack);
+  fillStack = grown;
+  return grown;
 }
 
 /** histogram: four arrays of 256 counts, red, green, blue and alpha, of the rect's unmultiplied pixels. */

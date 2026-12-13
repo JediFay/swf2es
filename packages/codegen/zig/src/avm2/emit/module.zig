@@ -48,7 +48,7 @@ pub const ModuleEmitter = struct {
     entryEnd: List(u32) = .empty,
     domain: *Domain,
     index: u32,
-    /// fill's scratch: each slot's declaring ABC and trait, and the traits from t to its root.
+    /// fill's scratch, which make reads after it: each slot's declaring ABC and trait, and the traits from t to its root.
     fillAbc: List(i32) = .empty,
     fillTrait: List(u32) = .empty,
     fillChain: List(u32) = .empty,
@@ -358,6 +358,7 @@ pub const ModuleEmitter = struct {
     // Traits' layouts, slots' values, signatures and metadata (module/traits.zig).
     pub const traits = module_traits.traits;
     pub const fill = module_traits.fill;
+    pub const make = module_traits.make;
     pub const fillValue = module_traits.fillValue;
     pub const signature = module_traits.signature;
     pub const meta = module_traits.meta;

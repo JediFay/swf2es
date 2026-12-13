@@ -75,15 +75,17 @@ function unreadNumber(s: string): number {
  */
 export function numberToString(n: number): string {
   if ((n | 0) === n) {
-    return String(n);
+    return `${n}`;
   }
 
   const magnitude = n < 0 ? -n : n;
   if (magnitude >= 1e-6 && magnitude < 1e15) {
-    const text = String(n);
-    if (significantDigits(text) <= 15) {
+    const text = `${n}`;
+    if (text.length <= 15 || significantDigits(text) <= 15) {
       return text;
     }
+  } else if (!Number.isFinite(n)) {
+    return `${n}`;
   }
 
   return convertDoubleToString(n);

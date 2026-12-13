@@ -2652,6 +2652,7 @@ export interface As3_flash_display_Stage extends As3_flash_display_DisplayObject
   readonly stageVideos: avm2.Ref<As3___AS3___vec_Vector$object> | null;
   stageWidth: number;
   readonly supportedOrientations: avm2.Ref<As3___AS3___vec_Vector$object> | null;
+  vsyncEnabled: boolean;
   readonly wmodeGPU: boolean;
 }
 
@@ -6739,7 +6740,7 @@ export interface As3_flash_text_engine_TextJustifier extends As3_Object {
 }
 
 export interface As3_flash_text_engine_TextJustifier$ {
-  getJustifierForLocale(arg0: string | null): avm2.Ref<As3_flash_text_engine_TextJustifier> | null;
+  getJustifierForLocale(locale: string | null): avm2.Ref<As3_flash_text_engine_TextJustifier> | null;
 }
 
 export interface As3_flash_text_engine_TextLine extends As3_flash_display_DisplayObjectContainer {

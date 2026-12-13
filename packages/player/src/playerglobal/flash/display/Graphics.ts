@@ -23,6 +23,8 @@ const JOINTS: Record<string, number> = { round: 0, bevel: 1, miter: 2 };
 /** Which way round a triangle drawTriangles drops: 1 clockwise on a y-down screen, -1 the other. */
 const CULLING: Record<string, number> = { none: 0, positive: 1, negative: -1 };
 const IDENTITY = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+/** drawPath's commands or data where none are given. */
+const NO_NUMBERS: readonly number[] = [];
 // Made once: a drawing may begin a bitmap fill for each triangle it draws on every frame.
 const MATRIX_NAMES = ["a", "b", "c", "d", "tx", "ty"].map((k) => avm2.qname(avm2.publicNs, k));
 
@@ -478,8 +480,10 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("ArgumentError", 2008, "winding");
       }
 
-      const c = (((commands as AsObject)?.$a as Value[] | undefined) ?? []).map((v) => Number(v));
-      const d = (((data as AsObject)?.$a as Value[] | undefined) ?? []).map((v) => Number(v));
+      // The vectors' own storage, read, not copied, as drawTriangles reads it: a Vector.<int>'s
+      // and a Vector.<Number>'s hold numbers alone, and the drawing keeps neither.
+      const c = ((commands as AsObject)?.$a as number[] | undefined) ?? NO_NUMBERS;
+      const d = ((data as AsObject)?.$a as number[] | undefined) ?? NO_NUMBERS;
       if (c.length && d.length % 2) {
         throw s.rt.error("ArgumentError", 2004);
       }

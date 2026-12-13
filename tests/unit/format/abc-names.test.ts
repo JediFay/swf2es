@@ -77,3 +77,91 @@ test("an ABC cut short names what came before the cut", () => {
   );
   assert.deepEqual([...abcReferences(whole.subarray(0, 10))], []);
 });
+
+test("abcReferences with a wanted set stops early and caps unbounded expansion", () => {
+  const enc = new TextEncoder();
+  const str = (s: string) => {
+    const b = enc.encode(s);
+    return [...u30(b.length), ...b];
+  };
+  const nsCount = 500;
+  const mnCount = 1000;
+  const bytes: number[] = [
+    16,
+    0,
+    46,
+    0,
+    ...u30(0),
+    ...u30(0),
+    ...u30(0),
+    ...u30(nsCount + 2),
+    ...str("target"),
+  ];
+  for (let i = 0; i < nsCount; i++) {
+    bytes.push(...str(`pkg${i}`));
+  }
+
+  // Namespaces: 1..nsCount are pkg0..pkg{nsCount-1}.
+  bytes.push(...u30(nsCount + 1));
+  for (let i = 0; i < nsCount; i++) {
+    bytes.push(0x16, ...u30(i + 2));
+  }
+
+  // One namespace set containing all nsCount namespaces.
+  bytes.push(...u30(2), ...u30(nsCount));
+  for (let i = 0; i < nsCount; i++) {
+    bytes.push(...u30(i + 1));
+  }
+
+  // mnCount multinames all referencing that large set.
+  bytes.push(...u30(mnCount + 1));
+  for (let i = 0; i < mnCount; i++) {
+    bytes.push(0x09, ...u30(1), ...u30(1));
+  }
+
+  const data = Uint8Array.from(bytes);
+  const hit = abcReferences(data, new Set(["pkg42::target"]));
+  const miss = abcReferences(data, new Set(["other::Missing"]));
+  const all = abcReferences(data);
+  assert.deepEqual([...hit], ["pkg42::target"]);
+  assert.deepEqual([...miss], []);
+  assert.equal(all.size, nsCount);
+
+  // Without `wanted`, distinct multiname x namespace expansion stops at the 262,144-pair cap.
+  const capNs = 600;
+  const capNames = 500;
+  const cappedBytes: number[] = [
+    16,
+    0,
+    46,
+    0,
+    ...u30(0),
+    ...u30(0),
+    ...u30(0),
+    ...u30(capNs + capNames + 1),
+  ];
+  for (let i = 0; i < capNs; i++) {
+    cappedBytes.push(...str(`p${i}`));
+  }
+
+  for (let i = 0; i < capNames; i++) {
+    cappedBytes.push(...str(`n${i}`));
+  }
+
+  cappedBytes.push(...u30(capNs + 1));
+  for (let i = 0; i < capNs; i++) {
+    cappedBytes.push(0x16, ...u30(i + 1));
+  }
+
+  cappedBytes.push(...u30(2), ...u30(capNs));
+  for (let i = 0; i < capNs; i++) {
+    cappedBytes.push(...u30(i + 1));
+  }
+
+  cappedBytes.push(...u30(capNames + 1));
+  for (let i = 0; i < capNames; i++) {
+    cappedBytes.push(0x09, ...u30(capNs + i + 1), ...u30(1));
+  }
+
+  assert.equal(abcReferences(Uint8Array.from(cappedBytes)).size, 262_144);
+});

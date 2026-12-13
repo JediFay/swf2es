@@ -777,7 +777,10 @@ A batch is one task of the page's: its listener
 in one loop, and one that throws leaves the rest to run. What is
 gathered is dropped with the connections, its timer cleared, as the page
 navigates or goes, so that no event of the last page's reaches the next,
-which numbers its connections from 1 again.
+which numbers its connections from 1 again. Switching or closing a movie
+reuses the same page without navigating, so it also closes open and
+pending connections, drops queued events, and tells the page each
+dropped id closed so its open map clears.
 
 On Windows a timer waits for the system's timer resolution, about
 15.6 ms unless the process has raised it, as Chromium does only at times,
@@ -871,7 +874,10 @@ while bounding what one connection holds as a message comes. Its events reach th
 ([Sockets](#sockets)). A page's WebSockets drop, silently, as it
 navigates or reloads, as its process goes, and with it, without a close frame, as AIR's go as
 it exits; what is still being made, a lookup, a tunnel or a question
-about a certificate, goes with them. `--log-network` says each connection
+about a certificate, goes with them. Switching or closing a movie on the
+reused page drops them the same way, discards queued events, and sends a
+close (1006) for each dropped id so the page clears its open map.
+`--log-network` says each connection
 asked for, opened, refused, failed and closed, and each certificate
 asked about and answered, and `--log-sockets` each frame sent and message
 received, a text one as its text (`src/main/netlog.ts`).

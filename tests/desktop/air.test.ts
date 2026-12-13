@@ -202,3 +202,20 @@ test("an application's sandbox: granted as its content is read, reaching the net
   assert.equal(sandbox.application, false);
   assert.equal(sandbox.startApplication(content), false);
 });
+
+test("AIR descriptor ids of dot or dot-dot stay inside the air storage directory", () => {
+  const userData = join(home, "dot-user-data");
+  for (const badId of [".", ".."]) {
+    const descriptor = join(home, `dot-${badId.length}.xml`);
+    writeFileSync(descriptor, DESCRIPTOR.replace("org.example.app", badId));
+    const opened = airLaunch({ descriptor, root: home, arguments: [] }, home, userData, {
+      documents: home,
+      desktop: home,
+      cache: home,
+    });
+    assert.equal(
+      opened.launch.directories.applicationStorage,
+      join(userData, "air", "_", "Local Store"),
+    );
+  }
+});

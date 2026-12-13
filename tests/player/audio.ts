@@ -63,3 +63,49 @@ await withPage("runSwf", async (evaluate) => {
 });
 
 console.log("browser MP3 seek offsets and short loops: pass");
+
+// An MP3 decoder is made for each sound played or extracted, each with a wasm memory of its own,
+// of which Chrome reserves some 128 a process: those let go of in the job that made them must be
+// collectable before it ends, for many sounds started in one frame. A KeptInstance dropped after
+// each call, as a module let go of once a texture, must be too.
+await withPage("runSwf", async (evaluate) => {
+  const result = await evaluate<{
+    decoders: number;
+    dropped: number;
+    first: string;
+  }>(`(async () => {
+    const mp3 = await import('/native/mp3/index.js');
+    const { KeptInstance } = await import('/native/instance.js');
+    const { binary } = await import('/native/compress/binary.js');
+    await mp3.prepareMp3();
+    let first = '';
+    let decoders = 0;
+    for (let i = 0; i < 300; i++) {
+      try {
+        new mp3.Mp3Decoder();
+      } catch (e) {
+        decoders++;
+        first ||= String(e);
+      }
+    }
+    let dropped = 0;
+    const kept = new KeptInstance(binary);
+    for (let i = 0; i < 300; i++) {
+      try {
+        kept.call((x) => x.memory.buffer.byteLength);
+        kept.drop();
+      } catch (e) {
+        dropped++;
+        first ||= String(e);
+      }
+    }
+    return { decoders, dropped, first };
+  })()`);
+  assert.equal(result.exception, null);
+  const made = result.value;
+  assert.ok(made);
+  assert.equal(made.decoders, 0, `MP3 decoders refused in one job: ${made.first}`);
+  assert.equal(made.dropped, 0, `instances refused in one job: ${made.first}`);
+});
+
+console.log("native instances made and let go of in one job: pass");

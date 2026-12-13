@@ -258,12 +258,13 @@ export interface KernelObject {
  * too; `object` where the layer's object lies in it.
  *
  * A layer of `pixel` texels a side to a pixel its filters run at (a draw
- * into a bitmap, at its samples: Target.filterPixel), a power of two and
- * its sides multiples of it, is halved to those pixels first, as the
- * draw's output is halved; the chain runs over them, at `resolution` of
- * them a unit; and its output is drawn back over the layer's frame, each
- * texel its pixel's, which the draw's own halving then gives back as it
- * is. Flash filters what it draws into a bitmap at the bitmap's pixels.
+ * into a bitmap at its samples, or a stage whose host averages each
+ * screen pixel's samples: Target.filterPixel), a power of two and its
+ * sides multiples of it, is halved to those pixels first, as the samples
+ * are averaged; the chain runs over them, at `resolution` of them a unit;
+ * and its output is drawn back over the layer's frame, each texel its
+ * pixel's, which the averaging then gives back as it is. Flash filters a
+ * bitmap's or the screen's pixels, a pixel covered in part once.
  */
 export function planChain(
   plan: FilterPlan,

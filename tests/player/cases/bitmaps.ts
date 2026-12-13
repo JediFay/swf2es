@@ -539,6 +539,15 @@ export const bitmapCases: PlayerCase[] = [
       "Flash's at high quality, not once a pixel at its centre; its unsmoothed edges are antialiased",
   },
   {
+    name: "bitmap-lock",
+    swf: (abc) => bare(abc, 6, "BitmapLock", 200, 70),
+    script: "BitmapLock",
+    frames: 6,
+    capture: [1, 2, 3, 4, 5, 6],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "bitmap-ops",
     swf: bare,
     script: "BitmapOps",

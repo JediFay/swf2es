@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { type PbjKernel, PbjOp } from "@swf2es/format";
 import {
   type Filter,
   type FilterKind,
@@ -166,4 +167,22 @@ test("a gradient filter planned again keeps its texture where its colours are th
 
 test("a displacement map with no map leaves the object be", () => {
   assert.equal(planFilters([filterDefaults("displacementMap")], 1), null);
+});
+
+test("a ShaderFilter whose kernel is past the GLSL caps is planned without one", () => {
+  const dst = { int: false, index: 0, channels: [0, 1, 2, 3], size: 4, matrix: 0 };
+  const huge: PbjKernel = {
+    name: "huge",
+    metadata: [],
+    inputs: [],
+    parameters: [],
+    operations: Array.from({ length: 6000 }, () => ({ op: PbjOp.load, dst, value: 1 })),
+  };
+  const shaderFilter = {
+    ...filterDefaults("shader"),
+    shaderUse: { kernel: huge, values: new Map(), images: new Map() },
+  };
+  const plan = planFilters([shaderFilter], 1);
+  assert.ok(plan);
+  assert.equal(plan.passes[0].kernel, null);
 });

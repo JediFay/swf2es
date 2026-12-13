@@ -17,6 +17,7 @@ type As3_flash_utils_ByteArray = avm2.BuiltinClasses["flash.utils::ByteArray"];
 export interface AirClasses {
   "air.net::WebSocket": As3_air_net_WebSocket;
   "flash.events::PermissionEvent": As3_flash_events_PermissionEvent;
+  "flash.events::VsyncStateChangeAvailabilityEvent": As3_flash_events_VsyncStateChangeAvailabilityEvent;
   "flash.events::WebSocketEvent": As3_flash_events_WebSocketEvent;
   "flash.permissions::PermissionStatus": As3_flash_permissions_PermissionStatus;
 }
@@ -25,6 +26,7 @@ export interface AirClasses {
 export interface AirStatics {
   "air.net::WebSocket": As3_air_net_WebSocket$;
   "flash.events::PermissionEvent": As3_flash_events_PermissionEvent$;
+  "flash.events::VsyncStateChangeAvailabilityEvent": As3_flash_events_VsyncStateChangeAvailabilityEvent$;
   "flash.events::WebSocketEvent": As3_flash_events_WebSocketEvent$;
   "flash.permissions::PermissionStatus": As3_flash_permissions_PermissionStatus$;
 }
@@ -52,6 +54,14 @@ export interface As3_flash_events_PermissionEvent extends As3_flash_events_Event
 
 export interface As3_flash_events_PermissionEvent$ {
   readonly PERMISSION_STATUS: string | null;
+}
+
+export interface As3_flash_events_VsyncStateChangeAvailabilityEvent extends As3_flash_events_Event {
+  readonly available: boolean;
+}
+
+export interface As3_flash_events_VsyncStateChangeAvailabilityEvent$ {
+  readonly VSYNC_STATE_CHANGE_AVAILABILITY: string | null;
 }
 
 export interface As3_flash_events_WebSocketEvent extends As3_flash_events_Event {

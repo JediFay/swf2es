@@ -23,7 +23,8 @@ type AsObject = avm2.AsObject;
 /**
  * An orphan: `due` is its display object's scriptsDue and `advances` its
  * advanceDue, kept here so that a round or the advance walk passes one by
- * unread.
+ * unread. Its display object's orphanEntry, and not `live` once it is put
+ * back or stops, until it is orphaned again with a new entry.
  */
 interface Orphan {
   serial: number;
@@ -32,6 +33,7 @@ interface Orphan {
   since: number;
   due: boolean;
   advances: boolean;
+  live: boolean;
 }
 
 export class Lifecycle {
@@ -40,8 +42,18 @@ export class Lifecycle {
    * weakly, as Ruffle holds them, so one nothing refers to stops as Flash's
    * does once collected, and for ORPHAN_FRAMES at most. One the timeline
    * took is kept for its frame only.
+   *
+   * In the order they were orphaned, as a Map's insertion order would be,
+   * with those no longer live among them until swept. Not a Map: one that
+   * holds many orphans and has the same few deleted and set again, as a
+   * script that adds and removes the same children does, keeps each
+   * deleted entry in its key's bucket until it is full enough to rehash,
+   * so every lookup of those keys walks a chain that grows with each round.
    */
-  private readonly orphans = new Map<number, Orphan>();
+  private readonly orphans: Orphan[] = [];
+  private droppedOrphans = 0;
+  /** Whether afterScripts is walking the orphans by index, which a sweep would shift. */
+  private walkingOrphans = false;
   private readonly madeThisFrame: DisplayObject[] = [];
   private detachedQualities?: WeakMap<DisplayObject, string>;
 
@@ -88,9 +100,9 @@ export class Lifecycle {
    * order, as Flash dispatches them.
    */
   added(display: DisplayObject): void {
-    // A display object with no orphan entry has never been in the map.
-    if (display.orphanEntry !== null) {
-      this.dropOrphan(display.serial);
+    const entry = display.orphanEntry as Orphan | null;
+    if (entry !== null) {
+      this.dropOrphan(entry);
     }
 
     let checkedAt = -1;
@@ -212,17 +224,29 @@ export class Lifecycle {
    * frame only, not `keep`.
    */
   orphan(display: DisplayObject, keep = true): void {
-    if (display.object && !this.orphans.has(display.serial)) {
-      const serial = display.serial;
-      const entry = {
-        serial,
+    const old = display.orphanEntry as Orphan | null;
+    if (display.object && (old === null || !old.live)) {
+      const entry: Orphan = {
+        serial: display.serial,
         ref: display.ref,
         keep,
         since: this.s.frames,
         due: display.scriptsDue,
         advances: display.advanceDue,
+        live: true,
       };
-      this.orphans.set(serial, entry);
+      // Swept once as many are dropped as live, so that the list stays within twice them; not
+      // while afterScripts walks it, which sweeps at its end: one orphaned from inside that walk,
+      // as a script run there could, would shift the entries under its index.
+      if (
+        !this.walkingOrphans &&
+        this.droppedOrphans > 64 &&
+        this.droppedOrphans * 2 > this.orphans.length
+      ) {
+        this.sweepOrphans();
+      }
+
+      this.orphans.push(entry);
       display.orphanEntry = entry;
       this.sortedOrphans = null;
       scriptWork.changes++;
@@ -250,16 +274,32 @@ export class Lifecycle {
    */
   private sortedOrphans: Orphan[] | null = null;
 
-  private dropOrphan(serial: number): void {
-    const orphan = this.orphans.get(serial);
-    if (orphan !== undefined) {
-      this.orphans.delete(serial);
-      this.sortedOrphans = null;
-      const display = advancing.watch !== null ? orphan.ref.deref() : undefined;
-      if (display !== undefined) {
-        advancing.watch?.unorphaned(display);
+  private dropOrphan(orphan: Orphan): void {
+    if (!orphan.live) {
+      return;
+    }
+
+    orphan.live = false;
+    this.droppedOrphans++;
+    this.sortedOrphans = null;
+    const display = advancing.watch !== null ? orphan.ref.deref() : undefined;
+    if (display !== undefined) {
+      advancing.watch?.unorphaned(display);
+    }
+  }
+
+  /** The orphans no longer live out of the list, the rest in their order. */
+  private sweepOrphans(): void {
+    const orphans = this.orphans;
+    let kept = 0;
+    for (let i = 0; i < orphans.length; i++) {
+      if (orphans[i].live) {
+        orphans[kept++] = orphans[i];
       }
     }
+
+    orphans.length = kept;
+    this.droppedOrphans = 0;
   }
 
   /**
@@ -270,7 +310,7 @@ export class Lifecycle {
   eachOrphanRoot(f: (display: DisplayObject) => void, due = false, advances = false): void {
     let sorted = this.sortedOrphans;
     if (!sorted) {
-      sorted = [...this.orphans.values()];
+      sorted = this.orphans.filter((orphan) => orphan.live);
       sorted.sort((a, b) => b.serial - a.serial);
       this.sortedOrphans = sorted;
     }
@@ -282,7 +322,7 @@ export class Lifecycle {
 
       const display = sorted[i].ref.deref();
       if (!display) {
-        this.dropOrphan(sorted[i].serial);
+        this.dropOrphan(sorted[i]);
         continue;
       }
 
@@ -320,7 +360,11 @@ export class Lifecycle {
    * does: timelines stopped, frame broadcasts no longer heard, no orphan.
    */
   stopAll(display: DisplayObject): void {
-    this.dropOrphan(display.serial);
+    const entry = display.orphanEntry as Orphan | null;
+    if (entry !== null) {
+      this.dropOrphan(entry);
+    }
+
     stopTimelineSoundsUnder(this.s, display);
     const stop = (o: DisplayObject) => {
       if (o instanceof MovieClip) {
@@ -374,28 +418,44 @@ export class Lifecycle {
     // What the timeline took off this frame has had its frame; it stops here. So
     // does one that has played ORPHAN_FRAMES off the list, but for one that
     // listens for a frame's events, which a strong listener holds it by in Flash too.
-    // forEach, as for-of makes an entry for each of what may be thousands, every frame.
-    this.orphans.forEach((orphan, serial) => {
-      if (!orphan.keep) {
-        this.dropOrphan(serial);
-        return;
-      }
+    // One orphaned meanwhile is pushed onto the end and visited too, as Map.forEach would.
+    const orphans = this.orphans;
+    this.walkingOrphans = true;
+    try {
+      for (let i = 0; i < orphans.length; i++) {
+        const orphan = orphans[i];
+        if (!orphan.live) {
+          continue;
+        }
 
-      if (this.s.frames - orphan.since < ORPHAN_FRAMES) {
-        return;
-      }
+        if (!orphan.keep) {
+          this.dropOrphan(orphan);
+          continue;
+        }
 
-      const display = orphan.ref.deref();
-      if (display && this.hearsFrames(display)) {
-        orphan.since = this.s.frames;
-        return;
-      }
+        if (this.s.frames - orphan.since < ORPHAN_FRAMES) {
+          continue;
+        }
 
-      this.dropOrphan(serial);
-      if (display) {
-        stopTimelineSoundsUnder(this.s, display);
+        const display = orphan.ref.deref();
+        if (display && this.hearsFrames(display)) {
+          orphan.since = this.s.frames;
+          continue;
+        }
+
+        this.dropOrphan(orphan);
+        if (display) {
+          stopTimelineSoundsUnder(this.s, display);
+        }
       }
-    });
+    } finally {
+      this.walkingOrphans = false;
+    }
+
+    if (this.droppedOrphans > 0) {
+      this.sweepOrphans();
+    }
+
     // What scripts made this frame and left off the display list plays on as an orphan.
     const made = this.madeThisFrame.splice(0);
     if (made.length > 0) {

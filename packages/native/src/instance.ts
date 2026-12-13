@@ -3,7 +3,7 @@
 // instance made as needed, and let go after a call that threw, or whose
 // memory grew past MEMORY_KEPT, since memory never shrinks.
 import { decodeBase64 } from "./base64.js";
-import { track } from "./memory.js";
+import { measured, track } from "./memory.js";
 
 /**
  * Memory an instance may keep between calls: what a bitmap or a SWF of a
@@ -40,6 +40,7 @@ export class KeptInstance<Exports extends { memory: WebAssembly.Memory }> {
       this.instance = null;
       throw e;
     } finally {
+      measured(x.memory);
       if (x.memory.buffer.byteLength > MEMORY_KEPT) {
         this.instance = null;
       }

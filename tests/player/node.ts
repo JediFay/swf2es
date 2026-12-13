@@ -50,11 +50,17 @@ import { contentType } from "./serve.ts";
 const SOUND =
   "waits for a sound's end: node has no audio host (browserAudioHost needs AudioContext), so the sound never ends";
 
+const DEVICE_TEXT = "reads the ink of TextLine's device glyphs, which need a canvas in the host";
+
 /** The traced cases node does not play as Chrome does, each with why. */
 const NOT_IN_NODE: Record<string, string> = {
   "short-text-field":
     "traces the bounds of advanced anti-aliased text drawn into bitmaps, which the CPU drawer " +
     "draws as nothing till text (slice 4d)",
+  "text-direction": DEVICE_TEXT,
+  "text-line": DEVICE_TEXT,
+  "text-line-reuse": DEVICE_TEXT,
+  "text-spacing": DEVICE_TEXT,
   "avm1-sound-lockroot": SOUND,
 };
 

@@ -1,21 +1,47 @@
 // The memories of the modules' live instances, for a host that shows what
-// the page holds (the demo site's performance meter). Held weakly: an
-// instance let go of, as KeptInstance lets one go whose memory grew, drops
-// out once it is collected.
+// the page holds (the demo site's performance meter). Never referenced
+// here, not even by a WeakRef: V8 keeps a WeakRef's target alive until the
+// job that made it ends, and a job that makes many instances, such as an MP3
+// decoder for each of hundreds of sounds, then runs out of the wasm memories
+// a process may reserve (some 128 in Chrome) before any of them can be
+// collected. Each memory's size is kept apart from it instead, measured
+// again by its owner after a call that may grow it, and taken out of the
+// total once a FinalizationRegistry, which keeps nothing alive, sees the
+// memory collected.
 
-const memories: WeakRef<WebAssembly.Memory>[] = [];
-/** The count at which `track` next sweeps out the collected, doubled each time it does. */
-let sweepAt = 64;
+interface Size {
+  bytes: number;
+}
 
-/** Count `memory` in nativeMemory while its instance lives. */
+const sizes = new WeakMap<WebAssembly.Memory, Size>();
+const collected = new FinalizationRegistry<Size>((size) => {
+  total -= size.bytes;
+});
+let total = 0;
+
+/** Count `memory` in nativeMemory until it is collected. */
 export function track(memory: WebAssembly.Memory): void {
-  // An MP3 decoder is made for each sound played: the collected ones' refs go too, now and then.
-  if (memories.length >= sweepAt) {
-    sweep();
-    sweepAt = Math.max(64, memories.length * 2);
+  if (sizes.has(memory)) {
+    return;
   }
 
-  memories.push(new WeakRef(memory));
+  const size = { bytes: memory.buffer.byteLength };
+  sizes.set(memory, size);
+  collected.register(memory, size);
+  total += size.bytes;
+}
+
+/**
+ * Measure a tracked `memory` again, after a call into its instance that may
+ * have grown it: its owner calls this, as nothing here can reach it.
+ */
+export function measured(memory: WebAssembly.Memory): void {
+  const size = sizes.get(memory);
+  if (size) {
+    const bytes = memory.buffer.byteLength;
+    total += bytes - size.bytes;
+    size.bytes = bytes;
+  }
 }
 
 /**
@@ -24,24 +50,8 @@ export function track(memory: WebAssembly.Memory): void {
  * player's on the page together, but only this realm's: a worker's
  * instances (a Flash Worker's thread) are counted in that worker alone. A
  * memory grows and never shrinks; one whose instance was let go of counts
- * until it is collected.
+ * until it is collected and its finalizer has run, a task after.
  */
 export function nativeMemory(): number {
-  let bytes = 0;
-  for (let i = 0; i < memories.length; i++) {
-    bytes += memories[i].deref()?.buffer.byteLength ?? 0;
-  }
-
-  return bytes;
-}
-
-function sweep(): void {
-  let kept = 0;
-  for (let i = 0; i < memories.length; i++) {
-    if (memories[i].deref()) {
-      memories[kept++] = memories[i];
-    }
-  }
-
-  memories.length = kept;
+  return total;
 }

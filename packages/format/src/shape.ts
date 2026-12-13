@@ -198,6 +198,7 @@ function readGradient(r: SwfReader, alpha: boolean, focal: boolean): Gradient {
   return { matrix, spread, interpolation, stops, focal: f / 256 };
 }
 
+/** Walked without decoding by `scanFill`, which must keep to the same layout. */
 function readFill(r: SwfReader, version: number): Fill {
   const alpha = version >= 3;
   const type = r.u8();
@@ -217,6 +218,7 @@ function readFill(r: SwfReader, version: number): Fill {
   return { type: "bitmap", bitmap, matrix, repeat: (type & 1) === 0, smooth: (type & 2) === 0 };
 }
 
+/** Walked without decoding by `scanFills`. */
 function readFills(r: SwfReader, version: number): Fill[] {
   let count = r.u8();
   if (count === 0xff && version >= 2) {
@@ -276,6 +278,7 @@ function fillColor(fill: Fill): number {
       : (fill.gradient.stops[0]?.color ?? 0xff000000);
 }
 
+/** Walked without decoding by `scanLines`, which must keep to the same layout. */
 function readLines(r: SwfReader, version: number): Line[] {
   let count = r.u8();
   if (count === 0xff && version >= 2) {
@@ -303,6 +306,7 @@ function readLines(r: SwfReader, version: number): Line[] {
  * The records from the reader's position: fill and line bit counts first,
  * then records to the end record. A style change brings new styles of the
  * shape `version`, null where records bring none (glyphs, morph shapes).
+ * `scanRecords` walks the same layout without decoding it.
  */
 export function readRecords(
   r: SwfReader,
@@ -379,6 +383,7 @@ function skipMatrix(r: SwfReader): void {
   r.align();
 }
 
+/** `readFill`'s layout, skipped but for bitmap ids; keep the two in step. */
 function scanFill(r: SwfReader, version: number, onBitmap: (id: number) => void): void {
   const alpha = version >= 3;
   const type = r.u8();
@@ -398,6 +403,7 @@ function scanFill(r: SwfReader, version: number, onBitmap: (id: number) => void)
   skipMatrix(r);
 }
 
+/** `readFills`' layout, skipped but for bitmap ids. */
 function scanFills(r: SwfReader, version: number, onBitmap: (id: number) => void): void {
   let count = r.u8();
   if (count === 0xff && version >= 2) {
@@ -409,6 +415,7 @@ function scanFills(r: SwfReader, version: number, onBitmap: (id: number) => void
   }
 }
 
+/** `readLines`' layout, skipped but for bitmap ids; keep the two in step. */
 function scanLines(r: SwfReader, version: number, onBitmap: (id: number) => void): void {
   let count = r.u8();
   if (count === 0xff && version >= 2) {
@@ -437,6 +444,7 @@ function scanLines(r: SwfReader, version: number, onBitmap: (id: number) => void
   }
 }
 
+/** `readRecords`' layout, skipped but for new styles' bitmap ids; keep the two in step. */
 function scanRecords(r: SwfReader, version: number, onBitmap: (id: number) => void): void {
   const bits = r.u8();
   let fillBits = bits >> 4;
@@ -484,7 +492,8 @@ function scanRecords(r: SwfReader, version: number, onBitmap: (id: number) => vo
 
 /**
  * Light scan of a DefineShape tag: its id, bounds and referenced bitmap ids,
- * skipping edges without allocating style or record objects.
+ * skipping edges without allocating style or record objects. It must agree
+ * with `readShape`, which the unit tests check on mutated bodies.
  */
 export function scanShape(
   bytes: Uint8Array,
@@ -521,6 +530,8 @@ export function scanShape(
       return;
     }
 
+    // A hostile shape may name tens of thousands of bitmaps, where includes()
+    // alone would take seconds at load; past a handful, a Set keeps it linear.
     if (seen) {
       if (!seen.has(bitmapId)) {
         seen.add(bitmapId);

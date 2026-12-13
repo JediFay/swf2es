@@ -52,8 +52,27 @@ and the player's paths in this document are relative to it:
   frames' headers (`mp3.ts`), what `Sound.extract` reads (`extract.ts`),
   and the sounds the player plays, the timeline's and scripts' channels
   (`sounds.ts`).
-- `input/`: the pointer (`pointer.ts`), its hit test (`hit-test.ts`) and
-  drags (`drag.ts`), and the keyboard.
+- `input/` handles the pointer (`pointer.ts`), its hit test (`hit-test.ts`)
+  and drags (`drag.ts`), the keyboard and game controllers (`gamepad.ts`).
+  Once a SWF uses `GameInput`, the player polls `navigator.getGamepads()`
+  each frame. It lists axes first (`AXIS_0`, …), then buttons in
+  browser order. As with XInput in AIR, the first button on a four-axis
+  pad is `BUTTON_4`. A positive `sampleInterval` also allows samples
+  between frames. Each changed control sends one event before `ENTER_FRAME`.
+  After `pnpm build`, run `node tests/player/game-input.ts` to compare a
+  controller's values in a SWF with the buttons the browser reports. The
+  page also offers the SWF for download.
+- `printing.ts` captures each `PrintJob.addPage` from the renderer. The
+  browser and desktop player offer one virtual printer, initially A4
+  portrait. A user gesture starts the job. The system dialog opens at
+  `send()`, when the pages are ready, so `start()` cannot report a later
+  cancellation. Paper selection, orientation and copies apply to the
+  document. The dialog owns the final printer, page range and margins.
+  AIR cannot print silently or open a separate page setup dialog.
+  Pages are raster images at up to 144 ppi, including vector content.
+  One job holds up to 32 million pixels or 256 sheets, counting copies.
+  After `pnpm build`, run `node tests/web/printing.ts --serve` to print
+  two sample pages or save them as a PDF.
 - `cpu/`: the CPU drawer (`@swf2es/player/cpu`, `cpuDrawer`): a
   `RenderView` of no canvas over render's CPU backend, BitmapData's draws
   of display objects for a host with no GPU; the one part of the player
@@ -682,7 +701,9 @@ where it has one. Without a script, as in a Worker, which has no
 document, or under such a policy, JavaScriptCore's frames tell no SWF's
 code from the host's, and every SWF's code is the main SWF's to
 `Runtime.codeDomain`: its domain for `currentDomain`, a load's default
-domain and the rest. The scripts load asynchronously, so a SWF's modules
+domain and the rest. `SharedObject.getLocal` fails closed with Error
+#2134 instead once a second SWF has loaded code, rather than keying
+another SWF's save under the main SWF's URL. The scripts load asynchronously, so a SWF's modules
 are all evaluated before any loads into the runtime; where none waits,
 the link goes on in the same turn. Measured in WebKitGTK's MiniBrowser, loading
 and unloading children as `tests/player/leak.ts` does, the heap after a

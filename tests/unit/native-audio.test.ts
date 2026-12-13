@@ -80,3 +80,50 @@ test("a large ADPCM sound decodes whole", () => {
   assert.equal(samples.length, packets * 8192 + 2 + 2 * Math.floor((rest - 44) / 8));
   assert.ok(samples.every((v) => v === 0));
 });
+
+test("malformed Nellymoser blocks decode deterministically without traps or out-of-bounds reads", () => {
+  // Over-read block whose output depended on bytes past the 64-byte block on unpatched builds.
+  const overread = new Uint8Array(
+    Buffer.from(
+      [
+        "0000e8f8c858a8b88818687848d8283808000000000000000000000000000000",
+        "0000000000500000000000000000000000000000000000000000000000000000",
+      ].join(""),
+      "hex",
+    ),
+  );
+  new NellymoserDecoder().decode(new Uint8Array(64 * 4).fill(0xaa));
+  const overFirst = new NellymoserDecoder().decode(overread);
+  new NellymoserDecoder().decode(new Uint8Array(64 * 4).fill(0x55));
+  const overSecond = new NellymoserDecoder().decode(overread);
+  assert.equal(overFirst.length, NELLYMOSER_SAMPLES);
+  assert.deepEqual(
+    new Uint8Array(overFirst.buffer, overFirst.byteOffset, overFirst.byteLength),
+    new Uint8Array(overSecond.buffer, overSecond.byteOffset, overSecond.byteLength),
+  );
+
+  const blocks = new Uint8Array(64 * 16);
+  for (let b = 0; b < 16; b++) {
+    const start = b * 64;
+    if (b === 0) {
+      blocks.fill(0xff, start, start + 64);
+    } else if (b === 1) {
+      blocks.fill(0x00, start, start + 64);
+    } else {
+      for (let i = 0; i < 64; i++) {
+        blocks[start + i] = ((b * 97 + i * 31) ^ (i << 3)) & 0xff;
+      }
+    }
+  }
+
+  // Dirty adjacent arena memory differently before each decode; output bytes must match identically.
+  new NellymoserDecoder().decode(new Uint8Array(64 * 32).fill(0xaa));
+  const first = new NellymoserDecoder().decode(blocks);
+  new NellymoserDecoder().decode(new Uint8Array(64 * 32).fill(0x55));
+  const second = new NellymoserDecoder().decode(blocks);
+  assert.equal(first.length, 16 * NELLYMOSER_SAMPLES);
+  assert.deepEqual(
+    new Uint8Array(first.buffer, first.byteOffset, first.byteLength),
+    new Uint8Array(second.buffer, second.byteOffset, second.byteLength),
+  );
+});

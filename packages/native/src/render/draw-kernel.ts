@@ -6,7 +6,7 @@
 // a frame, and holds nothing for them. Its own instance, so that the
 // filters' calls (BitmapKernel) do not reset its input, let go of when its
 // owner says it went idle, and after a draw that grew it past KEEP_BYTES.
-import { renderInstance } from "./module.js";
+import { measureInstance, renderInstance } from "./module.js";
 
 interface DrawExports {
   memory: WebAssembly.Memory;
@@ -123,6 +123,8 @@ export class DrawKernel {
       // A trap: never resume that instance.
       this.release();
       return "refused";
+    } finally {
+      measureInstance(this.wasm);
     }
   }
 
@@ -147,6 +149,7 @@ export class DrawKernel {
 
   /** The instance let go of, and its memory with it; the next draw makes another. */
   release(): void {
+    measureInstance(this.wasm);
     this.wasm = null;
     this.buffer = null;
     this.words = new Uint32Array(0);

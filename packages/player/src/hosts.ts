@@ -94,7 +94,9 @@ export function browserNavigate(): Navigate | null {
  * AS3's, under that key and AMF3_KEY. An AMF3 file under the key alone is
  * one swf2es 0.1.16 or earlier wrote, each value with AMF3 tables of its
  * own where Flash shares one writer's: it is read so, and moved on its next
- * write.
+ * write. Some values are empty, as the `#migrated` marker an AVM1 child's
+ * save is given (docs/architecture/services.md): `get` gives one back as an
+ * empty array, never null.
  */
 export interface SharedObjectStorage {
   get(key: string): Uint8Array | null;

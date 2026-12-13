@@ -48,36 +48,97 @@ function uploaded(state: BufferState, start: number, amount: number): void {
   }
 }
 
+const EMPTY_FLOATS = new Float32Array(0);
+const EMPTY_INDICES = new Uint16Array(0);
+/** Cap retained scratch upload buffers at 4 MiB each so a one-off huge upload does not stay pinned. */
+const MAX_SCRATCH_FLOATS = 1 << 20;
+const MAX_SCRATCH_INDICES = 1 << 21;
+
 function uploadBuffer(
-  gl: WebGL2RenderingContext,
-  vao: WebGLVertexArrayObject,
+  ctx: WebGLContext3D,
   buffer: Buffer3D,
   state: BufferState,
   values: ArrayLike<number>,
   start: number,
   amount: number,
 ): void {
+  const gl = ctx.gl;
   const { count, stride } = buffer;
-  const target = stride === 0 ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER;
+  const isIndex = stride === 0;
+  const target = isIndex ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER;
   const handle = state.handle;
   range(start, amount, count);
   const size = stride || 1;
-  range(0, amount * size, values.length);
-  const data = stride === 0 ? new Uint16Array(amount) : new Float32Array(amount * stride);
-  for (let i = 0; i < data.length; i++) {
-    data[i] = values[i];
-  }
-
-  state.indices?.set(data, start);
-  uploaded(state, start, amount);
-  if (state.wide) {
-    state.wide.bytes.set(new Uint8Array(data.buffer), start * stride * 4);
+  const length = amount * size;
+  range(0, length, values.length);
+  // In WebGL2, a zero source length uploads the rest of the array.
+  if (amount === 0) {
     return;
   }
 
-  gl.bindVertexArray(vao);
-  gl.bindBuffer(target, handle);
-  gl.bufferSubData(target, start * size * (stride === 0 ? 2 : 4), data);
+  if (isIndex) {
+    let data = ctx.uploadIndices;
+    ctx.uploadIndices = EMPTY_INDICES;
+    try {
+      if (data.length < length) {
+        data = new Uint16Array(Math.max(length, data.length * 2));
+      }
+
+      for (let i = 0; i < length; i++) {
+        data[i] = values[i];
+      }
+
+      state.indices?.set(data.subarray(0, length), start);
+
+      uploaded(state, start, amount);
+      gl.bindVertexArray(ctx.vao);
+      gl.bindBuffer(target, handle);
+      gl.bufferSubData(target, start * 2, data, 0, length);
+    } finally {
+      if (
+        !ctx.disposed &&
+        data.length <= MAX_SCRATCH_INDICES &&
+        data.length > ctx.uploadIndices.length
+      ) {
+        ctx.uploadIndices = data;
+      }
+    }
+
+    return;
+  }
+
+  let data = ctx.uploadFloats;
+  ctx.uploadFloats = EMPTY_FLOATS;
+  try {
+    if (data.length < length) {
+      data = new Float32Array(Math.max(length, data.length * 2));
+    }
+
+    for (let i = 0; i < length; i++) {
+      data[i] = values[i];
+    }
+
+    uploaded(state, start, amount);
+    if (state.wide) {
+      state.wide.bytes.set(
+        new Uint8Array(data.buffer, data.byteOffset, length * 4),
+        start * stride * 4,
+      );
+      return;
+    }
+
+    gl.bindVertexArray(ctx.vao);
+    gl.bindBuffer(target, handle);
+    gl.bufferSubData(target, start * stride * 4, data, 0, length);
+  } finally {
+    if (
+      !ctx.disposed &&
+      data.length <= MAX_SCRATCH_FLOATS &&
+      data.length > ctx.uploadFloats.length
+    ) {
+      ctx.uploadFloats = data;
+    }
+  }
 }
 
 function uploadBufferBytes(
@@ -206,7 +267,7 @@ export function allocateBuffer(
       ctx.alive();
       ctx.buffer(buffer);
       try {
-        uploadBuffer(gl, ctx.vao, buffer, state, values, start, amount);
+        uploadBuffer(ctx, buffer, state, values, start, amount);
       } finally {
         // Source getters can draw before the upload replaces the VAO's index binding.
         if (stride === 0) {

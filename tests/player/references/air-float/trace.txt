@@ -11,6 +11,9 @@ dynamic 16777216 16777215 16777216 16777216 0 -16777216 16777216 16777216 1
 dynamic-types true true true true true true true true true
 mixed 16777217 16777215 16777216 16777216 16777216x
 mixed-types false false
+untyped-compare true true true true false false true false true false false
+untyped-strict false false true true false false false false false false false
+untyped-conversions 1 true false 2 false 2 false 3 true
 primitive 3 1 true
 typed-primitive 16777215 16777216 16777216 1 -16777216 16777216
 typed-primitive-types true true true true true true true false

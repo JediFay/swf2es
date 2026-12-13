@@ -153,3 +153,31 @@ test("matrix3D null changes nothing in 2D, and from 3D gives back the 2D scales 
   near(f.matrix.c, -3 * Math.sin(Math.PI / 9));
   near(f.matrix.d, 3 * Math.cos(Math.PI / 9));
 });
+
+test("lazy decomposition stays exact across setMatrix, NaN rotation, 3D round-trips and negative scales", () => {
+  // Enter 3D directly after setMatrix without reading scaleX/scaleY/rotation first, then return to 2D.
+  const a = new DisplayObject();
+  a.setMatrix({ a: 0, b: 2, c: -3, d: 0, tx: 10, ty: 20 });
+  a.set3D("rotationY", 30);
+  a.setMatrix3D(null);
+  near(a.scaleX, 2);
+  near(a.scaleY, 3);
+  near(a.rotation, 90);
+  near(a.skew, 0);
+
+  // NaN rotation directly after setMatrix keeps the adopted scales and matrix.
+  const b = new DisplayObject();
+  b.setMatrix({ a: 2, b: 0, c: 0, d: 3, tx: 1, ty: 2 });
+  b.setRotation(Number.NaN);
+  assert.ok(Number.isNaN(b.rotation));
+  near(b.scaleX, 2);
+  near(b.scaleY, 3);
+  assert.deepEqual(b.matrix, { a: 2, b: 0, c: 0, d: 3, tx: 1, ty: 2 });
+
+  // Setting the same linear matrix after a negative scale recovers positive scale + 180° turn.
+  const c = new DisplayObject();
+  c.setScaleX(-2);
+  c.setMatrix({ ...c.matrix, tx: 5 });
+  near(c.scaleX, 2);
+  near(Math.abs(c.rotation), 180);
+});

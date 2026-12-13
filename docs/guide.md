@@ -61,7 +61,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.52"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.56"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -79,7 +79,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.52";
+import { configure } from "https://unpkg.com/swf2es@0.1.56";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -108,7 +108,7 @@ For a page with Flash `<object>` or `<embed>` tags, use this in
 `player.js` instead of creating a player yourself:
 
 ```js title="player.js"
-import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.52";
+import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.56";
 
 configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
 
@@ -126,7 +126,7 @@ plug-in detection and other options.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.52`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.56`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -360,6 +360,10 @@ for eligibility, replay and lifetime limits.
 
 `load(url | bytes)` starts or replaces a movie. `ready` waits for the
 current load, and `destroy()` releases its graphics, audio and sockets.
+Bytes passed to `load()` without an explicit `base`, and `blob:` URLs, are
+treated as opaque under `allowscriptaccess="sameDomain"`, so
+`ExternalInterface` is denied. Set `allowscriptaccess="always"` (or a
+same-origin `base` for bytes) if trusted content needs page access.
 
 ```js
 const movie = document.querySelector("swf2es-player");
@@ -394,7 +398,8 @@ The desktop app allows sound immediately.
 ```
 
 These attributes let a SWF request fullscreen from a click or key handler;
-Esc exits. AIR applications need the gesture but not these attributes.
+Esc exits. AIR applications loaded with `loadAir()` need the gesture but not
+these attributes; standalone SWFs promoted to AIR still honour them.
 The SWF receives `FullScreenEvent` on entry and exit.
 
 A page can also call `movie.requestFullscreen()` from a user gesture.
@@ -507,7 +512,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.52/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.54/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -581,7 +586,8 @@ interface Configuration {
   sockets?: SocketHost;
   capture?: CaptureHost | null;
   allowCapture?: boolean;
-  webSockets?: WebSocketHost;
+  webSockets?: WebSocketHost | null;
+  autoAirWebSockets?: boolean;
   fileHost?: FileHost | null;
   fetch?: FetchHost;
   loadPolicyFile?: (url: string) => void;
@@ -676,10 +682,10 @@ the page's scripts (`crossorigin` lets it load on a cross-origin isolated
 page whose policy is `require-corp`, too):
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.52/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.56/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.52";
+  import { watchFlash } from "https://unpkg.com/swf2es@0.1.56";
 
   watchFlash();
 </script>
@@ -1366,7 +1372,12 @@ A SWF played on its own that names a class only AIR has, such as
 `NativeApplication` or `File`, plays as an AIR application too: the
 browser's Flash Player would refuse it (VerifyError #1014). Its directory
 holds it alone, and its `app:` URLs load any other file from beside it on
-the server.
+the server. Storage for a fetched SWF is keyed by its origin and pathname
+under a `url:` prefix (ignoring query strings and fragments); bytes and
+`blob:` loads keep files and `EncryptedLocalStore` items in memory only.
+Fullscreen still honours `allowfullscreen` and `allowfullscreeninteractive`,
+and `air.net.WebSocket` is disabled unless the page sets
+`configure({ autoAirWebSockets: true })` or supplies `webSockets`.
 
 ### Run on the desktop
 
@@ -1470,7 +1481,9 @@ capability itself.
 
 ### AIR WebSockets
 
-An AIR application's `air.net.WebSocket` uses the page's own `WebSocket`.
+An AIR application opened with `loadAir()` uses the page's own `WebSocket`
+for `air.net.WebSocket`. Standalone SWFs promoted to AIR require
+`configure({ autoAirWebSockets: true })` or an explicit `webSockets` host.
 An embedder whose page may not connect, as the desktop app's, whose main
 process holds the connections, gives a `WebSocketHost` of its own as
 `configure({ webSockets })`: its `connect(url, protocols, events)` opens

@@ -141,7 +141,8 @@ export function readFont(bytes: Uint8Array, tag: Tag): Font {
   }
 
   const named = readFontName(bytes, tag);
-  const r = new SwfReader(bytes, tag.offset, tag.offset + tag.length);
+  const tagEnd = tag.offset + tag.length;
+  const r = new SwfReader(bytes, tag.offset, tagEnd);
   r.u16();
   const flags = r.u8();
   r.u8();
@@ -151,6 +152,20 @@ export function readFont(bytes: Uint8Array, tag: Tag): Font {
   const wideCodes = (flags & 0x04) !== 0;
   const count = r.u16();
   const table = r.pos;
+  const font: Font = {
+    ...named,
+    em: tag.code === DefineFont3 ? 20480 : 1024,
+    glyphs: [],
+    layout: false,
+    ascent: 0,
+    descent: 0,
+    leading: 0,
+    kerning: new Map(),
+  };
+  if (r.overrun) {
+    return font;
+  }
+
   const offset = () => (wideOffsets ? r.u32() : r.u16());
   const offsets: number[] = [];
   for (let i = 0; i < count; i++) {
@@ -158,22 +173,22 @@ export function readFont(bytes: Uint8Array, tag: Tag): Font {
   }
 
   const codeTable = count > 0 ? offset() : 0;
-  const glyphs: Glyph[] = [];
+  // Duplicate offsets are valid in Flash (e.g. shared glyph shapes); cache
+  // parsed records per distinct offset to avoid quadratic re-parsing.
+  const parsed = new Map<number, ShapeRecord[]>();
+  const glyphs = font.glyphs;
   for (let i = 0; i < count; i++) {
-    const shape = new SwfReader(bytes, table + offsets[i], tag.offset + tag.length);
-    glyphs.push({ code: 0, records: readRecords(shape, null).records, advance: 0, bounds: null });
+    const off = offsets[i];
+    let records = parsed.get(off);
+    if (records === undefined) {
+      const shape = new SwfReader(bytes, table + off, tagEnd);
+      records = readRecords(shape, null).records;
+      parsed.set(off, records);
+    }
+
+    glyphs.push({ code: 0, records, advance: 0, bounds: null });
   }
 
-  const font: Font = {
-    ...named,
-    em: tag.code === DefineFont3 ? 20480 : 1024,
-    glyphs,
-    layout: false,
-    ascent: 0,
-    descent: 0,
-    leading: 0,
-    kerning: new Map(),
-  };
   if (count > 0) {
     r.pos = table + codeTable;
   }

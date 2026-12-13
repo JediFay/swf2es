@@ -271,11 +271,14 @@ fn sampleBits(buf: *const [fill_len]f32, bits: *[buf_len]i32) void {
     if (bitsum > detail_bits) {
         var total: i32 = 0;
         var i: usize = 0;
-        while (total < detail_bits) : (i += 1) {
+        while (total < detail_bits and i < fill_len) : (i += 1) {
             total += bits[i];
         }
 
-        bits[i - 1] -= total - detail_bits;
+        if (i > 0 and total > detail_bits) {
+            bits[i - 1] -= total - detail_bits;
+        }
+
         while (i < fill_len) : (i += 1) {
             bits[i] = 0;
         }
@@ -296,9 +299,14 @@ const Reader = struct {
     block: *const [block_len]u8,
     bit: usize,
 
-    /// The next `n` bits, at most 6: the two bytes they lie in, one past the block a zero.
+    /// The next `n` bits, at most 6: the two bytes they lie in, zeros past the block.
     fn read(self: *Reader, n: u32) u32 {
         const at = self.bit >> 3;
+        if (at >= block_len) {
+            self.bit += n;
+            return 0;
+        }
+
         const next: u32 = if (at + 1 < block_len) self.block[at + 1] else 0;
         const word = self.block[at] | (next << 8);
         const v = (word >> @intCast(self.bit & 7)) & ((@as(u32, 1) << @intCast(n)) - 1);

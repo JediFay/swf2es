@@ -265,6 +265,13 @@ export function stageNatives(s: Scripting): avm2.Natives {
 
     "flash.display:Stage::setAutoOrients"(_v: Value): void {}
 
+    /** Host presentation is always vsynced, ignoring writes as AIR does without hardware toggling. */
+    get vsyncEnabled(): boolean {
+      return true;
+    }
+
+    set vsyncEnabled(_v: Value) {}
+
     get supportedOrientations(): Value {
       const strings = s.rt.resolve(s.rt.vector("String")).$it.instance();
       strings.$a = [];

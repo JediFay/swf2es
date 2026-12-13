@@ -13,7 +13,7 @@
     "useProgram": 3.52,
     "bindVertexArray": 2.5,
     "bindFramebuffer": 1.25,
-    "uniforms": 79.28
+    "uniforms": 55.28
   },
   "mixed-crowd": {
     "calls": 1,
@@ -29,7 +29,7 @@
     "useProgram": 14,
     "bindVertexArray": 4,
     "bindFramebuffer": 18,
-    "uniforms": 166
+    "uniforms": 162
   },
   "swap": {
     "calls": 1,
@@ -69,7 +69,7 @@
     "useProgram": 3.52,
     "bindVertexArray": 2.5,
     "bindFramebuffer": 1.25,
-    "uniforms": 79.32
+    "uniforms": 55.32
   },
   "mixed-crowd without multi-draw": {
     "calls": 1,
@@ -85,7 +85,7 @@
     "useProgram": 14,
     "bindVertexArray": 4,
     "bindFramebuffer": 18,
-    "uniforms": 166
+    "uniforms": 162
   },
   "blend-bitmaps without multi-draw": {
     "calls": 24,

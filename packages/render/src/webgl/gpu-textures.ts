@@ -313,18 +313,45 @@ export class GpuTextures {
 
       // Pixels of the same size go into the texture there is; another size makes it again.
       if (this.sizes[id * 2] === data.width && this.sizes[id * 2 + 1] === data.height) {
-        gl.texSubImage2D(
-          gl.TEXTURE_2D,
-          0,
-          0,
-          0,
-          data.width,
-          data.height,
-          gl.RGBA,
-          gl.UNSIGNED_BYTE,
-          data.pixels,
-        );
+        const from = data.rowsFrom;
+        const to = data.rowsTo;
+        if (
+          data.pixels instanceof Uint8Array &&
+          from !== undefined &&
+          to !== undefined &&
+          from >= 0 &&
+          to > from &&
+          to <= data.height
+        ) {
+          const stride = data.width * 4;
+          gl.texSubImage2D(
+            gl.TEXTURE_2D,
+            0,
+            0,
+            from,
+            data.width,
+            to - from,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            data.pixels.subarray(from * stride, to * stride),
+          );
+        } else {
+          gl.texSubImage2D(
+            gl.TEXTURE_2D,
+            0,
+            0,
+            0,
+            data.width,
+            data.height,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            data.pixels,
+          );
+        }
+
         data.pixels = null;
+        data.rowsFrom = undefined;
+        data.rowsTo = undefined;
         continue;
       }
 
@@ -342,6 +369,8 @@ export class GpuTextures {
         data.pixels,
       );
       data.pixels = null;
+      data.rowsFrom = undefined;
+      data.rowsTo = undefined;
     }
 
     textures.pending.length = 0;

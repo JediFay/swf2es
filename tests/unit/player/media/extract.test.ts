@@ -3,8 +3,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { nativeMemory } from "@swf2es/native/memory";
 import { prepareMp3 } from "../../../../packages/native/dist/mp3/index.js";
-import { extractSamples, mp3Source } from "../../../../packages/player/dist/media/extract.js";
+import {
+  extractSamples,
+  mp3Source,
+  mp3StreamSource,
+} from "../../../../packages/player/dist/media/extract.js";
 
 const ramp = (n: number) => Float32Array.from({ length: n }, (_, i) => i);
 
@@ -69,4 +74,109 @@ test("tagged and incomplete MP3s keep whole frames, including a header frame", (
   assert.equal(tagged.channels[0].length, 13824);
   assert.ok(tagged.channels[0].subarray(0, 1152).every((value) => value === 0));
   assert.equal(mp3Source(tone.subarray(0, 1000))?.channels[0].length, 3456);
+});
+
+test("streaming MP3 extraction matches whole-file decoding across random seeks", () => {
+  assert.equal(mp3StreamSource(new TextEncoder().encode("not an MP3")), null);
+
+  const mono = new Uint8Array(
+    readFileSync(new URL("../../../player/sounds/tone22.mp3", import.meta.url)),
+  );
+  const tagged = new Uint8Array(
+    readFileSync(new URL("../../../player/sounds/tone-tagged.mp3", import.meta.url)),
+  );
+  // Repeat tone.mp3 8x (~88 frames > RING_FRAMES) so seeks cross inside and behind the ring.
+  const longTone = new Uint8Array(tone.length * 8);
+  for (let i = 0; i < 8; i++) {
+    longTone.set(tone, i * tone.length);
+  }
+
+  let state = 0x517cc1b7;
+  const random = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state;
+  };
+
+  const inputs: [string, Uint8Array, number][] = [
+    ["stereo44", tone, 0],
+    ["stereo44-skip", tone, 529],
+    ["mono22", mono, 0],
+    ["mono22-skip", mono, 137],
+    ["tagged", tagged, 0],
+    ["long-stereo", longTone, 211],
+  ];
+  for (const vector of [
+    "l3-he_32khz.bit",
+    "l3-test45.bit",
+    "M2L3_bitrate_16_all.bit",
+    "M2L3_bitrate_22_all.bit",
+  ]) {
+    const url = new URL(`../../../../vendor/minimp3/vectors/${vector}`, import.meta.url);
+    inputs.push([vector, new Uint8Array(readFileSync(url)), 0]);
+  }
+
+  for (const [label, bytes, skip] of inputs) {
+    const whole = mp3Source(bytes);
+    const streamed = mp3StreamSource(bytes);
+    assert.ok(whole && streamed, label);
+    whole.skip = skip;
+    streamed.skip = skip;
+
+    const total = whole.channels[0].length - skip;
+    const checkExtract = (start: number, length: number, step: string) => {
+      const a = extractSamples(streamed, start, length);
+      const b = extractSamples(whole, start, length);
+      assert.equal(a.position, b.position, `${label} ${step} position`);
+      assert.equal(a.count, b.count, `${label} ${step} count`);
+      assert.deepEqual(
+        new Uint8Array(a.samples.buffer, a.samples.byteOffset, a.samples.byteLength),
+        new Uint8Array(b.samples.buffer, b.samples.byteOffset, b.samples.byteLength),
+        `${label} ${step} bytes`,
+      );
+    };
+
+    // Sequential chunks, reverse chunks, random seeks, and edges.
+    let pos = 0;
+    while (pos < total) {
+      const len = 1000 + (random() % 4096);
+      checkExtract(pos, len, `seq@${pos}`);
+      pos += Math.floor(len / 2);
+    }
+
+    for (let rev = Math.max(0, total - 2048); rev >= 0; rev -= 2048) {
+      checkExtract(rev, 2048, `rev@${rev}`);
+      if (rev === 0) {
+        break;
+      }
+    }
+
+    for (let i = 0; i < 120; i++) {
+      const start = i % 10 === 0 ? total + (random() % 50) : random() % (total + 10);
+      const length = i % 15 === 0 ? 0 : i % 17 === 0 ? Number.NaN : 1 + (random() % 20000);
+      checkExtract(start, length, `rand#${i}(${start},${length})`);
+    }
+  }
+});
+
+test("streaming MP3 seeks reuse one decoder instance without growing nativeMemory", () => {
+  const longTone = new Uint8Array(tone.length * 8);
+  for (let i = 0; i < 8; i++) {
+    longTone.set(tone, i * tone.length);
+  }
+
+  const streamed = mp3StreamSource(longTone);
+  assert.ok(streamed);
+  // First read instantiates the stream's single Mp3Decoder.
+  extractSamples(streamed, 0, 64);
+  const baseline = nativeMemory();
+
+  let state = 0x12345678;
+  for (let i = 0; i < 3000; i++) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    // Jump across the whole track so most calls seek outside the 16-frame ring.
+    const pos = state % (12672 * 8 - 128);
+    extractSamples(streamed, pos, 64);
+  }
+
+  assert.equal(nativeMemory(), baseline);
 });

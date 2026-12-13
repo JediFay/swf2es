@@ -603,115 +603,159 @@ test("a static text record the tag's end cuts off is left out", () => {
   );
 });
 
-test("scanShape matches readShape on styles, filled lines, style changes and truncation", () => {
-  const shapes = [
-    square,
-    w.shape({
-      id: 11,
-      bounds: [-20, 400, -40, 600],
-      fills: [
-        0xffff0000,
-        { bitmap: 7, type: 0x40, matrix: { a: 20, d: 20 } },
-        {
-          type: 0x10,
+/** Shapes whose styles, filled lines and style changes `scanShape` must walk as `readShape` does. */
+const scannedShapes = [
+  square,
+  w.shape({
+    id: 11,
+    bounds: [-20, 400, -40, 600],
+    fills: [
+      0xffff0000,
+      { bitmap: 7, type: 0x40, matrix: { a: 20, d: 20 } },
+      {
+        type: 0x10,
+        stops: [
+          [0, 0xffff0000],
+          [255, 0xff0000ff],
+        ],
+        matrix: { a: 0.5, d: 0.5, tx: 100, ty: 100 },
+      },
+      { bitmap: 7, type: 0x41, matrix: { a: 10, d: 10 } },
+    ],
+    lines: [
+      { width: 20, color: 0xff00ff00 },
+      { width: 40, color: 0, fill: { bitmap: 9, type: 0x42, matrix: { a: 1, d: 1 } } },
+      {
+        width: 10,
+        color: 0,
+        fill: {
+          type: 0x13,
           stops: [
-            [0, 0xffff0000],
-            [255, 0xff0000ff],
+            [0, 0xffffffff],
+            [255, 0xff000000],
           ],
-          matrix: { a: 0.5, d: 0.5, tx: 100, ty: 100 },
+          focal: 0.5,
         },
-        { bitmap: 7, type: 0x41, matrix: { a: 10, d: 10 } },
-      ],
-      lines: [
-        { width: 20, color: 0xff00ff00 },
-        { width: 40, color: 0, fill: { bitmap: 9, type: 0x42, matrix: { a: 1, d: 1 } } },
-        {
-          width: 10,
-          color: 0,
-          fill: {
-            type: 0x13,
-            stops: [
-              [0, 0xffffffff],
-              [255, 0xff000000],
-            ],
-            focal: 0.5,
-          },
+      },
+    ],
+    paths: [
+      {
+        fill1: 2,
+        line: 2,
+        commands: [
+          { move: [0, 0] },
+          { line: [200, 0] },
+          { line: [200, 100] },
+          { curve: [100, 300, 0, 100] },
+          { line: [0, 0] },
+        ],
+      },
+      {
+        fill1: 1,
+        line: 1,
+        styles: {
+          fills: [{ bitmap: 15, type: 0x43, matrix: { a: 2, d: 2 } }],
+          lines: [{ width: 20, color: 0, fill: { bitmap: 16, type: 0x40 } }],
         },
-      ],
-      paths: [
-        {
-          fill1: 2,
-          line: 2,
-          commands: [
-            { move: [0, 0] },
-            { line: [200, 0] },
-            { line: [200, 100] },
-            { curve: [100, 300, 0, 100] },
-            { line: [0, 0] },
-          ],
-        },
-        {
-          fill1: 1,
-          line: 1,
-          styles: {
-            fills: [{ bitmap: 15, type: 0x43, matrix: { a: 2, d: 2 } }],
-            lines: [{ width: 20, color: 0, fill: { bitmap: 16, type: 0x40 } }],
-          },
-          commands: [{ move: [10, 10] }, { line: [50, 10] }, { line: [10, 10] }],
-        },
-      ],
-      version: 4,
-    }),
-    w.shape({
-      id: 12,
-      bounds: [0, 400, 0, 400],
-      fills: [
-        { bitmap: 3, type: 0x41, matrix: { a: 20, d: 20 } },
-        { bitmap: 5, type: 0x40, matrix: { a: 10, d: 10 } },
-      ],
-      lines: [{ width: 20, color: 0x000080 }],
-      paths: [
-        {
-          fill1: 1,
-          line: 1,
-          commands: [{ move: [0, 0] }, { line: [400, 0] }, { line: [0, 0] }],
-        },
-      ],
-      newStyles: true,
-    }),
-  ];
+        commands: [{ move: [10, 10] }, { line: [50, 10] }, { line: [10, 10] }],
+      },
+    ],
+    version: 4,
+  }),
+  w.shape({
+    id: 12,
+    bounds: [0, 400, 0, 400],
+    fills: [
+      { bitmap: 3, type: 0x41, matrix: { a: 20, d: 20 } },
+      { bitmap: 5, type: 0x40, matrix: { a: 10, d: 10 } },
+    ],
+    lines: [{ width: 20, color: 0x000080 }],
+    paths: [
+      {
+        fill1: 1,
+        line: 1,
+        commands: [{ move: [0, 0] }, { line: [400, 0] }, { line: [0, 0] }],
+      },
+    ],
+    newStyles: true,
+  }),
+  // 300 line styles, which DefineShape2 counts in an extended count, and a bitmap after them.
+  w.shape({
+    id: 14,
+    bounds: [0, 400, 0, 400],
+    fills: [0xff0000],
+    lines: Array.from({ length: 300 }, (_, i) => ({ width: 20, color: i })),
+    paths: [
+      { fill1: 1, line: 300, commands: [{ move: [0, 0] }, { line: [400, 0] }, { line: [0, 0] }] },
+      {
+        fill1: 1,
+        styles: { fills: [{ bitmap: 21, type: 0x41 }], lines: [] },
+        commands: [{ move: [10, 10] }, { line: [50, 10] }, { line: [10, 10] }],
+      },
+    ],
+    version: 2,
+  }),
+  // A gradient of ten stops, more than three bits count, and a bitmap after it.
+  w.shape({
+    id: 15,
+    bounds: [0, 400, 0, 400],
+    fills: [
+      {
+        type: 0x10,
+        stops: Array.from({ length: 10 }, (_, i): [number, number] => [i * 28, 0xff000000 | i]),
+      },
+      { bitmap: 22, type: 0x40 },
+    ],
+    lines: [],
+    paths: [{ fill1: 2, commands: [{ move: [0, 0] }, { line: [400, 0] }, { line: [0, 0] }] }],
+    version: 3,
+  }),
+  w.shape({
+    id: 13,
+    bounds: [0, 400, 0, 400],
+    fills: [2, 4, 6, 8, 10, 4, 12, 14, 16, 18, 2, 20].map((bitmap) => ({ bitmap, type: 0x40 })),
+    lines: [],
+    paths: [{ fill1: 1, commands: [{ move: [0, 0] }, { line: [400, 0] }, { line: [0, 0] }] }],
+    version: 3,
+  }),
+];
 
-  const swf = readSwf(w.swf({ version: 10, width: 100, height: 100, frameCount: 1, tags: shapes }));
-  const expectedBitmaps = (full: ReturnType<typeof readShape>): number[] => {
-    const ids: number[] = [];
-    const add = (fill: { type: string; bitmap?: number } | null) => {
-      if (fill?.type === "bitmap" && fill.bitmap !== undefined && !ids.includes(fill.bitmap)) {
-        ids.push(fill.bitmap);
-      }
-    };
-
-    for (const fill of full.fills) {
-      add(fill);
+/** The bitmap ids `scanShape` should give for what `readShape` read: distinct, in first use's order. */
+function expectedBitmaps(full: ReturnType<typeof readShape>): number[] {
+  const ids: number[] = [];
+  const add = (fill: { type: string; bitmap?: number } | null) => {
+    if (fill?.type === "bitmap" && fill.bitmap !== undefined && !ids.includes(fill.bitmap)) {
+      ids.push(fill.bitmap);
     }
-
-    for (const line of full.lines) {
-      add(line.fill);
-    }
-
-    for (const record of full.records) {
-      if (record.type === "style" && record.styles) {
-        for (const fill of record.styles.fills) {
-          add(fill);
-        }
-
-        for (const line of record.styles.lines) {
-          add(line.fill);
-        }
-      }
-    }
-
-    return ids;
   };
+
+  for (const fill of full.fills) {
+    add(fill);
+  }
+
+  for (const line of full.lines) {
+    add(line.fill);
+  }
+
+  for (const record of full.records) {
+    if (record.type === "style" && record.styles) {
+      for (const fill of record.styles.fills) {
+        add(fill);
+      }
+
+      for (const line of record.styles.lines) {
+        add(line.fill);
+      }
+    }
+  }
+
+  return ids;
+}
+
+test("scanShape matches readShape on styles, filled lines, style changes and truncation", () => {
+  const swf = readSwf(
+    w.swf({ version: 10, width: 100, height: 100, frameCount: 1, tags: scannedShapes }),
+  );
 
   for (const t of swf.tags) {
     if (t.code === tags.End) {
@@ -727,4 +771,78 @@ test("scanShape matches readShape on styles, filled lines, style changes and tru
       assert.deepEqual(scanned.bitmaps, expectedBitmaps(full));
     }
   }
+});
+
+test("scanShape matches readShape on mutated and truncated shape bodies", () => {
+  // Seeded, so that a failure repeats; the message names the case.
+  let state = 1429;
+  const below = (n: number) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return (state >>> 8) % n;
+  };
+
+  const swf = readSwf(
+    w.swf({ version: 10, width: 100, height: 100, frameCount: 1, tags: scannedShapes }),
+  );
+  const bodies = swf.tags
+    .filter((t) => t.code !== tags.End)
+    .map((t) => swf.bytes.slice(t.offset, t.offset + t.length));
+  const codes = [tags.DefineShape, tags.DefineShape2, tags.DefineShape3, tags.DefineShape4];
+
+  for (let i = 0; i < 600; i++) {
+    const body = bodies[below(bodies.length)].slice();
+    const changes = 1 + below(4);
+    for (let c = 0; c < changes; c++) {
+      if (below(2) === 0) {
+        body[below(body.length)] ^= 1 << below(8);
+      } else {
+        body[below(body.length)] = below(256);
+      }
+    }
+
+    // A third cut short, and each read as any of the four versions, whose styles differ.
+    const length = below(3) === 0 ? below(body.length + 1) : body.length;
+    const code = codes[below(codes.length)];
+    const full = readShape(body, code, 0, length, 10);
+    const scanned = scanShape(body, code, 0, length);
+    const message = `case ${i}`;
+    assert.equal(scanned.id, full.id, message);
+    assert.deepEqual(scanned.bounds, full.bounds, message);
+    assert.deepEqual(scanned.edgeBounds, full.edgeBounds, message);
+    assert.deepEqual(scanned.bitmaps, expectedBitmaps(full), message);
+  }
+});
+
+test("scanShape stays linear on a shape naming tens of thousands of bitmaps", () => {
+  // A DefineShape3 of 65,535 bitmap fills, as a hostile SWF may write, its
+  // ids distinct but for the last 5,535, which name the first ones again.
+  const n = 65535;
+  const body = new Uint8Array(2 + 1 + 3 + n * 4 + 3);
+  body.set([1, 0, 0, 0xff, n & 0xff, n >> 8]);
+  for (let i = 0; i < n; i++) {
+    const id = i % 60000;
+    body.set([0x40, id & 0xff, id >> 8, 0], 6 + i * 4);
+  }
+
+  const time = (f: () => void) => {
+    let least = Number.POSITIVE_INFINITY;
+    for (let k = 0; k < 3; k++) {
+      const start = performance.now();
+      f();
+      least = Math.min(least, performance.now() - start);
+    }
+
+    return least;
+  };
+
+  const scanned = scanShape(body, tags.DefineShape3, 0, body.length);
+  assert.deepEqual(
+    scanned.bitmaps,
+    Array.from({ length: 60000 }, (_, i) => i),
+  );
+
+  // Linear, it takes about as long as readShape; quadratic, hundreds of times as long.
+  const scan = time(() => scanShape(body, tags.DefineShape3, 0, body.length));
+  const read = time(() => readShape(body, tags.DefineShape3, 0, body.length));
+  assert.ok(scan < read * 10 + 50, `scanShape ${scan} ms against readShape's ${read} ms`);
 });

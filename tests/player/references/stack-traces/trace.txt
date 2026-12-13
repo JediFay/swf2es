@@ -1,6 +1,8 @@
 Error: static
 	at StackTraces$cinit()
 	at global$init()
+native lengths 2 1
+coercion 1034 	at StackTraces()
 Error: constructor
 	at StackTraces()
 Error

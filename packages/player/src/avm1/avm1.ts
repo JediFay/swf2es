@@ -463,7 +463,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private readonly platform: PlatformCapabilities;
   private readonly screen: ScreenCapabilities;
   private readonly debugger: boolean;
-  private readonly sandboxType: string;
+  /** System.security.sandboxType, as the host placed the SWF. */
+  readonly sandboxType: string;
   /** The page's flashvars for the main SWF's root. */
   private readonly parameters: Readonly<Record<string, string>>;
   readonly storage: SharedObjectStorage;

@@ -12,13 +12,13 @@
 // Translated from avmplus' core/AvmSerializer.cpp, this file is subject to
 // the Mozilla Public License, v. 2.0: http://mozilla.org/MPL/2.0/.
 
-import type { AsObject, Value } from "./descriptors.js";
+import type { AsObject, TypeRef, Value } from "./descriptors.js";
 import { FloatValue } from "./float.js";
 import { NS_PackageInternal, NS_Public, namespace, publicQname, qname } from "./names.js";
 import { type Bytes, bytesOf } from "./natives/bytes.js";
 import { xmlToXMLString } from "./natives/xml/strings.js";
 import type { Runtime } from "./runtime.js";
-import type { Traits } from "./traits.js";
+import { methodKey, slotKey, type Traits } from "./traits.js";
 import { fromUtf8, utf8 } from "./utf8.js";
 
 const kUndefined = 0;
@@ -48,12 +48,219 @@ const VECTOR_KINDS: Record<string, number> = {
   "__AS3__.vec::Vector$double": kVectorDouble,
 };
 
-/** A class's AMF3 description: its alias, its sealed properties' names, whether it is dynamic, and externalizable. */
+const KIND_OBJECT = 0;
+const KIND_DATE = 1;
+const KIND_ARRAY = 2;
+const KIND_BYTEARRAY = 3;
+const KIND_DICTIONARY = 4;
+const KIND_XML = 5;
+
+const READ_SLOT = 0;
+const READ_GETTER = 1;
+const READ_GET = 2;
+
+const SET_SLOT_ANY = 0;
+const SET_SLOT_INT = 1;
+const SET_SLOT_UINT = 2;
+const SET_SLOT_NUMBER = 3;
+const SET_SLOT_BOOL = 4;
+const SET_SLOT_STRING = 5;
+const SET_SLOT_OBJECT = 6;
+const SET_SLOT_CLASS = 7;
+const SET_SLOT_COERCE = 8;
+const SET_DYNAMIC = 9;
+const SET_FALLBACK = 10;
+
+interface SealedReader {
+  readonly name: string;
+  readonly key: string;
+  readonly mode: number;
+}
+
+interface SealedCache {
+  readonly apiVersion: number;
+  readonly fields: SealedReader[];
+}
+
+interface ReaderSlot {
+  readonly mode: number;
+  readonly key: string;
+  readonly type: TypeRef;
+  acceptedTraits: Traits | null;
+}
+
+interface ReaderTraitsCache {
+  readonly apiVersion: number;
+  readonly slots: Map<string, ReaderSlot>;
+}
+
+const traitKindCache = new WeakMap<Traits, number>();
+const sealedWriterCache = new WeakMap<Traits, SealedCache>();
+const readerTraitsCache = new WeakMap<Traits, ReaderTraitsCache>();
+
+function traitKind(traits: Traits): number {
+  const cached = traitKindCache.get(traits);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  let kind = KIND_OBJECT;
+  if (isA(traits, "Date")) {
+    kind = KIND_DATE;
+  } else if (isA(traits, "Array")) {
+    kind = KIND_ARRAY;
+  } else if (isA(traits, "flash.utils::ByteArray")) {
+    kind = KIND_BYTEARRAY;
+  } else {
+    const vec = vectorKind(traits);
+    if (vec !== 0) {
+      kind = vec;
+    } else if (isA(traits, "flash.utils::Dictionary")) {
+      kind = KIND_DICTIONARY;
+    } else if (isA(traits, "XML")) {
+      kind = KIND_XML;
+    }
+  }
+
+  traitKindCache.set(traits, kind);
+  return kind;
+}
+
+function sealedReadersOf(rt: Runtime, traits: Traits): SealedReader[] {
+  const cached = sealedWriterCache.get(traits);
+  if (cached !== undefined && cached.apiVersion === rt.apiVersion) {
+    return cached.fields;
+  }
+
+  const fields: SealedReader[] = [];
+  const hooked = traits.properties !== null;
+  for (let t: Traits | null = traits; t; t = t.base) {
+    for (const [name, list] of t.bindings) {
+      for (const b of list) {
+        const kind = b.value & 7;
+        const isPublic = b.ns.kind === NS_Public && b.ns.uri === "" && b.version <= rt.apiVersion;
+        if (isPublic && (kind === 2 || kind === 7) && !traits.isTransient(b.value)) {
+          if (hooked) {
+            fields.push({ name, key: "", mode: READ_GET });
+          } else {
+            const resolved = traits.find(publicQname(name, rt.userVersions));
+            const rkind = resolved & 7;
+            if (rkind === 2 || rkind === 3) {
+              fields.push({ name, key: slotKey(resolved >> 3), mode: READ_SLOT });
+            } else if (rkind === 5 || rkind === 7) {
+              fields.push({ name, key: methodKey(resolved >> 3), mode: READ_GETTER });
+            } else {
+              fields.push({ name, key: "", mode: READ_GET });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  sealedWriterCache.set(traits, { apiVersion: rt.apiVersion, fields });
+  return fields;
+}
+
+function readerCacheFor(rt: Runtime, traits: Traits): ReaderTraitsCache {
+  let cache = readerTraitsCache.get(traits);
+  if (cache === undefined || cache.apiVersion !== rt.apiVersion) {
+    cache = { apiVersion: rt.apiVersion, slots: new Map() };
+    readerTraitsCache.set(traits, cache);
+  }
+
+  return cache;
+}
+
+function readerSlotIn(
+  rt: Runtime,
+  traits: Traits,
+  cache: ReaderTraitsCache,
+  name: string,
+): ReaderSlot {
+  const existing = cache.slots.get(name);
+  if (existing !== undefined) {
+    return existing;
+  }
+
+  let slot: ReaderSlot;
+  if (traits.properties !== null) {
+    slot = { mode: SET_FALLBACK, key: name, type: null, acceptedTraits: null };
+  } else {
+    const b = traits.find(publicQname(name, rt.userVersions));
+    if (b !== 0) {
+      const kind = b & 7;
+      if (kind === 2) {
+        const id = b >> 3;
+        const type = traits.slotType(id);
+        let mode: number;
+        switch (type) {
+          case null:
+            mode = SET_SLOT_ANY;
+            break;
+          case "int":
+            mode = SET_SLOT_INT;
+            break;
+          case "uint":
+            mode = SET_SLOT_UINT;
+            break;
+          case "Number":
+            mode = SET_SLOT_NUMBER;
+            break;
+          case "Boolean":
+            mode = SET_SLOT_BOOL;
+            break;
+          case "String":
+            mode = SET_SLOT_STRING;
+            break;
+          case "Object":
+            mode = SET_SLOT_OBJECT;
+            break;
+          case "float":
+          case "void":
+            mode = SET_SLOT_COERCE;
+            break;
+          default:
+            mode = SET_SLOT_CLASS;
+            break;
+        }
+
+        slot = { mode, key: slotKey(id), type, acceptedTraits: null };
+      } else {
+        slot = { mode: SET_FALLBACK, key: name, type: null, acceptedTraits: null };
+      }
+    } else if (
+      traits.dynamic &&
+      !traits.refusesNames &&
+      traits.setIndex === undefined &&
+      traits === rt.objectTraits
+    ) {
+      slot = { mode: SET_DYNAMIC, key: name, type: null, acceptedTraits: null };
+    } else {
+      slot = { mode: SET_FALLBACK, key: name, type: null, acceptedTraits: null };
+    }
+  }
+
+  cache.slots.set(name, slot);
+  return slot;
+}
+
+/** A class's AMF3 description: its alias, its sealed properties, whether it is dynamic, and externalizable. */
 interface ClassInfo {
   name: string;
-  sealed: string[];
+  sealed: SealedReader[];
   dynamic: boolean;
   externalizable: boolean;
+}
+
+interface ReaderClassEntry {
+  readonly name: string;
+  readonly sealed: string[];
+  readonly slots: ReaderSlot[];
+  readonly dynamic: boolean;
+  readonly externalizable: boolean;
+  readonly cls: AsObject;
+  readonly isPlainObject: boolean;
 }
 
 /**
@@ -139,20 +346,12 @@ function classInfoOf(rt: Runtime, traits: Traits): ClassInfo {
     return { name, sealed: [], dynamic: traits.dynamic, externalizable: true };
   }
 
-  const sealed: string[] = [];
-  for (let t: Traits | null = traits; t; t = t.base) {
-    for (const [name, list] of t.bindings) {
-      for (const b of list) {
-        const kind = b.value & 7;
-        const isPublic = b.ns.kind === NS_Public && b.ns.uri === "" && b.version <= rt.apiVersion;
-        if (isPublic && (kind === 2 || kind === 7) && !traits.isTransient(b.value)) {
-          sealed.push(name);
-        }
-      }
-    }
-  }
-
-  return { name: rt.aliasOf(traits), sealed, dynamic: traits.dynamic, externalizable: false };
+  return {
+    name: rt.aliasOf(traits),
+    sealed: sealedReadersOf(rt, traits),
+    dynamic: traits.dynamic,
+    externalizable: false,
+  };
 }
 
 /** An AMF3 writer over a ByteArray, for one writeObject. */
@@ -180,19 +379,26 @@ export class Writer implements ExternalStream {
   /** As WriteUint29: 1 to 4 bytes; 2^29 and above a RangeError. */
   private uint29(ref: number): void {
     if (ref < 0x80) {
-      this.u8(ref);
+      const at = this.out.shortWrite(1);
+      this.out.buffer[at] = ref;
     } else if (ref < 0x4000) {
-      this.u8(((ref >> 7) & 0x7f) | 0x80);
-      this.u8(ref & 0x7f);
+      const at = this.out.shortWrite(2);
+      const b = this.out.buffer;
+      b[at] = ((ref >> 7) & 0x7f) | 0x80;
+      b[at + 1] = ref & 0x7f;
     } else if (ref < 0x200000) {
-      this.u8(((ref >> 14) & 0x7f) | 0x80);
-      this.u8(((ref >> 7) & 0x7f) | 0x80);
-      this.u8(ref & 0x7f);
+      const at = this.out.shortWrite(3);
+      const b = this.out.buffer;
+      b[at] = ((ref >> 14) & 0x7f) | 0x80;
+      b[at + 1] = ((ref >> 7) & 0x7f) | 0x80;
+      b[at + 2] = ref & 0x7f;
     } else if (ref < 0x40000000) {
-      this.u8(((ref >> 22) & 0x7f) | 0x80);
-      this.u8(((ref >> 15) & 0x7f) | 0x80);
-      this.u8(((ref >> 8) & 0x7f) | 0x80);
-      this.u8(ref & 0xff);
+      const at = this.out.shortWrite(4);
+      const b = this.out.buffer;
+      b[at] = ((ref >> 22) & 0x7f) | 0x80;
+      b[at + 1] = ((ref >> 15) & 0x7f) | 0x80;
+      b[at + 2] = ((ref >> 8) & 0x7f) | 0x80;
+      b[at + 3] = ref & 0xff;
     } else {
       throw this.rt.error("RangeError", 2006);
     }
@@ -205,7 +411,8 @@ export class Writer implements ExternalStream {
 
   /** As WriteString: the empty string as 1, else a reference to it or its UTF-8. */
   string(s: string): void {
-    if (s.length === 0) {
+    const len = s.length;
+    if (len === 0) {
       this.uint29(1);
       return;
     }
@@ -217,6 +424,27 @@ export class Writer implements ExternalStream {
     }
 
     this.strings.set(s, this.strings.size);
+    if (len <= 64) {
+      let ascii = true;
+      for (let i = 0; i < len; i++) {
+        if (s.charCodeAt(i) >= 0x80) {
+          ascii = false;
+          break;
+        }
+      }
+
+      if (ascii) {
+        this.uint29((len << 1) | 1);
+        const at = this.out.shortWrite(len);
+        const b = this.out.buffer;
+        for (let i = 0; i < len; i++) {
+          b[at + i] = s.charCodeAt(i);
+        }
+
+        return;
+      }
+    }
+
     const bytes = utf8(s);
     this.uint29((bytes.length << 1) | 1);
     this.out.write(bytes);
@@ -252,7 +480,7 @@ export class Writer implements ExternalStream {
         this.u8(v ? kTrue : kFalse);
         return;
       case "number":
-        if (Number.isInteger(v) && !Object.is(v, -0) && v >= -0x10000000 && v < 0x10000000) {
+        if ((v | 0) === v && (v !== 0 || 1 / v > 0) && v >= -0x10000000 && v < 0x10000000) {
           this.u8(kInteger);
           this.uint29(v & 0x1fffffff);
         } else {
@@ -280,38 +508,49 @@ export class Writer implements ExternalStream {
     }
 
     const traits: Traits = rt.traitsOf(v);
-    if (isA(traits, "Date")) {
-      // As WriteDate: in the objects' table; new, an odd reference, 1, then its time.
-      this.u8(kDate);
-      if (!this.reference(v)) {
-        this.uint29(1);
-        this.double(v.$time ?? Number.NaN);
-      }
-    } else if (isA(traits, "Array")) {
-      this.u8(kArray);
-      this.array(v);
-    } else if (isA(traits, "flash.utils::ByteArray")) {
-      this.u8(kByteArray);
-      if (!this.reference(v)) {
-        const b = bytesOf(rt, v);
-        this.uint29((b.length << 1) | 1);
-        this.out.write(b.buffer.slice(0, b.length));
-      }
-    } else if (vectorKind(traits)) {
-      this.vector(v, vectorKind(traits));
-    } else if (isA(traits, "flash.utils::Dictionary")) {
-      this.dictionary(v);
-    } else if (isA(traits, "XML")) {
-      // As WriteXML: toXMLString, as toString leaves out a simple element's tags.
-      this.u8(kXml);
-      if (!this.reference(v)) {
-        const bytes = utf8(xmlToXMLString(rt, v.$node));
-        this.uint29((bytes.length << 1) | 1);
-        this.out.write(bytes);
-      }
-    } else {
-      this.u8(kObject);
-      this.object(v, traits);
+    const kind = traitKind(traits);
+    switch (kind) {
+      case KIND_OBJECT:
+        this.u8(kObject);
+        this.object(v, traits);
+        return;
+      case KIND_ARRAY:
+        this.u8(kArray);
+        this.array(v);
+        return;
+      case KIND_BYTEARRAY:
+        this.u8(kByteArray);
+        if (!this.reference(v)) {
+          const b = bytesOf(rt, v);
+          this.uint29((b.length << 1) | 1);
+          this.out.write(
+            b === this.out ? b.buffer.slice(0, b.length) : b.buffer.subarray(0, b.length),
+          );
+        }
+        return;
+      case KIND_DATE:
+        // As WriteDate: in the objects' table; new, an odd reference, 1, then its time.
+        this.u8(kDate);
+        if (!this.reference(v)) {
+          this.uint29(1);
+          this.double(v.$time ?? Number.NaN);
+        }
+        return;
+      case KIND_DICTIONARY:
+        this.dictionary(v);
+        return;
+      case KIND_XML:
+        // As WriteXML: toXMLString, as toString leaves out a simple element's tags.
+        this.u8(kXml);
+        if (!this.reference(v)) {
+          const bytes = utf8(xmlToXMLString(rt, v.$node));
+          this.uint29((bytes.length << 1) | 1);
+          this.out.write(bytes);
+        }
+        return;
+      default:
+        this.vector(v, kind);
+        return;
     }
   }
 
@@ -442,8 +681,8 @@ export class Writer implements ExternalStream {
       const flags = (info.externalizable ? 4 : 0) | (info.dynamic ? 8 : 0);
       this.uint29(3 | flags | (info.sealed.length << 4));
       this.string(info.name);
-      for (const name of info.sealed) {
-        this.string(name);
+      for (let i = 0; i < info.sealed.length; i++) {
+        this.string(info.sealed[i].name);
       }
     }
 
@@ -457,8 +696,16 @@ export class Writer implements ExternalStream {
       return;
     }
 
-    for (const name of info.sealed) {
-      this.value(this.rt.getProperty(o, publicQname(name, this.rt.userVersions)));
+    const sealed = info.sealed;
+    for (let i = 0; i < sealed.length; i++) {
+      const f = sealed[i];
+      if (f.mode === READ_SLOT) {
+        this.value(o[f.key]);
+      } else if (f.mode === READ_GETTER) {
+        this.value(traits.proto[f.key].call(o));
+      } else {
+        this.value(this.rt.getProperty(o, publicQname(f.name, this.rt.userVersions)));
+      }
     }
 
     if (info.dynamic) {
@@ -466,14 +713,27 @@ export class Writer implements ExternalStream {
       if (writer) {
         this.dynamicProperties(writer, o);
       } else {
-        for (const name of this.rt.enumerableNames(o)) {
-          const value = this.rt.getProperty(o, publicQname(name, this.rt.userVersions));
-          if (value?.$f || name.length === 0) {
-            continue;
-          }
+        const own: Map<string, Value> | null = o.$d;
+        if (own !== null && own.size > 0 && o.$a === undefined) {
+          const hidden: Set<string> | undefined = o.$dontEnum;
+          own.forEach((value, name) => {
+            if (hidden?.has(name) || value?.$f || name.length === 0) {
+              return;
+            }
 
-          this.string(name);
-          this.value(value);
+            this.string(name);
+            this.value(value);
+          });
+        } else if (o.$a !== undefined) {
+          for (const name of this.rt.enumerableNames(o)) {
+            const value = this.rt.getProperty(o, publicQname(name, this.rt.userVersions));
+            if (value?.$f || name.length === 0) {
+              continue;
+            }
+
+            this.string(name);
+            this.value(value);
+          }
         }
       }
 
@@ -512,7 +772,10 @@ export class Writer implements ExternalStream {
 export class Reader implements ExternalStream {
   private readonly strings: string[] = [];
   private readonly objects: AsObject[] = [];
-  private readonly classes: [ClassInfo, AsObject][] = [];
+  private readonly classes: ReaderClassEntry[] = [];
+  private vecIntCls: AsObject | null = null;
+  private vecUintCls: AsObject | null = null;
+  private vecDoubleCls: AsObject | null = null;
   littleEndian = false;
   objectEncoding = 3;
 
@@ -587,7 +850,7 @@ export class Reader implements ExternalStream {
     // any other through fromUtf8.
     const input = this.input;
     const at = input.position;
-    if (length < 16 && input.available >= length) {
+    if (length <= 64 && input.available >= length) {
       const b = input.buffer;
       let ascii = "";
       let k = 0;
@@ -700,9 +963,12 @@ export class Reader implements ExternalStream {
         const o = rt.constructClass(rt.byteArrayClass(), []);
         this.objects.push(o);
         const length = ref >>> 1;
-        const b = bytesOf(rt, o);
-        b.setLength(length);
-        b.buffer.set(this.input.readView(length));
+        if (length > 0) {
+          const b = bytesOf(rt, o);
+          b.setLength(length, true);
+          b.buffer.set(this.input.readView(length));
+        }
+
         return o;
       }
       case kVectorInt:
@@ -772,22 +1038,19 @@ export class Reader implements ExternalStream {
       // As getClassClosureFromAlias: a class with no alias, as String, reads as Object.
       const param = name === "*" ? null : rt.classByAlias(name, true);
       cls = rt.vectorClass(param);
+    } else if (type === kVectorInt) {
+      this.vecIntCls ??= rt.vectorClass(rt.builtinClass("int"));
+      cls = this.vecIntCls;
+    } else if (type === kVectorUint) {
+      this.vecUintCls ??= rt.vectorClass(rt.builtinClass("uint"));
+      cls = this.vecUintCls;
+    } else if (type === kVectorDouble) {
+      this.vecDoubleCls ??= rt.vectorClass(rt.builtinClass("Number"));
+      cls = this.vecDoubleCls;
     } else {
-      cls = rt.vectorClass(
-        rt.builtinClass(
-          type === kVectorInt
-            ? "int"
-            : type === kVectorUint
-              ? "uint"
-              : type === kVectorFloat
-                ? "float"
-                : "Number",
-        ),
-      );
+      cls = rt.vectorClass(rt.builtinClass("float"));
     }
 
-    const v = rt.constructClass(cls, [length]);
-    this.objects.push(v);
     // A numeric Vector's elements, when all are there, at once: into its
     // storage, each as its type reads it. Else each on its own, to fail
     // where avmplus does; an empty one reads none, even at the end, where
@@ -796,24 +1059,41 @@ export class Reader implements ExternalStream {
     if (type !== kVectorObject && length > 0 && this.input.available >= length * size) {
       const at = this.input.shortRead(length * size);
       const view = this.input.view;
-      const elements: Value[] = v.$a;
-      for (let i = 0; i < length; i++) {
-        if (type === kVectorFloat) {
-          v.$a.data[i] = view.getFloat32(at + i * 4);
-          continue;
+      if (type === kVectorFloat) {
+        const v = rt.constructClass(cls, [length]);
+        this.objects.push(v);
+        const data: Float32Array = v.$a.data;
+        for (let i = 0; i < length; i++) {
+          data[i] = view.getFloat32(at + i * 4);
         }
 
-        elements[i] =
-          type === kVectorDouble
-            ? view.getFloat64(at + i * 8)
-            : type === kVectorInt
-              ? view.getInt32(at + i * 4)
-              : view.getUint32(at + i * 4);
+        v.$fixed = fixed;
+        return v;
+      }
+
+      const v = rt.constructClass(cls, []);
+      this.objects.push(v);
+      const elements: Value[] = v.$a;
+      if (type === kVectorDouble) {
+        for (let i = 0; i < length; i++) {
+          elements.push(view.getFloat64(at + i * 8));
+        }
+      } else if (type === kVectorInt) {
+        for (let i = 0; i < length; i++) {
+          elements.push(view.getInt32(at + i * 4));
+        }
+      } else {
+        for (let i = 0; i < length; i++) {
+          elements.push(view.getUint32(at + i * 4));
+        }
       }
 
       v.$fixed = fixed;
       return v;
     }
+
+    const v = rt.constructClass(cls, [length]);
+    this.objects.push(v);
 
     // Each element through the Vector's own setter, which converts it to
     // its type, as setProperty would reach it for an index.
@@ -834,6 +1114,96 @@ export class Reader implements ExternalStream {
     return v;
   }
 
+  /** Sets a sealed property using its cached ReaderSlot, falling back to this.set on error/conversion. */
+  private setSlot(o: AsObject, slot: ReaderSlot, name: string, val: Value): void {
+    switch (slot.mode) {
+      case SET_SLOT_ANY:
+        o[slot.key] = val;
+        return;
+      case SET_SLOT_INT:
+        if (typeof val === "number") {
+          o[slot.key] = val | 0;
+          return;
+        }
+        break;
+      case SET_SLOT_UINT:
+        if (typeof val === "number") {
+          o[slot.key] = val >>> 0;
+          return;
+        }
+        break;
+      case SET_SLOT_NUMBER:
+        if (typeof val === "number") {
+          o[slot.key] = val;
+          return;
+        }
+        break;
+      case SET_SLOT_BOOL:
+        if (typeof val === "boolean") {
+          o[slot.key] = val;
+          return;
+        }
+        break;
+      case SET_SLOT_STRING:
+        if (typeof val === "string" || val === null) {
+          o[slot.key] = val;
+          return;
+        }
+        break;
+      case SET_SLOT_OBJECT:
+        if (val !== undefined) {
+          o[slot.key] = val;
+          return;
+        }
+        o[slot.key] = null;
+        return;
+      case SET_SLOT_CLASS:
+        if (val === null || val === undefined) {
+          o[slot.key] = null;
+          return;
+        }
+
+        if (
+          typeof val === "object" &&
+          slot.acceptedTraits !== null &&
+          val.$traits === slot.acceptedTraits
+        ) {
+          o[slot.key] = val;
+          return;
+        }
+
+        try {
+          const coerced = this.rt.coerce(val, slot.type);
+          // Cache only the slot's own declared class traits so a parent-domain class
+          // never retains a subclass from a collectible child ApplicationDomain.
+          if (
+            coerced === val &&
+            typeof val === "object" &&
+            val.$traits !== undefined &&
+            val.$traits === this.rt.traitsOfType(slot.type)
+          ) {
+            slot.acceptedTraits = val.$traits;
+          }
+
+          o[slot.key] = coerced;
+        } catch (e) {
+          if (e instanceof Error) {
+            throw e;
+          }
+
+          this.rt.print(this.rt.toString(e));
+        }
+        return;
+      case SET_DYNAMIC:
+        o.$d.set(slot.key, val);
+        return;
+      default:
+        break;
+    }
+
+    this.set(o, name, val);
+  }
+
   /** As ReadScriptObject: its class, by reference or described, an instance of it, then its properties. */
   private object(): AsObject {
     const rt = this.rt;
@@ -842,7 +1212,7 @@ export class Reader implements ExternalStream {
       return this.find(this.objects, ref >>> 1);
     }
 
-    let entry: [ClassInfo, AsObject];
+    let entry: ReaderClassEntry;
     if ((ref & 3) === 1) {
       entry = this.find(this.classes, ref >>> 2);
     } else {
@@ -850,25 +1220,49 @@ export class Reader implements ExternalStream {
       const dynamic = (ref & 8) !== 0;
       const count = ref >>> 4;
       const name = this.string();
-      const sealed: string[] = [];
+      const sealed: string[] = new Array(count);
       for (let i = 0; i < count; i++) {
-        sealed.push(this.string());
+        sealed[i] = this.string();
       }
 
       // An unknown alias reads as an Object, which cannot read itself.
       const cls = rt.classByAlias(name, true);
-      if (externalizable && !isExternalizable(rt, cls.$it)) {
+      const traits: Traits = cls.$it;
+      if (externalizable && !isExternalizable(rt, traits)) {
         throw rt.error("ArgumentError", 2173, name);
       }
 
-      entry = [{ name, sealed, dynamic, externalizable }, cls];
+      const cache = readerCacheFor(rt, traits);
+      const slots: ReaderSlot[] = new Array(count);
+      for (let i = 0; i < count; i++) {
+        slots[i] = readerSlotIn(rt, traits, cache, sealed[i]);
+      }
+
+      entry = {
+        name,
+        sealed,
+        slots,
+        dynamic,
+        externalizable,
+        cls,
+        isPlainObject: traits === rt.objectTraits,
+      };
       this.classes.push(entry);
     }
 
-    const [info, cls] = entry;
-    const o = rt.constructClass(cls, []);
+    const cls = entry.cls;
+    let o: AsObject;
+    if (entry.isPlainObject) {
+      o = rt.objectTraits.instance();
+    } else if (cls.$new) {
+      o = cls.$it.instance();
+      cls.$it.proto.$init.call(o);
+    } else {
+      o = rt.constructClass(cls, []);
+    }
+
     this.objects.push(o);
-    if (info.externalizable) {
+    if (entry.externalizable) {
       const read = rt.getProperty(o, publicQname("readExternal", rt.userVersions));
       if (read?.$f) {
         rt.callValue(read, o, [externalStream(rt, "ObjectInput", this)], null);
@@ -876,18 +1270,33 @@ export class Reader implements ExternalStream {
 
       return o;
     }
-    for (const name of info.sealed) {
-      this.set(o, name, this.value());
+
+    const sealed = entry.sealed;
+    const slots = entry.slots;
+    for (let i = 0; i < sealed.length; i++) {
+      this.setSlot(o, slots[i], sealed[i], this.value());
     }
 
-    if (info.dynamic) {
-      for (;;) {
-        const name = this.string();
-        if (name.length === 0) {
-          break;
-        }
+    if (entry.dynamic) {
+      if (entry.isPlainObject) {
+        const d: Map<string, Value> = o.$d;
+        for (;;) {
+          const name = this.string();
+          if (name.length === 0) {
+            break;
+          }
 
-        this.set(o, name, this.value());
+          d.set(name, this.value());
+        }
+      } else {
+        for (;;) {
+          const name = this.string();
+          if (name.length === 0) {
+            break;
+          }
+
+          this.set(o, name, this.value());
+        }
       }
     }
 

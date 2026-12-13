@@ -303,8 +303,8 @@ pub const Blend = struct {
         return if (b.row) |row| Transform.of(row) else null;
     }
 
-    /// GL's blending: none, the program's result replacing what is below; normal's and
-    /// layer's, add's, screen's, multiply's onto an opaque target, an alpha mask's.
+    /// WebGL's composite paths: the program's formula, fixed blending
+    /// (normal, add, screen or multiply), or the separate alpha mask program.
     pub const Gl = enum(u3) { off, over, add, screen, multiply, alpha_mask };
 };
 
@@ -547,7 +547,15 @@ const Blending = struct {
                 src[3] = front[3];
                 break :blk src + dst * k;
             },
-            .alpha_mask => destination(d) * @as(F4, @splat(front[3])),
+            .alpha_mask => {
+                // maskedCompositeFragment keeps d at full alpha and floors d * m / 256 otherwise.
+                const m = pack(scale * clamp01(front)) >> 24;
+                if (m == 255) return d;
+                const bytes: B4 = @bitCast(d);
+                const wide: U4 = bytes;
+                const masked: B4 = @intCast((wide * @as(U4, @splat(m))) >> @splat(8));
+                return @bitCast(masked);
+            },
             .off => formula(b, front, fetch(d)),
         }));
     }
@@ -4051,6 +4059,10 @@ test "a composite reads what is below as its blend mode does" {
     halved[11] = 0.5;
     try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&whole, &grey, 0), popOf(.{ .gl = .over, .row = &halved }, 0, 1) }, &out, band_samples);
     try testing.expectEqual(@as(u32, 0xff5a738d), out[0]);
+
+    // At half alpha a mask truncates each channel, including the alpha.
+    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&whole, &grey, 0), popOf(.{ .gl = .alpha_mask, .row = &halved }, 0, 1) }, &out, band_samples);
+    try testing.expectEqual(@as(u32, 0x7f19334c), out[0]);
 }
 
 test "a composite is drawn where the masks below it pass, and a layer's masks count from none" {
