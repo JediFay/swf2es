@@ -689,6 +689,26 @@ tolerance against the triangles.
   gave 192.55 → 15.20 µs a draw, then 198.95 → 14.60 over nine runs,
   with the same pixels. The controls, a 16 × 16 rectangle at two
   and four samples a side, took 2.58 → 2.59 and 4.31 → 4.32 µs.
+  A failed request for a larger texture also leaves any space from
+  dropped copies due for reclamation. Clearing that flag too soon
+  kept 23,592,960 bytes after a later 1 × 1 untextured draw.
+- **Uniform pixels** (5d). A band with no commands writes its clear
+  colour at the output size. At four samples a side, read four rows
+  together and put a uniform block's value straight into the packed
+  result. Mixed samples still round up at each of the two halvings.
+  EXACT keeps the two passes, even on empty bands. No per-pixel
+  flags or extra buffers. At two samples a shortcut did not give a
+  repeatable gain.
+  Over nine alternating runs in the same Chrome, `raster-bench.ts`
+  drew a 512 × 512 bitmap with a 32 × 32 corner painted in
+  245 µs for 1,170, a solid one in 1,682.5 µs for 1,914.2, and
+  a 16 × 16 solid one in 3.84 µs for 4.04. A smoothed bitmap at
+  1.125×, checked to differ from nearest, took 2.58 ms for 2.61.
+  In node, five alternating runs on one thread of
+  `bench.ts --readback 500` took 4.54 ms a draw for 4.83, and
+  `--avatar 40 --filtered 6` 53.70 for 54.10. The binary grew
+  863 bytes, 222 gzipped and 112 with Brotli. Chrome's median
+  decode and compile time stayed at 0.88 ms.
 - Threads, where the host gives them (slice 5e): see below.
 - SIMD where the profile says, not along spans. The plan was 4-lane
   kernels along a span (constant spans as 128-bit stores, source-over four
@@ -737,12 +757,9 @@ tolerance against the triangles.
   evenly.
 - What is left, by its ceiling on the avatar: edge setup (two 64-bit
   divisions each time a band reaches a triangle) 5 to 8%; compositeLayer
-  four samples at a time along its rows, about 3%; the uniform-pixel flag,
-  about 5% (more for large solid draws, where marking the rows and columns
-  nothing touched gets most of it for less); one 256-entry table a channel
+  four samples at a time along its rows, about 3%; one 256-entry table a channel
   for translucent fills of one colour, at most 8% (their f32 lanes gained
-  nothing; integer source-over is not the f32 one's bytes); a one-pass 4×4
-  resolve, about 1% (5% on solid draws); the filter kernels on the
+  nothing; integer source-over is not the f32 one's bytes); the filter kernels on the
   threads, at most 4% of a four-thread frame, where each thread's own
   setup (6%) and the caller's waiting (5%) cost more.
 - Measured by `tests/player/bench.ts --readback N` under SwiftShader and
@@ -1369,9 +1386,9 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   a draw on one thread in node took 4.77 ms, the whole tick 5.88 ms.
 - **5d. Speed.** The texture cache now avoids repeated recovery in
   the shared view and the instance keeps large immutable geometry
-  (section 4). Measure uniform pixels and a `drawInto` inside the
-  instance, each in a bench mode of
-  its own. Keep each only for a gain that repeats.
+  (section 4). Empty bands and uniform pixels have shortcuts.
+  Measure a `drawInto` inside the instance in a bench mode of its
+  own. Keep it only for a gain that repeats.
 - **5e. Parallel bands.** A large draw's bands on threads besides the
   caller's, one instance of the `render` module on each (section 4,
   "Threads"); `rasterBands` and `rasterBandAt` exported; the hosts'
