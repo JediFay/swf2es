@@ -468,14 +468,15 @@ class AlignedTab {
     return this.token.charCodeAt(length) === code ? length + 1 : 0;
   }
 
-  findDecimal(line: ComposedLine, text: string, i: number, end: number, middle: number): void {
+  // A continuation extends the last atom without adding a new right edge.
+  findDecimal(line: ComposedLine, text: string, i: number, end: number, right?: number): void {
     if (this.decimal !== undefined) {
       return;
     }
 
     if (this.token.length === 1) {
-      if (text.charCodeAt(i) === this.token.charCodeAt(0)) {
-        this.decimal = middle;
+      if (right !== undefined && text.charCodeAt(i) === this.token.charCodeAt(0)) {
+        this.decimal = (line.edges[line.count] + right) / 2;
       }
 
       return;
@@ -487,17 +488,23 @@ class AlignedTab {
     const prefix = this.prefix;
     for (let j = i; j < end; j++) {
       this.matched = this.extend(this.matched, text.charCodeAt(j), prefix);
-      if (this.matched === this.token.length) {
-        const start = line.end + j + 1 - i - this.matched;
-        const atom = interval(line.starts, start);
-        this.decimal = atom < 0 ? middle : (line.edges[atom] + line.edges[atom + 1]) / 2;
-        this.matchEnd = line.count + 1;
-        return;
-      }
-
       if (this.matched > prefix.length) {
         const k = prefix.length;
         prefix.push(this.extend(prefix[k - 1], this.token.charCodeAt(k), prefix));
+      }
+
+      if (this.matched === this.token.length) {
+        const start = line.end + j + 1 - i - this.matched;
+        const atom =
+          right !== undefined && start === line.end ? line.count : interval(line.starts, start);
+        // A token may end inside an atom, but it must start at its boundary.
+        if (atom >= 0 && line.starts[atom] === start) {
+          this.decimal = (line.edges[atom] + (line.edges[atom + 1] ?? right)) / 2;
+          this.matchEnd = right === undefined ? line.count : line.count + 1;
+          return;
+        }
+
+        this.matched = prefix[this.matched - 1];
       }
     }
   }
@@ -629,6 +636,10 @@ export function compose(
         continuations ??= new Map();
         const atom = line.count - 1;
         continuations.set(atom, (continuations.get(atom) ?? "") + text.slice(0, count));
+        if (field?.token) {
+          field.findDecimal(line, text, 0, count);
+        }
+
         at = base + count;
         line.starts[line.count] = at;
         if ((line.emergency || line.count >= limit) && at < until) {
@@ -691,7 +702,7 @@ export function compose(
 
       const right = pen + (Number.isFinite(advance) ? Math.max(0, advance) : 0);
       if (field?.token && !tab) {
-        field.findDecimal(line, text, i, end, (pen + right) / 2);
+        field.findDecimal(line, text, i, end, right);
       }
 
       if (

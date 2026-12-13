@@ -52,6 +52,17 @@ package
 			block = new TextBlock(new TextElement("A\t11112", format), stops);
 			line = block.createTextLine(null, 200, 7);
 			trace("overlap", line.getAtomBounds(4).contains(73, 0));
+			for each (var token:String in ["a\u0301.", "a.", "a\u0301", "\u0301."])
+			{
+				stops[0].decimalAlignmentToken = token;
+				block = new TextBlock(new TextElement("A\txa\u0301.b", format), stops);
+				var whole:TextLine = block.createTextLine(null, 200, 7);
+				block = new TextBlock(new GroupElement(new <ContentElement>[
+							new TextElement("A\txa", format), new TextElement("\u0301.b", format)]), stops);
+				line = block.createTextLine(null, 200, 7);
+				trace("mark", whole.textWidth == 73, line.textWidth == 73,
+						whole.getAtomBounds(3).contains(73, 0), line.getAtomBounds(3).contains(73, 0));
+			}
 		}
 	}
 }
