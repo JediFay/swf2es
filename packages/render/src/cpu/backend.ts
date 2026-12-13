@@ -623,16 +623,7 @@ export class CpuBackend implements Backend {
       height,
       samples,
     );
-    const bytes = new Uint8Array(words.length * 4);
-    for (let i = 0, at = 0; i < words.length; i++, at += 4) {
-      const pixel = words[i];
-      bytes[at] = pixel >>> 16;
-      bytes[at + 1] = pixel >>> 8;
-      bytes[at + 2] = pixel;
-      bytes[at + 3] = pixel >>> 24;
-    }
-
-    return bytes;
+    return asRgba(words);
   }
 
   /**
@@ -1000,15 +991,6 @@ export class CpuBackend implements Backend {
     }
 
     this.filteredRects.push(x / n, y / n, w, h);
-    const bytes = new Uint8Array(w * h * 4);
-    for (let i = 0, at = 0; i < output.length; i++, at += 4) {
-      const pixel = output[i];
-      bytes[at] = pixel >>> 16;
-      bytes[at + 1] = pixel >>> 8;
-      bytes[at + 2] = pixel;
-      bytes[at + 3] = pixel >>> 24;
-    }
-
     // An id no registry's texture has, as the kernel keeps its copies by id.
     this.outputVersion++;
     return {
@@ -1017,7 +999,7 @@ export class CpuBackend implements Backend {
       version: this.outputVersion,
       width: w,
       height: h,
-      pixels: bytes,
+      pixels: asRgba(output),
       fill: 0,
     };
   }
@@ -1857,6 +1839,26 @@ export class CpuBackend implements Backend {
 
     return true;
   }
+}
+
+/**
+ * A snapshot or a filter chain gives us the words to keep, even for a
+ * chain that did nothing. Turn them into RGBA bytes in their own buffer.
+ */
+function asRgba(words: Uint32Array): Uint8Array {
+  if (LITTLE_ENDIAN) {
+    for (let i = 0; i < words.length; i++) {
+      const p = words[i];
+      words[i] = (p & 0xff00ff00) | ((p & 0xff) << 16) | ((p >>> 16) & 0xff);
+    }
+  } else {
+    for (let i = 0; i < words.length; i++) {
+      const p = words[i];
+      words[i] = (p << 8) | (p >>> 24);
+    }
+  }
+
+  return new Uint8Array(words.buffer, words.byteOffset, words.byteLength);
 }
 
 /** The widest and tallest texture the kernel reads (raster.zig's max_texture). */
