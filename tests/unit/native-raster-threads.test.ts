@@ -737,6 +737,15 @@ test("node stays up to load the threads and exits with them idle", () => {
   check(["--input-type=module", "--expose-gc"]);
   check(["--input_type=module"]);
   check([], { ...process.env, NODE_OPTIONS: "--input-type=module" });
+  // A preload may post to the main thread before the kernel is ready.
+  const preload = `
+    import { parentPort } from "node:worker_threads";
+    if (parentPort) {
+      parentPort.postMessage("preloading");
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  `;
+  check([`--import=data:text/javascript,${encodeURIComponent(preload)}`]);
 });
 
 test("threads started ahead load, and exit as their kernel is disposed", async () => {
@@ -862,12 +871,20 @@ test("a failed release or termination cannot strand a thread or pending startup"
   assert.equal(await loading, 0);
 });
 
-test("a non-finite thread count starts none", { timeout: 2000 }, async () => {
-  for (const threads of [Number.NaN, Number.POSITIVE_INFINITY]) {
+test("a thread count that cannot count down starts none", { timeout: 2000 }, async () => {
+  for (const threads of [Number.NaN, Number.POSITIVE_INFINITY, 1e30]) {
+    let attempts = 0;
     const kernel = new RasterKernel({
-      threads: { threads, start: () => assert.fail("unexpected worker") },
+      threads: {
+        threads,
+        start() {
+          attempts++;
+          throw new Error("unexpected worker");
+        },
+      },
     });
     assert.equal(await kernel.startThreads(), 0);
+    assert.equal(attempts, 0);
     kernel.dispose();
   }
 });

@@ -235,7 +235,9 @@ export function nodeRasterThreads(
       worker.on("message", (message) => {
         // Listening refs the port. Keep it alive through the answer to PING, even
         // when awaiting startThreads is all that the caller has left to do.
-        worker.unref();
+        if (message === "ready") {
+          worker.unref();
+        }
         receive(message);
       });
       worker.on("error", failed);

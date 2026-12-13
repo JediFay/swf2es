@@ -176,7 +176,8 @@ export class RasterPool {
   readonly loaded: Promise<void>;
 
   constructor(host: RasterThreadHost) {
-    const count = Number.isFinite(host.threads) ? Math.max(0, Math.floor(host.threads)) : 0;
+    const requested = Math.floor(host.threads);
+    const count = Number.isSafeInteger(requested) ? Math.max(0, requested) : 0;
     this.pending = count;
     this.loaded = new Promise((resolve) => {
       this.resolveLoaded = resolve;
