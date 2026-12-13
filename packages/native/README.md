@@ -224,9 +224,10 @@ the fills named after it are drawn into, through its own `view` and
 `stage` as the WebGL backend's `drawInto` sets them; and
 `composite(blend, masks, coarse)` ends the last one begun, composited
 onto the target or layer below over its rectangle cut to that one's,
-within `masks` there. A `RasterBlend` names GL's blending (none, normal's,
-add's, screen's, multiply's or an alpha mask's, `RASTER_GL_*`) or the
-composite program's mode, with its flags (a layer drawn for its mode
+within `masks` there. A `RasterBlend` selects fixed blending (normal,
+add, screen or multiply), the alpha mask program (`RASTER_GL_ALPHA_MASK`,
+which truncates each masked channel as Flash does), or the composite
+program's mode with its flags (a layer drawn for its mode
 alone, the bitmap of a filter, what is below it read as such a layer
 does) and the row of a colour transform; `coarse` 2 or 4 halves the
 layer to blocks of that many samples a side first, as a filtered layer
