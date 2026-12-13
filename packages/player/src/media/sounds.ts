@@ -39,6 +39,7 @@ export interface SoundHost {
   readonly mixer: SoundMix;
   /** The channels a script opened that hold a sound, outside the timeline's. */
   scriptSounds(): number;
+  updateMicrophones?(): void;
 }
 
 export interface SoundState {
@@ -342,7 +343,7 @@ const ENVELOPE_RATE = 44.1;
  * transform_for_sound does. A sprite's is its soundTransform; a button's
  * is the mixer's, so it has none of its own.
  */
-function timelineMix(h: SoundHost, owner: DisplayObject | null): SoundMix {
+export function timelineMix(h: SoundHost, owner: DisplayObject | null): SoundMix {
   let mix = mixOf(null);
   for (let o: DisplayObject | null = owner; o; o = o.parent) {
     const own = h.ownMix(o);
@@ -363,6 +364,7 @@ export function updateTimelineMixes(s: Scripting): void {
 }
 
 export function updateMixes(h: SoundHost): void {
+  h.updateMicrophones?.();
   for (const sound of timelineSounds.get(h) ?? []) {
     sound.playing?.setMix(timelineMix(h, sound.owner));
   }

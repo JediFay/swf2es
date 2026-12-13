@@ -10,6 +10,7 @@
 // for as long as the VM does, a level loaded over and over importing
 // another SWF each time; kept weakly, whether its #initclip ran again would
 // be the collector's choice.
+
 import type { Swf } from "@swf2es/format";
 import { decodeImages, type ImageDecode } from "../bitmap/images.js";
 import { type Library, readLibrary } from "../display/timeline.js";
@@ -20,6 +21,7 @@ import {
   readImportGraph,
   walkImports,
 } from "../imports.js";
+import type { CaptureSession } from "../media/capture-session.js";
 
 /** An imported SWF and what it imports in turn, which its VM takes first. */
 export interface Avm1Imported extends Imported {
@@ -49,6 +51,7 @@ export class Avm1Imports {
     /** The SWF at a URL, fetched and read; null for one that failed or is no SWF. */
     private readonly read: (url: string) => Promise<Swf | null>,
     private readonly decodeImage: ImageDecode | null,
+    private readonly capture?: CaptureSession,
   ) {}
 
   /** The imports of `swf`, at `url`, each fetched and read with its own; none for a SWF of none. */
@@ -81,7 +84,11 @@ export class Avm1Imports {
     }
 
     const library = readLibrary(swf);
+    const ready = this.capture?.prepareActions(swf, library.actions);
     await decodeImages(library, this.decodeImage);
+    if (ready) {
+      await ready;
+    }
 
     return { swf, library };
   }

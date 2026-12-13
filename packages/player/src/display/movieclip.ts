@@ -26,6 +26,7 @@ import {
 import { cached, ShapeObject, StaleCache } from "./shapeobject.js";
 import { StaticTextObject, TextObject } from "./textobjects.js";
 import type { Character, DisplayCharacter, Library, ShapeCharacter, Timeline } from "./timeline.js";
+import { VideoObject } from "./videoobject.js";
 
 /**
  * Whether `display` is the kind of object `character` makes, so that a
@@ -48,6 +49,8 @@ function madeAs(display: DisplayObject, character: Character | undefined): boole
       return display instanceof TextObject;
     case "static":
       return display instanceof StaticTextObject;
+    case "video":
+      return display instanceof VideoObject;
     default:
       return true;
   }

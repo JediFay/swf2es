@@ -38,6 +38,7 @@ import {
   readSprite,
   readStartSound,
   readStaticText,
+  readVideoStream,
   type SceneData,
   type Sound,
   type SoundInfo,
@@ -49,6 +50,7 @@ import {
   scanShape,
   type Tag,
   tags,
+  type VideoStream,
 } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
 import type { BitmapStore } from "../bitmap/bitmap.js";
@@ -58,6 +60,7 @@ import type { Rect } from "./geometry.js";
 import { ACTIONS, PLACE, type Places, REMOVE, TimelineStore } from "./places.js";
 import type { ShapeBounds, ShapeLayer } from "./shapes.js";
 import { TagShape } from "./tag-shapes.js";
+import type { VideoObject } from "./videoobject.js";
 
 /** A frame's name, or a scene's, and its frame, 1 the first. */
 export interface FrameName {
@@ -272,6 +275,12 @@ export interface SoundCharacter {
   definition: Sound;
 }
 
+/** Placements of a stream share smoothing and deblocking, including later placements. */
+export interface VideoCharacter extends VideoStream {
+  type: "video";
+  views: Set<WeakRef<VideoObject>>;
+}
+
 export type Character =
   | ShapeCharacter
   | MorphCharacter
@@ -280,6 +289,7 @@ export type Character =
   | BitmapCharacter
   | TextCharacter
   | StaticTextCharacter
+  | VideoCharacter
   | BinaryCharacter
   | FontCharacter
   | CffFontCharacter
@@ -937,6 +947,14 @@ function timelineOf(
       case tags.DefineBinaryData: {
         const { id, data } = readBinaryData(bytes, t);
         library.set(id, { type: "binary", id, data });
+        break;
+      }
+      case tags.DefineVideoStream: {
+        // AVM1 places a box for a live camera. Embedded VideoFrame tags are not decoded.
+        if (avm1) {
+          const definition = readVideoStream(bytes, t);
+          library.set(definition.id, { type: "video", ...definition, views: new Set() });
+        }
         break;
       }
       case tags.DefineSound: {

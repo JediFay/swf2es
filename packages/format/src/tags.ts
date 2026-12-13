@@ -39,6 +39,7 @@ export const ExportAssets = 56;
 export const ImportAssets = 57;
 export const ScriptLimits = 65;
 export const DoInitAction = 59;
+export const DefineVideoStream = 60;
 export const DefineFontInfo2 = 62;
 export const FileAttributes = 69;
 export const PlaceObject3 = 70;

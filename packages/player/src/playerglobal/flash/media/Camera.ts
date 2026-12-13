@@ -3,10 +3,12 @@
 // The devices are read before a SWF that names the class runs (Code.link);
 // one that reached it unseen starts the reading at its first call, and
 // finds the devices at a later one.
+
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import { pixelRect } from "../../../bitmap/pixel-rect.js";
 import { CameraState, cameraStates } from "../../../media/camera.js";
+import { As3Capture } from "../../../media/capture-client.js";
 import { captureDeviceName, captureDeviceNames } from "../../../media/capture-devices.js";
 import { capturePermission, requestCapturePermission } from "../../../media/capture-permission.js";
 import type { Scripting } from "../../../scripting.js";
@@ -70,7 +72,7 @@ export function cameraNatives(s: Scripting): avm2.Natives {
       let camera = cameras.get(index);
       if (!camera) {
         camera = s.rt.construct(s.rt.classNamed("flash.media::Camera"));
-        cameraStates.set(camera, new CameraState(s, camera, device, index));
+        cameraStates.set(camera, new CameraState(new As3Capture(s, camera), device, index));
         cameras.set(index, camera);
       }
 

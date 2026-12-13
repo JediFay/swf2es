@@ -359,6 +359,35 @@ export function readSprite(
   return { id, frameCount, tags: readTags(bytes, r.pos, tag.offset + tag.length).tags };
 }
 
+/** DefineVideoStream's display box, in pixels, and stream settings. */
+export interface VideoStream {
+  id: number;
+  frameCount: number;
+  width: number;
+  height: number;
+  deblocking: number;
+  smoothing: boolean;
+  codec: number;
+}
+
+export function readVideoStream(bytes: Uint8Array, tag: Tag): VideoStream {
+  const r = new SwfReader(bytes, tag.offset, tag.offset + tag.length);
+  const id = r.u16();
+  const frameCount = r.u16();
+  const width = r.u16();
+  const height = r.u16();
+  const flags = r.u8();
+  return {
+    id,
+    frameCount,
+    width,
+    height,
+    deblocking: (flags >> 1) & 7,
+    smoothing: (flags & 1) !== 0,
+    codec: r.u8(),
+  };
+}
+
 /** DefineScalingGrid: the sprite or button it is for, and its grid, in twips, in the character's space. */
 export function readScalingGrid(bytes: Uint8Array, tag: Tag): { id: number; grid: Rect } {
   const r = new SwfReader(bytes, tag.offset, tag.offset + tag.length);
