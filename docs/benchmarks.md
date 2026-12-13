@@ -200,7 +200,7 @@ checks its lines other than the times against avmshell's:
 | Benchmark | Times |
 |---|---|
 | `tests/bench/untyped/run.ts` | names read, written and called on values typed `*`, through the runtime's lookup |
-| `tests/bench/typed/run.ts` | `new` of known classes, and calls the compiler binds, through interfaces and `super` too |
+| `tests/bench/typed/run.ts` | `new` of known classes, calls through interfaces and `super`, and static `astype` and `istype` |
 | `tests/bench/enumeration/run.ts` | for-in and for each over every kind of collection |
 | `tests/bench/native-collections/run.ts` | the natives that walk Arrays and Vectors: map, filter, sort, conversion |
 | `tests/bench/vector/run.ts` | indexed Vector and Array access |
@@ -219,6 +219,17 @@ A> <dir B>` times as3pb with the two. `pnpm bench [file.abc...]` times
 the ABC parser, the bytecode decoder and typed verification in the
 release build (abcdump.abc from the last conformance run without files),
 and `tests/bench/dxt.ts` the native DXT encoder against TypeScript's.
+
+Run `node tests/bench/typed/run.ts` to time casts, or
+`node tests/bench/typed/run.ts <dir A> <dir B> 7` to compare two snapshots.
+In `typed/Shell.as` each loop tests nine million values against `Vec`.
+The `asNull` loop uses Haxe's `pushnull`, `astype Vec` sequence. Its
+counterpart `isNull` uses `istype Vec`. Both opcodes also run on undefined,
+a `Vec` instance (hit) and a plain object (miss). The loops count strict
+matches against the expected result, including object identity for `asHit`.
+ASC emits the late opcodes for ordinary AS3 expressions, so the shell
+loads the bytecode directly before each timed section. The player
+benchmark uses `typed/Typed.as` alone.
 
 ### The desktop app's sockets and WebSockets
 
