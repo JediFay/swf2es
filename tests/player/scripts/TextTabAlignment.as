@@ -34,7 +34,7 @@ package
 
 			stops[0].decimalAlignmentToken = ",";
 			block = new TextBlock(new GroupElement(new <ContentElement>[
-					new TextElement("A\t12", format), new TextElement(",3,4\t56", format)]), stops);
+							new TextElement("A\t12", format), new TextElement(",3,4\t56", format)]), stops);
 			line = block.createTextLine(null, 200, 7);
 			trace("fields", line.getAtomCenter(4), line.getAtomBounds(8).right == line.getAtomBounds(9).x,
 					line.textWidth, line.unjustifiedTextWidth);
@@ -44,6 +44,14 @@ package
 			stops[0].decimalAlignmentToken = "2.";
 			line = new TextBlock(new TextElement("A\t12.3", format), stops).createTextLine(null, 200, 7);
 			trace("token", line.getAtomCenter(3));
+			block = new TextBlock(new GroupElement(new <ContentElement>[
+							new TextElement("A\t12", format), new TextElement(".3", format)]), stops);
+			line = block.createTextLine(null, 200, 7);
+			trace("split", line.getAtomCenter(3) == 73, line.textWidth == 73);
+			stops[0].decimalAlignmentToken = "112";
+			block = new TextBlock(new TextElement("A\t11112", format), stops);
+			line = block.createTextLine(null, 200, 7);
+			trace("overlap", line.getAtomBounds(4).contains(73, 0));
 		}
 	}
 }

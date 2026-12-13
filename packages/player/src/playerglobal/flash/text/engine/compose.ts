@@ -452,8 +452,9 @@ function hardBreak(code: number): boolean {
 // all the edges again for every atom.
 class AlignedTab {
   private decimal?: number;
-  private searchEnd = -1;
-  private match = -1;
+  private matchEnd = 0;
+  private matched = 0;
+  private prefix?: number[];
 
   constructor(
     private readonly first: number,
@@ -463,22 +464,45 @@ class AlignedTab {
     readonly token: string,
   ) {}
 
-  findDecimal(text: string, base: number, i: number, middle: number): void {
+  private extend(length: number, code: number, prefix: number[]): number {
+    while (length && this.token.charCodeAt(length) !== code) {
+      length = prefix[length - 1];
+    }
+
+    return this.token.charCodeAt(length) === code ? length + 1 : 0;
+  }
+
+  findDecimal(line: ComposedLine, text: string, i: number, end: number, middle: number): void {
     if (this.decimal !== undefined) {
       return;
     }
 
-    // Search each leaf of the field once, even for long, repeated tokens.
-    if (base + i >= this.searchEnd) {
-      const tab = text.indexOf("\t", i);
-      const end = tab < 0 ? text.length : tab;
-      this.searchEnd = base + end;
-      const index = text.slice(i, end).indexOf(this.token);
-      this.match = index < 0 ? -1 : base + i + index;
+    if (this.token.length === 1) {
+      if (text.charCodeAt(i) === this.token.charCodeAt(0)) {
+        this.decimal = middle;
+      }
+
+      return;
     }
 
-    if (base + i === this.match) {
-      this.decimal = middle;
+    // Tokens can span leaves. Grow the KMP prefix table only as far
+    // as the text actually matches, even for an enormous token.
+    this.prefix ??= [0];
+    const prefix = this.prefix;
+    for (let j = i; j < end; j++) {
+      this.matched = this.extend(this.matched, text.charCodeAt(j), prefix);
+      if (this.matched === this.token.length) {
+        const start = line.end + j + 1 - i - this.matched;
+        const atom = interval(line.starts, start);
+        this.decimal = atom < 0 ? middle : (line.edges[atom] + line.edges[atom + 1]) / 2;
+        this.matchEnd = line.count + 1;
+        return;
+      }
+
+      if (this.matched > prefix.length) {
+        const k = prefix.length;
+        prefix.push(this.extend(prefix[k - 1], this.token.charCodeAt(k), prefix));
+      }
     }
   }
 
@@ -489,6 +513,10 @@ class AlignedTab {
   }
 
   align(line: ComposedLine, right: number): void {
+    if (line.count < this.matchEnd) {
+      this.decimal = undefined;
+    }
+
     const shift = this.shift(right);
     for (let i = this.first; i <= line.count; i++) {
       line.edges[i] -= shift;
@@ -666,7 +694,7 @@ export function compose(
 
       const right = pen + (Number.isFinite(advance) ? Math.max(0, advance) : 0);
       if (field?.token && !tab) {
-        field.findDecimal(text, base, i, (pen + right) / 2);
+        field.findDecimal(line, text, i, end, (pen + right) / 2);
       }
 
       if (
