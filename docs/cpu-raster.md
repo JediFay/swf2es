@@ -178,16 +178,34 @@ counts as shown once the GPU takes the draw.
 - **U (upload):** `Paints.storeTexture` uploads the version a CPU draw
   wrote, without an intervening CPU read. A store used by another CPU
   draw counts as read. Reading texels to upload them does not.
-- GPU to CPU after 2 R in a row for the key. A key not seen before starts
-  on the CPU when at least 12 of the drawer's last 16 GPU draws were read
-  back: the measured SWF draws into a new store every frame, so a rule by
-  store would never fire.
-- CPU to GPU after 8 U in a row, or when a draw's cost (area × samples²)
-  is over a budget, or when it uses an unsupported feature. The uneven
-  thresholds are the hysteresis; all of them, and the budget, are
-  starting values that phase 5 measures and sets (section 7).
-- A draw into a store newer on the GPU stays on the GPU unless its key is
-  already in CPU mode.
+- After **3 R** in a row the key can use the CPU within its budget.
+  **4 U** in a row send it back to WebGL. A fallback or an over-budget
+  draw starts a new GPU streak. A key can take a destination newer on
+  WebGL only once trained.
+- For a new key, remember the last 16 GPU writes and unread uploads in
+  a ring. Each GPU write starts at zero and earns a budget on R. The
+  key starts on the CPU if at least **12 of 16** earned enough for
+  this draw and the destination is current on the CPU. An unread
+  upload also occupies a slot at zero. This ages out old reads even
+  where every draw has a fresh key and no key ever reaches 4 U.
+
+**Budget.** A GPU read taking `ms` at `StoreCopy.read` earns
+`max(64 Ki, (ms − 0.4) × 384 Ki)` samples, capped at **6 Mi**. Use
+the smallest budget of the streak or of the qualifying reads for a
+fresh key. This discounts a slow first shader compile. Count the area
+at the samples actually taken after fitting the texture limit. Snapshots
+that already need the CPU pixels use the 6 Mi ceiling directly. The
+default GPU path takes no timings.
+
+On a Ryzen 9 9950X3D under Chrome for Testing 159.0.8154.6,
+`bench.ts --readback 500` took 5.33 million samples and the script
+tick took 20.44 ms with SwiftShader, 6.63 in auto. With a Radeon RX
+7900 XTX it took 2.31 ms on WebGL and 2.15 in auto. The latter stayed
+on WebGL throughout. At 7.31 million samples the CPU tick passed
+8 ms and the choice left the draw on WebGL under both. The ceiling
+bounds samples per draw. More triangles, or more draws in a frame,
+can cost more. The [benchmarks](benchmarks.md#bitmap-draws-followed-by-a-read)
+give the size and readback sweeps, the node run and the mixed workloads.
 
 **Coherence.** A CPU draw writes the store's CPU pixels and bumps
 `version`; the texture is uploaded again when next shown, which is
@@ -1309,9 +1327,10 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   the idle period upload storage fell from 480,000 bytes to zero, and
   the resumed stage matched. A second resumption uses all eight slots
   of one gradient, one refilled while hidden.
-- **5c. Measured thresholds.** The main-thread budget and the heuristic's
-  thresholds set from `bench.ts --readback` under SwiftShader and `--gpu`
-  and a node run, written into section 2 and docs/benchmarks.md.
+- **5c. Measured thresholds.** Done. `bench.ts --readback` measures
+  varying sizes, repeated read and display cycles and a fresh key per
+  draw. Section 2 gives the limits and the results. At 546 pixels wide
+  a draw on one thread in node took 4.77 ms, the whole tick 5.88 ms.
 - **5d. Speed.** The persistent geometry and texture cache, uniform
   pixels, a `drawInto` inside the instance; each kept only for a gain that
   repeats, measured in a bench mode of its own.
@@ -1412,9 +1431,9 @@ Decided on 2026-12-05:
    before the draw.
 8. **Tolerances are set on SwiftShader,** as CI has only SwiftShader;
    other GPUs are reported, not failed (section 5).
-9. **The main-thread budget and the heuristic's thresholds** are measured
-   in phase 5 (slice 5c), not guessed; section 2's numbers are starting
-   values.
+9. **The main-thread budget and the heuristic's thresholds** come from
+   the readback measurements on SwiftShader and a hardware GPU in slice
+   5c (section 2).
 
 10. **The GPU's filtered draws filter at whole pixels too** (decided
     2026-12-05), as adl does: slice D1, a pull request to `dev` outside the
