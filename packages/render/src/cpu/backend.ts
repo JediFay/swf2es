@@ -316,9 +316,9 @@ export class CpuBackend implements Backend {
     return this.drains;
   }
 
-  /** Whether the kernel holds an instance, with its memory, which a draw makes as it needs one. */
+  /** A failed raster draw can leave the filter instance or shared buffers to release when idle. */
   get held(): boolean {
-    return this.kernel.held;
+    return this.kernel.held || !!this.bitmaps?.capacity || this.kernel.sharedBytes > 0;
   }
 
   /** The bytes of the textures' copies the kernel's instance holds. */

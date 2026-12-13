@@ -649,6 +649,26 @@ test("neither completed nor refused draws retain the output of a filter", () => 
   }
 });
 
+test("the filter instance can still be released as idle after losing the raster instance", () => {
+  const f = frame();
+  const layer = f.scene.layerBegin(3);
+  f.scene.layerRect(layer, 0, 0, 6, 6);
+  fill(f, rectangle(0, 0, 6, 6));
+  f.filters.add(BLUR, [2, 2, 1, 1]);
+  f.scene.layerEnd(NORMAL, -1, f.filters.close());
+  assert.equal(draw(f, 6, 6)[21], WHITE);
+  const state = f.backend as unknown as { kernel: RasterKernel; bitmaps: BitmapKernel };
+  const filter = state.bitmaps;
+  // The raster instance can be lost separately on a failed allocation.
+  state.kernel.release();
+  assert.ok(filter.capacity > 0);
+  assert.ok(f.backend.held);
+  f.backend.release();
+  assert.equal(filter.capacity, 0);
+  assert.equal(f.backend.held, false);
+  f.backend.destroy();
+});
+
 test("the CPU-only backend leaves pixel ownership with the registry after a draw", () => {
   const f = frame();
   const source = Uint8Array.from(RED_BLUE);
