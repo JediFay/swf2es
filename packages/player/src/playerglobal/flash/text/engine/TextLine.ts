@@ -91,8 +91,11 @@ function resetLine(s: Scripting, line: Value, block: Value, data: ComposedLine):
   }
 
   const listeners = line.$listeners;
-  if (listeners) {
+  if (listeners !== undefined) {
     line.$listeners = undefined;
+  }
+
+  if (listeners) {
     for (const type of listeners.keys()) {
       listenersChanged(s, line, type);
     }

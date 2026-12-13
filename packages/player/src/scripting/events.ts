@@ -346,12 +346,14 @@ function mirrorEvent(
  * each object put on the list or taken off, are made only where heard.
  */
 export function heard(target: AsObject, type: string, owner: AsObject = target): boolean {
-  if (listens(target, type)) {
+  // Most display objects have no listeners. Only look for mirrors if
+  // the line has a listener map or makeRegions marked it with null.
+  if (target.$listeners !== undefined && listens(target, type)) {
     return true;
   }
 
   for (let d = displayOf(owner)?.parent; d; d = d.parent) {
-    if (d.object && listens(d.object, type)) {
+    if (d.object?.$listeners !== undefined && listens(d.object, type)) {
       return true;
     }
   }
@@ -478,7 +480,7 @@ export function removeListenersWhere(
   drop: (fn: Value) => boolean,
 ): void {
   const picked: [string, Value, boolean][] = [];
-  for (const [type, list] of (o.$listeners as Map<string, Listener[]> | undefined) ?? []) {
+  for (const [type, list] of (o.$listeners as Map<string, Listener[]> | null | undefined) ?? []) {
     for (const listener of list) {
       const fn = handlerOf(listener);
       if (fn !== undefined && drop(fn)) {

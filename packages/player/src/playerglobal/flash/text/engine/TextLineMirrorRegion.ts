@@ -26,6 +26,9 @@ export function makeRegions(s: Scripting, line: Value, data: ComposedLine): void
   vector.$a = regions;
   vector.$fixed = false;
   line.$mirrorRegions = vector;
+  // A mirror can gain listeners after layout. Mark the line for heard()
+  // without allocating a listener map until the line itself needs one.
+  line.$listeners ??= null;
 
   // Two elements may share a dispatcher. Only an element's own
   // regions join, including a group's regions on the same line.
