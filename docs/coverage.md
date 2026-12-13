@@ -123,7 +123,7 @@ compatibility report.
 | import_assets | 3 | 3 | 14 of 14 |
 | timeline | 17 | 17 | 371 of 371 |
 
-Two tests stop at unimplemented `NetStream` natives. The remaining
-differences include behaviour in classes whose public API is covered,
-such as [Flash Text Engine](architecture/text.md#flash-text-engine).
-`pnpm corpus --diff` shows the first difference for each test.
+Two tests stop at unimplemented `NetStream` natives. `pnpm corpus --diff`
+shows the first difference for each test. The site counts API members
+separately. For example, [Flash Text Engine](architecture/text.md#flash-text-engine)
+covers all 216 members, though some layouts still differ from Flash.
