@@ -1,4 +1,4 @@
-import { check, color, create, rejects, shader } from "./context.ts";
+import { agal, check, color, create, rejects, shader } from "./context.ts";
 
 /** Uniform values survive program switches, but a newly linked program starts afresh. */
 export async function uniformUploads() {
@@ -151,6 +151,58 @@ export async function uniformUploads() {
     first.upload(vertex, unwritten);
     draw(1);
     draw(0);
+
+    // fc7 + fc2 - fc6 + fc5. The shader reads the last register first,
+    // with an unused gap before the three consecutive registers.
+    first.upload(
+      vertex,
+      agal(
+        true,
+        [
+          [0, 0x020f0000, 0xe4000007, 1, 0, 0],
+          [1, 0x020f0000, 0xe4000000, 2, 0xe4000002, 1],
+          [2, 0x020f0000, 0xe4000000, 2, 0xe4000006, 1],
+          [1, 0x030f0000, 0xe4000000, 2, 0xe4000005, 1],
+        ],
+        1,
+      ),
+    );
+    const zero = [0, 0, 0, 0];
+    const blue = [0, 0, 1, 1];
+    c.setConstants("fragment", 2, red, 1);
+    c.setConstants("fragment", 5, [...zero, ...red, ...green], 3);
+    draw(2, "ff00ff00");
+    draw(0, "ff00ff00");
+    c.setConstants("fragment", 5, [...red, ...green], 2);
+    draw(1, "ffff0000");
+    // Rewriting the middle register with identical bits keeps the two changes separate.
+    c.setConstants("fragment", 5, [...zero, ...green, ...blue], 3);
+    draw(2, "ffff00ff");
+    c.setConstants("fragment", 6, blue, 1);
+    draw(1, "ffff0000");
+    draw(0, "ffff0000");
+
+    // In AGAL 2 the indirect bank stops at vc127. Update it and the
+    // adjacent direct pair together, then change only the indexed value.
+    c.profile = "standard";
+    first.upload(
+      agal(false, [
+        [0, 0x030f0000, 0xe4000000, 0, 0, 0], // mov op, va0
+        [0, 0x020f0000, 0xe4000000, 0x80030001, 0, 0], // mov vt0, vc[va0.w]
+        [1, 0x020f0000, 0xe4000000, 2, 0xe4000081, 1], // add vt0, vt0, vc129
+        [2, 0x040f0000, 0xe4000000, 2, 0xe4000080, 1], // sub v0, vt0, vc128
+      ]),
+      agal(true, [[0, 0x030f0000, 0xe4000000, 4, 0, 0]]),
+    );
+    c.setConstants("vertex", 1, red, 1);
+    c.setConstants("vertex", 128, [...red, ...green], 2);
+    draw(2, "ff00ff00");
+    draw(0, "ff00ff00");
+    c.setConstants("vertex", 1, green, 1);
+    c.setConstants("vertex", 128, [...green, ...blue], 2);
+    draw(2, "ff0000ff");
+    c.setConstants("vertex", 1, red, 1);
+    draw(1, "ffff00ff");
     check(gl.getError() === gl.NO_ERROR, "uniform reuse polluted GL state");
 
     return { passed: true };

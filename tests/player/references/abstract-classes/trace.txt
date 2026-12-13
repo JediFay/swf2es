@@ -10,6 +10,7 @@ flash.net.drm::DRMPlaybackTimeWindow: ArgumentError: Error #2012: DRMPlaybackTim
 flash.net.drm::DRMVoucher: ArgumentError: Error #2012: DRMVoucher$ class cannot be instantiated.
 flash.external::ExternalInterface: ArgumentError: Error #2012: ExternalInterface$ class cannot be instantiated.
 flash.ui::GameInputControl: ArgumentError: Error #2012: GameInputControl$ class cannot be instantiated.
+flash.ui::GameInputDevice: ArgumentError: Error #2012: GameInputDevice$ class cannot be instantiated.
 flash.display::Graphics: ArgumentError: Error #2012: Graphics$ class cannot be instantiated.
 flash.system::IME: ArgumentError: Error #2012: IME$ class cannot be instantiated.
 flash.display3D::IndexBuffer3D: ArgumentError: Error #2012: IndexBuffer3D$ class cannot be instantiated.

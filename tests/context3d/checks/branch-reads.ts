@@ -1,21 +1,4 @@
-import { check, color, create } from "./context.ts";
-
-/** An AGAL 2 program: its rows of six words each. */
-function agal(fragment: boolean, rows: number[][]): Uint8Array {
-  const bytes = new Uint8Array(7 + rows.length * 24);
-  const view = new DataView(bytes.buffer);
-  bytes[0] = 0xa0;
-  view.setUint32(1, 2, true);
-  bytes[5] = 0xa1;
-  bytes[6] = fragment ? 1 : 0;
-  for (let i = 0; i < rows.length; i++) {
-    for (let j = 0; j < 6; j++) {
-      view.setUint32(7 + i * 24 + j * 4, rows[i][j], true);
-    }
-  }
-
-  return bytes;
-}
+import { agal, check, color, create } from "./context.ts";
 
 const ELS = [0x20, 0, 0, 0, 0, 0];
 const EIF = [0x21, 0, 0, 0, 0, 0];

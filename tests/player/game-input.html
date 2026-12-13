@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>swf2es · Controller test</title>
+  <style>
+    body {
+      margin: 0 auto;
+      width: min(940px, 94vw);
+      background: #09111f;
+      color: #f7fbff;
+      font: 16px/1.5 system-ui, sans-serif;
+    }
+    h1 { font-size: 23px; margin: 18px 0 10px; }
+    b { color: #67a6ff; font: bold 16px monospace; margin-right: 14px; }
+    p { color: #c0cfe4; margin: 8px 0 16px; }
+    swf2es-player {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 940/640;
+      overflow: hidden;
+      border-radius: 12px;
+      background: #121d31;
+    }
+    #browser { font: 15px/1.6 monospace; color: #53e6bd; margin-top: 12px; }
+    a { color: #a4c9ff; }
+  </style>
+  <script type="module" src="dist/swf2es.js"></script>
+</head>
+<body>
+  <h1><b>swf2es</b>Controller test</h1>
+  <p>Click the player and press a button. Move both sticks, squeeze the triggers and try the D-pad.</p>
+  <swf2es-player width="940" height="640" cache="false" src="controller.swf"></swf2es-player>
+  <div id="browser"></div>
+  <p>ActionScript numbers buttons after the axes. <a href="controller.swf" download>Save the SWF</a></p>
+  <script type="module">
+    const output = document.getElementById("browser");
+    function report() {
+      const pad = Array.from(navigator.getGamepads()).find(p => p?.connected);
+      if (!pad) {
+        return "Waiting for a button press…";
+      }
+
+      const pressed = pad.buttons.flatMap((b, i) => b.pressed ? [i] : []);
+      return `${pad.axes.length} axes · ${pad.buttons.length} buttons | Pressed ${pressed.join(", ") || "—"}`;
+    }
+
+    const timer = setInterval(() => {
+      try {
+        output.textContent = `Browser   ${report()}`;
+      } catch (error) {
+        clearInterval(timer);
+        output.textContent = `Browser   ${error.message}`;
+      }
+    }, 60);
+  </script>
+</body>
+</html>

@@ -258,7 +258,14 @@ export class Traits {
         this.bindings.set(name, list);
       }
 
-      list.push({ ns, version, value });
+      // A later API can add the other half of an accessor (AIR adds
+      // PrintJob.orientation's setter). Try the pair first, so an older
+      // caller still falls through to the single accessor it can see.
+      if ((value & 7) === BIND_GetSet && list.length > 0) {
+        list.unshift({ ns, version, value });
+      } else {
+        list.push({ ns, version, value });
+      }
     }
 
     for (const [slot, value, type] of desc.defaults) {

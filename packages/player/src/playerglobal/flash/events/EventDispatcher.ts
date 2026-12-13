@@ -3,6 +3,7 @@
 // object's parent chain. The player broadcasts its frame and activation
 // events through it.
 import { avm2 } from "@swf2es/runtime";
+import { gameInputs } from "../../../input/gamepad.js";
 import { microphoneStates } from "../../../media/microphone.js";
 import {
   ACTIVATION,
@@ -96,6 +97,11 @@ export function addListener(
 
   if (key === "sampleData") {
     microphoneStates.get(o)?.sync();
+  } else if (
+    (key === "deviceAdded" || key === "deviceRemoved") &&
+    o.$traits?.name === "flash.ui::GameInput"
+  ) {
+    gameInputs(s).listen(o);
   }
 
   return true;

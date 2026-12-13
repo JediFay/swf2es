@@ -1,5 +1,5 @@
 // Times typed code in node. Shell.as includes Typed.as (construction and
-// method calls), then tests static astype and istype and ASC's astypelate.
+// method calls), then tests casts and bound method closures.
 // Each section traces its time ("time: newDeep 120"). Other output must match avmshell's.
 //
 //   node tests/bench/typed/run.ts [runs, 5]                   the builds now
