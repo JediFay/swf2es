@@ -3,7 +3,10 @@
 // memory's, both over its buffer from offset 0, read its bytes.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { replaceBytes } from "../../../packages/runtime/dist/avm2/natives/bytearray.js";
+import {
+  byteArrayNatives,
+  replaceBytes,
+} from "../../../packages/runtime/dist/avm2/natives/bytearray.js";
 import { Bytes } from "../../../packages/runtime/dist/avm2/natives/bytes.js";
 import type { Runtime } from "../../../packages/runtime/dist/avm2/runtime.js";
 
@@ -11,6 +14,7 @@ function runtime(): Runtime {
   const memory = new DataView(new ArrayBuffer(1024));
   return {
     defaultObjectEncoding: 3,
+    toUint: (value: number) => value >>> 0,
     error: (cls: string, id: number) => new Error(`${cls} ${id}`),
     memory,
     memoryLength: memory.byteLength,
@@ -71,4 +75,38 @@ test("the domain memory reads a copied view's bytes from its start", () => {
   assert.equal(rt.memory.buffer, b.buffer.buffer);
   assert.equal(rt.memory.getUint8(0), 301 & 255);
   assert.equal(rt.memory.getUint8(1023), 1324 & 255);
+});
+
+test("ByteArray copies preserve unaligned ranges, including overlapping views", () => {
+  const rt = runtime();
+  const natives = byteArrayNatives(rt);
+  const read = natives["flash.utils::ByteArray#readBytes"](rt);
+  const write = natives["flash.utils::ByteArray#writeBytes"](rt);
+
+  for (const op of [read, write]) {
+    for (const overlap of [false, true]) {
+      for (let count = 32; count <= 81; count++) {
+        const from = new Bytes(rt, {});
+        const to = new Bytes(rt, {});
+        from.littleEndian = true;
+        const data = counting(100);
+        from.wrap(data.subarray(2));
+        to.wrap((overlap ? data : new Uint8Array(100)).subarray(6));
+        const expected = to.buffer.slice();
+        expected.set(from.buffer.slice(1, 1 + count), 3);
+
+        if (op === read) {
+          from.position = 1;
+          read.call({ $bytes: from }, { $bytes: to }, 3, count);
+          assert.deepEqual([from.position, to.position], [1 + count, 0]);
+        } else {
+          to.position = 3;
+          write.call({ $bytes: to }, { $bytes: from }, 1, count);
+          assert.deepEqual([from.position, to.position], [0, 3 + count]);
+        }
+
+        assert.deepEqual(to.buffer, expected);
+      }
+    }
+  }
 });
