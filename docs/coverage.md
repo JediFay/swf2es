@@ -112,16 +112,18 @@ matched, no more were traced, and nothing stopped it. A change may not
 lower a test's standing; one that raises it is kept with
 `--update-baseline`.
 
-Counted 2026-11-15 from `baseline.json` on `dev` (0.1.23; last raised
-2026-11-13):
+Counted 2026-12-13 from `baseline.json` at `63eb22e50` with the site's
+compatibility report.
 
 | | Tests | Pass | Lines matched |
 |---|---|---|---|
-| **All** | 1984 | **1439 (72.5%)** | 173,882 of 287,667 (60.4%) |
-| avm1 | 715 | 592 (82.8%) | 87,844 of 131,812 |
-| avm2 | 1252 | 841 (67.2%) | 85,848 of 155,484 |
-| timeline | 17 | 6 | 190 of 371 |
+| **All** | 1987 | **1631 (82.1%)** | 214,323 of 287,681 (74.5%) |
+| avm1 | 715 | 623 (87.1%) | 107,208 of 131,812 |
+| avm2 | 1252 | 988 (78.9%) | 106,730 of 155,484 |
+| import_assets | 3 | 3 | 14 of 14 |
+| timeline | 17 | 17 | 371 of 371 |
 
-The natives most often in the way are the Flash Text Engine's
-(`flash.text.engine`: 21). The rest mostly trace a line differently and
-stop comparing there; `pnpm corpus --diff` shows where for each.
+Two tests stop at unimplemented `NetStream` natives. `pnpm corpus --diff`
+shows the first difference for each test. The site counts API members
+separately. For example, [Flash Text Engine](architecture/text.md#flash-text-engine)
+covers all 216 members, though some layouts still differ from Flash.

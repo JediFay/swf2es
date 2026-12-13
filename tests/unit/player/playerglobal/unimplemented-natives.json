@@ -237,31 +237,6 @@
       "flash.net::SharedObject.getRemote"
     ]
   },
-  "textEngine": {
-    "why": "Flash Player's text engine (flash.text.engine), not implemented yet: a layout engine of its own.",
-    "natives": [
-      "flash.text.engine::ElementFormat#getFontMetrics",
-      "flash.text.engine::TextBlock#dump",
-      "flash.text.engine::TextBlock#findNextAtomBoundary",
-      "flash.text.engine::TextBlock#findNextWordBoundary",
-      "flash.text.engine::TextBlock#findPreviousAtomBoundary",
-      "flash.text.engine::TextBlock#findPreviousWordBoundary",
-      "flash.text.engine::TextLine#dump",
-      "flash.text.engine::TextLine#flushAtomData",
-      "flash.text.engine::TextLine#get:mirrorRegions",
-      "flash.text.engine::TextLine#getAtomBidiLevel",
-      "flash.text.engine::TextLine#getAtomTextRotation",
-      "flash.text.engine::TextLine#getAtomWordBoundaryOnLeft",
-      "flash.text.engine::TextLine#getBaselinePosition",
-      "flash.text.engine::TextLine#getMirrorRegion",
-      "flash.text.engine::TextLineMirrorRegion#get:bounds",
-      "flash.text.engine::TextLineMirrorRegion#get:element",
-      "flash.text.engine::TextLineMirrorRegion#get:mirror",
-      "flash.text.engine::TextLineMirrorRegion#get:nextRegion",
-      "flash.text.engine::TextLineMirrorRegion#get:previousRegion",
-      "flash.text.engine::TextLineMirrorRegion#get:textLine"
-    ]
-  },
   "authoring": {
     "why": "The authoring tool's, debugger's, profiler's and test automation's API (adobe.utils, flash.sampler, flash.profiler, flash.debugger, flash.automation): a release player in a browser answers none of it.",
     "natives": [

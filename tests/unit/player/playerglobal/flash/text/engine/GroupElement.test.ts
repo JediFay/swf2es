@@ -104,6 +104,17 @@ test("group edits refuse cycles and read deep or shared content without expandin
     [1, 1],
   );
 
+  assert.equal(rt.callProperty(block, rt.publicName("findNextAtomBoundary"), 0), 2 ** 29 + 1);
+  assert.equal(rt.callProperty(block, rt.publicName("findPreviousAtomBoundary"), 2 ** 29 + 1), 0);
+  assert.equal(rt.callProperty(block, rt.publicName("findNextWordBoundary"), 0), 2 ** 29 + 2);
+
+  const mark = rt.construct(rt.classNamed("flash.text.engine::TextElement"), "\u0301b", format);
+  rt.setProperty(block, rt.publicName("content"), group(letter(), mark));
+  const split = rt.callProperty(block, rt.publicName("createTextLine"));
+  assert.equal(split.$line.runs[0].text, "a\u0301");
+  assert.deepEqual(split.$line.runs[0].pens, [0, 0]);
+  assert.equal(split.$line.runs[1].text, "b");
+
   // Starting in the empty suffix must not hide the visible prefix of
   // the same group when it occurs again later in the block.
   const newline = rt.construct(rt.classNamed("flash.text.engine::TextElement"), "a\n", format);

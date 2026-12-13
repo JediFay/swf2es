@@ -220,6 +220,9 @@ export class Scripting {
   hostCalls = 0;
   /** Calls to an event's updateAfterEvent, and Stage.color set: a redraw asked for before the next frame. */
   updates = 0;
+  /** Mirrors can change while a TextLine removes its old children.
+   * Shared elements need one counter across all their text blocks. */
+  mirrorChanges = 0;
   /** The requests already prepared by a frame or an intermediate render. */
   private renderedUpdates = 0;
   /** How many goto cycles run inside one another now. */
@@ -403,7 +406,7 @@ export class Scripting {
   mapTouchToMouse = true;
   /** Where its events keep what dispatch reads and writes (scripting/events.ts's eventFields). */
   eventFields: EventFields | null = null;
-  /** Where Rectangle and Point keep their fields, found by flash/display/BitmapData.ts's geomSlots. */
+  /** Where Rectangle and Point keep their fields, found by geomSlots. */
   geomSlots: GeomSlots | null = null;
   /** The display object the next DisplayObject allocation is for, while the player constructs a timeline child's class. */
   pending: DisplayObject | null = null;

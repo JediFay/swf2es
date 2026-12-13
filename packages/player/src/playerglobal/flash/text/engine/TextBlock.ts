@@ -1,8 +1,10 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument, coerceInstance } from "../../display/InteractiveObject.js";
-import { contentLength, invalidateLines } from "./ContentElement.js";
+import { boundary, reportUnformatted } from "./boundaries.js";
+import { contentLength, hasMirrors, invalidateLines } from "./ContentElement.js";
 import { compose } from "./compose.js";
+import { dumpLine, header } from "./dump.js";
 import { makeLine, releaseRange } from "./TextLine.js";
 import { baselines, engineString, rotations } from "./values.js";
 
@@ -21,6 +23,10 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
     declare $nonLinear: boolean;
     declare $rotation: string;
     declare $justifier: avm2.AsObject;
+    declare $boundaries: Value;
+    declare $graphicPresence: Value;
+    declare $composedThrough: number;
+    declare $hasMirrors: boolean | undefined;
     declare $tabs: avm2.AsObject[] | null;
 
     get content(): Value {
@@ -165,6 +171,14 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
     declare $lastLine: Value;
     declare $result: string | null;
 
+    dump(): string {
+      let xml = `${header}<block>\n`;
+      for (let line = this.$firstLine; line && line.$validity !== "invalid"; line = line.$next) {
+        xml += dumpLine(line.$line, "  ");
+      }
+      return `${xml}</block>\n`;
+    }
+
     get firstLine(): Value {
       return this.$firstLine ?? null;
     }
@@ -202,8 +216,27 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       return null;
     }
 
+    findNextAtomBoundary(index: number): number {
+      return boundary(s, this, index, false, false);
+    }
+
+    findPreviousAtomBoundary(index: number): number {
+      return boundary(s, this, index, false, true);
+    }
+
+    findNextWordBoundary(index: number): number {
+      return boundary(s, this, index, true, false);
+    }
+
+    findPreviousWordBoundary(index: number): number {
+      return boundary(s, this, index, true, true);
+    }
+
     releaseLineCreationData(): void {
-      // compose() already discards its cursor and wrapping state on return.
+      this.$composedThrough = 0;
+      this.$boundaries = undefined;
+      this.$graphicPresence = undefined;
+      this.$hasMirrors = undefined;
     }
 
     releaseLines(start: Value, end: Value): void {
@@ -247,15 +280,14 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
         releaseRange(reuse, reuse);
       }
 
+      this.$hasMirrors ??= hasMirrors(s, this.$content);
       const data = compose(this, begin, width, offset, fit);
-      if (data === "unformatted") {
-        // Flash reports #2175 to the debugger and returns no line.
-        if (s.rt.debugger) {
-          const error = s.rt.error("Error", 2175);
-          s.rt.print(s.rt.callProperty(error, s.rt.publicName("getStackTrace")));
-        }
-
-        return null;
+      switch (data) {
+        case "unformatted":
+          reportUnformatted(s);
+          return null;
+        case "tooManyRegions":
+          throw s.rt.error("flash.errors::MemoryError", 1000);
       }
 
       if (typeof data === "string") {
@@ -267,7 +299,6 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
         return null;
       }
 
-      this.$result = data.emergency ? "emergency" : "success";
       return makeLine(s, this, previous, data, reuse);
     }
   }

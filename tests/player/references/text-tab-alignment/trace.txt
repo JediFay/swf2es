@@ -1,0 +1,32 @@
+start true true true true false false false
+fit 2 73
+clip 2 50
+end true true true false true false false
+fit 6 73
+clip 2 50
+center true true true false false true false
+fit 2 73
+clip 2 50
+decimal true true true false false false true
+fit 2 73
+clip 2 50
+fields 73 true 143 143
+absent 73
+token 73
+split true false
+overlap true
+mark false false true true
+mark true true false false
+mark false false true true
+mark true true false false
+tight 2 2 true true
+marked space 2 2 73 73
+auto 73 45 2 2 true true
+auto 73 45 4 4 true true
+auto 73 45 4 4 true true
+auto 73 32 2 2 true true
+auto 73 12288 2 2 true true
+auto 73 47 2 2 true true
+any 73 45 3 3 true true
+any 80 45 4 4 true true
+any 84 45 5 5 true true

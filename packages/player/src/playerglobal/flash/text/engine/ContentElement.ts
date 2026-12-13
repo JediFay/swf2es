@@ -7,7 +7,16 @@ import { engineString, rotations } from "./values.js";
 type Value = avm2.Value;
 
 export function invalidateLines(block: avm2.AsObject): void {
-  for (let line = block?.$firstLine; line; line = line.$next) {
+  if (!block) {
+    return;
+  }
+
+  block.$composedThrough = 0;
+  block.$boundaries = undefined;
+  block.$graphicPresence = undefined;
+  block.$hasMirrors = undefined;
+  block.$result = null;
+  for (let line = block.$firstLine; line; line = line.$next) {
     line.$validity = "invalid";
   }
 }
@@ -129,6 +138,48 @@ export function blockOf(element: avm2.AsObject): Value {
   return root.$textBlock ?? null;
 }
 
+/** AIR records whether the entire block has mirrors with its creation
+ * data. A later assignment can change the mirrors it finds, but cannot
+ * turn them on until the block drops that data. */
+export function hasMirrors(s: Scripting, root: avm2.AsObject): boolean {
+  if (!s.mirrorChanges || root.$eventMirror || !root.$elements) {
+    return !!root.$eventMirror;
+  }
+
+  const pending = [root];
+  let shared: Set<avm2.AsObject> | undefined;
+  while (pending.length) {
+    const group = pending.pop();
+    const children = group.$elements;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (child.$eventMirror) {
+        return true;
+      }
+
+      if (child.$elements?.length) {
+        // Once a detached view shares a subtree, deduplicate every
+        // group, including those reached through their owning parent.
+        if (child.$group !== group) {
+          shared ??= new Set();
+        }
+
+        if (shared) {
+          if (shared.has(child)) {
+            continue;
+          }
+
+          shared.add(child);
+        }
+
+        pending.push(child);
+      }
+    }
+  }
+
+  return false;
+}
+
 export function contentElementNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
 
@@ -184,7 +235,11 @@ export function contentElementNatives(s: Scripting): avm2.Natives {
     }
 
     set eventMirror(value: Value) {
-      this.$eventMirror = coerceArgument(s, value, "flash.events::EventDispatcher");
+      const mirror = coerceArgument(s, value, "flash.events::EventDispatcher");
+      if (mirror !== (this.$eventMirror ?? null)) {
+        this.$eventMirror = mirror;
+        s.mirrorChanges++;
+      }
     }
 
     get textRotation(): string {
