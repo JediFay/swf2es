@@ -1288,6 +1288,15 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "text-dump",
+    swf: (abc) => bare(abc, 1, "TextDumpTest"),
+    script: "TextDumpTest",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "text-boundaries",
     swf: (abc) => bare(abc, 1, "TextBoundaries"),
     script: "TextBoundaries",

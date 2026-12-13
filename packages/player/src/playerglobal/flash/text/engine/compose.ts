@@ -24,6 +24,20 @@ export class ComposedLine implements LineDrawing {
   edges = [0];
   bidi?: Direction;
   rotation = "rotate0";
+  // A tab or line break has no drawing run. Keep the extra information
+  // needed by dump() only for these or otherwise exceptional formats.
+  styles?: {
+    first: number;
+    end: number;
+    family: string;
+    size: number;
+    bold: boolean;
+    italic: boolean;
+    shift: number;
+    color: number;
+    rotation: string;
+    ascent: number;
+  }[];
 
   graphics?: Map<number, { holder: Element; height: number }>;
   hasTabs = false;
@@ -489,12 +503,15 @@ export function compose(
       cursor.position = until;
     }
 
+    const first = atom;
+    let control = false;
     let run: LineRun | undefined;
     let start = 0;
     while (atom < line.count && line.starts[atom] < until) {
       const i = line.starts[atom] - base;
       const code = text.charCodeAt(i);
       if (code === 9 || code === 10 || code === 13 || code === 0x2028 || code === 0x2029) {
+        control = true;
         line.hasTabs ||= code === 9;
         if (run) {
           run.text = text.slice(start, i);
@@ -529,6 +546,22 @@ export function compose(
       }
 
       atom++;
+    }
+
+    if (control || format.alpha !== 1 || format.textRotation !== "auto") {
+      line.styles ??= [];
+      line.styles.push({
+        first,
+        end: atom,
+        family,
+        size,
+        bold,
+        italic,
+        shift,
+        color: ((Math.trunc(format.alpha * 255) << 24) | (format.color & 0xffffff)) >>> 0,
+        rotation: format.textRotation,
+        ascent: size * faceMetrics(font).ascent,
+      });
     }
 
     if (run) {

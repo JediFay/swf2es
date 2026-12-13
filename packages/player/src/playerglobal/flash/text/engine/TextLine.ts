@@ -8,6 +8,7 @@ import { listenersChanged } from "../../../../scripting/events.js";
 import type { Scripting } from "../../../../scripting.js";
 import { wordOnLeft } from "./boundaries.js";
 import { ComposedLine, interval } from "./compose.js";
+import { dumpLine, header } from "./dump.js";
 import { baselinePosition } from "./metrics.js";
 import { baselines, engineString } from "./values.js";
 
@@ -301,6 +302,10 @@ export function textLineNatives(s: Scripting): avm2.Natives {
 
     get unjustifiedTextWidth(): number {
       return this.$line.width;
+    }
+
+    dump(): string | null {
+      return this.$validity === "invalid" ? null : header + dumpLine(this.$line, "");
     }
 
     get ascent(): number {
