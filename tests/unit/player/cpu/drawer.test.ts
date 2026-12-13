@@ -392,6 +392,37 @@ test("a texture limit below the draw's samples takes fewer, as on a GPU", () => 
   coarse.destroy();
 });
 
+test("an identity filter on a shape at the texture limit still draws every pixel", () => {
+  const shape = square(undefined, 0, 0);
+  const scene = new Container();
+  scene.addChildAt(shape, 0);
+  for (const filter of [
+    { ...filterDefaults("convolution"), matrixX: 1, matrixY: 1, matrix: [1], divisor: 1 },
+    {
+      ...filterDefaults("displacementMap"),
+      mapBitmap: { $store: new BitmapStore(10, 10, true, 0xff808080) },
+      componentX: 1,
+      componentY: 2,
+      scaleX: 1,
+      scaleY: 1,
+    },
+  ]) {
+    shape.filters = [filter];
+    for (const n of [1, 2, 4]) {
+      for (const limit of [10, 15, 16]) {
+        const drawer = cpuDrawer({ textureLimit: limit * n });
+        const pixels = drawer.snapshot(scene, identity, 10, 10, n);
+        assert.equal(drawer.unsupported + drawer.refused, 0);
+        assert.ok(
+          pixels.every((p) => p === RED),
+          `${filter.kind} at ${n}, room ${limit}`,
+        );
+        drawer.destroy();
+      }
+    }
+  }
+});
+
 test("a distant shadow cannot allocate a layer larger than the raster arena", () => {
   const drawer = cpuDrawer();
   const scene = new Container();

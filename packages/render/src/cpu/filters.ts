@@ -7,7 +7,7 @@
 // its byte again, an offset a whisker off whole is whole, as the player's
 // applyFilter has it, and what applyFilter brings within its kernels'
 // ranges (its `kept`) is brought within them here.
-import type { BitmapKernel, BitmapSource, LayerFilter } from "@swf2es/native/render";
+import type { BitmapKernel, BitmapRect, BitmapSource, LayerFilter } from "@swf2es/native/render";
 import {
   BEVEL,
   BLUR,
@@ -18,6 +18,7 @@ import {
   GLOW,
   GRADIENT,
 } from "../filters.js";
+import { layerSide } from "../layer-size.js";
 import type { TextureData, Textures } from "../textures.js";
 
 /**
@@ -462,7 +463,7 @@ function convolution(
   at: number,
   source: BitmapSource,
 ): Uint32Array | null {
-  const { width, height, pixels } = source;
+  const { width, height } = source;
   const cols = v[at];
   const rows = v[at + 1];
   const box = boxOf(v, at + 11, width, height, 0);
@@ -485,7 +486,7 @@ function convolution(
   const area = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   const matrix = Array.from(v.subarray(at + 15, at + 15 + cols * rows));
   const convolved = kernel.convolve(
-    { width: box.width, height: box.height, transparent: true, pixels: cut(pixels, width, box) },
+    cut(source, box),
     area,
     {
       matrixX: cols,
@@ -548,10 +549,24 @@ function displacement(
   const a = byteOf(v[at + 14]);
   const straight = (c: number) => (a > 0 ? byteOf((v[at + c] * 255) / a) : 0);
   const mode = v[at + 10];
+  // Wrapping and clamping use the full box, even when its extra row or
+  // column lies outside the output. Only write the intersection.
+  const right = box.x + box.width;
+  const bottom = box.y + box.height;
+  const area = {
+    x: box.x,
+    y: box.y,
+    width: Math.min(width, right) - box.x,
+    height: Math.min(height, bottom) - box.y,
+  };
+  const input =
+    right > width || bottom > height
+      ? cut(source, { x: 0, y: 0, width: Math.max(right, width), height: Math.max(bottom, height) })
+      : source;
   const displaced = kernel.displace(
-    source,
+    input,
     box,
-    box,
+    area,
     {
       mapPoint: [v[at + 21], v[at + 22]],
       componentX: channelOf(v, at),
@@ -581,7 +596,7 @@ function displacement(
     fillRing(out, width, height, box, v[at + 15], v[at + 16], color);
   }
 
-  place(out, width, displaced, box);
+  place(out, width, displaced, area);
   return out;
 }
 
@@ -619,9 +634,8 @@ function fillRing(
  * The object's pixels in a layer `width` by `height`: the box the record
  * keeps from `from` on, its left, top, right and bottom insets, and `extra`
  * pixels more right and down, as a displacement's pass reads a pixel past
- * it; null where none are left, or where an inset is no whole pixel, which
- * only a target of several pixels a stage pixel gives, where the CPU does
- * not run.
+ * it. When padding is capped, this logical box can reach one pixel past
+ * the layer. The shaders keep that pixel in the box for addressing.
  */
 function boxOf(
   v: Float32Array,
@@ -629,7 +643,7 @@ function boxOf(
   width: number,
   height: number,
   extra: number,
-): { x: number; y: number; width: number; height: number } | null {
+): BitmapRect | null {
   const left = v[from];
   const top = v[from + 1];
   const w = width - left - v[from + 2] + extra;
@@ -642,25 +656,45 @@ function boxOf(
     top >= 0 &&
     w > 0 &&
     h > 0 &&
-    left + w <= width &&
-    top + h <= height
+    left < width &&
+    top < height &&
+    left + w <= width + 1 &&
+    top + h <= height + 1
     ? { x: left, y: top, width: w, height: h }
     : null;
 }
 
-/** `rect` of `pixels`, `width` wide, as pixels of its own. */
-function cut(
-  pixels: Uint32Array,
-  width: number,
-  rect: { x: number; y: number; width: number; height: number },
-): Uint32Array {
-  const out = new Uint32Array(rect.width * rect.height);
-  for (let y = 0; y < rect.height; y++) {
-    const from = (rect.y + y) * width + rect.x;
-    out.set(pixels.subarray(from, from + rect.width), y * rect.width);
+/**
+ * The shader sees the layer in a texture rounded up by layerSide. Its
+ * extra pixel reads clear in the unused margin, or the nearest texel if
+ * the layer fills the texture (webgl/filters.ts, withinRects).
+ */
+function cut(source: BitmapSource, rect: BitmapRect): BitmapSource {
+  const { width, height, pixels } = source;
+  const w = Math.min(rect.width, width - rect.x);
+  const h = Math.min(rect.height, height - rect.y);
+  if (rect.width === width && w === width && h === rect.height) {
+    const from = rect.y * width;
+    return { width, height: h, transparent: true, pixels: pixels.subarray(from, from + h * width) };
   }
 
-  return out;
+  const out = new Uint32Array(rect.width * rect.height);
+  const clampX = w < rect.width && width === layerSide(width);
+  for (let y = 0; y < h; y++) {
+    const from = (rect.y + y) * width + rect.x;
+    const at = y * rect.width;
+    out.set(pixels.subarray(from, from + w), at);
+    if (clampX) {
+      out[at + w] = out[at + w - 1];
+    }
+  }
+
+  if (h < rect.height && height === layerSide(height)) {
+    const last = h * rect.width;
+    out.copyWithin(last, last - rect.width, last);
+  }
+
+  return { width: rect.width, height: rect.height, transparent: true, pixels: out };
 }
 
 /** `part`, covering `rect`, into `out`, `width` wide. */
