@@ -174,7 +174,7 @@ export function add(table: Map<string, GlobalName[]>, g: GlobalName, name: strin
  * the same way through caches of its own (`asType`), as avmplus finds
  * traits, so a class a child found by name is not the type it finds.
  */
-export function findScript(domain: Domain, mn: Multiname, asType: boolean): Script | null {
+export function findDefinition(domain: Domain, mn: Multiname, asType: boolean): GlobalName | null {
   const name = mn.name;
   if (name === null) {
     return null;
@@ -188,7 +188,7 @@ export function findScript(domain: Domain, mn: Multiname, asType: boolean): Scri
         add(cache(domain), found, name);
       }
 
-      return found.script;
+      return found;
     }
   }
 
@@ -202,7 +202,7 @@ export function findScript(domain: Domain, mn: Multiname, asType: boolean): Scri
     if (found) {
       add(cache(chain[k]), found, name);
       add(cache(domain), found, name);
-      return found.script;
+      return found;
     }
   }
 
