@@ -776,6 +776,121 @@ test("a band the caller fails ends the draw at once, and the threads draw the ne
   kernel.dispose();
 });
 
+test("a failed post leaves the earlier worker's bands and later draws intact", () => {
+  let posts = 0;
+  const threads = inline(2, (message, worker) => {
+    if (++posts === 2) {
+      throw new Error("Cannot post the draw");
+    }
+
+    worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]);
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 0 } });
+  for (const version of [1, 2]) {
+    const color = 0xff000000 + version;
+    assert.equal(drawScene(kernel, onePixel, [texturedPixel(color, version)])[0], color);
+    assert.equal(kernel.threads, 1);
+    assert.equal(kernel.threadBands, version);
+    assert.ok(threads.started[1]?.ended);
+  }
+
+  kernel.dispose();
+  assert.ok(threads.started.every((thread) => thread.ended));
+});
+
+test("a failed release or termination cannot strand a thread or pending startup", {
+  timeout: 2000,
+}, async () => {
+  let started = 0;
+  let ended = 0;
+  const host: RasterThreadHost = {
+    threads: 3,
+    start(receive) {
+      const id = started++;
+      return {
+        post(message) {
+          if (message === "ping" && id === 0) {
+            receive("ready");
+          } else if (message === "release") {
+            throw new Error("Cannot post the release");
+          }
+        },
+        terminate() {
+          ended++;
+          if (id !== 1) {
+            throw new Error("Already ended");
+          }
+        },
+      };
+    },
+  };
+  const kernel = new RasterKernel({ threads: host });
+  const loading = kernel.startThreads();
+  assert.equal(kernel.threads, 1);
+  kernel.release();
+  assert.equal(kernel.threads, 0);
+  assert.equal(ended, 1);
+  kernel.dispose();
+  assert.equal(ended, 3);
+  assert.equal(await loading, 0);
+});
+
+test("a non-finite thread count starts none", { timeout: 2000 }, async () => {
+  for (const threads of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    const kernel = new RasterKernel({
+      threads: { threads, start: () => assert.fail("unexpected worker") },
+    });
+    assert.equal(await kernel.startThreads(), 0);
+    kernel.dispose();
+  }
+});
+
+test("disposing a thread before its first reply settles startup", { timeout: 2000 }, async () => {
+  const kernel = new RasterKernel({
+    threads: { threads: 1, start: () => ({ post() {}, terminate() {} }) },
+  });
+  const loading = kernel.startThreads();
+  kernel.dispose();
+  assert.equal(await loading, 0);
+});
+
+test("a stalled thread never sees the retry after the caller runs out of memory", (t) => {
+  let posts = 0;
+  const threads = inline(1, (message) => {
+    if (++posts === 2) {
+      // Hold the first band of the failing attempt indefinitely.
+      Atomics.add(new Int32Array((message as { control: SharedArrayBuffer }).control), 0, 1);
+    }
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 0 } });
+  drawScene(kernel, onePixel, [texturedPixel(0xffff0000, 1)]);
+
+  // The spare texture makes the caller retry on OUT_OF_MEMORY.
+  const wasm = exportsOf(kernel);
+  const draw = wasm.rasterDraw as (input: number) => number;
+  let retry = false;
+  (kernel as unknown as { wasm: Record<string, unknown> }).wasm = {
+    ...wasm,
+    rasterDraw(input: number) {
+      if (!retry) {
+        retry = true;
+        return 1;
+      }
+
+      return draw(input);
+    },
+  };
+  let now = 0;
+  t.mock.method(Date, "now", () => (now += 6000));
+  const result = drawScene(kernel, onePixel, []);
+  assert.equal(result[0], onePixel.clear);
+  assert.equal(posts, 2);
+  assert.equal(kernel.threads, 0);
+  assert.deepEqual(drawScene(kernel, onePixel, []), result);
+  assert.ok(threads.started[0]?.ended);
+  kernel.dispose();
+});
+
 test("a host that cannot start a thread leaves the kernel drawing alone", async () => {
   const target = bigTarget();
   const steps = scene(target.width, target.height, target.samples);

@@ -144,6 +144,14 @@ export function sharesMemory(): boolean {
   return typeof SharedArrayBuffer === "function" && scope.crossOriginIsolated !== false;
 }
 
+function endThread(thread: RasterThread): void {
+  try {
+    thread.terminate();
+  } catch {
+    // The host may have ended it already.
+  }
+}
+
 /** The caller's side: the threads, the shared memory a draw is posted in, and the textures' copies there. */
 export class RasterPool {
   private readonly threads: RasterThread[] = [];
@@ -168,7 +176,7 @@ export class RasterPool {
   readonly loaded: Promise<void>;
 
   constructor(host: RasterThreadHost) {
-    const count = Math.max(0, Math.floor(host.threads));
+    const count = Number.isFinite(host.threads) ? Math.max(0, Math.floor(host.threads)) : 0;
     this.pending = count;
     this.loaded = new Promise((resolve) => {
       this.resolveLoaded = resolve;
@@ -232,11 +240,7 @@ export class RasterPool {
         thread.post(PING);
       } catch {
         failed();
-        try {
-          thread.terminate();
-        } catch {
-          // Ended already.
-        }
+        endThread(thread);
       }
     }
   }
@@ -329,10 +333,7 @@ export class RasterPool {
       drops: this.drops,
     };
     this.drops = [];
-    for (const thread of this.ready) {
-      thread.post(draw);
-    }
-
+    this.send(draw);
     return seq;
   }
 
@@ -388,25 +389,37 @@ export class RasterPool {
     this.input = new SharedArrayBuffer(0);
     this.output = new Uint32Array(new SharedArrayBuffer(0));
     this.states = new Int32Array(new SharedArrayBuffer(0));
-    for (const thread of this.ready) {
-      thread.post(RELEASE);
-    }
+    this.send(RELEASE);
   }
 
   /** The threads ended. */
   dispose(): void {
     this.release();
-    for (const thread of this.threads) {
-      thread.terminate();
+    this.ready.clear();
+    while (this.threads.length) {
+      endThread(this.threads.pop() as RasterThread);
     }
 
-    this.threads.length = 0;
-    this.ready.clear();
+    // A worker ended before its first reply need never signal failure.
+    this.resolveLoaded();
   }
 
-  /** Whether a thread kept a band too long, which ends sharing: the kernel then ends the threads. */
+  /** Whether sharing has ended for good. */
   get broken(): boolean {
-    return this.stalled;
+    return this.stalled || this.threads.length === 0;
+  }
+
+  private send(message: SharedDraw | typeof RELEASE): void {
+    // Even if a later post fails, the caller must settle every band a
+    // thread already claimed before reusing the shared input and output.
+    for (const thread of this.ready) {
+      try {
+        thread.post(message);
+      } catch {
+        this.lose(thread);
+        endThread(thread);
+      }
+    }
   }
 
   /** One more thread said it can draw, or failed: `loaded` settled after the last. */

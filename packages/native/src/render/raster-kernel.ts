@@ -911,7 +911,15 @@ export class RasterKernel {
     // Out of memory, perhaps for the copies of textures this draw names none of: once more
     // without them. Not a draw refused as invalid, which is that alone too.
     if (answer === OUT_OF_MEMORY && this.idle()) {
-      answer = this.attempt(into, bytes, extra(BAND_SAMPLES), true, pool, false);
+      // A stalled worker can still write the first attempt's shared buffers.
+      answer = this.attempt(
+        into,
+        bytes,
+        extra(BAND_SAMPLES),
+        true,
+        pool?.broken ? null : pool,
+        false,
+      );
     }
 
     return answer === READY;
