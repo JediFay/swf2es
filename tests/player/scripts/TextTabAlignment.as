@@ -58,7 +58,7 @@ package
 				block = new TextBlock(new TextElement("A\txa\u0301.b", format), stops);
 				var whole:TextLine = block.createTextLine(null, 200, 7);
 				block = new TextBlock(new GroupElement(new <ContentElement>[
-							new TextElement("A\txa", format), new TextElement("\u0301.b", format)]), stops);
+								new TextElement("A\txa", format), new TextElement("\u0301.b", format)]), stops);
 				line = block.createTextLine(null, 200, 7);
 				trace("mark", whole.textWidth == 73, line.textWidth == 73,
 						whole.getAtomBounds(3).contains(73, 0), line.getAtomBounds(3).contains(73, 0));
@@ -71,6 +71,32 @@ package
 							new TextElement("A\txa", format), new TextElement("\u0301", format)]), stops);
 			line = block.createTextLine(null, 73, 7);
 			trace("tight", whole.rawTextLength, line.rawTextLength, whole.textWidth <= 73, line.textWidth <= 73);
+
+			for each (var part:String in ["123-", "1 23-", "a-bc-", "123 ", "123\u3000", "123/"])
+			{
+				wrap(part, "auto", 73);
+			}
+
+			for each (var width:int in [73, 80, 84])
+			{
+				wrap("123-", "any", width);
+			}
+		}
+
+		private function wrap(part:String, mode:String, width:int):void
+		{
+			var format:ElementFormat = new ElementFormat();
+			format.breakOpportunity = mode;
+			var prefix:String = "A\t" + part;
+			var token:String = part.substr(-3) + "\u0301";
+			var stops:Vector.<TabStop> = new <TabStop>[new TabStop("decimal", 80, token)];
+			var block:TextBlock = new TextBlock(new TextElement(prefix + "\u0301", format), stops);
+			var whole:TextLine = block.createTextLine(null, width, 7);
+			block = new TextBlock(new GroupElement(new <ContentElement>[
+							new TextElement(prefix, format), new TextElement("\u0301", format)]), stops);
+			var split:TextLine = block.createTextLine(null, width, 7);
+			trace(mode, width, part.charCodeAt(part.length - 1), whole.rawTextLength, split.rawTextLength,
+					whole.textWidth == split.textWidth, split.textWidth <= width);
 		}
 	}
 }

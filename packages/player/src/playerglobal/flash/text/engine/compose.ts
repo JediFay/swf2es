@@ -453,9 +453,9 @@ function atomEnd(text: string, start: number, code: number): number {
 // all the edges again for every atom.
 class AlignedTab {
   private decimal?: number;
-  private matchEnd = 0;
   private matched = 0;
   private prefix?: number[];
+  breaks?: { count: number; width: number; anywhere: boolean }[];
 
   constructor(
     private readonly first: number,
@@ -505,12 +505,26 @@ class AlignedTab {
         // A token may end inside an atom, but it must start at its boundary.
         if (atom >= 0 && line.starts[atom] === start) {
           this.decimal = (line.edges[atom] + (line.edges[atom + 1] ?? right)) / 2;
-          this.matchEnd = right === undefined ? line.count : line.count + 1;
           return;
         }
 
         this.matched = prefix[this.matched - 1];
       }
+    }
+  }
+
+  remember(count: number, width: number, anywhere: boolean): void {
+    // Completing a token can move several earlier breaks past the limit.
+    // Keep alternatives only while a prefix is still being matched.
+    if (this.matched && this.decimal === undefined) {
+      this.breaks ??= [];
+      this.breaks.push({ count, width, anywhere });
+      // Repeated partial matches can otherwise retain the entire line.
+      if (this.breaks.length > 2 * this.matched) {
+        this.breaks = this.breaks.slice(-this.matched);
+      }
+    } else if (this.breaks) {
+      this.breaks.length = 0;
     }
   }
 
@@ -521,10 +535,6 @@ class AlignedTab {
   }
 
   align(line: ComposedLine, right: number): void {
-    if (line.count < this.matchEnd) {
-      this.decimal = undefined;
-    }
-
     const shift = this.shift(right);
     for (let i = this.first; i <= line.count; i++) {
       line.edges[i] -= shift;
@@ -641,14 +651,16 @@ export function compose(
         continuations ??= new Map();
         const atom = line.count - 1;
         continuations.set(atom, (continuations.get(atom) ?? "") + text.slice(0, count));
-        if (field?.token) {
+        if (field && field.token.length > 1) {
           field.findDecimal(line, text, 0, count);
+          if (previousCode === 32 || previousCode === 0x3000) {
+            line.width = pen;
+          }
+
           // Finishing a token can move the field right. Recheck even
           // when there is no further atom to trigger a soft wrap.
           if (line.width - field.shift(line.width) - (spaces?.shrink ?? 0) > width) {
-            if (wrap === line.count) {
-              line.truncate(atom, line.edges[atom]);
-            } else {
+            if (wrap < line.count) {
               line.truncate(wrap, wrapWidth);
             }
 
@@ -667,7 +679,7 @@ export function compose(
 
       const hard = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
       const tab = code === 9;
-      const space = code === 32 || code === 0x3000 || hard;
+      let space = code === 32 || code === 0x3000 || hard;
       const end = atomEnd(text, i, code);
       let advance: number;
 
@@ -719,6 +731,9 @@ export function compose(
       const right = pen + (Number.isFinite(advance) ? Math.max(0, advance) : 0);
       if (field?.token && !tab) {
         field.findDecimal(line, text, i, end, right);
+        if (space && !hard && field.token.length > 1 && end > i + 1) {
+          space = false;
+        }
       }
 
       if (
@@ -769,6 +784,10 @@ export function compose(
       }
 
       if (space || tab || graphic || code === 45 || format.breakOpportunity === "any") {
+        if (field && field.token.length > 1) {
+          field.remember(wrap, wrapWidth, wrapAnywhere);
+        }
+
         wrap = line.count;
         wrapWidth = line.width;
         wrapAnywhere = format.breakOpportunity === "any";
@@ -778,6 +797,16 @@ export function compose(
 
   if (!line.count) {
     return "complete";
+  }
+
+  while (
+    field?.breaks?.length &&
+    line.width - field.shift(line.width) - (spaces?.shrink ?? 0) > width
+  ) {
+    const previous = field.breaks[field.breaks.length - 1];
+    field.breaks.pop();
+    line.truncate(previous.count, previous.width);
+    wrapAnywhere = previous.anywhere;
   }
 
   field?.align(line, line.width);
