@@ -3,6 +3,8 @@
 // benchmark (--readback) has the rest of the frame and the script's work.
 //
 //   node tests/player/raster-bench.ts [--before DIR] [--runs N] [case...]
+//   geometry moves a drawing of 16,384 quads. geometry4096, geometry1024
+//   and geometry256 move smaller drawings over the same bitmap.
 import assert from "node:assert/strict";
 import { resolve, sep } from "node:path";
 import { withPage } from "./chrome.ts";
@@ -19,7 +21,18 @@ const before = beforeAt < 0 ? null : resolve(args[beforeAt + 1]);
 const cases = args.filter(
   (arg, i) => !arg.startsWith("--") && !["--before", "--runs"].includes(args[i - 1] ?? ""),
 );
-const names = ["tile", "geometry", "clear", "solid", "into", "small", "small2"];
+const names = [
+  "tile",
+  "geometry",
+  "geometry4096",
+  "geometry1024",
+  "geometry256",
+  "clear",
+  "solid",
+  "into",
+  "small",
+  "small2",
+];
 
 interface Result {
   name: string;
@@ -101,7 +114,7 @@ async function measure(dir: string | null): Promise<Result[]> {
           }
           m.tx = 0;
           view.destroy();
-        } else if (name === "geometry") {
+        } else if (name.startsWith("geometry")) {
           // Many immutable triangles in one drawing, only a small
           // moving part of it inside the destination.
           const cpu = new CpuBackend();
@@ -112,7 +125,7 @@ async function measure(dir: string | null): Promise<Result[]> {
           const commands = new Commands();
           const filters = new Filters();
           const keeps = new Keeps();
-          const count = 16384;
+          const count = Number(name.slice("geometry".length)) || 16384;
           const positions = new Float32Array(count * 8);
           const colors = new Uint32Array(count * 4);
           const indices = new Uint32Array(count * 6);
@@ -126,7 +139,8 @@ async function measure(dir: string | null): Promise<Result[]> {
           }
           const id = gs.add({ positions, colors, indices }).id;
           const target = { width:32, height:32, scale:1, x:0, y:0, pixel:1, filterPixel:1, resolution:1 };
-          measure(name, 10, i => {
+          measure(name, 163840 / count, i => {
+            i %= 128;
             rows.reset();
             scene.reset();
             scene.draw(id, rows.add(1,0,0,1,-i,0,null), NORMAL);

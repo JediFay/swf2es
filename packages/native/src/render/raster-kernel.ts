@@ -2,8 +2,8 @@
 // them into a BitmapData, in the render module (raster.zig): a target
 // begun, the fills drawn into it named in draw order, and the pixels
 // taken at the end. The fills' arrays are read then, not when they are
-// named, so a draw copies its geometry into the module once and keeps
-// none of it after. A mask is fills of its own among them, in draw order
+// named. Large immutable geometries can stay in the module between
+// draws. A mask is fills of its own among them, in draw order
 // too: pushed, then the fills within it, then popped, each fill told how
 // many masks were pushed before it. Its own instance, as each of the
 // module's wrappers has: one that a draw grew past KEEP_BYTES is held,
@@ -34,6 +34,7 @@
 // With threads (RasterKernelOptions.threads), a large draw's bands are drawn
 // on them as well as on the caller's thread (raster-pool.ts), each thread's
 // instance set up with the same input, the textures' copies its own.
+import { GeometryCopies, MAX_COPY, MIN_COPY } from "./geometry-copies.js";
 import { GLYPHS, GlyphInput, type RasterGlyphs } from "./glyph-input.js";
 import { measureInstance, renderInstance } from "./module.js";
 import {
@@ -322,13 +323,17 @@ export class RasterKernel {
   /** The textures the instance holds copies of, in the order they lie in its kept bytes, and by id. */
   private copies: Held[] = [];
   private readonly byId = new Map<number, Held>();
-  /** Where the instance's kept bytes start, and how many they are. */
+  /** Large immutable triangles follow the copies of textures. */
+  private geometry: GeometryCopies | null = null;
+  /** Where the instance's kept bytes start, and how many the textures take. */
   private keptAt = 0;
   private kept = 0;
   /** Whether a copy was dropped, leaving the others to be moved together. */
   private gaps = false;
   /** How many times a texture's pixels were copied into an instance, the first time and again. */
   textureCopies = 0;
+  /** How many times a fill reused the instance's copy of its triangles. */
+  geometryHits = 0;
   /** How many bands other threads drew, of draws shared among them. */
   threadBands = 0;
   /** The bytes the fills' blocks take. */
@@ -445,6 +450,9 @@ export class RasterKernel {
    * `masks` is how many masks the fill lies within, those pushed before it
    * and not yet popped (`mask`), 255 at most: with any, it is drawn only on
    * the samples all of them cover.
+   *
+   * With `immutable`, the same key always names the same positions, colours,
+   * indices and (where supplied) texels. The row can still change every draw.
    */
   fill(
     positions: Float32Array,
@@ -458,6 +466,7 @@ export class RasterKernel {
     masks = 0,
     blend: RasterBlend | null = null,
     scissor: RasterRect | null = null,
+    immutable: object | null = null,
   ): void {
     const at = row * ROW_FLOATS;
     const whole = Number.isInteger(row) && at >= 0 && at + ROW_FLOATS <= rows.length;
@@ -497,8 +506,13 @@ export class RasterKernel {
       this.named.set(texture.id, texture);
     }
 
-    this.bytes +=
-      colors.length * 12 + indices.length * 4 + ROW_FLOATS * 4 + (sampled ? sampled.length * 4 : 0);
+    const bytes = colors.length * 12 + indices.length * 4 + (sampled ? sampled.length * 4 : 0);
+    this.bytes += bytes + ROW_FLOATS * 4;
+    // Threads receive the draw's input, so it must carry the geometry too.
+    if (immutable && !this.host && bytes >= MIN_COPY && bytes <= MAX_COPY) {
+      this.geometry ??= new GeometryCopies();
+      this.geometry.offer(i, immutable, bytes);
+    }
   }
 
   /**
@@ -804,6 +818,7 @@ export class RasterKernel {
     this.byId.clear();
     this.keptAt = 0;
     this.kept = 0;
+    this.geometry?.reset();
     this.gaps = false;
   }
 
@@ -927,25 +942,51 @@ export class RasterKernel {
 
     // The textures' copies are needed too: the draw's own, held yet or not, and the others',
     // which later draws would else copy in again.
-    let textures = 0;
-    for (const texture of this.named.values()) {
-      textures += copyBytes(texture);
-    }
+    let textures = this.kept;
+    if (this.named.size || this.gaps) {
+      textures = 0;
+      for (const texture of this.named.values()) {
+        textures += copyBytes(texture);
+      }
 
-    for (const held of this.copies) {
-      textures += this.named.has(held.id) ? 0 : held.bytes;
+      for (const held of this.copies) {
+        textures += this.named.has(held.id) ? 0 : held.bytes;
+      }
     }
 
     if (!this.room(bytes + extra + textures)) {
       return REFUSED;
     }
 
-    const status = this.hold();
-    if (status !== READY) {
-      return status;
+    if (this.named.size || this.gaps) {
+      const status = this.hold();
+      if (status !== READY) {
+        return status;
+      }
     }
 
-    const input = (this.wasm as RasterExports).resetArena(bytes);
+    const wasm = this.wasm as RasterExports;
+    const geometry = this.geometry;
+    if (geometry) {
+      const was = geometry.size;
+      const saved = geometry.plan(alone);
+      if (geometry.size !== was) {
+        const at = wasm.rasterKeep(this.kept + geometry.size);
+        if (at) {
+          this.keptAt = at;
+          bytes -= saved;
+        } else {
+          // A copy is optional. Reclaim any previous ones and try with
+          // this draw's geometry in the input, as without a cache.
+          geometry.reset();
+          wasm.rasterKeep(this.kept);
+        }
+      } else {
+        bytes -= saved;
+      }
+    }
+
+    const input = wasm.resetArena(bytes);
     if (!input) {
       // Out of memory: the instance goes, and the next draw that fits makes another; unless
       // other draws' textures may be what took the room, which the next attempt lets go of.
@@ -990,18 +1031,34 @@ export class RasterKernel {
       const colors = this.colors[i] as Uint32Array | null;
       const indices = this.indices[i] as Uint32Array;
       const f = (fills + i * FILL) >> 2;
-      words[f] = block;
-      floats.set(positions, block >> 2);
-      block += positions.length * 4;
-      words[f + 1] = colors ? block : 0;
-      if (colors) {
-        words.set(colors, block >> 2);
-        block += colors.length * 4;
+      const texels = this.texels[i];
+      const saved = this.geometry?.blocks[i];
+      const offset = saved ? this.keptAt + this.kept + saved.offset : block;
+      const color = offset + positions.byteLength;
+      const index = color + (colors ? colors.byteLength : 0);
+      const texel = index + indices.byteLength;
+      words[f] = offset;
+      words[f + 1] = colors ? color : 0;
+      words[f + 2] = index;
+      words[f + 7] = texels ? texel : 0;
+      if (saved?.ready) {
+        this.geometryHits++;
+      } else {
+        floats.set(positions, offset >> 2);
+        if (colors) {
+          words.set(colors, color >> 2);
+        }
+        words.set(indices, index >> 2);
+        if (texels) {
+          floats.set(texels, texel >> 2);
+        }
+        if (saved) {
+          saved.ready = true;
+        } else {
+          block = texel + (texels ? texels.byteLength : 0);
+        }
       }
 
-      words[f + 2] = block;
-      words.set(indices, block >> 2);
-      block += indices.length * 4;
       words[f + 3] = block;
       const rows = this.rows[i] as Float32Array;
       const at = this.rowAt[i] as number;
@@ -1013,12 +1070,6 @@ export class RasterKernel {
       words[f + 4] = positions.length / 2;
       words[f + 5] = indices.length;
       words[f + 6] = this.fillFlags[i] as number;
-      const texels = this.texels[i];
-      words[f + 7] = texels ? block : 0;
-      if (texels) {
-        floats.set(texels, block >> 2);
-        block += texels.length * 4;
-      }
 
       const texture = this.textures[i];
       const held = texture ? this.byId.get(texture.id) : undefined;
@@ -1354,8 +1405,11 @@ export class RasterKernel {
     this.pushes = 0;
     this.coarsest = 1;
     this.layerRowsTaken = 0;
-    this.named.clear();
+    if (this.named.size) {
+      this.named.clear();
+    }
     this.glyphInput?.clear();
+    this.geometry?.forget();
     if (count > FILLS_KEPT) {
       this.positions.length = 0;
       this.colors.length = 0;
@@ -1386,8 +1440,11 @@ export class RasterKernel {
     }
   }
 
-  /** Whether the instance holds a copy of a texture the draw names none of. */
+  /** Whether another attempt can free unused textures or the geometry cache. */
   private idle(): boolean {
+    if (this.geometry?.size) {
+      return true;
+    }
     for (const held of this.copies) {
       if (!this.named.has(held.id)) {
         return true;
@@ -1451,8 +1508,6 @@ export class RasterKernel {
 
         offset += held.bytes;
       }
-
-      this.gaps = false;
     }
 
     if (needed !== this.kept || this.keptAt === 0) {
@@ -1461,10 +1516,15 @@ export class RasterKernel {
         return OUT_OF_MEMORY;
       }
 
+      // Geometry followed the old end of the textures.
+      this.geometry?.reset();
       this.keptAt = at;
       this.kept = needed;
     }
 
+    // Only a successful reservation closes the last gap. Otherwise
+    // even an untextured draw must retry shrinking the kept region.
+    this.gaps = false;
     this.refresh();
     const words = this.words;
     const all = new Uint8Array(this.buffer as ArrayBuffer);

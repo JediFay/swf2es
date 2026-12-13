@@ -2730,6 +2730,12 @@ var set_up_live = false;
 /// rasterBand's answer: the band's pixels' address, its first row and its rows.
 var band_answer: [3]u32 = .{ 0, 0, 0 };
 
+/// Only immutable vertex and index blocks may lie with the instance's
+/// textures. Rows and commands belong to this draw alone.
+fn geometryBlock(at: usize, bytes: usize) bool {
+    return input.holds(at, bytes, 4) or (at % 4 == 0 and arena.keeps(at, bytes));
+}
+
 /// The draw the Params at `address` in the input describe, set up for
 /// rasterBand to draw, in taller bands where its flags say ALONE: 2, or 0
 /// where the params or the blocks they name are invalid, or 1 where memory
@@ -2807,9 +2813,9 @@ fn rasterDraw(address: usize) callconv(.c) usize {
         }
 
         const colored = op == .fill and stencil.op == .keep;
-        if (!input.holds(r.positions, r.vertex_count * 8, 4) or (colored and !input.holds(r.colors, r.vertex_count * 4, 4))) return answer_refused;
-        if (!input.holds(r.indices, r.index_count * 4, 4) or !input.holds(r.row, 64, 4)) return answer_refused;
-        if (r.texels != 0 and !input.holds(r.texels, r.vertex_count * 8, 4)) return answer_refused;
+        if (!geometryBlock(r.positions, r.vertex_count * 8) or (colored and !geometryBlock(r.colors, r.vertex_count * 4))) return answer_refused;
+        if (!geometryBlock(r.indices, r.index_count * 4) or !input.holds(r.row, 64, 4)) return answer_refused;
+        if (r.texels != 0 and !geometryBlock(r.texels, r.vertex_count * 8)) return answer_refused;
         // The sides first: the product of two words that are none would not fit a u64.
         var texture_bytes: u64 = 0;
         if (r.texture != 0) {
@@ -2896,7 +2902,7 @@ fn rasterBandAt(index: usize) callconv(.c) usize {
 }
 
 /// The instance's first `bytes` kept from draw to draw, for the textures
-/// raster-kernel.ts writes there, more or fewer than before, those kept
+/// and geometry raster-kernel.ts writes there, more or fewer than before, those kept
 /// before staying where they are: their address, or 0 where memory runs
 /// out. What a draw's input and output were is let go of.
 fn rasterKeep(bytes: usize) callconv(.c) usize {
