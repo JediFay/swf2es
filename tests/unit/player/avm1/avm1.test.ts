@@ -637,11 +637,12 @@ test("a clip is a movieclip, which converts to its path, and the root is _level0
 });
 
 test("a placed Video gives its prototype the source properties and keeps its own display box", async () => {
-  // adl: the first placement installs the accessors, which new Video alone does not.
+  // adl: the first named placement installs the accessors. An unnamed one has no AVM1 object.
   const swf = movie(8, [
     [
       w.videoStream(1, 320, 180, 7),
       w.exportAssets([[1, "preview"]]),
+      w.place({ depth: 3, character: 1 }),
       as1(`var p = Video.prototype; var plain = new Video(); trace(p.hasOwnProperty("width"));`, 8),
     ],
     [
