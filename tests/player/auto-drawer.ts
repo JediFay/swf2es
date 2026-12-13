@@ -114,6 +114,38 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       gl.readPixels(0, 0, 10, 10, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
       return bytes;
     };
+    // A ramp slot can be refilled in place, keeping its generation. Age
+    // a stage span just long enough for a snapshot to reuse its first
+    // slot (the root's tint is ignored), then show the untouched stage.
+    const { Container, ShapeObject, CONTENT } = await import("/player/display/display.js");
+    const { Drawing } = await import("/player/display/drawing.js");
+    const { IDENTITY_COLOR } = await import("/player/display/color.js");
+    const rows = new Container();
+    const ramp = {
+      type: "gradient", radial: false, focal: 0, spread: 0, linearRgb: false,
+      matrix: { ...m, a: 0.006, d: 0.006, tx: 5, ty: 5 },
+      stops: [{ ratio: 0, color: 0xffff0000 }, { ratio: 255, color: 0xff0000ff }],
+    };
+    for (let i = 0; i < 8; i++) {
+      const row = new ShapeObject(null);
+      const ink = row.drawing = new Drawing();
+      ink.beginFill(ramp);
+      ink.drawRect(0, i, 10, 1);
+      ink.endFill();
+      row.colorTransform = { ...IDENTITY_COLOR, rAdd: 30 + 20 * i };
+      row.invalidate(CONTENT);
+      rows.addChildAt(row, i);
+    }
+    hidden.render(rows);
+    hidden.render(rows);
+    const tinted = stage();
+    assert(tinted[9 * 40 + 36] !== tinted[2 * 40 + 36], "test missed gradient tints");
+    hidden.frame();
+    hidden.frame();
+    hidden.snapshot(rows.children[0], m, 10, 10, 1);
+    hidden.render(rows);
+    assert(stage().every((b, i) => b === tinted[i]), "stale gradient ramp on resumed stage");
+
     hidden.render(o);
     const original = stage();
     hidden.frame();
