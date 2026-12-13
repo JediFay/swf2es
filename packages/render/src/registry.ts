@@ -24,6 +24,41 @@ export class Registry {
   /** How many times what was named has been drawn: a frame, or a pass drawn alone. */
   private run = 0;
 
+  /** Scratch for long change lists between frames, allocated on first use. */
+  private listed: Uint8Array | null = null;
+
+  /**
+   * A hidden stage can leave many CPU draws between GPU frames. Keep
+   * each kind of change separately, so a reused id still has both its
+   * removal and its addition. The backend reads the latest data by id.
+   */
+  compactChanges(): void {
+    this.compact(this.removed);
+  }
+
+  /** Amortize the scan over at least as many new changes as can survive it. */
+  protected compact(changes: number[]): void {
+    if (changes.length <= 256 || changes.length <= 2 * this.size) {
+      return;
+    }
+    if (!this.listed || this.listed.length < this.size) {
+      this.listed = new Uint8Array(this.size * 2);
+    }
+    const seen = this.listed;
+    let length = 0;
+    for (const id of changes) {
+      if (!seen[id]) {
+        seen[id] = 1;
+        changes[length++] = id;
+      }
+    }
+
+    changes.length = length;
+    for (const id of changes) {
+      seen[id] = 0;
+    }
+  }
+
   /** A new id, removed once unused for `idle` frames. */
   protected allocate(idle: number): Handle {
     const id = this.free.pop() ?? this.held.length;

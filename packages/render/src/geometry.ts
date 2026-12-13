@@ -227,6 +227,13 @@ export class Geometries extends Registry {
     return this.flats[id] === true;
   }
 
+  override compactChanges(): void {
+    super.compactChanges();
+    this.compact(this.added);
+    this.compact(this.updated);
+    this.compact(this.flattened);
+  }
+
   /**
    * The context was lost, and the backend's copies with it: the geometries
    * whose arrays were let go of rebuilt (rebuild), and those whose arrays

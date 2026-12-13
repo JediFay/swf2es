@@ -175,6 +175,30 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       assert(cpu.unsupported === skipped + 1, "unsupported source accepted");
       assert(store.newerOnGpu, "fallback read an earlier GPU texture");
 
+      // Many draws while a hidden tab advances scripts but draws no
+      // stage frames. Keep the final upload and both sides of id reuse.
+      const hidden = new Container();
+      const changing = new ShapeObject(null);
+      const art = changing.drawing = new Drawing();
+      hidden.addChildAt(object, 0);
+      hidden.addChildAt(changing, 1);
+      let last;
+      for (let i = 0; i < 768; i++) {
+        art.clear();
+        art.beginFill({ type: "solid", color: 0xff000000 + i });
+        art.drawRect(1, 1, 2 + i % 5, 3);
+        art.endFill();
+        changing.invalidate(CONTENT);
+        store.setPixel32(0, 0, 0xff00ff00 + (i & 255));
+        last = view.snapshot(hidden, identity, 8, 8, 1);
+      }
+      for (const list of [ts.pending, gs.added, gs.removed, gs.updated]) {
+        assert(list.length <= 256, "hidden list of " + list.length);
+      }
+      view.render(hidden);
+      same(gpu(hidden, 1, 8, 8), last, "resumed upload");
+      const resumed = view.snapshot(hidden, identity, 8, 8, 1);
+      same(resumed, last, "resumed geometry");
       const after = gpu(object);
 
       // A refused draw must use the existing plan on the GPU.

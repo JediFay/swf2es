@@ -260,6 +260,11 @@ export class Textures extends Registry {
     return this.data[id] ?? null;
   }
 
+  override compactChanges(): void {
+    super.compactChanges();
+    this.compact(this.pending);
+  }
+
   /** Let the second backend evict its own copy even after the GPU drained the lists. */
   share(onDrop: (id: number) => void): void {
     this.onDrop = onDrop;

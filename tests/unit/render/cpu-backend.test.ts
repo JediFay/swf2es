@@ -1015,6 +1015,25 @@ test("support checks and unsupported draws never acquire an earlier GPU texture"
   assert.equal(f.backend.unsupported, 2);
 });
 
+test("CPU snapshots bound the lists for a hidden stage while preserving each change", () => {
+  const f = frame({ drainsRegistries: false });
+  const image = f.textures.addFilled(1, 1, BLUE);
+  const removed = f.geometries.add(rectangle(0, 0, 1, 1));
+  for (let i = 0; i < 1024; i++) {
+    f.scene.reset();
+    f.rows.reset();
+    f.geometries.remove(removed.id);
+    const id = fill(f, textured(0, 0, 1, 1), undefined, null, 0, image.id);
+    assert.equal(id, removed.id);
+    f.textures.set(image.id, 1, 1, Uint8Array.of(i & 255, 0, 0, 255));
+    assert.deepEqual(draw(f, 1, 1), [(0xff000000 | ((i & 255) << 16)) >>> 0]);
+  }
+  for (const list of [f.textures.pending, f.geometries.added, f.geometries.removed]) {
+    assert.ok(list.length > 0 && list.length <= 256, `list length ${list.length}`);
+    assert.ok(list.every((id) => id === 0));
+  }
+});
+
 test("its kernel's instance is made by a draw and let go of by release, for the next to make again", () => {
   const f = frame();
   assert.equal(f.backend.held, false);

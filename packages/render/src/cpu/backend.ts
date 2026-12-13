@@ -1545,6 +1545,9 @@ export class CpuBackend implements Backend {
     // A companion CPU backend sees writes by version and removals through
     // Textures.share. Only the GPU may empty the lists the stage will use.
     if (!this.drains) {
+      geometries.compactChanges();
+      textures.compactChanges();
+      keeps.compactChanges();
       return;
     }
 
