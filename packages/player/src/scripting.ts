@@ -69,6 +69,7 @@ import {
 } from "./hosts.js";
 import type { LoadedAvm1Input } from "./input/avm1.js";
 import type { MenuItem } from "./input/context-menu.js";
+import type { GameInputs } from "./input/gamepad.js";
 import { pickChecks } from "./input/hit-test.js";
 import type { Cursor, PointerInput } from "./input/pointer.js";
 import type { TouchInput } from "./input/touch.js";
@@ -396,6 +397,8 @@ export class Scripting {
   readonly platform: PlatformCapabilities;
   /** How many touches the host's screen takes at once: none where it has no touch screen. */
   readonly maxTouchPoints: number;
+  /** Polled only once the SWF asks for game controllers. */
+  gameInputs?: GameInputs;
   /**
    * Multitouch.inputMode: "gesture" where the host takes touches, as Flash
    * starts on a touch screen; "none" where it does not, which Flash keeps
@@ -809,6 +812,7 @@ export class Scripting {
     }
 
     this.destroyed = true;
+    this.gameInputs?.destroy();
     this.captureLifetime.abort();
     this.captureGiven?.release?.();
     this.loads.destroyAvm1();
@@ -2045,6 +2049,7 @@ export class Scripting {
     finishSounds(this);
     if (entered) {
       this.frames++;
+      this.gameInputs?.frame();
       this.broadcast("enterFrame");
       this.timers.frameTimers();
       this.loads.tickAvm1();
