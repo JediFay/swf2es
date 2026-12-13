@@ -615,9 +615,9 @@ GPU.
 
 The CPU checks the size of every filtered layer before reading back any
 pixels. A distant shadow can make a layer much larger than the bitmap.
-The drawer refuses the draw if any output exceeds 32,767 pixels on a
-side or the outputs held together reach 128 MiB, the size of the
-render arena. It converts each output to RGBA in its own buffer and
+The drawer refuses the draw if a layer exceeds 32,768 samples on a
+side, an output exceeds 32,767 pixels on a side, or the outputs held
+together reach 128 MiB, the size of the render arena. It converts each output to RGBA in its own buffer and
 drops it at the end of the draw, even if a later layer fails.
 
 In a CPU-only view, the registry keeps a texture's pixels after use.

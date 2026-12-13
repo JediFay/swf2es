@@ -1046,13 +1046,9 @@ export class CpuBackend implements Backend {
     // The full layer becomes an RGBA texture, however small its visible part.
     const w = params[p + 2] / target.filterPixel;
     const h = params[p + 3] / target.filterPixel;
+    const side = Math.min(TEXTURE_SIDE, TEXTURE_LIMIT / target.filterPixel);
     this.outputBytes +=
-      Number.isInteger(w) &&
-      Number.isInteger(h) &&
-      w > 0 &&
-      h > 0 &&
-      w <= TEXTURE_SIDE &&
-      h <= TEXTURE_SIDE
+      Number.isInteger(w) && Number.isInteger(h) && w > 0 && h > 0 && w <= side && h <= side
         ? w * h * 4
         : OUTPUT_BYTES;
     return true;

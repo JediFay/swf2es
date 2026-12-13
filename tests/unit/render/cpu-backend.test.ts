@@ -587,25 +587,32 @@ test("a filtered layer of no filters, held or not, is halved to the bitmap's pix
 });
 
 test("the filtered outputs must fit together before any is drawn or a source read back", () => {
-  const f = frame({ drainsRegistries: false });
-  // Each alone would fit. The first requires recovering a texture.
-  const texture = f.textures.addFilled(1, 1, BLUE);
-  const data = f.textures.get(texture.id);
-  assert.ok(data);
-  data.fill = null;
-  f.textures.provide(texture.id, () => assert.fail("read back a source for an impossible draw"));
-  for (let i = 0; i < 2; i++) {
-    const layer = f.scene.layerBegin(3);
-    f.scene.layerRect(layer, 0, 0, 4096, 4096);
-    fill(f, textured(0, 0, 1, 1), undefined, null, 0, texture.id);
-    f.filters.add(BLUR, [2, 3, 2, 1]);
-    f.scene.layerEnd(NORMAL, -1, f.filters.close());
-  }
+  for (const [width, height, samples, count] of [
+    // The pair of filtered textures would need the entire arena.
+    [4096, 4096, 1, 2],
+    // The resolved texture would fit, but the raster target is too wide or tall.
+    [32770, 2, 2, 1],
+    [4, 32772, 4, 1],
+  ] as const) {
+    const f = frame({ drainsRegistries: false });
+    const texture = f.textures.addFilled(1, 1, BLUE);
+    const data = f.textures.get(texture.id);
+    assert.ok(data);
+    data.fill = null;
+    f.textures.provide(texture.id, () => assert.fail("read back a source for an impossible draw"));
+    for (let i = 0; i < count; i++) {
+      const layer = f.scene.layerBegin(3);
+      f.scene.layerRect(layer, 0, 0, width, height);
+      fill(f, textured(0, 0, 1, 1), undefined, null, 0, texture.id);
+      f.filters.add(BLUR, [2, 3, 2, 1]);
+      f.scene.layerEnd(NORMAL, -1, f.filters.close());
+    }
 
-  assert.deepEqual(draw(f, 1, 1), [0]);
-  assert.equal(f.backend.refused, 1);
-  assert.equal(f.backend.held, false);
-  f.backend.destroy();
+    assert.deepEqual(draw(f, 1, 1, samples), [0]);
+    assert.equal(f.backend.refused, 1);
+    assert.equal(f.backend.held, false);
+    f.backend.destroy();
+  }
 });
 
 test("neither completed nor refused draws retain the output of a filter", () => {
