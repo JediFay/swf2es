@@ -12,6 +12,7 @@ import {
   RASTER_SMOOTH,
   RASTER_SNAP,
   type RasterBlend,
+  type RasterDestination,
   RasterKernel,
   type RasterKernelOptions,
   type RasterRect,
@@ -119,11 +120,7 @@ const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
 
 /** An optional source-over destination. The caller owns its pixels.
  * `written` stays undefined where a regular snapshot comes back. */
-interface Destination {
-  readonly pixels: Uint32Array;
-  readonly offset: number;
-  readonly stride: number;
-  readonly opaque: boolean;
+interface Destination extends RasterDestination {
   written: boolean | undefined;
 }
 
@@ -808,11 +805,10 @@ export class CpuBackend implements Backend {
     // the kernel before any of the store's pixels can be overwritten.
     let pixels: Uint32Array | undefined;
     if (over) {
-      const into = over.pixels;
-      const written = kernel.tryOver(into, over.offset, over.stride, over.opaque);
+      const written = kernel.tryOver(over);
       if (written !== null) {
         over.written = written;
-        pixels = into;
+        pixels = over.readable;
       }
     }
     let drawn = true;

@@ -299,7 +299,10 @@ test("source over in the instance respects the stride, clear samples and both al
       into.fill(0x40201008);
       kernel.begin(target(w, h, n));
       kernel.fill(unit.positions, rgba, unit.indices, row(), 0, 0);
-      assert.equal(kernel.tryOver(into, first, stride, opaque), true);
+      assert.equal(
+        kernel.tryOver({ readable: into, pixels: into, offset: first, stride, opaque }),
+        true,
+      );
       // Half red over premultiplied ARGB 40 20 10 08.
       const color = opaque ? 0xff900804 : 0xa0900804;
       for (let i = 0; i < into.length; i++) {
@@ -315,7 +318,10 @@ test("source over in the instance respects the stride, clear samples and both al
 
   const before = into.slice();
   kernel.begin(target(w, h, 4));
-  assert.equal(kernel.tryOver(into, first, stride, true), false);
+  assert.equal(
+    kernel.tryOver({ readable: into, pixels: into, offset: first, stride, opaque: true }),
+    false,
+  );
   assert.deepEqual(into, before);
 });
 
@@ -331,13 +337,19 @@ test("declining source over leaves the destination intact and the snapshot avail
     [4, 4, into.length - 4, 4],
   ] as const) {
     kernel.begin(target(w, h, 1, RED));
-    assert.equal(kernel.tryOver(into, first, stride, false), null);
+    assert.equal(
+      kernel.tryOver({ readable: into, pixels: into, offset: first, stride, opaque: false }),
+      null,
+    );
     const out = new Uint32Array(w * h);
     assert.ok(kernel.finish(out));
     assert.ok(out.every((p) => p === RED));
   }
   kernel.begin(target(4, 4, 3, WHITE));
-  assert.equal(kernel.tryOver(into, 0, 4, false), null);
+  assert.equal(
+    kernel.tryOver({ readable: into, pixels: into, offset: 0, stride: 4, opaque: false }),
+    null,
+  );
   assert.equal(kernel.finish(new Uint32Array(16)), false);
   assert.ok(into.every((p) => p === 17));
 });

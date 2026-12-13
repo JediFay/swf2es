@@ -1150,7 +1150,11 @@ function checkOver(
     expected[at] = word;
   }
   submit(kernel, target, fills);
-  assert.equal(kernel.tryOver(into, first, stride, opaque), wrote, `round ${round}: wrote`);
+  assert.equal(
+    kernel.tryOver({ readable: into, pixels: into, offset: first, stride, opaque }),
+    wrote,
+    `round ${round}: wrote`,
+  );
   assert.deepEqual(into, expected, `round ${round}: source over`);
 }
 

@@ -92,6 +92,24 @@ test("its snapshot and plain source over use premultiplied ARGB", () => {
   drawer.destroy();
 });
 
+test("a shared destination stays shared until a draw puts a pixel", () => {
+  const drawer = cpuDrawer();
+  const shared = new Uint32Array(400).fill(0xff001122);
+  const store = new BitmapStore(20, 20, true, 0, shared, () => shared);
+  const empty = square({ type: "solid", color: 0x00ff0000 });
+  drawDisplayObject(drawer, store, empty, identity, null, "normal", null, 2);
+  assert.equal(store.version, 0);
+  assert.ok(store.readable === shared, "an empty draw took ownership");
+  store.uploaded();
+  assert.ok(store.releasedPixels);
+  drawDisplayObject(drawer, store, square(), identity, null, "normal", null, 2);
+  assert.equal(store.version, 1);
+  assert.ok(store.readable !== shared);
+  assert.equal(store.readable[3 * 20 + 3], RED);
+  assert.ok(shared.every((p) => p === 0xff001122));
+  drawer.destroy();
+});
+
 test("a direct draw samples its own store before writing and matches a separate snapshot", () => {
   const direct = cpuDrawer();
   const reference = cpuDrawer();

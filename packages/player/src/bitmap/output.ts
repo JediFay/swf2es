@@ -35,6 +35,10 @@ export class BitmapOutput {
     );
   }
 
+  get readable(): Uint32Array {
+    return this.store.readable;
+  }
+
   get pixels(): Uint32Array {
     return this.store.pixels;
   }

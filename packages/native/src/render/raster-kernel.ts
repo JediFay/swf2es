@@ -86,6 +86,17 @@ export interface RasterTarget {
   stage?: ArrayLike<number>;
 }
 
+/** A rectangle of premultiplied ARGB, its offset and stride in words.
+ * `pixels` gives the same contents as `readable`, copied for writing if
+ * needed. It is only taken once a draw has written at least one pixel. */
+export interface RasterDestination {
+  readonly readable: Uint32Array;
+  readonly pixels: Uint32Array;
+  readonly offset: number;
+  readonly stride: number;
+  readonly opaque: boolean;
+}
+
 /**
  * A texture a fill samples, and where its pixels are now. The instance
  * keeps its copy of texture `id` while `generation`, `version` and the size
@@ -283,10 +294,7 @@ export class RasterKernel {
   private width = 0;
   private height = 0;
   private samples = 1;
-  /** A nonzero stride asks to composite the draw over part of the output. */
-  private stride = 0;
-  private first = 0;
-  private opaque = false;
+  private destination: RasterDestination | null = null;
   private written = false;
   private readonly view = new Float32Array(4);
   private unit = 1;
@@ -794,29 +802,28 @@ export class RasterKernel {
   }
 
   /**
-   * Like finish, compositing this draw over a rectangle of `into` starting
-   * at `first`, one row every `stride` words. True if any pixel was
-   * written, false for all clear, null if unavailable. On null, nothing
-   * changed and the caller can still finish the draw as a snapshot.
+   * Like finish, compositing this draw over a destination. True if any
+   * pixel was written, false for all clear, null if unavailable. On null
+   * nothing changed and the caller can still finish as a snapshot.
    */
-  tryOver(into: Uint32Array, first: number, stride: number, opaque: boolean): boolean | null {
+  tryOver(destination: RasterDestination): boolean | null {
+    if (this.host || this.width * this.height > 1024 * 1024) {
+      return null;
+    }
+    const { offset: first, stride, readable } = destination;
     if (
-      this.host ||
-      this.width * this.height > 1024 * 1024 ||
       !Number.isSafeInteger(first) ||
       first < 0 ||
       !Number.isSafeInteger(stride) ||
       stride < this.width ||
       stride < 1 ||
-      first + (this.height - 1) * stride + this.width > into.length
+      first + (this.height - 1) * stride + this.width > readable.length
     ) {
       return null;
     }
-    this.stride = stride;
-    this.first = first;
-    this.opaque = opaque;
+    this.destination = destination;
     try {
-      if (!this.run(into)) {
+      if (!this.run(readable)) {
         return null;
       }
       this.forget();
@@ -825,7 +832,7 @@ export class RasterKernel {
       this.letGo();
       return null;
     } finally {
-      this.stride = 0;
+      this.destination = null;
       measureInstance(this.wasm);
     }
   }
@@ -952,8 +959,8 @@ export class RasterKernel {
       return answer === OUT_OF_MEMORY ? OUT_OF_MEMORY : REFUSED;
     }
 
-    if (this.stride) {
-      return this.over(into, wasm);
+    if (this.destination) {
+      return this.over(into, wasm, this.destination);
     }
 
     // Setting the draw up may have grown the memory; its bands allocate nothing, and each
@@ -974,22 +981,27 @@ export class RasterKernel {
   }
 
   /** The destination alone crosses in and out. No snapshot or second instance. */
-  private over(into: Uint32Array, wasm: RasterExports): number {
+  private over(into: Uint32Array, wasm: RasterExports, dst: RasterDestination): number {
     const address = wasm.rasterDestination();
     if (!address) {
       return REFUSED;
     }
     this.refresh();
-    const { width, height, first, stride, words } = this;
+    const { width, height, words } = this;
+    const { offset: first, stride } = dst;
     const start = address >> 2;
     copyRows(words, start, width, into, first, stride, width, height);
-    const result = wasm.rasterOver(this.opaque ? 1 : 0);
+    const result = wasm.rasterOver(dst.opaque ? 1 : 0);
     if (!result) {
       return REFUSED;
     }
     this.written = result === 2;
     if (this.written) {
-      copyRows(into, first, stride, words, start, width, width, height);
+      const pixels = dst.pixels;
+      if (pixels.length !== into.length) {
+        return REFUSED;
+      }
+      copyRows(pixels, first, stride, words, start, width, width, height);
     }
     return READY;
   }
