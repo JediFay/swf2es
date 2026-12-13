@@ -101,7 +101,7 @@ export function chainRuns(filters: Filters, chain: number, textures: Textures): 
  * its size, or one colour; `width` by `height` where they are not 0.
  */
 function textureRuns(textures: Textures, id: number, width: number, height: number): boolean {
-  const data = id < 0 ? null : textures.get(id);
+  const data = id < 0 ? null : textures.read(id);
   if (!data) {
     return true;
   }
@@ -312,7 +312,7 @@ function gradient(
 ): Uint32Array | null {
   const v = filters.values;
   const at = filters.start[i];
-  const data = filters.texture[i] < 0 ? null : textures.get(filters.texture[i]);
+  const data = filters.texture[i] < 0 ? null : textures.read(filters.texture[i]);
   if (!data) {
     return source.pixels;
   }
@@ -511,7 +511,7 @@ function displacement(
 ): Uint32Array | null {
   const v = filters.values;
   const at = filters.start[i];
-  const data = filters.texture[i] < 0 ? null : textures.get(filters.texture[i]);
+  const data = filters.texture[i] < 0 ? null : textures.read(filters.texture[i]);
   if (!data) {
     return source.pixels;
   }

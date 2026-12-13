@@ -184,6 +184,8 @@ node tests/player/display-bitmaps.ts [--write DIR]   # bitmaps shown at the disp
 node tests/player/draw-counts.ts [--update] [--gpu] [--runs N] [case...]   # GL draw calls,
                               # sub-draws, binds and uniform calls a frame in Chrome vs
                               # draw-counts.json, which may only go down (part of pnpm test)
+node tests/player/shared-draws.ts   # switch to CPU draws after WebGL releases geometry and
+                              # texture pixels, then back, including GPU writes (part of pnpm test)
 node tests/player/context-loss.ts   # a WebGL context lost and given back mid-play draws the same
                               # in Chrome (part of pnpm test)
 node tests/player/raster-kernel.ts [--gpu] [cases, 4000]   # the raster kernel against the WebGL

@@ -609,17 +609,24 @@ point without `RADIAL_FILL`, which its run's other entries would decide
 the program of. An entry whose texture is gone draws nothing, as on the
 GPU.
 
-A texture's pixels stay its registry's: the CPU backend never lets
-`TextureData.pixels` go as the WebGL backend does once it has uploaded
-them, and the kernel's instance keeps a copy of each texture a draw named,
-by id and generation. The backend counts a version for each time the
-registry lists a texture as added or set (`pending`), so a copy is made
-again only for pixels set since, and is let go of as the registry lists
-the texture removed; the instance let go of, the copies go with it and the
-next draw copies in what it names. Where another backend takes the
-registries (`drainsRegistries: false`), which lets the pixels go and
-empties the lists, it draws no textured fill: a view of both backends
-needs the pixel source the design gives `Paints` (phase 5).
+In a CPU-only view, the registry keeps a texture's pixels after use.
+Where the CPU shares a view with WebGL, only WebGL takes the registry
+lists. The CPU gets texture removals through `Textures.share` and checks
+the texture's generation and version on each draw. Changes include GPU
+draws, fills and copies. After upload, `Textures.read` borrows the
+texture's pixels from its owner for one CPU draw. `Paints` uses a weak
+reference to a bitmap's store and takes its texels as for an upload,
+including a readback for a newer GPU copy. It can rebuild a ramp from
+its stops and current colour transform. Device text supplies the current
+glyph page or the run's image. Host video frames have no pixel source.
+
+A snapshot that needs geometry released after upload removes all those
+ids, drops stage spans and walks and plans once more. A successful CPU
+draw holds the arrays for `RELEASE_FRAMES` after their last CPU use.
+The atlas retries release once the hold expires. If the CPU cannot take
+a planned draw, `trySnapshotArgb` returns null so the GPU can draw it.
+`tests/player/shared-draws.ts` exercises both directions in the same view.
+
 `snapshot` gives RGBA bytes as the interface says; `snapshotArgb`, which
 `Backend` has as optional and `RenderView.snapshot` takes where a backend
 has it, gives the kernel's premultiplied ARGB words, as BitmapData holds

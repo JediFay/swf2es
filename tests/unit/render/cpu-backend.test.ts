@@ -956,13 +956,33 @@ test("its texture limit may be a GPU's, and another backend may take the registr
   assert.deepEqual(draw(f, 1, 1), [WHITE]);
   assert.deepEqual(f.geometries.added, [id]);
 
-  // A texture's pixels are then the other backend's to let go of, and its lists say when they
-  // changed: no textured fill is drawn, but of a texture that is gone, which draws nothing.
+  // GPU uploads and removals must survive a CPU draw. The version
+  // follows changes even when the GPU has taken the lists already.
+  f.textures.share((id) => f.backend.dropTexture(id));
   const texture = f.textures.add(1, 1, Uint8Array.of(0, 0, 255, 255)).id;
   fill(f, textured(0, 0, 1, 1), undefined, null, 0, texture);
-  assert.ok(!supports(f));
+  assert.ok(supports(f));
+  assert.deepEqual(draw(f, 1, 1), [BLUE]);
+  assert.deepEqual(f.textures.pending, [texture]);
+  const data = f.textures.get(texture);
+  assert.ok(data);
+  data.pixels = null;
+  f.textures.pending.length = 0;
+  assert.ok(!supports(f), "uploaded without a source");
+  let pixel = RED;
+  f.textures.provide(texture, () => pixel);
+  f.textures.written(texture);
+  assert.deepEqual(draw(f, 1, 1), [RED]);
+  assert.equal(data.pixels, null);
+  assert.equal(data.fill, null);
+  pixel = BLUE;
+  f.textures.written(texture);
+  assert.deepEqual(draw(f, 1, 1), [BLUE]);
+  f.textures.set(texture, 1, 1, Uint8Array.of(255, 0, 0, 255));
+  assert.deepEqual(draw(f, 1, 1), [RED]);
   assert.deepEqual(f.textures.pending, [texture]);
   f.textures.remove(texture);
+  assert.equal(f.backend.textureBytes, 0);
   assert.ok(supports(f));
   assert.deepEqual(draw(f, 1, 1), [WHITE]);
   assert.deepEqual(f.textures.removed, [texture]);
@@ -1550,7 +1570,7 @@ function drawCommands(f: Frame, width: number, height: number): number[] {
   );
 }
 
-test("it supports masks of fills and meshes, whatever their paint, and refuses advanced text's", () => {
+test("it supports masks of fills and meshes and requires outlines for advanced text", () => {
   const f = frame();
   const bytes = f.textures.add(2, 1, Uint8Array.from(RED_BLUE)).id;
   const source = f.textures.addSource(2, 2, {}).id;

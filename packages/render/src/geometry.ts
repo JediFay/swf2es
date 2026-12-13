@@ -108,6 +108,8 @@ export class Geometries extends Registry {
   private readonly data: (GeometryData | null)[] = [];
   /** Whether each geometry's arrays stay held once copied, as their owner changes them in place (update). */
   private readonly kept: boolean[] = [];
+  /** Last frame the CPU asked for the arrays, when a view draws on both backends. */
+  private readonly readAt: number[] = [];
   /** Whether each geometry is flat (GeometryData.flat), its arrays held or not. */
   private readonly flats: boolean[] = [];
   /** Each geometry's box: its positions' least x and y, then their greatest. */
@@ -125,7 +127,7 @@ export class Geometries extends Registry {
    * (update).
    */
   add(data: GeometryData, keep = false): GeometryHandle {
-    const handle = this.hold(IDLE_FRAMES);
+    const handle = this.allocate(IDLE_FRAMES);
     const id = handle.id;
     this.data[id] = data;
     this.kept[id] = keep;
@@ -149,15 +151,32 @@ export class Geometries extends Registry {
   }
 
   /**
+   * Keep this geometry's arrays for CPU draws. Renewed each draw, the
+   * hold expires after RELEASE_FRAMES without one, even if the stage
+   * keeps using the geometry. A released geometry needs rebuild first.
+   */
+  hold(id: number): void {
+    if (this.data[id] && !this.kept[id]) {
+      this.readAt[id] = this.frame;
+    }
+  }
+
+  /**
    * Geometry `id`'s arrays copied by the backend into a context not known to be lost,
    * which keeps what it needs of them: let go of, unless they were added to
    * be kept. Its box and flatness stay. Only the GPU backend calls it, once
-   * the copy is made (webgl/atlas.ts).
+   * the copy is made (webgl/atlas.ts). False if the CPU is still using
+   * the arrays, so the atlas should try again in RELEASE_FRAMES.
    */
-  release(id: number): void {
+  release(id: number): boolean {
     if (!this.kept[id]) {
+      const last = this.readAt[id];
+      if (last !== undefined && this.frame - last < RELEASE_FRAMES) {
+        return false;
+      }
       this.data[id] = null;
     }
+    return true;
   }
 
   /** Whether geometry `id` is held but its arrays were let go of (release). */
@@ -272,6 +291,9 @@ export class Geometries extends Registry {
 
   protected override dropped(id: number): void {
     this.removalVersion++;
+    if (id < this.readAt.length) {
+      this.readAt[id] = -RELEASE_FRAMES;
+    }
     this.data[id] = null;
     this.kept[id] = false;
     this.flats[id] = false;

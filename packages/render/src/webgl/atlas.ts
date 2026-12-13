@@ -517,8 +517,12 @@ export class GeometryAtlas {
       const kept =
         place.batch !== null && (place.batch.draws > 1 || geometries.idleOf(ids[i]) >= IDLE_FRAMES);
       if (this.places[ids[i]] === place && !kept && geometries.get(ids[i])) {
-        geometries.release(ids[i]);
-        if (geometries.released(ids[i])) {
+        if (!geometries.release(ids[i])) {
+          // A CPU draw still needs the arrays. Keep the queue in frame order.
+          places.push(place);
+          ids.push(ids[i]);
+          frames.push(geometries.frame);
+        } else if (geometries.released(ids[i])) {
           place.local = localIndices(place.local, place.vertices);
           dropBatch(place);
         }

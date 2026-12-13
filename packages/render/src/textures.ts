@@ -16,6 +16,8 @@ export interface TextureData {
   height: number;
   pixels: Uint8Array | Float32Array | null;
   fill: number | null;
+  /** Pixels, or one ARGB colour, to borrow after upload in a view with a CPU drawer. */
+  recover?: () => Uint8Array | number | null;
   /** Host image, interpreted only by the backend; core has no DOM dependency. */
   source?: object | null;
   /** Its line of the lines' texture where it is a line (addLine). */
@@ -70,6 +72,12 @@ const SPARE_BYTES = 32 << 20;
  */
 export class Textures extends Registry {
   private readonly data: (TextureData | null)[] = [];
+  /** Count writes independently of the GPU taking the pending list. */
+  private readonly revisions: number[] = [];
+  private onDrop: ((id: number) => void) | null = null;
+  /** What a CPU draw borrowed. Never appears in the GPU's upload list. */
+  private readonly borrowed: (TextureData | null)[] = [];
+  private readonly reads: number[] = [];
   /** The bytes each texture was last added or set from, where `bytes` lent them, and the frame. */
   private readonly kept: (Uint8Array | null)[] = [];
   private readonly setAt: number[] = [];
@@ -113,7 +121,7 @@ export class Textures extends Registry {
     pixels: Uint8Array | Float32Array,
     idle = IDLE_FRAMES,
   ): TextureHandle {
-    const handle = this.hold(idle);
+    const handle = this.allocate(idle);
     this.data[handle.id] = { width, height, pixels, fill: null };
     this.keep(handle.id, pixels);
     this.changing[handle.id] = false;
@@ -172,7 +180,7 @@ export class Textures extends Registry {
    * or upload. Let go of once undrawn for `idle` frames.
    */
   addFilled(width: number, height: number, pixel: number, idle = IDLE_FRAMES): TextureHandle {
-    const handle = this.hold(idle);
+    const handle = this.allocate(idle);
     this.data[handle.id] = { width, height, pixels: null, fill: pixel >>> 0 };
     this.keep(handle.id, null);
     this.changing[handle.id] = false;
@@ -224,7 +232,7 @@ export class Textures extends Registry {
 
   /** A host image uploaded directly, without making a CPU copy for the renderer. */
   addSource(width: number, height: number, source: object): TextureHandle {
-    const handle = this.hold(IDLE_FRAMES);
+    const handle = this.allocate(IDLE_FRAMES);
     this.data[handle.id] = { width, height, source, pixels: null, fill: null };
     this.keep(handle.id, null);
     this.changing[handle.id] = false;
@@ -238,6 +246,7 @@ export class Textures extends Registry {
       data.width = width;
       data.height = height;
       data.source = source;
+      data.recover = undefined;
       data.pixels = null;
       data.fill = null;
       data.rowsFrom = undefined;
@@ -249,6 +258,89 @@ export class Textures extends Registry {
 
   get(id: number): TextureData | null {
     return this.data[id] ?? null;
+  }
+
+  /** Let the second backend evict its own copy even after the GPU drained the lists. */
+  share(onDrop: (id: number) => void): void {
+    this.onDrop = onDrop;
+  }
+
+  get shared(): boolean {
+    return this.onDrop !== null;
+  }
+
+  /** Offer the owner as a source once the GPU has let the upload bytes go. */
+  provide(id: number, recover: () => Uint8Array | number | null): void {
+    const data = this.data[id];
+    if (data) {
+      data.recover = recover;
+    }
+  }
+
+  /** A change to the pixels, including a GPU write with no pending upload. */
+  written(id: number): void {
+    this.revisions[id] = (this.revisions[id] ?? 0) + 1;
+    if (this.borrowed[id]) {
+      this.giveBack(id);
+      this.borrowed[id] = null;
+    }
+  }
+
+  version(id: number): number {
+    return this.revisions[id] ?? 0;
+  }
+
+  /**
+   * As get, with the CPU's pixels for the duration of a draw. Keep the
+   * upload record untouched, even when recovering pixels needs a read
+   * from the GPU. A missing source stays unreadable, as a video does.
+   */
+  read(id: number): TextureData | null {
+    const data = this.get(id);
+    if (!data || data.pixels || data.fill !== null || !data.recover) {
+      return data;
+    }
+
+    let copy = this.borrowed[id];
+    if (!copy || (!copy.pixels && copy.fill === null)) {
+      const pixels = data.recover();
+      if (pixels === null) {
+        return data;
+      }
+      copy ??= { ...data };
+      if (typeof pixels === "number") {
+        copy.fill = pixels;
+      } else {
+        copy.pixels = pixels;
+      }
+
+      this.borrowed[id] = copy;
+      this.reads.push(id);
+    }
+
+    return copy;
+  }
+
+  /** Return the bytes borrowed during this draw, including on refusal. */
+  endReads(): void {
+    for (const id of this.reads) {
+      this.giveBack(id);
+    }
+    this.reads.length = 0;
+  }
+
+  private giveBack(id: number): void {
+    const copy = this.borrowed[id];
+    if (!copy) {
+      return;
+    }
+    const pixels = copy.pixels;
+    if (pixels instanceof Uint8Array && this.lent.has(pixels) && this.kept[id] !== pixels) {
+      this.spareOf(pixels);
+    }
+
+    copy.fill = null;
+    copy.pixels = null;
   }
 
   /** The bytes held on the CPU: those textures keep, and spare ones. */
@@ -263,6 +355,9 @@ export class Textures extends Registry {
 
   /** A frame ends: what went unused too long is let go of, and bytes kept no longer needed spared. */
   override endFrame(): void {
+    if (this.reads.length) {
+      this.endReads();
+    }
     super.endFrame();
     for (let id = 0; id < this.kept.length; id++) {
       const bytes = this.kept[id];
@@ -283,6 +378,11 @@ export class Textures extends Registry {
   }
 
   protected override dropped(id: number): void {
+    this.onDrop?.(id);
+    if (this.borrowed[id]) {
+      this.giveBack(id);
+      this.borrowed[id] = null;
+    }
     const line = this.data[id]?.line;
     if (line !== undefined) {
       this.freeLines.push(line);
@@ -324,6 +424,7 @@ export class Textures extends Registry {
 
   /** `pixels` kept for `id` where `bytes` lent them; those it kept before spared. */
   private keep(id: number, pixels: Uint8Array | Float32Array | null): void {
+    this.written(id);
     const before = this.kept[id];
     const own = pixels instanceof Uint8Array && this.lent.has(pixels) ? pixels : null;
     if (before && before !== own) {

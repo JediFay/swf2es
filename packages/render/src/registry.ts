@@ -25,7 +25,7 @@ export class Registry {
   private run = 0;
 
   /** A new id, removed once unused for `idle` frames. */
-  protected hold(idle: number): Handle {
+  protected allocate(idle: number): Handle {
     const id = this.free.pop() ?? this.held.length;
     this.held[id] = true;
     this.generations[id] = (this.generations[id] ?? 0) + 1;

@@ -16,6 +16,6 @@ export const KEEP_IDLE_FRAMES = 60;
 export class Keeps extends Registry {
   /** A kept output's id, let go of once undrawn for `idle` frames. */
   add(idle = KEEP_IDLE_FRAMES): KeepHandle {
-    return this.hold(idle);
+    return this.allocate(idle);
   }
 }

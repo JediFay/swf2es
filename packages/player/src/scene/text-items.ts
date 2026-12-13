@@ -338,11 +338,16 @@ export class TextItems {
       pixels[i + 2] = Math.round((pixels[i + 2] * alpha) / 255);
     }
 
+    const handle = this.textures.add(width, height, pixels, TEXT_IDLE_FRAMES);
+    if (this.textures.shared) {
+      // A run too large for the glyph page has its own canvas image.
+      this.textures.provide(handle.id, () => pixels);
+    }
     return this.keepRun(item, {
       glyphs: null,
       generation: 0,
       pens: null,
-      handle: this.textures.add(width, height, pixels, TEXT_IDLE_FRAMES),
+      handle,
       width,
       height,
       left,
