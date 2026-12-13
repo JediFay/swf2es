@@ -270,6 +270,43 @@ function addMirrors(
   return true;
 }
 
+/** REMOVED handlers can change the mirrors after layout. Walk just
+ * the leaves that fit, keeping the positions already measured. */
+export function refreshMirrors(block: Element, line: ComposedLine): boolean {
+  line.mirrors = undefined;
+  const root = block.$content;
+  if (!root || !line.count) {
+    return true;
+  }
+
+  if (!root.$elements) {
+    return !root.$eventMirror || addMirrors(line, undefined, root, 0, line.count);
+  }
+
+  const cursor = new Cursor(root, block);
+  cursor.rewind(root, true);
+  let atom = 0;
+  while (atom < line.count) {
+    const child = cursor.seek(line.starts[atom]);
+    if (!child) {
+      return !cursor.exhausted;
+    }
+
+    cursor.position += contentLength(child);
+    const first = atom;
+    while (atom < line.count && line.starts[atom] < cursor.position) {
+      atom++;
+    }
+
+    const groups = cursor.mirrorGroups;
+    if ((groups?.length || child.$eventMirror) && !addMirrors(line, groups, child, first, atom)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 const mark = /\p{Mark}/u;
 
 export function extendsAtom(last: number, code: number): boolean {

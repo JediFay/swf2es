@@ -19,6 +19,10 @@ released true true true true true
 2160
 again false true true true
 blank null false false
+removed null invalid
+replaced [object TextLineMirrorRegion] true
+removed null invalid
+removed all null
 listens true true
 first added true true 2 false true false
 last added true true 2 false true false

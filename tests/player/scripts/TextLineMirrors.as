@@ -80,8 +80,30 @@ package
 			trace("graphic", line.getMirrorRegion(mirror).bounds);
 			trace("spaces", new TextBlock(new TextElement("  ", format, other)).createTextLine().mirrorRegions);
 			links();
+			reuse();
 			events();
 			broadcasts();
+		}
+
+		private function reuse():void
+		{
+			var text:TextElement = new TextElement("hi", format, mirror);
+			var group:GroupElement = new GroupElement(new <ContentElement>[text]);
+			var block:TextBlock = new TextBlock(group);
+			var line:TextLine = block.createTextLine();
+			var child:Sprite = new Sprite();
+			child.addEventListener(Event.REMOVED, function(event:Event):void
+			{
+				trace("removed", line.mirrorRegions, line.validity);
+				text.eventMirror = null;
+				group.eventMirror = group.eventMirror ? null : other;
+			});
+			line.addChild(child);
+			block.recreateTextLine(line);
+			trace("replaced", line.mirrorRegions, line.getMirrorRegion(other) != null);
+			line.addChild(child);
+			block.recreateTextLine(line);
+			trace("removed all", line.mirrorRegions);
 		}
 
 		private function broadcasts():void

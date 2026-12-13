@@ -8,7 +8,7 @@ import { listenersChanged } from "../../../../scripting/events.js";
 import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument } from "../../display/InteractiveObject.js";
 import { wordOnLeft } from "./boundaries.js";
-import { ComposedLine, interval } from "./compose.js";
+import { ComposedLine, interval, refreshMirrors } from "./compose.js";
 import { makeRegions } from "./TextLineMirrorRegion.js";
 
 type Value = avm2.Value;
@@ -66,12 +66,23 @@ function resetLine(s: Scripting, line: Value, block: Value, data: ComposedLine):
   display.line = data;
   display.invalidate(CONTENT);
   if (display.children.length) {
+    const changes = block.$mirrorChanges;
     s.rt.callProperty(line, s.rt.publicName("removeChildren"));
     // A REMOVED handler may have released earlier lines, putting this
     // one into an invalid suffix just before it becomes valid again.
     block.$invalidTail = null;
     if (line.$line !== data) {
       throw s.rt.error("ArgumentError", 2004);
+    }
+
+    if (
+      changes !== block.$mirrorChanges &&
+      line.$lineList === block &&
+      !refreshMirrors(block, data)
+    ) {
+      data.mirrors = undefined;
+      releaseRange(line, line);
+      throw s.rt.error("flash.errors::MemoryError", 1000);
     }
   }
 

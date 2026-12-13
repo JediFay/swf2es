@@ -192,7 +192,16 @@ export function contentElementNatives(s: Scripting): avm2.Natives {
     }
 
     set eventMirror(value: Value) {
-      this.$eventMirror = coerceArgument(s, value, "flash.events::EventDispatcher");
+      const mirror = coerceArgument(s, value, "flash.events::EventDispatcher");
+      if (mirror !== (this.$eventMirror ?? null)) {
+        this.$eventMirror = mirror;
+        // Already composed lines keep their mirrors. Only a line in
+        // the middle of removing its old children needs to look again.
+        const block = blockOf(this);
+        if (block) {
+          block.$mirrorChanges = (block.$mirrorChanges ?? 0) + 1;
+        }
+      }
     }
 
     get textRotation(): string {
