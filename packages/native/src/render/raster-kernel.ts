@@ -460,7 +460,7 @@ export class RasterKernel {
    * a texture of its own, 256 by 1, which any line reads the one row of.
    * With RASTER_RADIAL and a focal point in the row, the texels are a radial
    * gradient's places. The arrays, the texture's pixels among them, are
-   * read by `finish`.
+   * read by `finish` or `tryOver`.
    *
    * `masks` is how many masks the fill lies within, those pushed before it
    * and not yet popped (`mask`), 255 at most: with any, it is drawn only on

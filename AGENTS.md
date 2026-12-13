@@ -72,11 +72,13 @@ node tests/player/run.ts [--shard i/n] [case...]   # the player's cases in Chrom
                               # frames (--shard: every n-th from the i-th, as CI splits them)
 node tests/player/run.ts --update [case...]  # draw the player's references in Flash
                               # (SWF2ES_FLASH_FRESH=1: not from oracle/out/flash's cache)
-node tests/player/run.ts --drawer cpu|check [--all | case...]   # BitmapData's draws on the CPU:
-                              # cpu, by it alone vs the references (CPU_CASES); check, by it and
-                              # the GPU, each draw compared (CHECK_CASES, check-floors.json; pnpm
-                              # test runs both lists); --all plays every case instead, locally
-node tests/player/node.ts [case...]   # the player's traced cases in node, no browser, vs
+node tests/player/run.ts --drawer cpu|check|auto [--all | case...] [--threads N]
+                              # CPU_CASES vs Flash, CHECK_CASES on both drawers (check-floors.json)
+                              # or the WebGL view's opt-in choice. --all plays every case locally.
+                              # --threads N gives cpu and check N extra threads for the CPU's bands
+node tests/player/auto-drawer.ts     # automatic choice, GPU readbacks, CPU uploads and fallback
+node tests/player/shared-draws.ts    # a shared view after GPU uploads released its sources
+node tests/player/node.ts [case...] [--threads N]   # the player's traced cases in node vs
                               # Flash's traces; those it lists as needing what node lacks must
                               # differ, so that one that passes comes off the list (pnpm test)
 node tests/player/corpus/fetch-ruffle.ts     # Ruffle's test corpus, for the two below
@@ -249,6 +251,13 @@ node tests/desktop/smoke.ts         # the desktop app in headless Electron: play
 node tests/desktop/relay-bench.ts [<checkout A> <checkout B>] [runs] [--burst N] [--busy MS]
                               # the desktop app's sockets and WebSockets relayed in node from servers
                               # sending many small messages: IPC messages, reads, buffers, CPU
+node tests/player/raster-bench.ts [--before DIR] [--runs N] [case...]   # CPU bitmap draws in
+                              # Chrome, alternating with another built checkout, same pixel hashes
+node tests/player/bench.ts --readback N [--drawer gpu|auto|cpu] [--readback-width W] [--gpu]
+                              # N edges drawn into a bitmap, its pixels read back each frame
+                              # (--readback-cycle RRUU uses R for read, U for display only)
+node tests/player/bench.ts --avatar N [--filtered K] --node [--threads 0,1,3,7] [--digest]
+                              # the CPU drawer alone with extra threads, checked by pixel hashes
 node tests/player/bench.ts [--shapes N] [--frames N] [--town N] [--blends N] [--gpu]   # time the
                               # player on a busy synthetic timeline in Chrome (--town: a busy room's
                               # mix, see docs/renderer.md; --blends: shapes alone in blend modes;

@@ -173,39 +173,36 @@ The same traces are checked in node, with no browser and no GPU
 it (`jobs.ts`) and played as the page plays it (`play.ts`, which the page
 shares), each frame left undrawn, its draws into bitmaps drawn on the CPU
 (`@swf2es/player/cpu`), and its trace held to Flash's. The cases whose
-traces need what node lacks are listed in the runner, each with why: those
-that trace pixels of draws the CPU drawer does not draw yet (masks, blend
-modes), each naming the slice of
-docs/cpu-raster.md that draws them, those that decode PNG, GIF or JPEG
-images, and one that waits for a sound's end. They run too, and must still
-differ: one that passes fails the run until it is taken off the list.
+traces need what node lacks are in `NOT_IN_NODE`. Four read device
+glyphs that need a canvas, and one waits for the audio host to report
+the end of a sound. These run too. When one starts passing it must
+come off the list.
 
-In Chrome, the page draws BitmapData's draws of display objects on the CPU
-too under a flag (`page.ts`'s `?drawer`, `run.ts --drawer`), the stage
-still drawn by WebGL. Under `cpu` the CPU's drawer draws them alone, so
-that a case's references hold its draws: `run.ts` plays `CPU_CASES`, the
-cases whose draws the slices of docs/cpu-raster.md have taught the CPU so
-far, and fails one of them that has the CPU leave a draw out. Under
-`check` both drawers draw each one (`check-drawer.ts`): the GPU's pixels
-are kept, so the frames are those of a run without the flag, and the
-CPU's are compared with them by the image tests' rule (`compare.ts`) at
-section 5's tolerance, 0 for the solid fills, bitmap fills, gradients and
-colour transforms it draws yet. A store the GPU's draw left newest on the GPU
-(`drawnOnGpu`) is read back as the CPU's drawer next makes a texture of
-it: its `Paints` asks the store's texels, which the store reads from the
-GPU's copy, so the CPU never reads pixels a draw has since replaced. A draw drawn apart fails its case, its two snapshots and their
-difference written to `out/<case>/draw-<n>.*`; one the CPU leaves out or
-refuses is counted, not compared. `run.ts` plays `CHECK_CASES`, every
-case that draws display objects into bitmaps, each held to a floor of
-draws compared in `check-floors.json`, which only goes up
-(`--update-floors`), so that the check cannot quietly come to compare
-nothing. Every run of the cases, with a drawer or without, counts each
-case's draws through the same wrapper, which changes no pixel, and fails
-a case that draws and is not in `CHECK_CASES`, or is in it and draws
-nothing, so that CI's shards keep the list whole. The CPU's kernel
-matches SwiftShader byte for byte, so on CI's renderer the comparison is
-exact; both lists' runs are part of `pnpm test` (about 25 seconds), and
-`--all` plays every case under a drawer, locally.
+In Chrome the stage stays on WebGL. `run.ts --drawer` sets the test
+page's `?drawer` for `BitmapData.draw` of display objects.
+
+- `cpu` runs `CPU_CASES` against the Flash references. Any draw
+  the CPU omits or refuses fails the case.
+- `check` runs `CHECK_CASES`, every case that draws display objects
+  into bitmaps. `check-drawer.ts` takes both snapshots before changing
+  the destination, so a draw that samples its own store sees the same
+  source. The GPU's result is kept. The comparison on SwiftShader is
+  byte for byte outside filtered rectangles, with
+  [measured limits](../cpu-raster.md#5-correctness) inside them.
+  A difference writes both snapshots and a diff to
+  `out/<case>/draw-<n>.*`. Unsupported draws are counted separately.
+  Each case has a minimum number of comparisons in `check-floors.json`
+  that can only go up (`--update-floors`).
+- `auto` exercises the view's automatic choice. With
+  `SWF2ES_CHECKED=1`, every selected CPU draw is checked against WebGL.
+  `auto-drawer.ts` exercises readbacks, uploads, the budget, fallback
+  and context loss. `shared-draws.ts` draws on the CPU after the GPU
+  has released source arrays.
+
+All three modes run under `pnpm test`. Use `--all` for every case
+locally. Every run, including the default GPU shards, checks that
+membership of `CHECK_CASES` agrees with whether a case drew into a
+bitmap.
 
 CI (`.github/workflows/ci.yml`) runs `pnpm check`, the typecheck and the
 native binaries' rebuild in a job of its own, the compiler's (its Zig
