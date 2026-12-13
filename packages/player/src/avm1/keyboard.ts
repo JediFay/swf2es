@@ -61,6 +61,10 @@ export class Avm1Keyboard implements Keyboard {
    */
   handle(type: "down" | "up", k: KeyState, edits = true, hosted = false): boolean {
     this.handled++;
+    return this.avm1.printing.gesture(() => this.key(type, k, edits, hosted));
+  }
+
+  private key(type: "down" | "up", k: KeyState, edits: boolean, hosted: boolean): boolean {
     if (type === "up") {
       this.avm1.input.key(false, k.keyCode, k.charCode, 0);
       return false;
@@ -81,7 +85,7 @@ export class Avm1Keyboard implements Keyboard {
 
   text(k: KeyState): boolean {
     this.handled++;
-    const used = this.avm1.input.keyPress(printable(k.charCode));
+    const used = this.avm1.printing.gesture(() => this.avm1.input.keyPress(printable(k.charCode)));
     return used || this.edit(k);
   }
 

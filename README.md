@@ -37,9 +37,9 @@ It needs Node 22.18 or later; the first run downloads Electron, about
   filters, blends and fills), each checked against Flash under AIR's
   `adl`. Stage3D covers every profile and AGAL 1 to 3: on in the desktop
   app, an opt-in on a page.
-- **Gamepads and printing** work in ActionScript 3. `GameInput` reads
-  controllers exposed by the browser. `PrintJob` opens the system print
-  dialog in the browser or desktop app.
+- **Gamepads and printing.** ActionScript 3's `GameInput` reads controllers
+  exposed by the browser. Both AVM1 and AVM2 can open the system print
+  dialog from a user gesture in the browser or desktop app.
 - **Not yet:** video streams and Pixel Bender's shader lines.
   Compatibility is incomplete.
 

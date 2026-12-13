@@ -7,6 +7,7 @@ import { bare } from "../player/cases.ts";
 import { withPage } from "../player/chrome.ts";
 import { compiler } from "../player/scripts.ts";
 import { serve } from "../player/serve.ts";
+import { hostSource, legacy, printJob } from "./avm1-printing.ts";
 
 const out = fileURLToPath(new URL("out/printing/", import.meta.url));
 const abc = compiler(out)(
@@ -31,6 +32,92 @@ if (process.argv.includes("--serve")) {
   ]);
   console.log(`Print test at ${url}\nSWF at ${out}print.swf`);
 } else {
+  await check(
+    swf,
+    ["ready true false", "inactive 2057"],
+    ["another 2141", "portrait 595 842 595 842", "sent"],
+    [
+      [1190, 1684, [23, 53, 92, 255], [38, 122, 231, 255], [255, 255, 255, 255]],
+      [960, 520, [0, 128, 96, 255], [255, 128, 128, 255], [255, 255, 255, 255]],
+    ],
+    "print",
+  );
+  const outside = [0, 0, 0, 0];
+  await check(
+    printJob,
+    ["ready false false"],
+    [
+      "start true false undefined",
+      "portrait 595 842 595 842",
+      "pages true true",
+      "mirror true",
+      "level true 1",
+      "failed false false",
+      "done false",
+    ],
+    [
+      [60, 80, [255, 0, 0, 255], outside, outside],
+      [60, 80, [0, 0, 255, 255], outside, outside],
+      [60, 80, [255, 0, 0, 255], outside, outside],
+      [60, 80, [255, 255, 255, 255], outside, outside],
+    ],
+    "avm1",
+  );
+  const red = [255, 0, 0, 255];
+  const blue = [0, 0, 255, 255];
+  const white = [255, 255, 255, 255];
+  await check(
+    legacy("bframe", false, false),
+    [],
+    ["printed"],
+    [
+      [1190, 1190, red, red, red],
+      [1190, 1190, blue, blue, blue],
+    ],
+    "bframe",
+  );
+  await check(
+    legacy("bmax", true, true),
+    [],
+    ["printed"],
+    [
+      [1190, 595, red, red, white],
+      [1190, 595, white, white, blue],
+    ],
+    "bmax",
+  );
+  await check(
+    legacy("bmovie", false, true),
+    [],
+    ["printed"],
+    [
+      [1190, 595, red, white, white],
+      [1190, 595, white, white, white],
+    ],
+    "bmovie",
+  );
+  const host = bare(compiler(out)("PrintHost", hostSource), 1, "PrintHost", 320, 160, 32);
+  await check(
+    host,
+    [],
+    ["printed"],
+    [
+      [1190, 298, red, outside, outside],
+      [1190, 298, red, outside, outside],
+      [1190, 298, white, outside, outside],
+    ],
+    "hosted",
+  );
+  console.log("printing: AVM1 and AVM2 snapshots, clipping, alpha and dialog cleanup passed");
+}
+
+async function check(
+  movie: Uint8Array,
+  initial: string[],
+  lines: string[],
+  pages: unknown[],
+  name: string,
+) {
   await withPage("runSwf", async (evaluate, send) => {
     const ready = await evaluate<string[]>(`(async () => {
       const {configure} = await import("@swf2es/web");
@@ -59,12 +146,12 @@ if (process.argv.includes("--serve")) {
           w.dispatchEvent(new Event('afterprint'));
         };
       };
-      await p.load(Uint8Array.from(${JSON.stringify([...swf])}));
+      await p.load(Uint8Array.from(${JSON.stringify([...movie])}));
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       return lines;
     })()`);
     assert.equal(ready.exception, null, ready.exception ?? "browser exception");
-    assert.deepEqual(ready.value, ["ready true false", "inactive 2057"]);
+    assert.deepEqual(ready.value, initial);
     for (const type of ["mousePressed", "mouseReleased"]) {
       await send("Input.dispatchMouseEvent", {
         type,
@@ -80,21 +167,15 @@ if (process.argv.includes("--serve")) {
       "({lines,prints,frames:document.querySelectorAll('iframe').length})",
     );
     assert.deepEqual(result.value, {
-      lines: [...ready.value, "another 2141", "portrait 595 842 595 842", "sent"],
-      prints: [
-        [
-          [1190, 1684, [23, 53, 92, 255], [38, 122, 231, 255], [255, 255, 255, 255]],
-          [960, 520, [0, 128, 96, 255], [255, 128, 128, 255], [255, 255, 255, 255]],
-        ],
-      ],
+      lines: [...initial, ...lines],
+      prints: [pages],
       frames: 0,
     });
 
     await evaluate("document.querySelector('swf2es-player').remove()");
     const { data } = await send<{ data: string }>("Page.printToPDF", { preferCSSPageSize: true });
     const pdf = Buffer.from(data, "base64");
-    writeFileSync(`${out}print.pdf`, pdf);
-    assert.equal(pdf.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length, 2);
+    writeFileSync(`${out}${name}.pdf`, pdf);
+    assert.equal(pdf.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length, pages.length);
   });
-  console.log("printing: two page snapshots, clipping, alpha and dialog cleanup passed");
 }

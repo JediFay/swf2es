@@ -1777,16 +1777,31 @@ handler goes whole as the frame ends, its names free from the next, in
 both too (loading.md has the rest of an unload). Connections
 are not shared with other tabs or applications.
 
-### PrintJob
+### Printing
 
-`PrintJob` (as Ruffle's) prints nothing: `start` gives false, as Flash
-does where the user cancels its dialog, so `addPage` gives false and
-`send` does nothing. Its methods are SWF 7's, and up to SWF 6 its
-prototype's `__proto__` is hidden too, so that it inherits nothing, not
-even `toString` (adl: the object traces as `[type Object]`). The first
-job made adds the page's and paper's measures to the prototype, listed,
-over what a script set there, and no later job again: a job's are 0,
-unchanged by a set, anything else's undefined (adl).
+A mouse button, key or menu selection can start a [PrintJob](https://open-flash.github.io/mirrors/as2-language-reference/PrintJob.html)
+in the browser or desktop app. Call `start`, `addPage` and `send` in the
+same handler. Each page captures a clip, a clip path or a numeric level
+as it looks at that call. A frame number asks for its timeline art
+without moving the playhead or running scripts. The print area is in
+pixels relative to the registration point after scaling. A failed
+`addPage` stops further pages but `send` still prints the earlier ones.
+
+The first job adds the measures to the prototype. They read 0 before
+a successful start, and undefined on anything but a job. The methods
+are SWF 7's. Up to SWF 6 the prototype inherits nothing (adl).
+Without a renderer, a print dialog or a user gesture, `start` returns
+false. The dialog opens at `send`, as for [AS3](architecture/player.md).
+
+The older [print actions](https://open-flash.github.io/mirrors/as2-language-reference/global_functions.html#print())
+are GetURL or GetURL2 instructions with `print:` or `printasbitmap:` URLs,
+including the `Num` forms that target a level. They print the frames
+labelled `#p`, or all frames without such labels. The box fitted to the
+page is the `#b` frame's bounds or the movie's Stage (`bmovie`), the union
+of the printable frames' bounds (`bmax`), or each frame's own (`bframe`).
+Long jobs reduce the resolution to fit the same pixel budget as AS3.
+Both print paths use raster images. The bitmap option uses one sample
+per pixel instead of supersampling.
 
 ### Devices and streams it plays nothing of
 
@@ -1916,7 +1931,7 @@ AVM1, so nothing is expected from it.
   and `cacheAsBitmap`.
 - **Display.** `duplicateMovieClip` copies no drawing a script made and
   no text field's properties; Stage's scale mode, alignment, full screen
-  and resize events are not there; `PrintJob` prints nothing.
+  and resize events are not there.
 - **Input and text.** Touches reach only an AS3 movie's pointer.
   `onScroller` from the user, `asfunction:` links, the HTML of SWF 6 and
   7 fields as Flash reads it, and layout metrics (`textWidth`,
