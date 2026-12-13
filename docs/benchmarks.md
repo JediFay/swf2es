@@ -205,7 +205,7 @@ checks its lines other than the times against avmshell's:
 | `tests/bench/native-collections/run.ts` | the natives that walk Arrays and Vectors: map, filter, sort, conversion |
 | `tests/bench/vector/run.ts` | indexed Vector and Array access |
 | `tests/bench/primitives/run.ts` | String's, int's and Number's methods on typed values |
-| `tests/bench/bytearray/run.ts` | ByteArray's reads and writes of a fixed size on values typed ByteArray |
+| `tests/bench/bytearray/run.ts` | fixed-size reads, writes and buffer copies on values typed ByteArray |
 | `tests/bench/dictionary/run.ts` | Dictionary access; `memory.ts` beside it, what one keeps |
 | `tests/bench/globals/run.ts` | thousands of script-level variables and functions, as Crossbridge compiles C |
 
