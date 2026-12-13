@@ -57,8 +57,11 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       assert(b.newerOnGpu, "switched before the second read");
       same(b);
       const c = draw(view, o);
-      assert(!c.newerOnGpu, "missed switch after the second read");
+      assert(c.newerOnGpu, "switched before the third read");
       same(c);
+      const d = draw(view, o);
+      assert(!d.newerOnGpu, "missed switch after the third read");
+      same(d);
     };
     const mutant = new RenderView(auto);
     assert(await mutant.drawerReady, "no automatic drawer");
@@ -70,7 +73,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     } finally {
       mutant.destroy();
     }
-    assert(mutation === "missed switch after the second read", "dropped R escaped the test");
+    assert(mutation === "missed switch after the third read", "dropped R escaped the test");
 
     // A rotating set of keys. A late read older than the last sixteen
     // writes must not tip the prior, and a GPU destination takes precedence.
@@ -100,6 +103,26 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       assert(draw(history, object()).newerOnGpu, "a readback did not age out of the prior");
     } finally {
       history.destroy();
+    }
+
+    // If every key is new, per-object upload streaks never advance.
+    // Once the movie just shows its results it must still return to WebGL.
+    const rotating = new RenderView(auto);
+    assert(await rotating.drawerReady, "no rotating drawer");
+    try {
+      for (let i = 0; i < 12; i++) {
+        same(draw(rotating, object()));
+      }
+      for (let i = 0; i < 5; i++) {
+        const dst = draw(rotating, object());
+        assert(!dst.newerOnGpu, "lost recent readbacks too early");
+        rotating.render(new BitmapObject(dst));
+      }
+      const next = draw(rotating, object());
+      assert(next.newerOnGpu, "uploads of fresh keys never aged out the reads");
+      same(next);
+    } finally {
+      rotating.destroy();
     }
 
     // A hidden stage plays many frames without a render. Use fresh ids
@@ -225,14 +248,14 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         show(dst);
         show(dst);
       };
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < 3; i++) {
         upload();
       }
       same(draw(view, o));
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 4; i++) {
         upload();
       }
-      assert(view.drawerCounts.uploads === 15, "missing or double-counted upload");
+      assert(view.drawerCounts.uploads === 7, "missing or double-counted upload");
       assert(draw(view, o).newerOnGpu, "did not return to WebGL");
 
       const p = object();
@@ -248,9 +271,10 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       const second = draw(view, p);
       same(first);
       same(second);
-      const third = draw(view, p);
-      assert(third.newerOnGpu, "a late read completed a broken streak");
-      same(third);
+      same(draw(view, p));
+      const fourth = draw(view, p);
+      assert(fourth.newerOnGpu, "a late read completed a broken streak");
+      same(fourth);
       const source = draw(view, p);
       assert(!source.newerOnGpu, "streak never completed");
       const before = view.drawerCounts.uploads;
