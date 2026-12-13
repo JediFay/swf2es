@@ -203,7 +203,11 @@ list. `@swf2es/player/cpu` is a canvas-less `RenderView` over
 `@swf2es/render/cpu` for BitmapData's draws in node. A WebGL view with
 `drawer: "auto"` dynamically imports a companion CPU backend for draws
 likely to be read back. Only these two drawers import the CPU backend.
-The player's index, default scene and workers load neither.
+The player's index, default scene and workers load neither drawer.
+The stage stays on WebGL. The [rasterizer design](../cpu-raster.md)
+covers the CPU's input, memory limits, optional drawing threads and
+comparison with SwiftShader.
+
 Flash bindings and validation are an explicit experimental entry,
 `@swf2es/player/context3d`. `installContext3D` must run before loading
 playerglobal, and its returned teardown must run before destroying Scripting.

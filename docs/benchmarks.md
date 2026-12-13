@@ -767,8 +767,13 @@ Medians of three runs in ms on a Ryzen 9 9950X3D, Linux, Chrome for
 Testing 159.0.8154.6 with SwiftShader and with a Radeon RX 7900 XTX,
 and Node 24.22.3, on 2026-12-13. Each row has 500 edges. The first three
 Chrome columns use SwiftShader and the next three use the Radeon. They
-time the script tick after ten warm-up frames. Node times the CPU draw
-alone on one thread. The last column times the whole tick in Node.
+time the script tick after ten warm-up frames. These runs set the
+choice's thresholds before the optimizations in
+[section 4 of the rasterizer design](cpu-raster.md#4-performance).
+The Node draw column times the CPU snapshot on one thread. The last
+column times the whole tick in Node, including composition. The
+benchmark now includes composition in the draw time too when the
+drawer writes directly into the destination.
 
 | Width | SwiftShader | CPU | Auto | Radeon | CPU | Auto | Node draw | Node tick |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

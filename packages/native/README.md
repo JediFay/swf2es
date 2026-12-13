@@ -186,8 +186,17 @@ names a geometry of the renderer's, in draw order, under a row of its
 `Rows` (the transform and the colour transform), snapped to quarter pixels
 with `RASTER_SNAP`; and `finish(into)` draws them and writes the bitmap's
 pixels, premultiplied ARGB, or returns false where the module could not
-take the draw. The arrays are read by `finish`, copied into the module
-once, and none is kept.
+take the draw. Keep the input arrays unchanged until the draw finishes.
+
+For source over, `tryOver(destination)` can replace `finish`. It reads
+the rectangle from `readable`, starting at `offset` with `stride` words
+between rows, and copies a completed draw with ink into `pixels`.
+The two arrays can be the same or the writable one a copy on demand.
+Set `opaque` to force full alpha on the written pixels. The result is
+true if the draw wrote any pixels, false if it was clear, or null if
+unavailable. On null, the caller can still use `finish`. The extra
+destination buffer is limited to 4 MiB. Draws with a thread host
+always use `finish`.
 
 A fill given `texels` and a `RasterTexture` besides is a bitmap fill: its
 texture's premultiplied RGBA bytes (or the one colour of a texture of no
@@ -209,7 +218,7 @@ A mask is fills of its own among the others, in draw order:
 `mask(positions, indices, rows, row, flags, masks, push)` names one,
 pushed before the fills it masks and, the same geometry again, popped
 after them, with `masks` the masks pushed before it and not yet popped;
-and a fill's last argument is the masks it lies within, 255 at most. The
+and a fill's `masks` argument counts those it lies within, 255 at most. The
 kernel keeps a byte a sample of the band for them, as the GPU keeps its
 stencil, only in a draw that names any: a mask's triangles, read for
 where they lie alone, raise by one the samples they cover that hold
@@ -234,9 +243,8 @@ layer to blocks of that many samples a side first, as a filtered layer
 of no filters is at a bitmap's pixels. A fill given a blend and a
 scissor is drawn straight onto what is below in that mode, as
 `blendsDirect` draws a layer of one flat fill. Each depth of layers
-keeps a band of its own, so the instance never holds a layer either;
-4095 are open at once at most, and a layer never composited draws
-nothing.
+keeps a band of its own. At most 4095 layers can be open at once.
+A layer never composited draws nothing.
 
 The instance keeps a copy of each texture a draw named, by its
 `id`, and a later draw copies its pixels in again only where its
@@ -247,7 +255,15 @@ colour is held as one texel, which reads the same however it is read, and
 written again where the colour is another. A draw that runs out of memory
 holding other draws' textures lets those go and runs again. One id is one
 texture throughout a draw: a draw that names an id as of two generations,
-versions or sizes is refused.
+versions or sizes is refused. In a single-threaded draw a texture
+can provide `load` to recover missing bytes only if its cached copy
+was lost.
+
+A single-threaded draw can also reuse immutable geometry. Pass an
+object unique to that geometry as the last argument to `fill`. Its positions, colours, indices and
+texels must stay the same as long as that key is used. Each fill still
+provides its own transform and colour row. Blocks from 16 KiB up to
+4 MiB can share a cache of 4 MiB in the instance.
 
 An instance a draw grew past 16 MiB is kept while
 draws as large follow, which would each grow a new one's memory again, and
@@ -258,9 +274,10 @@ program's vertex arithmetic, and each triangle is clipped and set up once.
 A call a band then fills the target a band of rows at a time, small enough
 to stay in cache, its samples composited source over in draw order and
 halved to a sample a pixel as each band ends, and each band's pixels are
-taken before the next is drawn. So the instance never holds the target:
-its memory, 128 MiB at most, is the draw's geometry and its textures', and
-a 4096 by 4096 texture is drawn into a target as large. What it cannot
+taken before the next is drawn. For a snapshot this leaves the
+instance's memory, 128 MiB at most, available for geometry, textures
+and one band at each layer depth. A 4096 by 4096 texture can be drawn
+into a target as large. What it cannot
 take is a draw whose textures do not fit there together: one past some 30
 million texels, or several that large named by one draw; `finish` is then
 false.
@@ -321,7 +338,9 @@ tests draw with, sample for sample:
   `byte * 256` by the float nearest 1/65280, a mix as `a * (y - x) + x`,
   and the result rounded to a byte, ties to even; GL's blendings take the
   byte below as `byte * 257 / 65535`. A layer halved to blocks is each
-  block's mean rounded a half up, as a filter's halving pass has it;
+  block's mean rounded a half up, as a filter's halving pass has it.
+  An alpha mask keeps the byte below at full alpha, and otherwise
+  multiplies by the mask byte and shifts right eight bits;
 - the halving rounds the mean of four samples to nearest, a half up, in
   whole numbers, as the WebGL backend halves a draw's samples.
 
