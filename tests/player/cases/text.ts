@@ -1279,6 +1279,15 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "text-direction",
+    swf: (abc) => bare(abc, 1, "TextDirectionTest"),
+    script: "TextDirectionTest",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "text-boundaries",
     swf: (abc) => bare(abc, 1, "TextBoundaries"),
     script: "TextBoundaries",

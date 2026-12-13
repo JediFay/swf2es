@@ -6,6 +6,7 @@ import type { LineDrawing } from "../../../../display/textline.js";
 import type { DeviceItem } from "../../../../text/fonts.js";
 import { deviceMetrics } from "../../../../text/fonts.js";
 import { contentLength } from "./ContentElement.js";
+import { type Direction, reorder } from "./direction.js";
 import { baselinePosition, deviceFamily, faceMetrics } from "./metrics.js";
 
 type Element = avm2.AsObject;
@@ -13,14 +14,17 @@ type Element = avm2.AsObject;
 type LineRun = DeviceItem & { firstAtom: number };
 
 export class ComposedLine implements LineDrawing {
-  readonly runs: LineRun[] = [];
+  runs: LineRun[] = [];
   words?: number[];
   earlier?: number;
   before?: number;
   after?: number;
   readonly bounds = { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
   readonly starts: number[];
-  readonly edges = [0];
+  edges = [0];
+  bidi?: Direction;
+  rotation = "rotate0";
+
   graphics?: Map<number, { holder: Element; height: number }>;
   hasTabs = false;
   ascent = 0;
@@ -35,6 +39,14 @@ export class ComposedLine implements LineDrawing {
   constructor(begin: number, width: number) {
     this.starts = [begin];
     this.specified = width;
+  }
+
+  logical(index: number): number {
+    return this.bidi?.logical[index] ?? index;
+  }
+
+  visual(index: number): number {
+    return this.bidi?.visual[index] ?? index;
   }
 
   get end(): number {
@@ -281,6 +293,7 @@ export function compose(
   let wrapWidth = 0;
   let wrapAnywhere = false;
   let previousCode = -1;
+  let possibleRtl = false;
   let continuations: Map<number, string> | undefined;
   let extra = 0;
   // Make progress even on a shared tree spanning billions of zero-width
@@ -328,6 +341,7 @@ export function compose(
     while (at < until) {
       const i = at - base;
       const code = text.codePointAt(i) ?? 0;
+      possibleRtl ||= code >= 0x590;
 
       // A combining mark at the start of the next leaf extends the
       // preceding atom even when the elements have different formats.
@@ -555,6 +569,10 @@ export function compose(
     }
   }
 
+  line.rotation = block.$rotation ?? "rotate0";
+  if (possibleRtl || block.$bidi === 1) {
+    reorder(line, block.$bidi ?? 0);
+  }
   line.totalAscent = Math.max(line.totalAscent, line.ascent);
   line.bounds.yMin = -Math.ceil(line.totalAscent * 20) / 20;
   line.bounds.yMax = Math.ceil(line.descent * 20) / 20;
