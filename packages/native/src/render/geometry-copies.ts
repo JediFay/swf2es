@@ -8,6 +8,8 @@ interface Block {
   offset: number;
   bytes: number;
   ready: boolean;
+  /** A fill without a texture omits the same geometry's texels. */
+  other?: Block;
 }
 
 /** The arena rounds the kept region and the input to 16 bytes each. */
@@ -90,8 +92,13 @@ export class GeometryCopies {
     for (let i = 0; i < this.keys.length; i++) {
       const key = this.keys[i] as object;
       const bytes = this.sizes[i] as number;
-      let block = blocks.get(key);
-      if (!block || block.bytes !== bytes) {
+      const first = blocks.get(key);
+      let block = first;
+      while (block && block.bytes !== bytes) {
+        block = block.other;
+      }
+
+      if (!block) {
         if (!inInput && size + bytes > MAX_COPY) {
           if (this.size) {
             this.reset();
@@ -100,6 +107,9 @@ export class GeometryCopies {
           continue;
         }
         block = { offset: size, bytes, ready: false };
+        if (first) {
+          block.other = first;
+        }
         size += bytes;
         blocks.set(key, block);
       }

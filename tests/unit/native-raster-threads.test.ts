@@ -1059,6 +1059,54 @@ test("the last 16 bytes of space can depend on where the geometry lies", () => {
   }
 });
 
+test("a shared retry keeps both layouts of a geometry drawn with and without its texels", () => {
+  const size = 140000;
+  const positions = new Float32Array(2 * size);
+  positions.set([0, 0, 50, 0, 0, 256]);
+  const colors = new Uint32Array(size).fill(~0);
+  const indices = Uint32Array.of(0, 1, 2);
+  const texels = new Float32Array(2 * size);
+  const green: RasterTexture = {
+    id: 1,
+    generation: 1,
+    version: 1,
+    width: 2,
+    height: 2,
+    pixels: Uint8Array.from({ length: 16 }, (_, i) => (i % 2 ? 255 : 0)),
+    fill: 0,
+  };
+  const key = {};
+  const fill = (x: number, texture: RasterTexture | null): Step => {
+    const row = identityRow();
+    row[4] = x;
+    return (k) =>
+      k.fill(positions, colors, indices, row, 0, 0, texels, texture, 0, null, null, key);
+  };
+  const target: RasterTarget = {
+    ...onePixel,
+    width: 256,
+    height: 256,
+    samples: 4,
+    view: [1 / 128, 1 / 128, -1, -1],
+  };
+  const steps = [fill(0, null), fill(64, green), fill(128, null)];
+  const threads = inline(1, (message, worker) =>
+    worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]),
+  );
+
+  // The two layouts total over 4 MiB. The retry has room for both,
+  // provided the third fill finds the first block again.
+  const shared = new RasterKernel({ threads: threads.host });
+  for (const kernel of [new RasterKernel(), shared]) {
+    kernel.prepare();
+    limitArena(kernel, 7_470_000);
+    const out = drawScene(kernel, target, steps);
+    assert.deepEqual([out[0], out[64], out[128]], [0xffffffff, 0xff00ff00, 0xffffffff]);
+    kernel.dispose();
+  }
+  assert.ok(shared.threadBands > 0);
+});
+
 test("the instance can shrink between attempts and still retry the tall bands", () => {
   const kernel = new RasterKernel();
   kernel.prepare();
