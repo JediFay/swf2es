@@ -1243,6 +1243,15 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "text-spacing",
+    swf: (abc) => bare(abc, 1, "TextSpacing"),
+    script: "TextSpacing",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "text-justifier",
     swf: (abc) => bare(abc, 1, "TextJustifierTest"),
     script: "TextJustifierTest",

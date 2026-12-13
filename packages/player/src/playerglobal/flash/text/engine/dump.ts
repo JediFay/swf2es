@@ -53,7 +53,7 @@ export function dumpLine(line: ComposedLine, indent: string): string {
     const atom = line.visual(i);
     const x = line.edges[atom];
     if (graphic) {
-      xml += `${indent}    <graphic child='${child++}' x='${coordinate(x)}' y='${coordinate(-graphic.height)}' rotation='${angle}'/>\n`;
+      xml += `${indent}    <graphic child='${child++}' x='${coordinate(x + line.inset(i))}' y='${coordinate(-graphic.height)}' rotation='${angle}'/>\n`;
     } else {
       while (line.runs[index + 1]?.firstAtom <= i) {
         index++;
@@ -82,7 +82,7 @@ export function dumpLine(line: ComposedLine, indent: string): string {
       const turn = "rotation" in style ? Number(style.rotation.slice(6)) : 0;
       const shift = "shift" in style ? style.shift - line.roman : -style.top - style.ascent;
       const advance = line.edges[atom + 1] - x;
-      let pen = x;
+      let pen = x + line.inset(i);
       if (turn === 90) {
         pen += style.size - style.ascent;
       } else if (turn === 180) {

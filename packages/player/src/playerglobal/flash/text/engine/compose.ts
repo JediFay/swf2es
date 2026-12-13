@@ -8,6 +8,7 @@ import { deviceMetrics } from "../../../../text/fonts.js";
 import { contentLength } from "./ContentElement.js";
 import { type Direction, reorder } from "./direction.js";
 import { baselinePosition, deviceFamily, faceMetrics } from "./metrics.js";
+import { SpaceLayout } from "./TextJustifier.js";
 
 type Element = avm2.AsObject;
 
@@ -50,12 +51,19 @@ export class ComposedLine implements LineDrawing {
   center = 0;
   totalAscent = 0;
   width = 0;
+  unjustified?: number;
+  spacing?: { first: number; end: number; half: number };
   specified: number;
   emergency = false;
 
   constructor(begin: number, width: number) {
     this.starts = [begin];
     this.specified = width;
+  }
+
+  inset(index: number): number {
+    const gap = this.spacing;
+    return gap && index > gap.first && index < gap.end ? gap.half : 0;
   }
 
   logical(index: number): number {
@@ -369,6 +377,10 @@ function atomEnd(text: string, start: number, code: number): number {
   return end;
 }
 
+function hardBreak(code: number): boolean {
+  return code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+}
+
 // Keep the field measured from its stop until a break or the next tab
 // fixes its extent. During fitting, account for the shift without moving
 // all the edges again for every atom.
@@ -450,6 +462,12 @@ export function compose(
 
   const line = new ComposedLine(begin, width);
   const cursor = root.$elements ? new Cursor(root, block) : null;
+  const justifier = block.$justifier;
+  const spaces =
+    justifier?.$traits.name === "flash.text.engine::SpaceJustifier" &&
+    (justifier.$lineJustification !== "unjustified" || justifier.$optimumSpacing !== undefined)
+      ? new SpaceLayout(justifier)
+      : undefined;
   let stop = 0;
   let field: AlignedTab | undefined;
   let at = begin;
@@ -529,7 +547,7 @@ export function compose(
         continue;
       }
 
-      const hard = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+      const hard = hardBreak(code);
       const tab = code === 9;
       const space = code === 32 || hard;
       const end = atomEnd(text, i, code);
@@ -575,6 +593,9 @@ export function compose(
         advance = Math.min(advance, width - pen);
       } else {
         advance = metrics.advance(hard ? " " : text.slice(i, end)) + spacing;
+        if (spaces && (code === 32 || code === 160)) {
+          advance = spaces.space(line.count, advance, size);
+        }
       }
 
       const right = pen + (Number.isFinite(advance) ? Math.max(0, advance) : 0);
@@ -582,7 +603,13 @@ export function compose(
         field.findDecimal(text, base, i, (pen + right) / 2);
       }
 
-      if (!space && !(right <= width || (field && right - field.shift(right) <= width))) {
+      if (
+        !space &&
+        !(
+          right <= width ||
+          right - (field ? field.shift(right) : 0) - (!tab && spaces ? spaces.shrink : 0) <= width
+        )
+      ) {
         if (wrap > 0) {
           line.starts.length = wrap + 1;
           line.edges.length = wrap + 1;
@@ -598,6 +625,10 @@ export function compose(
         if (line.count) {
           break scan;
         }
+      }
+
+      if (tab && spaces) {
+        spaces.tab(line.count + 1);
       }
 
       at = base + end;
@@ -633,6 +664,7 @@ export function compose(
   }
 
   field?.align(line, line.width);
+  spaces?.apply(line, line.end === length, hardBreak(previousCode));
 
   // Word punctuation can bridge two letters even when a forced
   // break separates them. Keep only the neighbours, never the block.
@@ -645,6 +677,7 @@ export function compose(
   // Only allocate runs for text that stayed on this line. A soft wrap
   // can discard a partial word spanning several formatted elements.
   const mirrors = block.$hasMirrors !== false;
+  const splitWords = spaces?.splitWords;
   cursor?.rewind(root, mirrors);
   let atom = 0;
   let baselineSize = 0;
@@ -699,12 +732,13 @@ export function compose(
     }
 
     let control = false;
+    let whitespace = false;
     let run: LineRun | undefined;
     let start = 0;
     while (atom < line.count && line.starts[atom] < until) {
       const i = line.starts[atom] - base;
       const code = text.charCodeAt(i);
-      if (code === 9 || code === 10 || code === 13 || code === 0x2028 || code === 0x2029) {
+      if (code === 9 || hardBreak(code)) {
         control = true;
         line.hasTabs ||= code === 9;
         if (run) {
@@ -712,7 +746,23 @@ export function compose(
           run = undefined;
         }
       } else {
+        // Canvas fallback draws a whole run, ignoring its individual pens.
+        // Start a new run at each adjusted word, also isolating the spaces
+        // in bidi text where a trailing space can precede the ink.
+        if (splitWords) {
+          const blank = code === 32 || code === 160;
+          if (run && blank !== whitespace && (whitespace || possibleRtl || block.$bidi === 1)) {
+            run.text = text.slice(start, i);
+            run = undefined;
+          }
+
+          whitespace = blank;
+        }
+
+        const pen = line.edges[atom] + line.inset(atom);
         if (!run) {
+          const spacing = line.spacing;
+          const gap = spacing && atom >= spacing.first && atom < spacing.end ? 2 * spacing.half : 0;
           start = i;
           run = {
             kind: "device",
@@ -723,17 +773,17 @@ export function compose(
             bold,
             italic,
             color: ((Math.round(format.alpha * 255) << 24) | (format.color & 0xffffff)) >>> 0,
-            letterSpacing: format.trackingLeft + format.trackingRight,
+            letterSpacing: format.trackingLeft + format.trackingRight + gap,
             ascent: metrics.ascent,
             descent: metrics.descent,
-            x: line.edges[atom] + format.trackingLeft,
+            x: pen + format.trackingLeft,
             top: -metrics.ascent - shift,
             pens: [],
           };
           line.runs.push(run);
         }
 
-        const x = line.edges[atom] - run.x + format.trackingLeft;
+        const x = pen - run.x + format.trackingLeft;
         for (let j = line.starts[atom]; j < Math.min(until, line.starts[atom + 1]); j++) {
           run.pens.push(x);
         }
