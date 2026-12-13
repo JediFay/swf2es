@@ -81,6 +81,36 @@ package
 			trace("spaces", new TextBlock(new TextElement("  ", format, other)).createTextLine().mirrorRegions);
 			links();
 			events();
+			broadcasts();
+		}
+
+		private function broadcasts():void
+		{
+			var dispatcher:EventDispatcher = new EventDispatcher();
+			try
+			{
+				trace("untouched", dispatcher.hasEventListener(null));
+			}
+			catch (error:Error)
+			{
+				trace("untouched", error.errorID);
+			}
+
+			dispatcher.addEventListener(Event.ENTER_FRAME, function(event:Event):void
+			{
+				trace("frame mirror", event.target === alone, event.target === both);
+			});
+			var block:TextBlock = new TextBlock(new TextElement("a\nb", format, dispatcher));
+			var alone:TextLine = block.createTextLine();
+			var both:TextLine = block.createTextLine(alone);
+			addChild(alone);
+			addChild(both);
+			both.addEventListener(Event.ENTER_FRAME, function(event:Event):void
+			{
+				trace("frame line");
+			});
+			trace("frame listeners", alone.hasEventListener(Event.ENTER_FRAME),
+					both.hasEventListener(Event.ENTER_FRAME));
 		}
 
 		private function links():void
@@ -111,6 +141,14 @@ package
 			block.recreateTextLine(second, first);
 			trace("again", b === second.getMirrorRegion(mirror), b.textLine === second,
 					a.nextRegion === second.getMirrorRegion(mirror), c.previousRegion === b);
+
+			block = new TextBlock(new TextElement("a\n\nb", format, mirror));
+			first = block.createTextLine();
+			second = block.createTextLine(first);
+			third = block.createTextLine(second);
+			a = first.getMirrorRegion(mirror);
+			c = third.getMirrorRegion(mirror);
+			trace("blank", second.mirrorRegions, a.nextRegion === c, c.previousRegion === a);
 		}
 
 		private function events():void
