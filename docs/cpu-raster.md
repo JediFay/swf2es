@@ -1233,6 +1233,16 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   of the layer weighs more (a glow and a shadow at 256: 78 ms against 40).
   On an RTX 4060 the GPU takes 0.2 to 10 ms for all of them, 2 to 85
   times less.
+- **Sync through #1505 (#1427).** Filter records carry the gradient,
+  convolution and displacement boxes for both backends. Gradient and
+  displacement take the extra pixel at the right and bottom. Convolution
+  uses the box as given. Alpha masks keep the destination at 255 and
+  truncate its product with the mask alpha after eight bits otherwise.
+  All 1,500 random blend scenes matched SwiftShader byte for byte, including
+  210 alpha mask composites. In the player 565 draws compared in 37 cases
+  with no differences past the bounds, including 112 filtered draws
+  (maximum channel difference 3). The four TextLine cases need a canvas
+  for device fonts in the browser. Node matched 454 traces.
 - **4d. Advanced text.** The glyph program's port. Accepted by
   `text-advanced-draw` under `?drawer=cpu` at its tolerance.
 
