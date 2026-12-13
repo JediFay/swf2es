@@ -296,6 +296,8 @@ export class CpuBackend implements Backend {
   };
   /** Only the registry owns these pixels once the snapshot ends. */
   private readonly borrowed: number[] = [];
+  /** Texture ids, generations and revisions are local to a registry. */
+  private registry: WeakRef<Textures> | null = null;
   /** Each texture as the kernel is told of it, by id: one object a texture, filled as it is named. */
   private readonly told: (RasterTexture | undefined)[] = [];
   /** The ramps built from their records, by their textures' ids. */
@@ -1640,6 +1642,7 @@ export class CpuBackend implements Backend {
   /** The kernel's instance let go of, and its memory with it, as `release` lets it go. */
   destroy(): void {
     this.release();
+    this.registry = null;
     this.told.length = 0;
     this.kernel.dispose();
   }
@@ -1652,6 +1655,17 @@ export class CpuBackend implements Backend {
    * of for one removed. Unless another backend takes them.
    */
   private take(geometries: Geometries, textures: Textures, keeps: Keeps): void {
+    // A host can use the backend with another view. Its first texture
+    // can match every field of a cached one from the last view.
+    if (this.registry?.deref() !== textures) {
+      if (this.registry) {
+        this.kernel.release();
+        this.ramps.length = 0;
+        this.told.length = 0;
+      }
+      this.registry = new WeakRef(textures);
+    }
+
     // A companion CPU backend sees writes by version and removals through
     // Textures.share. Only the GPU may empty the lists the stage will use.
     if (!this.drains) {
