@@ -29,6 +29,9 @@ const names = [
   "geometry256",
   "clear",
   "solid",
+  "solid2",
+  "varied",
+  "varied2",
   "into",
   "small",
   "small2",
@@ -114,6 +117,25 @@ async function measure(dir: string | null): Promise<Result[]> {
           }
           m.tx = 0;
           view.destroy();
+        } else if (name === "varied" || name === "varied2") {
+          // A control for the 4 by 4 resolve. A smoothed bitmap sample
+          // generally differs from all its neighbours.
+          const size = 128;
+          const cpu = cpuDrawer();
+          const store = new BitmapStore(size, size, false, 0);
+          const pixels = store.pixels;
+          for (let i = 0; i < pixels.length; i++) {
+            pixels[i] = 0xff000000 | Math.imul(i, 0x369daf);
+          }
+          store.changed();
+          const source = new BitmapObject(store);
+          source.smoothing = true;
+          const n = name === "varied2" ? 2 : 4;
+          measure(name, n === 2 ? 12 : 3, () => cpu.snapshot(source, m, size, size, n));
+          if (cpu.unsupported || cpu.refused) {
+            throw new Error("bitmap draw refused");
+          }
+          cpu.destroy();
         } else if (name.startsWith("geometry")) {
           // Many immutable triangles in one drawing, only a small
           // moving part of it inside the destination.
@@ -171,7 +193,7 @@ async function measure(dir: string | null): Promise<Result[]> {
               return dst.readable;
             });
           } else {
-            const n = name === "small2" ? 2 : 4;
+            const n = name.endsWith("2") ? 2 : 4;
             measure(name, small ? 1000 : 6, () => cpu.snapshot(o, m, size, size, n));
           }
           if (cpu.unsupported || cpu.refused) {
