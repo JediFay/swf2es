@@ -1640,6 +1640,7 @@ export class CpuBackend implements Backend {
   /** The kernel's instance let go of, and its memory with it, as `release` lets it go. */
   destroy(): void {
     this.release();
+    this.told.length = 0;
     this.kernel.dispose();
   }
 
