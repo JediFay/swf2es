@@ -535,6 +535,42 @@ test("a held texture needs its owner only after eviction and a failed reload sta
   assert.equal(loads, 4);
 });
 
+test("the next draw reuses the space set aside for a texture that failed to load", () => {
+  const kernel = new RasterKernel();
+  const out = new Uint32Array(512 * 512);
+  const texture: RasterTexture = {
+    ...textureOf(7, 512, []),
+    height: 512,
+    pixels: null,
+    load: () => null,
+  };
+  const rect = rectangle(0, 0, 1, 1);
+  kernel.begin(target(1, 1));
+  kernel.fill(
+    rect.positions,
+    new Uint32Array(4).fill(WHITE),
+    rect.indices,
+    row(),
+    0,
+    0,
+    null,
+    texture,
+  );
+  assert.ok(!kernel.finish(out));
+  assert.equal(kernel.textureBytes, 0);
+  const reserved = kernel.capacity;
+
+  // A full band takes as much space as the failed texture. It must
+  // fit as in a fresh instance, without a second MiB for that texture.
+  const fresh = new RasterKernel();
+  for (const k of [fresh, kernel]) {
+    k.begin(target(512, 512));
+    assert.ok(k.finish(out));
+  }
+
+  assert.equal(kernel.capacity, Math.max(reserved, fresh.capacity));
+});
+
 test("a texture's pixels are read when the draw is finished", () => {
   const kernel = new RasterKernel();
   const texture = textureOf(1, 1, [255, 0, 0, 255]);

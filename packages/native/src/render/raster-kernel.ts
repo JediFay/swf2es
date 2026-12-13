@@ -1480,6 +1480,9 @@ export class RasterKernel {
       if (!pixels && texture.load) {
         pixels = texture.load(texture.id);
         if (!pixels || pixels.length < texture.width * texture.height * 4) {
+          // Reclaim the room reserved for this and subsequent copies
+          // before the next draw, even one that names no textures.
+          this.gaps = true;
           return REFUSED;
         }
       }
