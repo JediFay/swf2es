@@ -244,7 +244,8 @@ test("unloading an AVM1 child releases only attachments it still owns on parent 
       w.exportAssets([[3, "box"]]),
       w.doInitAction(3, [...script(source, 8)(flashAssembler()).end().bytes()]),
     ]);
-    for (const reclaim of [false, true]) {
+    for (const takeover of ["none", "inherited", "getter"]) {
+      const reclaim = takeover !== "none";
       const stopped: string[] = [];
       const cameras: CameraEvents[] = [];
       const p = await play(
@@ -254,6 +255,12 @@ test("unloading an AVM1 child releases only attachments it still owns on parent 
       _root.onEnterFrame = function() {
         if (holder.c) {
           ${reclaim ? "preview.attachVideo(Camera.get()); speaker.attachAudio(Microphone.get());" : ""}
+          ${
+            takeover === "getter"
+              ? `_root.saved = holder.c.onStatus;
+                 holder.c.addProperty("onStatus", function() { trace("getter"); return _root.saved; }, null);`
+              : ""
+          }
           holder.unloadMovie();
           delete _root.onEnterFrame;
         }
@@ -307,7 +314,7 @@ test("unloading an AVM1 child releases only attachments it still owns on parent 
       assert.deepEqual(stopped.sort(), reclaim ? [] : ["camera", "microphone"]);
       cameras[0].state("granted");
       await p.deliver();
-      assert.deepEqual(take(p), []);
+      assert.deepEqual(take(p), takeover === "getter" ? ["getter"] : []);
       p.player.destroy();
       assert.deepEqual(stopped.sort(), ["camera", "microphone"]);
     }

@@ -83,7 +83,11 @@ export class Avm1Capture {
     }
   }
 
-  expired(fn: avm1.Value): boolean {
+  // A live getter can return a handler from an unloaded movie. Check its result
+  // inside the normal method call so the getter runs only once.
+  readonly accepts = (fn: avm1.Value) => !this.destroyed && !this.expired(fn);
+
+  private expired(fn: avm1.Value): boolean {
     const swf = fn instanceof avm1.ScriptFunction && this.movie.external.owner(fn.code);
     return !!swf && !!this.lifetimes.get(swf)?.unloaded;
   }
@@ -219,7 +223,7 @@ export class Avm1Device implements CaptureClient {
   private listens(name: string): boolean {
     const handler = avm1.find(this.self, name, this.devices.movie.version);
     const fn = handler?.get ?? handler?.value;
-    return fn instanceof avm1.Avm1Function && !this.devices.expired(fn);
+    return fn instanceof avm1.Avm1Function && this.devices.accepts(fn);
   }
 
   status(code: string): void {
@@ -231,7 +235,7 @@ export class Avm1Device implements CaptureClient {
     const info = movie.realm.newObject(movie.version);
     avm1.set(info, "code", code, movie.version);
     avm1.set(info, "level", "Status", movie.version);
-    movie.callback(this.self, "onStatus", [info]);
+    movie.callback(this.self, "onStatus", [info], this.devices.accepts);
   }
 
   observesActivity(): boolean {
@@ -240,7 +244,7 @@ export class Avm1Device implements CaptureClient {
 
   activity(active: boolean): void {
     if (this.observesActivity()) {
-      this.devices.movie.callback(this.self, "onActivity", [active]);
+      this.devices.movie.callback(this.self, "onActivity", [active], this.devices.accepts);
     }
   }
 

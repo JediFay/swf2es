@@ -1661,10 +1661,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /** `o[name](...args)` in the root's activation, as a network callback between frames runs it. */
-  callback(o: avm1.Avm1Object, name: string, args: Value[]): void {
+  callback(
+    o: avm1.Avm1Object,
+    name: string,
+    args: Value[],
+    accept?: (method: Value) => boolean,
+  ): void {
     const cx = this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
     if (cx !== null) {
-      this.rt.callMethod(cx, o, name, args, this.swfVersion);
+      this.rt.callMethod(cx, o, name, args, this.swfVersion, accept);
     }
   }
 
