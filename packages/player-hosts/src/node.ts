@@ -220,14 +220,17 @@ export function nodeRasterThreads(
     threads,
     minSamples: options.minSamples,
     start(receive, failed) {
-      // An explicit input type for stdin or eval is invalid for a worker file.
-      // Passing even the other flags explicitly can fail for V8 options.
-      const typed = process.execArgv.some(
-        (arg) => arg === "--input-type" || arg.startsWith("--input-type="),
-      );
+      // A file worker cannot inherit the input type of stdin or eval. In
+      // that case import the file from a module string, keeping the host's
+      // other options (some, including V8 flags, cannot be passed explicitly).
+      const file = new URL("./node-raster-thread.js", import.meta.url);
+      const typed =
+        process.execArgv.some((arg) => /^--input[-_]type(?:=|$)/.test(arg)) ||
+        /--input[-_]type/.test(process.env.NODE_OPTIONS ?? "");
       const worker = new Worker(
-        new URL("./node-raster-thread.js", import.meta.url),
-        typed ? { execArgv: [] } : undefined,
+        typed
+          ? new URL(`data:text/javascript,import ${encodeURIComponent(JSON.stringify(file.href))}`)
+          : file,
       );
       worker.on("message", (message) => {
         // Listening refs the port. Keep it alive through the answer to PING, even

@@ -700,9 +700,10 @@ test("node stays up to load the threads and exits with them idle", () => {
     const kernel = new RasterKernel({ threads: nodeRasterThreads({ threads: 1 }) });
     console.log(await kernel.startThreads());
   `;
-  for (const flags of [[], ["--expose-gc"], ["--input-type=module", "--expose-gc"]]) {
+  function check(flags: string[], env = process.env) {
     const child = spawnSync(process.execPath, [...flags, "-e", script], {
       cwd: new URL(".", import.meta.url),
+      env,
       encoding: "utf8",
       timeout: 5000,
     });
@@ -710,6 +711,12 @@ test("node stays up to load the threads and exits with them idle", () => {
     assert.equal(child.status, 0, child.stderr);
     assert.equal(child.stdout.trim(), "1");
   }
+
+  check([]);
+  check(["--expose-gc"]);
+  check(["--input-type=module", "--expose-gc"]);
+  check(["--input_type=module"]);
+  check([], { ...process.env, NODE_OPTIONS: "--input-type=module" });
 });
 
 test("threads started ahead load, and exit as their kernel is disposed", async () => {
