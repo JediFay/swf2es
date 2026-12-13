@@ -1,6 +1,7 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
 import { deviceMetrics } from "../../../../text/fonts.js";
+import type { Font } from "./metrics.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
@@ -12,11 +13,7 @@ type StringProperty =
   | "renderingMode"
   | "cffHinting";
 
-interface FontDescriptionData {
-  fontName: string;
-  fontWeight: string;
-  fontPosture: string;
-  fontLookup: string;
+interface FontDescriptionData extends Font {
   renderingMode: string;
   cffHinting: string;
   locked: boolean;
@@ -74,6 +71,8 @@ export function fontDescriptionNatives(s: Scripting): avm2.Natives {
     }
 
     state[name] = checked(value, name);
+    state.face = undefined;
+    state.resolvedFamily = undefined;
   };
 
   const compatible = (name: Value, weight: Value, posture: Value, device: boolean): boolean => {
