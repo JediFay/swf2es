@@ -72,6 +72,9 @@ import { chainRuns, runChain } from "./filters.js";
  */
 const TEXTURE_LIMIT = 32768;
 
+/** Limit all the filtered textures retained by a draw to one render arena (arena.zig). */
+const OUTPUT_BYTES = 128 << 20;
+
 /**
  * The most masks a sample's count holds, the eight bits of the WebGL
  * backend's stencil (draws.ts, STENCIL_MOST): masks pushed past it are left
@@ -226,6 +229,8 @@ export class CpuBackend implements Backend {
   private outputVersion = 0;
   /** The draw's outputs made so far, which their ids count. */
   private outputs = 0;
+  /** Bytes the nonempty chains need together, counted before recovering any pixels. */
+  private outputBytes = 0;
   /**
    * Where the kernel's target lies on the draw's, in its samples: the draw's
    * own at none, or a filtered layer's drawn alone (filtered), which its
@@ -435,6 +440,7 @@ export class CpuBackend implements Backend {
     target: Target | null = null,
   ): boolean {
     this.needed.length = 0;
+    this.outputBytes = 0;
     const ops = commands.ops;
     const params = commands.params;
     // A draw that says none halves nothing, as the WebGL backend's filters take it.
@@ -509,11 +515,8 @@ export class CpuBackend implements Backend {
         case FILTER:
           if (
             pushed.length === 1 ||
-            !(
-              emptyChain(filters, ops[at + 1]) ||
-              this.chainRuns(filters, ops[at + 1], textures, target)
-            ) ||
-            !onPixels(params, rects[rects.length - 1], pixel)
+            !onPixels(params, rects[rects.length - 1], pixel) ||
+            !this.chainRuns(filters, ops[at + 1], textures, target, params, rects[rects.length - 1])
           ) {
             return false;
           }
@@ -564,7 +567,7 @@ export class CpuBackend implements Backend {
           const chain = ops[end * 4 + 1];
           if (
             end === commands.length ||
-            !(emptyChain(filters, chain) || this.chainRuns(filters, chain, textures, target))
+            !this.chainRuns(filters, chain, textures, target, params, ops[at + 1])
           ) {
             return false;
           }
@@ -698,6 +701,11 @@ export class CpuBackend implements Backend {
     try {
       if (!this.supports(commands, scene, rows, geometries, textures, filters, target)) {
         this.unsupported++;
+        return null;
+      }
+
+      if (this.outputBytes >= OUTPUT_BYTES) {
+        this.refused++;
         return null;
       }
 
@@ -1030,17 +1038,39 @@ export class CpuBackend implements Backend {
     chain: number,
     textures: Textures,
     target: Target | null,
+    params: Float32Array,
+    p: number,
   ): boolean {
-    return (
-      filters !== null &&
-      target !== null &&
-      chain >= 0 &&
-      chain + 1 < filters.chains.length &&
-      target.filterPixel === target.pixel &&
-      target.scale === target.pixel &&
-      target.resolution === 1 &&
-      chainRuns(filters, chain, textures, this.needed)
-    );
+    if (emptyChain(filters, chain)) {
+      return true;
+    }
+
+    if (
+      !filters ||
+      !target ||
+      !(chain >= 0 && chain + 1 < filters.chains.length) ||
+      target.filterPixel !== target.pixel ||
+      target.scale !== target.pixel ||
+      target.resolution !== 1 ||
+      !chainRuns(filters, chain, textures, this.needed)
+    ) {
+      return false;
+    }
+
+    // Even a tiny target can have a shadow many thousands of pixels away.
+    // The full layer becomes an RGBA texture, however small its visible part.
+    const w = params[p + 2] / target.filterPixel;
+    const h = params[p + 3] / target.filterPixel;
+    this.outputBytes +=
+      Number.isInteger(w) &&
+      Number.isInteger(h) &&
+      w > 0 &&
+      h > 0 &&
+      w <= TEXTURE_SIDE &&
+      h <= TEXTURE_SIDE
+        ? w * h * 4
+        : OUTPUT_BYTES;
+    return true;
   }
 
   /**
