@@ -84,14 +84,14 @@ test("ByteArray copies preserve unaligned ranges, including overlapping views", 
   const write = natives["flash.utils::ByteArray#writeBytes"](rt);
 
   for (const op of [read, write]) {
-    for (const overlap of [false, true]) {
-      for (let count = 32; count <= 81; count++) {
+    for (const start of [null, 0, 6]) {
+      for (let count = 1; count <= 81; count++) {
         const from = new Bytes(rt, {});
         const to = new Bytes(rt, {});
         from.littleEndian = true;
         const data = counting(100);
-        from.wrap(data.subarray(2));
-        to.wrap((overlap ? data : new Uint8Array(100)).subarray(6));
+        from.wrap(data.subarray(4));
+        to.wrap(start === null ? new Uint8Array(100) : data.subarray(start));
         const expected = to.buffer.slice();
         expected.set(from.buffer.slice(1, 1 + count), 3);
 
@@ -136,7 +136,7 @@ test("setBuffer keeps a slice's origin in word copies and domain memory", () => 
 test("copies between wrappers for the same shared storage preserve overlapping bytes", () => {
   const rt = runtime();
   const write = byteArrayNatives(rt)["flash.utils::ByteArray#writeBytes"](rt);
-  for (const count of [32, 40, 80]) {
+  for (const count of [1, 15, 20, 31, 32, 40, 80]) {
     const from = new Bytes(rt, {});
     const to = new Bytes(rt, {});
     const memory = new SharedArrayBuffer(100);
