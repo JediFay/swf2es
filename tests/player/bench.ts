@@ -172,6 +172,11 @@
 // for BitmapData draws, or the WebGL view's automatic choice. The stage
 // stays on WebGL. Use --gpu to run WebGL on the machine's GPU.
 //
+// --readback-width W scales the bitmap and art together from 546 pixels
+// wide. --readback-cycle repeats a pattern of R (read) and U (show with
+// no read). --readback-fresh draws a new parent around the same art each
+// frame so the heuristic only has its recent history to go by.
+//
 // --readback N plays instead a script that each frame makes a new
 // BitmapData of 546 by 693, transparent (--opaque: opaque) and clear,
 // draws a filled and lined outline of N edges into it, asks its
@@ -288,20 +293,21 @@
 //     [--blend-fresh] [--blend-after F]
 //     | --masked-filters N [--mask-mode moving|together|parent|static|alpha-moving|alpha-static|unmasked] [--mask-offset P]
 //     | --scripted N [--still] | --town N | --still-crowd N | --timelines N [--loop K] [--apart]
-//     | --scroll N | --readback N [--opaque] | --stamps N | --pen N
+//     | --scroll N | --stamps N | --pen N
+//     | --readback N [--opaque] [--readback-width W] [--readback-cycle RU...] [--readback-fresh]
 //     | --avatar N [--filtered K] [--changing] [--node [--threads 0,1,3,7] [--runs R] [--digest]]
 //     | --triangles N [--culled] | --redraw N | --burst N [--every K] | --vectors N | --text N [--normal | --device [--still]]
 //     | --deck N [--paint solid|gradient|bitmap] [--ratio-change] [--deck-turn T]
 //     | --bitmaps N [--drawn K] [--respawn]
 //     | --gradients N [--copies K] [--size S] [--tint none|scale|clamp|still|linear]]
 //     [--toggle-every K]
-//     [--frames N] [--idle K]
+//     [--frames N] [--idle K] [--drawer gpu|cpu|auto]
 //     [--swap] [--gpu] [--antialias] [--allocs [--profile FILE]] [--counts] [--census] [--pace MS]
 //     [--hover] [--json] [--write-swf FILE] [--cpu-profile FILE] [--pipelined] [--snapshot FILE]
 //     [--checkout DIR] [--no-multi-draw]
 //   node tests/player/bench.ts --swf FILE [--frames N] [--resolution R] [--spike MS] [--top N]
 //     [--gpu] [--cpu-profile FILE] [--checkout DIR] [--census] [--no-multi-draw] [--json]
-//     [--bitmap-resolution display]
+//     [--bitmap-resolution display] [--drawer gpu|cpu|auto]
 //
 // --no-multi-draw hides WEBGL_multi_draw from the renderer, which then draws
 // as it does in a browser without it, as Firefox is; with --swf too.
@@ -344,7 +350,12 @@ if (drawerName !== "gpu" && drawerName !== "auto" && drawerName !== "cpu") {
   throw new Error("--drawer takes gpu, auto or cpu");
 }
 
+if (args.includes("--node") && drawerAt >= 0 && drawerName !== "cpu") {
+  throw new Error("--node draws on the CPU only");
+}
+
 const drawer = drawerName === "gpu" ? undefined : drawerName;
+
 /** What each --mask-mode moves (BenchMaskedFilters.as.template's MOTION), and how its masks clip. */
 const MASK_MODES: Record<string, { motion: number; alpha: boolean; masked: boolean }> = {
   static: { motion: 0, alpha: false, masked: true },
@@ -390,6 +401,19 @@ const shownPerFrame = Math.max(1, option("per-frame", 20));
 const scrolled = option("scroll", 0);
 const stamps = option("stamps", 0);
 const readback = option("readback", 0);
+const readbackWidth = option("readback-width", 546);
+const readbackCycle = args.includes("--readback-cycle")
+  ? args[args.indexOf("--readback-cycle") + 1]
+  : "R";
+const readbackFresh = args.includes("--readback-fresh");
+if (!Number.isInteger(readbackWidth) || readbackWidth < 1 || readbackWidth > 4096) {
+  throw new Error("--readback-width takes an integer from 1 to 4096");
+}
+
+if (!readbackCycle || !/^[RU]+$/.test(readbackCycle)) {
+  throw new Error("--readback-cycle takes a sequence of R (read) and U (show)");
+}
+
 const avatar = option("avatar", 0);
 const pen = option("pen", 0);
 const redraws = option("redraw", 0);
@@ -1179,11 +1203,13 @@ const READBACK_SOURCE = readFileSync(
 
 /** The readback (--readback): an outline of `edges` drawn into a new bitmap each frame, scanned and read. */
 function readbackSwf(edges: number, opaque: boolean): Uint8Array {
-  const name = `BenchReadback${edges}${opaque ? "Opaque" : ""}`;
-  const source = READBACK_SOURCE.replaceAll("EDGES", String(edges)).replaceAll(
-    "TRANSPARENT",
-    String(!opaque),
-  );
+  const name = `BenchReadback${edges}W${readbackWidth}${opaque ? "Opaque" : ""}${readbackFresh ? "Fresh" : ""}`;
+  const source = READBACK_SOURCE.replaceAll("EDGES", String(edges))
+    .replaceAll("TRANSPARENT", String(!opaque))
+    .replaceAll("PIXELS", String(readbackWidth))
+    .replaceAll("ROWS", String(Math.round((readbackWidth * 693) / 546)))
+    .replaceAll("CYCLE", readbackCycle)
+    .replaceAll("FRESH", String(readbackFresh));
   const abc = compiler()(name, source);
   libraryAbcs();
   return w.swf({
@@ -2986,6 +3012,7 @@ const summary = {
                                                         ? `${gradients} gradients, ${copies} copies each, ${gradientSize} pixels, tint ${tint}`
                                                         : shapes,
   ...(drawer ? { drawer } : {}),
+  ...(readback > 0 ? { readbackWidth, readbackCycle, readbackFresh } : {}),
   counts: result.counts,
   heapMb: result.heap.map((b) => Math.round(b / 1e5) / 10),
   geometry: result.geometry,
@@ -3007,6 +3034,13 @@ const summary = {
   idle: stats(result.idle.slice(WARMUP * idleRenders)),
   // Each counter's mean over the measured frames: draws, binds, uploads, lines stroked.
   ...(args.includes("--counts") ? { perFrame: perFrame(result.meters.slice(WARMUP)) } : {}),
+  ...(readback && args.includes("--counts")
+    ? {
+        readbackMs: stats(
+          result.meters.slice(WARMUP).flatMap((f) => (f.readbacks ? [f.readbackMs] : [])),
+        ),
+      }
+    : {}),
   // Frames are numbered from 2, as the meters are: those after the warm-up.
   ...(args.includes("--census")
     ? { census: summarise(framesFrom(result.census, WARMUP + 2)) }
