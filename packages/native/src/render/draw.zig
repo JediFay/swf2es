@@ -520,7 +520,7 @@ fn put4(s: P, d: P, opaque_bits: u32) P {
 }
 
 /// Source over the row, a clear source pixel leaving its destination be: whether one was put.
-fn overRow(dst: []u32, src: []const u32, opaque_bits: u32) bool {
+pub fn overRow(dst: []u32, src: []const u32, opaque_bits: u32) bool {
     var any: u32 = 0;
     var i: usize = 0;
     while (i + lanes <= dst.len) : (i += lanes) {

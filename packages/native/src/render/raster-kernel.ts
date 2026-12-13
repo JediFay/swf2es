@@ -24,9 +24,9 @@
 // only ever a cache of them. A texture of one colour is held as one texel.
 //
 // The module draws a band of the target at a time and each band's pixels
-// are taken before the next is drawn, so the instance never holds the
-// target: its memory, 128 MiB at most, is the draw's geometry and its
-// textures'. What it still cannot take is a draw whose textures do not
+// are taken before the next is drawn. A draw composited over a small
+// destination holds that rectangle in the instance, for a single copy
+// back. What it still cannot take is a draw whose textures do not
 // fit there together with its geometry: one texture past some 30 million
 // texels (5,800 a side, or 8,192 by 4,096), or several that large in one
 // draw, which a GPU with the texture memory draws.
@@ -57,6 +57,8 @@ interface RasterExports {
   resetArena(bytes: number): number;
   rasterDraw(params: number): number;
   rasterBand(): number;
+  rasterDestination(): number;
+  rasterOver(opaque: number): number;
   rasterBands(): number;
   rasterBandAt(index: number): number;
   rasterKeep(bytes: number): number;
@@ -281,6 +283,11 @@ export class RasterKernel {
   private width = 0;
   private height = 0;
   private samples = 1;
+  /** A nonzero stride asks to composite the draw over part of the output. */
+  private stride = 0;
+  private first = 0;
+  private opaque = false;
+  private written = false;
   private readonly view = new Float32Array(4);
   private unit = 1;
   private clear = 0;
@@ -787,6 +794,43 @@ export class RasterKernel {
   }
 
   /**
+   * Like finish, compositing this draw over a rectangle of `into` starting
+   * at `first`, one row every `stride` words. True if any pixel was
+   * written, false for all clear, null if unavailable. On null, nothing
+   * changed and the caller can still finish the draw as a snapshot.
+   */
+  tryOver(into: Uint32Array, first: number, stride: number, opaque: boolean): boolean | null {
+    if (
+      this.host ||
+      this.width * this.height > 1024 * 1024 ||
+      !Number.isSafeInteger(first) ||
+      first < 0 ||
+      !Number.isSafeInteger(stride) ||
+      stride < this.width ||
+      stride < 1 ||
+      first + (this.height - 1) * stride + this.width > into.length
+    ) {
+      return null;
+    }
+    this.stride = stride;
+    this.first = first;
+    this.opaque = opaque;
+    try {
+      if (!this.run(into)) {
+        return null;
+      }
+      this.forget();
+      return this.written;
+    } catch {
+      this.letGo();
+      return null;
+    } finally {
+      this.stride = 0;
+      measureInstance(this.wasm);
+    }
+  }
+
+  /**
    * The instance let go of, and its memory with it, the textures' copies
    * too, the threads' as well; the next draw makes another, and copies in
    * the textures it names.
@@ -908,6 +952,10 @@ export class RasterKernel {
       return answer === OUT_OF_MEMORY ? OUT_OF_MEMORY : REFUSED;
     }
 
+    if (this.stride) {
+      return this.over(into, wasm);
+    }
+
     // Setting the draw up may have grown the memory; its bands allocate nothing, and each
     // one's pixels are taken before the next is drawn over them.
     this.refresh();
@@ -922,6 +970,27 @@ export class RasterKernel {
       rows += many;
     }
 
+    return READY;
+  }
+
+  /** The destination alone crosses in and out. No snapshot or second instance. */
+  private over(into: Uint32Array, wasm: RasterExports): number {
+    const address = wasm.rasterDestination();
+    if (!address) {
+      return REFUSED;
+    }
+    this.refresh();
+    const { width, height, first, stride, words } = this;
+    const start = address >> 2;
+    copyRows(words, start, width, into, first, stride, width, height);
+    const result = wasm.rasterOver(this.opaque ? 1 : 0);
+    if (!result) {
+      return REFUSED;
+    }
+    this.written = result === 2;
+    if (this.written) {
+      copyRows(into, first, stride, words, start, width, width, height);
+    }
     return READY;
   }
 
@@ -1710,4 +1779,32 @@ function same(a: RasterTexture, b: RasterTexture): boolean {
     solid(a) === solid(b) &&
     (!solid(a) || a.fill === b.fill)
   );
+}
+
+/** Narrow clipped draws need no pair of typed array views for every row. */
+function copyRows(
+  dst: Uint32Array,
+  to: number,
+  pitch: number,
+  src: Uint32Array,
+  from: number,
+  stride: number,
+  width: number,
+  height: number,
+): void {
+  if (width === stride && width === pitch) {
+    dst.set(src.subarray(from, from + width * height), to);
+    return;
+  }
+  for (let y = 0; y < height; y++) {
+    if (width <= 32) {
+      for (let x = 0; x < width; x++) {
+        dst[to + x] = src[from + x];
+      }
+    } else {
+      dst.set(src.subarray(from, from + width), to);
+    }
+    to += pitch;
+    from += stride;
+  }
 }
