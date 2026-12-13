@@ -1810,17 +1810,18 @@ export class Runtime {
 
     let f = typeof o === "object" ? byMethod.get(method) : undefined;
     if (!f) {
+      const checked = (method as CountedMethod).$min !== undefined;
       f = this.newFunctionObject(
-        (method as CountedMethod).$min === undefined
-          ? method.bind(o)
-          : (...args: Value[]) => this.callBound(method, o, args),
+        checked ? (...args: Value[]) => this.callBound(method, o, args) : method.bind(o),
         null,
       );
       // Its length is the method's declared parameters, not the wrapper's: a
       // native's from its ABC, a compiled method's from the parameters it declares.
       f.$length = (method as CountedMethod).$length ?? method.length;
       f.$id = (method as Method & { $id?: number }).$id ?? 0;
-      f.$closure = true;
+      // A checked native already has a wrapper. An extra frame can put
+      // its caller beyond the stack that codeDomain sees.
+      f.$closure = checked ? "checked" : "bound";
       // Whose method it is, for moduleOf.
       f.$of = this.receiverTraits(o) ?? traits;
       if (typeof o === "object") {
@@ -2400,7 +2401,7 @@ export class Runtime {
     let r: Value;
     if (f !== null && typeof f === "object") {
       if (f.$f) {
-        if (f.$closure) {
+        if (f.$closure === "bound") {
           r = this.callClosure(f.$f, args);
           return r;
         }
