@@ -34,6 +34,7 @@ const names = [
   "varied2",
   "filtered",
   "filtered4",
+  "map",
   "into",
   "into4",
   "intoSmall",
@@ -193,7 +194,7 @@ async function measure(dir: string | null): Promise<Result[]> {
         } else {
           const small = name === "small" || name === "small2";
           const over = name.startsWith("into");
-          const size = small || name === "intoSmall" ? 16 : name === "intoLarge" ? 1024 : 512;
+          const size = small || name === "intoSmall" ? 16 : name === "map" ? 32 : name === "intoLarge" ? 1024 : 512;
           const cpu = cpuDrawer();
           const o = new ShapeObject(null);
           const ink = o.drawing = new Drawing();
@@ -202,14 +203,27 @@ async function measure(dir: string | null): Promise<Result[]> {
           ink.drawRect(0, 0, side, side);
           ink.endFill();
           o.invalidate(CONTENT);
-          if (name === "filtered" || name === "filtered4") {
+          if (name === "filtered" || name === "filtered4" || name === "map") {
             const { Container } = await import("/player/display/container.js");
             const { filterDefaults } = await import("/player/display/filters.js");
             const container = new Container();
-            o.filters = [{ ...filterDefaults("blur"), blurX: 4, blurY: 4 }];
+            // The map stays a single colour. Only a small part of it
+            // shifts the shape left by one pixel.
+            o.filters = name === "map" ? [{
+              ...filterDefaults("displacementMap"),
+              mapBitmap: { $store: new BitmapStore(1024, 1024, true, 0xffc08000) },
+              mapPoint: [-128, -512], componentX: 1, scaleX: 4,
+            }] : [{ ...filterDefaults("blur"), blurX: 4, blurY: 4 }];
             container.addChildAt(o, 0);
             const n = name === "filtered4" ? 4 : 1;
-            measure(name, 4, () => cpu.snapshot(container, m, size, size, n));
+            const draw = () => cpu.snapshot(container, m, size, size, n);
+            if (name === "map") {
+              const pixels = draw();
+              if (pixels[size - 2] !== 0xff602099 || pixels[size - 1] !== 0) {
+                throw new Error("map did not shift the shape");
+              }
+            }
+            measure(name, name === "map" ? 24 : 4, draw);
             if (cpu.filteredRects.length !== 4) {
               throw new Error("expected one filtered output");
             }

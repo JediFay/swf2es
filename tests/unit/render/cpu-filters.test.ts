@@ -411,3 +411,62 @@ test("the displacement kernel reads a thin map wider than a raster fill accepts"
   assert.deepEqual(draw(32768), draw(48));
   kernel.dispose();
 });
+
+test("a displacement copies only the map texels the layer can read", (t) => {
+  const kernel = new BitmapKernel();
+  const displace = t.mock.method(kernel, "displace");
+  const layer = objectPixels(random(SEED), 6, 5);
+  const draw = (width: number, height: number, x: number, y: number, pixels?: Uint32Array) => {
+    const f = filterDefaults("displacementMap");
+    f.mapBitmap = { $store: new BitmapStore(width, height, true, 0xffc08000) };
+    f.mapPoint = [x, y];
+    f.componentX = 1;
+    f.scaleX = 4;
+    const plan = planFilters([f], 1, 0);
+    assert.ok(plan);
+    const [pass] = plan.passes;
+    const filters = new Filters();
+    const textures = new Textures();
+    const map = pixels
+      ? textures.add(width, height, rgbaOf(pixels))
+      : textures.addFilled(width, height, 0xffc08000);
+    filters.add(pass.kind, pass.values, map.id);
+    const chain = filters.close();
+    assert.ok(chainRuns(filters, chain, textures));
+    const out = runChain(kernel, filters, chain, textures, layer.slice(), 6, 5);
+    assert.ok(out);
+    const call = displace.mock.calls.at(-1);
+    assert.ok(call);
+    const [, , , filter, input] = call.arguments;
+    return { point: filter.mapPoint, input, out };
+  };
+
+  const pixels = objectPixels(random(SEED), 12, 9);
+  const crop = draw(12, 9, -8, 2, pixels);
+  assert.deepEqual(crop.point, [0, 2]);
+  assert.deepEqual(crop.input, {
+    width: 4,
+    height: 3,
+    transparent: true,
+    pixels: Uint32Array.of(
+      ...pixels.slice(8, 12),
+      ...pixels.slice(20, 24),
+      ...pixels.slice(32, 36),
+    ),
+  });
+  const solid = draw(1024, 1024, -2, -1);
+  assert.deepEqual(solid.point, [0, 0]);
+  assert.equal(solid.input?.pixels.length, 6 * 5);
+  assert.deepEqual(solid.out, draw(6, 5, 0, 0).out);
+  for (const [x, y] of [
+    [6, 0],
+    [0, -9],
+    [0, Infinity],
+    [-Infinity, 0],
+  ]) {
+    const outside = draw(12, 9, x, y);
+    assert.equal(outside.input, null);
+    assert.deepEqual(outside.out, layer);
+  }
+  kernel.dispose();
+});

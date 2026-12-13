@@ -126,6 +126,8 @@ function textureRuns(
   if (
     data.source ||
     data.ramp ||
+    !Number.isInteger(data.width) ||
+    !Number.isInteger(data.height) ||
     !(data.width >= 1 && data.height >= 1 && data.width <= 2 ** 27 && data.height <= 2 ** 27) ||
     (width > 0 && (data.width !== width || data.height !== height))
   ) {
@@ -563,12 +565,30 @@ function displacement(
     right > width || bottom > height
       ? cut(source, { x: 0, y: 0, width: Math.max(right, width), height: Math.max(bottom, height) })
       : source;
+  // A map can be far larger than the draw and held as a single colour.
+  // Each output pixel reads just the map texel at its offset from the
+  // map point. Convert only those texels, moving the point along by the
+  // rows and columns cut from the start. A point off the layer in either
+  // direction may leave no map at all.
+  let px = v[at + 21];
+  let py = v[at + 22];
+  const sx = Math.max(0, -px);
+  const sy = Math.max(0, -py);
+  const w = Math.min(data.width - sx, area.width - Math.max(0, px));
+  const h = Math.min(data.height - sy, area.height - Math.max(0, py));
+  let map: BitmapSource | null = null;
+  if (w > 0 && h > 0 && Number.isInteger(px) && Number.isInteger(py)) {
+    map = { width: w, height: h, transparent: true, pixels: wordsOf(data, w, h, sx, sy) };
+    px += sx;
+    py += sy;
+  }
+
   const displaced = kernel.displace(
     input,
     box,
     area,
     {
-      mapPoint: [v[at + 21], v[at + 22]],
+      mapPoint: [px, py],
       componentX: channelOf(v, at),
       componentY: channelOf(v, at + 4),
       scaleX: v[at + 8],
@@ -578,12 +598,7 @@ function displacement(
       color: (straight(11) << 16) | (straight(12) << 8) | straight(13),
       alpha: (a + 0.5) / 255,
     },
-    {
-      width: data.width,
-      height: data.height,
-      transparent: true,
-      pixels: wordsOf(data, data.width * data.height),
-    },
+    map,
   );
   if (!displaced) {
     return null;
@@ -709,18 +724,22 @@ function place(
   }
 }
 
-/** A texture's first `count` texels as premultiplied ARGB words, from its RGBA bytes or its one colour. */
-function wordsOf(data: TextureData, count: number): Uint32Array {
-  const words = new Uint32Array(count);
+/** A rectangle of premultiplied ARGB words from a texture's RGBA bytes or its one colour. */
+function wordsOf(data: TextureData, width: number, height = 1, x = 0, y = 0): Uint32Array {
+  const words = new Uint32Array(width * height);
   const pixels = data.pixels as Uint8Array | null;
   if (!pixels) {
     words.fill((data.fill ?? 0) >>> 0);
     return words;
   }
 
-  for (let k = 0, at = 0; k < count; k++, at += 4) {
-    words[k] =
-      ((pixels[at + 3] << 24) | (pixels[at] << 16) | (pixels[at + 1] << 8) | pixels[at + 2]) >>> 0;
+  for (let j = 0, k = 0; j < height; j++) {
+    let at = ((j + y) * data.width + x) * 4;
+    for (let i = 0; i < width; i++, at += 4) {
+      words[k++] =
+        ((pixels[at + 3] << 24) | (pixels[at] << 16) | (pixels[at + 1] << 8) | pixels[at + 2]) >>>
+        0;
+    }
   }
 
   return words;
