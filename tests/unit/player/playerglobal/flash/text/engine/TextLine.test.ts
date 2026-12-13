@@ -54,3 +54,36 @@ test("a graphic assigned its own holder reports #2024 after detaching the old ch
   assert.ok(rt.getProperty(element, graphic) === holder);
   assert.equal(rt.getProperty(child, rt.publicName("parent")), null);
 });
+
+test("deep mirrors refuse an oversized line before installing a partial region vector", async () => {
+  const rt = await runtime();
+  const format = rt.construct(rt.classNamed("flash.text.engine::ElementFormat"));
+  const mirror = rt.construct(rt.classNamed("flash.events::EventDispatcher"));
+  const vector = rt.applyType(rt.classNamed("__AS3__.vec::Vector"), [
+    rt.classNamed("flash.text.engine::ContentElement"),
+  ]);
+  const group = rt.classNamed("flash.text.engine::GroupElement");
+  const text = rt.classNamed("flash.text.engine::TextElement");
+  let items = [];
+  for (let i = 0; i < 257; i++) {
+    items.push(rt.construct(text, "a", format));
+  }
+
+  for (let depth = 0; depth < 256; depth++) {
+    const children = vector.$it.instance();
+    children.$a = items;
+    items = [rt.construct(group, children, null, mirror)];
+  }
+
+  const block = rt.construct(rt.classNamed("flash.text.engine::TextBlock"), items[0]);
+  const create = rt.publicName("createTextLine");
+  assert.throws(
+    () => rt.callProperty(block, create),
+    (error) => rt.toString(error).includes("#1000"),
+  );
+  assert.equal(rt.getProperty(block, rt.publicName("firstLine")), null);
+
+  // The same content is usable at a width that fits a single leaf.
+  const line = rt.callProperty(block, create, null, 1, 0, true);
+  assert.equal(rt.getProperty(line, rt.publicName("mirrorRegions")).$a.length, 256);
+});

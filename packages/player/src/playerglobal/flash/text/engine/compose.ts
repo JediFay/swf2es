@@ -234,31 +234,40 @@ export class Cursor {
   }
 }
 
+// Group depth times leaf count can dwarf the actual text. In node,
+// 65,536 regions and their rectangles retain about 16 MiB. Refuse a
+// larger line before publishing it with an incomplete region vector.
+const MAX_REGIONS = 65536;
+
 function addMirrors(
   line: ComposedLine,
   groups: Element[] | undefined,
   child: Element,
   first: number,
   end: number,
-): void {
+): boolean {
   // Trailing spaces and hard breaks have atoms but no mirror area.
   if (line.edges[first] >= line.width) {
-    return;
+    return true;
   }
 
   line.mirrors ??= [];
   const regions = line.mirrors;
-  // A deep stack of mirrored groups can multiply even a short line.
-  const limit = 1000000;
+  if (regions.length + (groups?.length ?? 0) + (child.$eventMirror ? 1 : 0) > MAX_REGIONS) {
+    return false;
+  }
+
   if (groups) {
-    for (let i = 0; i < groups.length && regions.length < limit; i++) {
+    for (let i = 0; i < groups.length; i++) {
       regions.push({ element: groups[i], first, end });
     }
   }
 
-  if (child.$eventMirror && regions.length < limit) {
+  if (child.$eventMirror) {
     regions.push({ element: child, first, end });
   }
+
+  return true;
 }
 
 const mark = /\p{Mark}/u;
@@ -294,7 +303,12 @@ function atomEnd(text: string, start: number, code: number): number {
   return end;
 }
 
-export type Composition = ComposedLine | "complete" | "insufficientWidth" | "unformatted";
+export type Composition =
+  | ComposedLine
+  | "complete"
+  | "insufficientWidth"
+  | "unformatted"
+  | "tooManyRegions";
 
 export function compose(
   block: Element,
@@ -497,8 +511,8 @@ export function compose(
       const height = child.$elementHeight ?? 15;
       line.graphics.set(atom++, { holder: child.$holder, height });
       line.totalAscent = Math.max(line.totalAscent, height);
-      if (groups?.length || mirrored) {
-        addMirrors(line, groups, child, first, atom);
+      if ((groups?.length || mirrored) && !addMirrors(line, groups, child, first, atom)) {
+        return "tooManyRegions";
       }
 
       continue;
@@ -565,8 +579,8 @@ export function compose(
       atom++;
     }
 
-    if (groups?.length || mirrored) {
-      addMirrors(line, groups, child, first, atom);
+    if ((groups?.length || mirrored) && !addMirrors(line, groups, child, first, atom)) {
+      return "tooManyRegions";
     }
 
     if (run) {

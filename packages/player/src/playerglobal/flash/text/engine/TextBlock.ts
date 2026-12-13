@@ -270,9 +270,12 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       }
 
       const data = compose(this, begin, width, offset, fit);
-      if (data === "unformatted") {
-        reportUnformatted(s);
-        return null;
+      switch (data) {
+        case "unformatted":
+          reportUnformatted(s);
+          return null;
+        case "tooManyRegions":
+          throw s.rt.error("flash.errors::MemoryError", 1000);
       }
 
       if (typeof data === "string") {
