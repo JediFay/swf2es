@@ -220,9 +220,23 @@ export function nodeRasterThreads(
     threads,
     minSamples: options.minSamples,
     start(receive, failed) {
-      const worker = new Worker(new URL("./node-raster-thread.js", import.meta.url));
-      worker.unref();
-      worker.on("message", receive);
+      // An eval or stdin script may have set an input type, invalid for a worker file.
+      const execArgv = process.execArgv.filter(
+        (arg, i, args) =>
+          arg !== "--input-type" &&
+          !arg.startsWith("--input-type=") &&
+          args[i - 1] !== "--input-type",
+      );
+      const worker = new Worker(
+        new URL("./node-raster-thread.js", import.meta.url),
+        execArgv.length === process.execArgv.length ? undefined : { execArgv },
+      );
+      worker.on("message", (message) => {
+        // Listening refs the port. Keep it alive through the answer to PING, even
+        // when awaiting startThreads is all that the caller has left to do.
+        worker.unref();
+        receive(message);
+      });
       worker.on("error", failed);
       worker.on("exit", failed);
       return {

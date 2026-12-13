@@ -6,6 +6,7 @@
 // the bands a thread fails or never takes drawn by the caller; and the
 // threads' lifetime, from the first large draw to `dispose`.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import {
   RASTER_GL_ADD,
@@ -629,6 +630,28 @@ test("where memory is not shared between threads, none starts and the draw is dr
     } else {
       delete scope.crossOriginIsolated;
     }
+  }
+});
+
+test("node stays up to load the threads and exits with them idle", () => {
+  for (const flags of [[], ["--input-type=module"]]) {
+    const child = spawnSync(
+      process.execPath,
+      [
+        ...flags,
+        "-e",
+        `
+    import { RasterKernel } from "@swf2es/native/render";
+    import { nodeRasterThreads } from "@swf2es/player-hosts/node";
+    const kernel = new RasterKernel({threads: nodeRasterThreads({threads: 1})});
+    console.log(await kernel.startThreads());
+  `,
+      ],
+      { cwd: new URL(".", import.meta.url), encoding: "utf8", timeout: 5000 },
+    );
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(child.stdout.trim(), "1");
   }
 });
 
