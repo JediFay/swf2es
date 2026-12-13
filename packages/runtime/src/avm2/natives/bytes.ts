@@ -705,6 +705,16 @@ export function copyBytes(
   } else if (offset === 0 && count === source.length) {
     target.set(source, at);
   } else if (count < COPY_LOOP_LENGTH) {
+    // Two views can overlap even when their SharedArrayBuffer objects
+    // differ. Copy away from the unread bytes using absolute offsets.
+    if (target.byteOffset + at > source.byteOffset + offset) {
+      for (let i = count - 1; i >= 0; i--) {
+        target[at + i] = source[offset + i];
+      }
+
+      return;
+    }
+
     for (let i = 0; i < count; i++) {
       target[at + i] = source[offset + i];
     }
