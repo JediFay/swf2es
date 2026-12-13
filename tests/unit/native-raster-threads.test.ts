@@ -6,6 +6,7 @@
 // the bands a thread fails or never takes drawn by the caller; and the
 // threads' lifetime, from the first large draw to `dispose`.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import {
   RASTER_GL_ADD,
@@ -409,6 +410,86 @@ function inline(count: number, draw: (message: unknown, kernel: RasterKernel) =>
   return { host, started };
 }
 
+const onePixel: RasterTarget = {
+  width: 1,
+  height: 1,
+  samples: 1,
+  view: [2, 2, -1, -1],
+  unit: 1,
+  clear: 0xff336699,
+};
+
+function texturedPixel(fill: number, version: number): Step {
+  const quad = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
+  const texture: RasterTexture = {
+    id: 1,
+    generation: 1,
+    version,
+    width: 1,
+    height: 1,
+    pixels: null,
+    fill,
+  };
+  return (kernel) =>
+    kernel.fill(
+      quad,
+      new Uint32Array(4).fill(~0),
+      Uint32Array.of(0, 1, 2, 0, 2, 3),
+      identityRow(),
+      0,
+      0,
+      quad,
+      texture,
+    );
+}
+
+test("a worker delayed through a wrap of the claim tag cannot draw the new bands", () => {
+  for (const failOnce of [false, true]) {
+    type Draw = Parameters<RasterKernel["drawShared"]>[0];
+    let pending: Draw | undefined;
+    let delivered = false;
+    const late = inline(1, (message, worker) => {
+      const draw = message as Draw;
+      if (!pending) {
+        pending = draw;
+      } else if (pending.seq === draw.seq) {
+        // The input is shared, but the delayed message still names the red texture.
+        worker.drawShared(pending);
+        delivered = true;
+      }
+    });
+    const kernel = new RasterKernel({ threads: { ...late.host, minSamples: 0 } });
+    assert.equal(drawScene(kernel, onePixel, [texturedPixel(0xffff0000, 1)])[0], 0xffff0000);
+    for (let i = 1; i < 0x7fff; i++) {
+      drawScene(kernel, onePixel, []);
+    }
+
+    if (failOnce) {
+      // Refuse the new control block at the wrap. The retry still has to replace it.
+      const original = globalThis.SharedArrayBuffer;
+      try {
+        globalThis.SharedArrayBuffer = new Proxy(original, {
+          construct() {
+            throw new RangeError("Out of memory");
+          },
+        });
+        kernel.begin(onePixel);
+        assert.equal(kernel.finish(new Uint32Array(1)), false);
+      } finally {
+        globalThis.SharedArrayBuffer = original;
+      }
+    }
+
+    const green = [texturedPixel(0xff00ff00, 2)];
+    assert.equal(drawScene(kernel, onePixel, green)[0], 0xff00ff00);
+    const pixel = drawScene(kernel, onePixel, green);
+    assert.ok(delivered);
+    assert.equal(pixel[0], 0xff00ff00);
+    assert.equal(kernel.threadBands, 0);
+    kernel.dispose();
+  }
+});
+
 test("a shared draw carries immutable triangles even when the caller can keep a copy", () => {
   const target: RasterTarget = {
     width: 256,
@@ -632,6 +713,41 @@ test("where memory is not shared between threads, none starts and the draw is dr
   }
 });
 
+test("node stays up to load the threads and exits with them idle", () => {
+  const script = `
+    import { RasterKernel } from "@swf2es/native/render";
+    import { nodeRasterThreads } from "@swf2es/player-hosts/node";
+    const kernel = new RasterKernel({ threads: nodeRasterThreads({ threads: 1 }) });
+    console.log(await kernel.startThreads());
+  `;
+  function check(flags: string[], env = process.env) {
+    const child = spawnSync(process.execPath, [...flags, "-e", script], {
+      cwd: new URL(".", import.meta.url),
+      env,
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(child.stdout.trim(), "1");
+  }
+
+  check([]);
+  check(["--expose-gc"]);
+  check(["--input-type=module", "--expose-gc"]);
+  check(["--input_type=module"]);
+  check([], { ...process.env, NODE_OPTIONS: "--input-type=module" });
+  // A preload may post to the main thread before the kernel is ready.
+  const preload = `
+    import { parentPort } from "node:worker_threads";
+    if (parentPort) {
+      parentPort.postMessage("preloading");
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  `;
+  check([`--import=data:text/javascript,${encodeURIComponent(preload)}`]);
+});
+
 test("threads started ahead load, and exit as their kernel is disposed", async () => {
   const exits: Promise<void>[] = [];
   const node = nodeRasterThreads({ threads: 2 });
@@ -693,6 +809,129 @@ test("a band the caller fails ends the draw at once, and the threads draw the ne
     assert.deepEqual(drawScene(kernel, target, steps), expected);
   }
 
+  kernel.dispose();
+});
+
+test("a failed post leaves the earlier worker's bands and later draws intact", () => {
+  let posts = 0;
+  const threads = inline(2, (message, worker) => {
+    if (++posts === 2) {
+      throw new Error("Cannot post the draw");
+    }
+
+    worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]);
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 0 } });
+  for (const version of [1, 2]) {
+    const color = 0xff000000 + version;
+    assert.equal(drawScene(kernel, onePixel, [texturedPixel(color, version)])[0], color);
+    assert.equal(kernel.threads, 1);
+    assert.equal(kernel.threadBands, version);
+    assert.ok(threads.started[1]?.ended);
+  }
+
+  kernel.dispose();
+  assert.ok(threads.started.every((thread) => thread.ended));
+});
+
+test("a failed release or termination cannot strand a thread or pending startup", {
+  timeout: 2000,
+}, async () => {
+  let started = 0;
+  let ended = 0;
+  const host: RasterThreadHost = {
+    threads: 3,
+    start(receive) {
+      const id = started++;
+      return {
+        post(message) {
+          if (message === "ping" && id === 0) {
+            receive("ready");
+          } else if (message === "release") {
+            throw new Error("Cannot post the release");
+          }
+        },
+        terminate() {
+          ended++;
+          if (id !== 1) {
+            throw new Error("Already ended");
+          }
+        },
+      };
+    },
+  };
+  const kernel = new RasterKernel({ threads: host });
+  const loading = kernel.startThreads();
+  assert.equal(kernel.threads, 1);
+  kernel.release();
+  assert.equal(kernel.threads, 0);
+  assert.equal(ended, 1);
+  kernel.dispose();
+  assert.equal(ended, 3);
+  assert.equal(await loading, 0);
+});
+
+test("a thread count that cannot count down starts none", { timeout: 2000 }, async () => {
+  for (const threads of [Number.NaN, Number.POSITIVE_INFINITY, 1e30]) {
+    let attempts = 0;
+    const kernel = new RasterKernel({
+      threads: {
+        threads,
+        start() {
+          attempts++;
+          throw new Error("unexpected worker");
+        },
+      },
+    });
+    assert.equal(await kernel.startThreads(), 0);
+    assert.equal(attempts, 0);
+    kernel.dispose();
+  }
+});
+
+test("disposing a thread before its first reply settles startup", { timeout: 2000 }, async () => {
+  const kernel = new RasterKernel({
+    threads: { threads: 1, start: () => ({ post() {}, terminate() {} }) },
+  });
+  const loading = kernel.startThreads();
+  kernel.dispose();
+  assert.equal(await loading, 0);
+});
+
+test("a stalled thread never sees the retry after the caller runs out of memory", (t) => {
+  let posts = 0;
+  const threads = inline(1, (message) => {
+    if (++posts === 2) {
+      // Hold the first band of the failing attempt indefinitely.
+      Atomics.add(new Int32Array((message as { control: SharedArrayBuffer }).control), 0, 1);
+    }
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 0 } });
+  drawScene(kernel, onePixel, [texturedPixel(0xffff0000, 1)]);
+
+  // The spare texture makes the caller retry on OUT_OF_MEMORY.
+  const wasm = exportsOf(kernel);
+  const draw = wasm.rasterDraw as (input: number) => number;
+  let retry = false;
+  (kernel as unknown as { wasm: Record<string, unknown> }).wasm = {
+    ...wasm,
+    rasterDraw(input: number) {
+      if (!retry) {
+        retry = true;
+        return 1;
+      }
+
+      return draw(input);
+    },
+  };
+  let now = 0;
+  t.mock.method(Date, "now", () => (now += 6000));
+  const result = drawScene(kernel, onePixel, []);
+  assert.equal(result[0], onePixel.clear);
+  assert.equal(posts, 2);
+  assert.equal(kernel.threads, 0);
+  assert.deepEqual(drawScene(kernel, onePixel, []), result);
+  assert.ok(threads.started[0]?.ended);
   kernel.dispose();
 });
 
