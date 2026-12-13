@@ -484,9 +484,9 @@ export class RasterPool {
   }
 
   /**
-   * The shared copies past SHARED_TEXTURE_BYTES let go of, but those of
-   * `named`: a thread holds a copy of its own once it has drawn with one,
-   * so the shared copy is needed only to copy from again.
+   * Trim shared copies beyond SHARED_TEXTURE_BYTES, keeping those of
+   * `named`. Tell workers to drop their copies now too. Once the shared
+   * entry is gone, removing the texture later cannot find it to do so.
    */
   private trim(named: Map<number, number>): void {
     let bytes = 0;
@@ -501,7 +501,7 @@ export class RasterPool {
 
       if (!named.has(id) && texture.pixels) {
         bytes -= texture.pixels.byteLength;
-        this.shared.delete(id);
+        this.drop(id);
       }
     }
   }

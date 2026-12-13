@@ -70,6 +70,39 @@ test("a Shape drawn into a BitmapData is drawn on the CPU and composited into th
   assert.ok(!drawer.held);
 });
 
+test("destroy lets go of the view's uploads even when the host keeps the CPU drawer", async () => {
+  const drawer = cpuDrawer();
+  const state = drawer as unknown as {
+    view: { textures: { heldBytes: number }; geometries: { count: number } } | null;
+  };
+  const store = new BitmapStore(256, 256, true, 0xff123456);
+  store.pixels[0] = RED;
+  const source = new BitmapObject(store);
+  assert.equal(drawer.snapshot(source, identity, 1, 1, 1)[0], RED);
+  assert.equal(state.view?.textures.heldBytes, 256 * 256 * 4);
+  assert.equal(state.view?.geometries.count, 1);
+
+  drawer.destroy();
+  drawer.destroy();
+  drawer.frame();
+  assert.ok(!drawer.held);
+  assert.equal(await drawer.startThreads(), 0);
+  assert.equal(state.view?.textures.heldBytes ?? 0, 0);
+  assert.equal(state.view?.geometries.count ?? 0, 0);
+
+  // The host can still use the drawer on the caller's thread. No
+  // handle or texture from its old view may be used for a new draw.
+  store.pixels[0] = 0xffabcdef;
+  store.changed();
+  const target = new BitmapStore(1, 1, true, 0);
+  assert.ok(drawer.drawInto(target, source, identity, 0, 0, 1, 1, 1));
+  assert.equal(target.readable[0], 0xffabcdef);
+  drawer.destroy();
+  assert.equal(drawer.snapshot(square(undefined, 0, 0), identity, 1, 1, 1)[0], RED);
+  drawer.destroy();
+  assert.equal(drawer.refused + drawer.unsupported, 0);
+});
+
 test("its snapshot and plain source over use premultiplied ARGB", () => {
   const drawer = cpuDrawer();
   const pixels = drawer.snapshot(square({ type: "solid", color: 0x80ff0000 }), identity, 4, 4, 1);

@@ -331,6 +331,39 @@ function gradient(f: Frame, data: GeometryData, texture: number, how: Gradient =
   return row;
 }
 
+test("matching texture ids and revisions in another registry are different uploads", () => {
+  for (const drainsRegistries of [true, false]) {
+    const backend = new CpuBackend({ drainsRegistries });
+    const scene = (bytes: number[]) => {
+      const f = frame();
+      f.backend = backend;
+      const rgba = Uint8Array.from(bytes);
+      const id = f.textures.add(1, 1, rgba).id;
+      if (!drainsRegistries) {
+        const texture = f.textures.get(id);
+        assert.ok(texture);
+        texture.pixels = null;
+        f.textures.provide(id, () => rgba);
+      }
+      fill(f, textured(0, 0, 1, 1), undefined, null, 0, id);
+      const ramp = f.textures.addRamp(recordOf([[0, ...bytes]]));
+      assert.ok(ramp);
+      gradient(f, textured(1, 0, 2, 1), ramp.id);
+      return f;
+    };
+    const red = scene(RED_BLUE.slice(0, 4));
+    const blue = scene(RED_BLUE.slice(4));
+    assert.deepEqual(draw(red, 2, 1), [RED, RED]);
+    assert.deepEqual(draw(blue, 2, 1), [BLUE, BLUE]);
+    const copies = backend.textureCopies;
+    assert.deepEqual(draw(blue, 2, 1), [BLUE, BLUE]);
+    assert.equal(backend.textureCopies, copies);
+    assert.deepEqual(draw(red, 2, 1), [RED, RED]);
+    assert.equal(backend.refused + backend.unsupported, 0);
+    backend.destroy();
+  }
+});
+
 test("reused geometry ids and mutable vertices always draw their current triangles", () => {
   const f = frame();
   const data = rectangle(0, 0, 1, 1);

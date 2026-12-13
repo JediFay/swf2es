@@ -53,7 +53,7 @@ export class CpuDrawer implements Drawer {
   /** Not drawn into stores at the display's resolution: those are a GPU view's own. */
   readonly displayDraws = false;
   private readonly backend: CpuBackend;
-  private readonly view: RenderView;
+  private view: RenderView | null = null;
   /** Draws that left something out or were drawn as nothing, for what the CPU does not draw. */
   private undrawn = 0;
   /** Draws wider or taller than the texture limit even at a sample a pixel, drawn as nothing. */
@@ -71,10 +71,15 @@ export class CpuDrawer implements Drawer {
       subpixelBits: options.subpixelBits,
       threads: options.threads,
     });
+    this.openView();
+  }
+
+  private openView(): RenderView {
     // The stage's size, colour and samples are a stage frame's, which it never draws. Its
     // quality stays HIGH: in a draw only a ShaderFilter's whole-pixel smoothing reads it
     // (WHOLE_ALIASED at LOW), which the CPU does not run.
-    this.view = new RenderView({ width: 1, height: 1, backend: this.backend });
+    this.view ??= new RenderView({ width: 1, height: 1, backend: this.backend });
+    return this.view;
   }
 
   /**
@@ -156,10 +161,11 @@ export class CpuDrawer implements Drawer {
     }
 
     const unsupported = backend.unsupported;
-    const texts = this.view.undrawnTexts;
+    const view = this.openView();
+    const texts = view.undrawnTexts;
     this.busy = true;
-    const pixels = this.view.snapshot(o, m, width, height, samples);
-    if (backend.unsupported !== unsupported || this.view.undrawnTexts !== texts) {
+    const pixels = view.snapshot(o, m, width, height, samples);
+    if (backend.unsupported !== unsupported || view.undrawnTexts !== texts) {
       this.undrawn++;
     }
 
@@ -187,12 +193,13 @@ export class CpuDrawer implements Drawer {
       return false;
     }
     const unsupported = backend.unsupported;
-    const texts = this.view.undrawnTexts;
+    const view = this.openView();
+    const texts = view.undrawnTexts;
     this.busy = true;
     // As with snapshot, a refused or unsupported draw is transparent.
     // Count it once, without asking drawObject to retry the same plan.
-    this.view.drawOver(backend, o, m, width, height, samples, output);
-    if (backend.unsupported !== unsupported || this.view.undrawnTexts !== texts) {
+    view.drawOver(backend, o, m, width, height, samples, output);
+    if (backend.unsupported !== unsupported || view.undrawnTexts !== texts) {
       this.undrawn++;
     }
     return true;
@@ -204,7 +211,7 @@ export class CpuDrawer implements Drawer {
    * IDLE_FRAMES of them, its memory with it, the next draw making another.
    */
   frame(): void {
-    this.view.endFrame();
+    this.view?.endFrame();
     if (!this.backend.held) {
       this.idleFrames = 0;
       this.busy = false;
@@ -219,9 +226,14 @@ export class CpuDrawer implements Drawer {
     }
   }
 
-  /** What it holds let go of: the view, its tessellator, the kernel's instance and its threads. */
+  /**
+   * Release the view with its registries, including every texture's pixels.
+   * As for the kernel, a later draw starts fresh on the caller's thread.
+   */
   destroy(): void {
-    this.view.destroy();
+    const view = this.view;
+    this.view = null;
+    view?.destroy();
   }
 }
 

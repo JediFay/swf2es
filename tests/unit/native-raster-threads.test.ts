@@ -419,15 +419,20 @@ const onePixel: RasterTarget = {
   clear: 0xff336699,
 };
 
-function texturedPixel(fill: number, version: number): Step {
+function texturedPixel(
+  fill: number,
+  version: number,
+  id = 1,
+  pixels: Uint8Array | null = null,
+): Step {
   const quad = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
   const texture: RasterTexture = {
-    id: 1,
+    id,
     generation: 1,
     version,
     width: 1,
     height: 1,
-    pixels: null,
+    pixels,
     fill,
   };
   return (kernel) =>
@@ -442,6 +447,32 @@ function texturedPixel(fill: number, version: number): Step {
       texture,
     );
 }
+
+test("trimming a shared texture drops the worker's copy with it", () => {
+  const held: boolean[] = [];
+  const threads = inline(1, (message, worker) => {
+    const draw = message as Parameters<RasterKernel["drawShared"]>[0];
+    worker.drawShared(draw);
+    if (!held.length) {
+      // Make the first copy count as the entire shared budget without
+      // allocating that many bytes in each of the three memories.
+      const bytes = draw.textures[0].pixels;
+      assert.ok(bytes);
+      Object.defineProperty(bytes, "byteLength", { value: 32 << 20 });
+    }
+    held.push(worker.holdsTexture(1, 1, 1));
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 0 } });
+  const red = [texturedPixel(0, 1, 1, Uint8Array.of(255, 0, 0, 255))];
+  const blue = [texturedPixel(0, 1, 2, Uint8Array.of(0, 0, 255, 255))];
+  assert.equal(drawScene(kernel, onePixel, red)[0], 0xffff0000);
+  assert.equal(drawScene(kernel, onePixel, blue)[0], 0xff0000ff);
+  kernel.dropTexture(1);
+  assert.equal(drawScene(kernel, onePixel, blue)[0], 0xff0000ff);
+  assert.equal(drawScene(kernel, onePixel, red)[0], 0xffff0000);
+  assert.deepEqual(held, [true, false, false, true]);
+  kernel.dispose();
+});
 
 test("a worker delayed through a wrap of the claim tag cannot draw the new bands", () => {
   for (const failOnce of [false, true]) {
