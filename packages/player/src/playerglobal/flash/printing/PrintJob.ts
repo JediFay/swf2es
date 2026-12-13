@@ -2,7 +2,7 @@
 // area are in points. The actual destination is chosen in print() at send.
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
-import { canPrint, MAX_PPI, PrintDocument, type Sheet } from "../../../printing.js";
+import { A4, canPrint, MAX_PPI, PrintDocument, type Sheet } from "../../../printing.js";
 import type { Scripting } from "../../../scripting.js";
 
 type Value = avm2.Value;
@@ -17,7 +17,7 @@ const PAPER: Record<string, [number, number]> = {
   folio: [612, 936],
   env_10: [297, 684],
   env_monarch: [279, 540],
-  a4: [595, 842],
+  a4: [A4.width, A4.height],
   a5: [420, 595],
   a6: [298, 420],
   env_b5: [499, 709],

@@ -700,7 +700,9 @@ function operations(version: number): Operations {
     stopDrag(cx) {
       cx.host.stopDrag?.();
     },
-    getUrl,
+    getUrl(cx, url, target) {
+      getUrl(cx, url, target, version);
+    },
     getUrl2(cx, target, url, flags) {
       getUrl2(cx, target, url, flags, version);
     },
