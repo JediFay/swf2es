@@ -634,21 +634,18 @@ test("where memory is not shared between threads, none starts and the draw is dr
 });
 
 test("node stays up to load the threads and exits with them idle", () => {
-  for (const flags of [[], ["--input-type=module"]]) {
-    const child = spawnSync(
-      process.execPath,
-      [
-        ...flags,
-        "-e",
-        `
+  const script = `
     import { RasterKernel } from "@swf2es/native/render";
     import { nodeRasterThreads } from "@swf2es/player-hosts/node";
-    const kernel = new RasterKernel({threads: nodeRasterThreads({threads: 1})});
+    const kernel = new RasterKernel({ threads: nodeRasterThreads({ threads: 1 }) });
     console.log(await kernel.startThreads());
-  `,
-      ],
-      { cwd: new URL(".", import.meta.url), encoding: "utf8", timeout: 5000 },
-    );
+  `;
+  for (const flags of [[], ["--expose-gc"], ["--input-type=module", "--expose-gc"]]) {
+    const child = spawnSync(process.execPath, [...flags, "-e", script], {
+      cwd: new URL(".", import.meta.url),
+      encoding: "utf8",
+      timeout: 5000,
+    });
     assert.ifError(child.error);
     assert.equal(child.status, 0, child.stderr);
     assert.equal(child.stdout.trim(), "1");
