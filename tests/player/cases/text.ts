@@ -1270,6 +1270,15 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "text-mirror-direction",
+    swf: (abc) => bare(abc, 1, "TextMirrorDirectionTest"),
+    script: "TextMirrorDirectionTest",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "text-line-reuse",
     swf: (abc) => bare(abc, 1, "TextLineReuseTest", 120, 45),
     script: "TextLineReuseTest",

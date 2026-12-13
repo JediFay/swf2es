@@ -140,6 +140,7 @@ export interface Direction {
   levels: Uint8Array;
   logical: Uint32Array;
   visual: Uint32Array;
+  trailing: number;
 }
 
 export function reorder(line: ComposedLine, level: number): void {
@@ -286,7 +287,7 @@ export function reorder(line: ComposedLine, level: number): void {
   }
   line.runs = runs;
   line.edges = edges;
-  line.bidi = { levels, logical, visual };
+  line.bidi = { levels, logical, visual, trailing };
 }
 
 function hasRtl(run: { text: string }): boolean {

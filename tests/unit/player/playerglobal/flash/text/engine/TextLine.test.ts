@@ -69,6 +69,7 @@ test("deep mirrors refuse an oversized line before installing a partial region v
     items.push(rt.construct(text, "a", format));
   }
 
+  const leaves = items;
   rt.setProperty(items[1], rt.publicName("text"), "a\u200b");
   for (let depth = 0; depth < 256; depth++) {
     const children = vector.$it.instance();
@@ -104,4 +105,16 @@ test("deep mirrors refuse an oversized line before installing a partial region v
   assert.equal(rt.getProperty(block, rt.publicName("firstLine")), null);
   assert.equal(rt.getProperty(block, rt.publicName("textLineCreationResult")), "emergency");
   assert.equal(rt.callProperty(block, rt.publicName("findNextAtomBoundary"), 1), 2);
+
+  // The 130 nonempty leaves fit in logical order. Each splits into
+  // two visual regions, taking the 256 mirrored groups over the limit.
+  const value = rt.publicName("text");
+  for (let i = 0; i < leaves.length; i++) {
+    rt.setProperty(leaves[i], value, i >= 130 ? "" : i % 2 ? "\u05d1b" : "a\u05d0");
+  }
+  assert.throws(
+    () => rt.callProperty(block, create),
+    (error) => rt.toString(error).includes("#1000"),
+  );
+  assert.equal(rt.getProperty(block, rt.publicName("firstLine")), null);
 });

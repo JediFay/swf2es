@@ -277,7 +277,7 @@ function addMirrors(
   end: number,
 ): boolean {
   // Trailing spaces and hard breaks have atoms but no mirror area.
-  if (line.edges[first] >= line.width) {
+  if (line.bidi ? first >= line.bidi.trailing : line.edges[first] >= line.width) {
     return true;
   }
 
@@ -300,6 +300,62 @@ function addMirrors(
   return true;
 }
 
+// AIR visits leaves in logical order. Within a leaf it emits one set
+// of mirrors per contiguous visual piece, from left to right. Reorder
+// once per leaf even if thousands of groups mirror the same atoms.
+function visualMirrors(line: ComposedLine): boolean {
+  const spans = line.mirrors;
+  const bidi = line.bidi;
+  if (!spans || !bidi) {
+    return true;
+  }
+
+  // Zero marks unmirrored atoms, including the trailing whitespace
+  // which may now sit on the left of the visible text.
+  const owner = new Uint32Array(line.count);
+  for (let i = 0; i < spans.length; i++) {
+    const { first, end } = spans[i];
+    if (!i || first !== spans[i - 1].first) {
+      owner.fill(i + 1, first, Math.min(end, bidi.trailing));
+    }
+  }
+
+  type Piece = { first: number; end: number; next?: Piece };
+  const pieces: (Piece | undefined)[] = new Array(spans.length + 1);
+  let count = 0;
+  for (let end = line.count; end > 0; ) {
+    let first = end - 1;
+    const leaf = owner[bidi.logical[first]];
+    while (first && owner[bidi.logical[first - 1]] === leaf) {
+      first--;
+    }
+
+    if (leaf) {
+      if (++count > MAX_REGIONS) {
+        return false;
+      }
+      pieces[leaf] = { first, end, next: pieces[leaf] };
+    }
+
+    end = first;
+  }
+
+  const result: MirrorSpan[] = [];
+  for (let i = 0; i < spans.length; i++) {
+    for (let piece = pieces[i + 1]; piece; piece = piece.next) {
+      for (let j = i; j < spans.length && spans[j].first === spans[i].first; j++) {
+        if (result.length === MAX_REGIONS) {
+          return false;
+        }
+        result.push({ element: spans[j].element, first: piece.first, end: piece.end });
+      }
+    }
+  }
+
+  line.mirrors = result.length ? result : undefined;
+  return true;
+}
+
 /** REMOVED handlers can change the mirrors after layout. Walk just
  * the leaves that fit, keeping the positions already measured. */
 export function refreshMirrors(block: Element, line: ComposedLine): boolean {
@@ -310,7 +366,10 @@ export function refreshMirrors(block: Element, line: ComposedLine): boolean {
   }
 
   if (!root.$elements) {
-    return !root.$eventMirror || addMirrors(line, undefined, root, 0, line.count);
+    return (
+      !root.$eventMirror ||
+      (addMirrors(line, undefined, root, 0, line.count) && visualMirrors(line))
+    );
   }
 
   const cursor = new Cursor(root, block);
@@ -319,7 +378,7 @@ export function refreshMirrors(block: Element, line: ComposedLine): boolean {
   while (atom < line.count) {
     const child = cursor.seek(line.starts[atom]);
     if (!child) {
-      return !cursor.exhausted;
+      return !cursor.exhausted && visualMirrors(line);
     }
 
     cursor.position += contentLength(child);
@@ -334,7 +393,7 @@ export function refreshMirrors(block: Element, line: ComposedLine): boolean {
     }
   }
 
-  return true;
+  return visualMirrors(line);
 }
 
 const mark = /\p{Mark}/u;
@@ -718,6 +777,9 @@ export function compose(
   line.rotation = block.$rotation ?? "rotate0";
   if (possibleRtl || block.$bidi === 1) {
     reorder(line, block.$bidi ?? 0);
+    if (line.mirrors && !visualMirrors(line)) {
+      return "tooManyRegions";
+    }
   }
   line.totalAscent = Math.max(line.totalAscent, line.ascent);
   line.bounds.yMin = -Math.ceil(line.totalAscent * 20) / 20;
