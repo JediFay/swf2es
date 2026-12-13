@@ -100,6 +100,79 @@ test("a destination showing part of a filter's result shows what the whole resul
   }
 });
 
+test("a displacement reads only a map that overlaps the visible output and keeps shared inputs", () => {
+  const red = 0xffff0000;
+  const blue = 0xff0000ff;
+  const pixels = Uint32Array.of(0, 0, 0, 0, 0, 0, red, blue);
+  const input = new BitmapStore(4, 2, true, 0, pixels);
+  let reads = 0;
+  const texel = Uint32Array.of(0xffc08000);
+  const map = new BitmapStore(1, 1, true, 0, texel, () => {
+    reads++;
+    return texel;
+  });
+  map.uploaded();
+  const output = new BitmapStore(1, 1, true, 0);
+  // Only (2, 1) of the source shows, one pixel right of the rect's origin.
+  const rect = { x: 1, y: 1, width: 3, height: 1 };
+  const filter = filterDefaults("displacementMap");
+  filter.componentX = 1;
+  filter.scaleX = 4;
+  for (const [x, y] of [
+    [0, 0],
+    [2, 0],
+    [1, -1],
+    [1, 1],
+    [Infinity, 0],
+    [1, -Infinity],
+  ]) {
+    filter.mapPoint = [x, y];
+    assert.ok(applyFilter(output, input, rect, -1, 0, filter, map));
+    assert.equal(output.readable[0], red);
+    assert.equal(reads, 0);
+    assert.ok(map.releasedPixels);
+  }
+
+  filter.mapPoint = [1, 0];
+  assert.ok(applyFilter(output, input, rect, -1, 0, filter, map));
+  assert.equal(output.readable[0], blue);
+  assert.equal(reads, 1);
+  assert.equal(map.readable, texel);
+  assert.equal(input.readable, pixels);
+  map.uploaded();
+  assert.ok(map.releasedPixels);
+});
+
+test("a displacement does not read a newer GPU copy of an offscreen map", () => {
+  const map = new BitmapStore(1, 1, true, 0);
+  let reads = 0;
+  map.drawnOnGpu({
+    version: 0,
+    read() {
+      reads++;
+      return Uint32Array.of(0xffc08000);
+    },
+    copy: () => false,
+    fill: () => false,
+    destroy: () => {},
+  });
+  const input = new BitmapStore(2, 1, true, 0, Uint32Array.of(0xffff0000, 0xff0000ff));
+  const output = new BitmapStore(1, 1, true, 0);
+  const filter = filterDefaults("displacementMap");
+  filter.componentX = 1;
+  filter.scaleX = 4;
+  const draw = (x: number) => {
+    filter.mapPoint = [x, 0];
+    assert.ok(applyFilter(output, input, { x: 0, y: 0, width: 2, height: 1 }, 0, 0, filter, map));
+    return output.readable[0];
+  };
+  assert.equal(draw(1), 0xffff0000);
+  assert.ok(map.newerOnGpu);
+  assert.equal(reads, 0);
+  assert.equal(draw(0), 0xff0000ff);
+  assert.equal(reads, 1);
+});
+
 test("a rect far larger than the destination is filtered as far as the destination shows", () => {
   const dest = new BitmapStore(1, 1, true, 0);
   const tiny = new BitmapStore(1, 1, true, 0xffffffff);

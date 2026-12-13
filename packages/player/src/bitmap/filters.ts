@@ -352,7 +352,23 @@ export function applyFilter(
     // Each pixel reads the source at itself moved by the map's channels there, (c - 128) × scale
     // / 256, between pixels linearly with weights in 256ths, past the rect as the mode says;
     // where the map is not, its own (displace.zig).
-    const pixels = bitmapKernel()?.displace(source, rect, shown, f, map);
+    // A map outside the part being written must stay on the GPU or
+    // in the library. Its point is relative to the original source rect.
+    const x = rect.x + f.mapPoint[0];
+    const y = rect.y + f.mapPoint[1];
+    const used =
+      map &&
+      x < shown.x + shown.width &&
+      x + map.width > shown.x &&
+      y < shown.y + shown.height &&
+      y + map.height > shown.y;
+    const pixels = bitmapKernel()?.displace(
+      source.kernelSource,
+      rect,
+      shown,
+      f,
+      used ? map.kernelSource : null,
+    );
     if (pixels) {
       write(dest, pixels, shown, shown, mx, my);
     }

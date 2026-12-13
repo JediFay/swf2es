@@ -5,6 +5,7 @@
 // c = min(255, (c' * floor(0xFF00 / a) + 127) >> 8), 0 for alpha 0. An
 // opaque bitmap keeps every alpha at 255.
 import {
+  type BitmapSource,
   WORDS_PLAIN,
   WORDS_PREMULTIPLY,
   WORDS_SOLID,
@@ -503,6 +504,24 @@ export class BitmapStore {
   get readable(): Uint32Array {
     this.lastRead = this.version;
     return this.read(true);
+  }
+
+  /**
+   * For a native kernel that only reads its input through `pixels`.
+   * Give it the store itself unless that getter would detach shared
+   * library pixels. Read them once for the duration of the call.
+   */
+  get kernelSource(): BitmapSource {
+    if (!this.shared) {
+      return this;
+    }
+
+    return {
+      width: this.width,
+      height: this.height,
+      transparent: this.transparent,
+      pixels: this.readable,
+    };
   }
 
   /**
