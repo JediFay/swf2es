@@ -444,30 +444,50 @@ function texturedPixel(fill: number, version: number): Step {
 }
 
 test("a worker delayed through a wrap of the claim tag cannot draw the new bands", () => {
-  type Draw = Parameters<RasterKernel["drawShared"]>[0];
-  let pending: Draw | undefined;
-  let delivered = false;
-  const late = inline(1, (message, worker) => {
-    const draw = message as Draw;
-    if (!pending) {
-      pending = draw;
-    } else if (pending.seq === draw.seq) {
-      // The input is shared, but the delayed message still names the red texture.
-      worker.drawShared(pending);
-      delivered = true;
+  for (const failOnce of [false, true]) {
+    type Draw = Parameters<RasterKernel["drawShared"]>[0];
+    let pending: Draw | undefined;
+    let delivered = false;
+    const late = inline(1, (message, worker) => {
+      const draw = message as Draw;
+      if (!pending) {
+        pending = draw;
+      } else if (pending.seq === draw.seq) {
+        // The input is shared, but the delayed message still names the red texture.
+        worker.drawShared(pending);
+        delivered = true;
+      }
+    });
+    const kernel = new RasterKernel({ threads: { ...late.host, minSamples: 0 } });
+    assert.equal(drawScene(kernel, onePixel, [texturedPixel(0xffff0000, 1)])[0], 0xffff0000);
+    for (let i = 1; i < 0x7fff; i++) {
+      drawScene(kernel, onePixel, []);
     }
-  });
-  const kernel = new RasterKernel({ threads: { ...late.host, minSamples: 0 } });
-  assert.equal(drawScene(kernel, onePixel, [texturedPixel(0xffff0000, 1)])[0], 0xffff0000);
-  for (let i = 1; i < 0x8000; i++) {
-    drawScene(kernel, onePixel, []);
-  }
 
-  const pixel = drawScene(kernel, onePixel, [texturedPixel(0xff00ff00, 2)]);
-  assert.ok(delivered);
-  assert.equal(pixel[0], 0xff00ff00);
-  assert.equal(kernel.threadBands, 0);
-  kernel.dispose();
+    if (failOnce) {
+      // Refuse the new control block at the wrap. The retry still has to replace it.
+      const original = globalThis.SharedArrayBuffer;
+      try {
+        globalThis.SharedArrayBuffer = new Proxy(original, {
+          construct() {
+            throw new RangeError("Out of memory");
+          },
+        });
+        kernel.begin(onePixel);
+        assert.equal(kernel.finish(new Uint32Array(1)), false);
+      } finally {
+        globalThis.SharedArrayBuffer = original;
+      }
+    }
+
+    const green = [texturedPixel(0xff00ff00, 2)];
+    assert.equal(drawScene(kernel, onePixel, green)[0], 0xff00ff00);
+    const pixel = drawScene(kernel, onePixel, green);
+    assert.ok(delivered);
+    assert.equal(pixel[0], 0xff00ff00);
+    assert.equal(kernel.threadBands, 0);
+    kernel.dispose();
+  }
 });
 
 test("a shared draw carries immutable triangles even when the caller can keep a copy", () => {

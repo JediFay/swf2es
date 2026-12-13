@@ -280,8 +280,7 @@ export class RasterPool {
     textures: Iterable<SharedTextureSource>,
     relocate: (words: Uint32Array, index: Map<number, number>) => void,
   ): number {
-    this.seq = (this.seq + 1) & SEQ_MASK;
-    const seq = this.seq;
+    const seq = (this.seq + 1) & SEQ_MASK;
     if (seq === 0) {
       // A thread delayed before its first claim never held a band for settle
       // to wait for. Leave the old claims closed forever and invalidate any
@@ -290,6 +289,7 @@ export class RasterPool {
       this.control = new Int32Array(new SharedArrayBuffer(CONTROL_WORDS * 4));
     }
 
+    this.seq = seq;
     // Before the input is written over: a thread that copied it meanwhile finds the draw gone.
     Atomics.store(this.control, SEQ, seq);
     Atomics.store(this.control, DONE, 0);
