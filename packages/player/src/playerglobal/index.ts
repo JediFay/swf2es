@@ -249,7 +249,7 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...gameInputNatives(s),
     ...contextMenuNatives(s),
     ...accelerometerNatives(s),
-    ...printJobNatives(),
+    ...printJobNatives(s),
   };
 }
 
