@@ -22,7 +22,7 @@ export interface CacheRequest {
   method: string;
   url: string;
   headers: [string, string][];
-  /** The address its host was pinned to, which it was judged against. */
+  /** The address its host was pinned to and judged by: through a proxy, perhaps the name. */
   address: string;
   /** The playing movie's origin, or "local" or "application": whose cache it is. */
   partition: string;

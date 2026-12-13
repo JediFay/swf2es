@@ -21,7 +21,13 @@ add a conformance case for the difference.
 - **Flash Player, as AIR's `adl` runs it**, for the player: what it traces
   and draws decides (`oracle/flash.ts`; see [Testing against
   oracles](architecture/testing.md#testing-against-oracles)). Where Flash and
-  Ruffle differ, Flash wins.
+  Ruffle differ, Flash wins. The AIR SDK 51.5.1.1 under Wine 11.0 in a
+  podman or docker container built from `oracle/containers/`
+  (`oracle/containers.ts`, [its README](../oracle/containers/README.md)) is
+  the default adl; a desktop's AIR SDK under Wine gives the same where
+  named by `SWF2ES_ADL` and `SWF2ES_AMXMLC`, or found on PATH without podman or docker.
+  The same images hold Flash Player 32's and 11's projectors
+  (`oracle/projector.ts`), which no test runs yet.
 
 ## Specifications
 

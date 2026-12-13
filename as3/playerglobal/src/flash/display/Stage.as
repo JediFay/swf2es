@@ -399,6 +399,13 @@ package flash.display
 		[API("671")]
 		public native function get supportedOrientations():Vector.<String>;
 
+		// AIR 29's vsync toggle, marked at the highest public AIR API version (tools/playerglobal.ts).
+		[API("711")]
+		public native function get vsyncEnabled():Boolean;
+
+		[API("711")]
+		public native function set vsyncEnabled(value:Boolean):void;
+
 		override public function set contextMenu(value:NativeMenu):void
 		{
 			Error.throwError(IllegalOperationError, 2071);

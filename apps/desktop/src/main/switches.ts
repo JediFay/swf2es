@@ -1,11 +1,12 @@
 // The command line's switches for this run alone, and what they make:
 // --trace and the network's logs, --ignore-certificate-errors,
 // --ignore-policy-files and --proxy, the network judged through them and
-// what opens an AIR application's WebSockets, each said on stderr as the
-// app starts; --no-http-cache;
+// what opens an AIR application's WebSockets, and --allow-socket, each said
+// on stderr as the app starts; --no-http-cache;
 // --flashvars and --param, the SWF's embedding (embedding.ts); --software-gl;
 // --api-version (api-version.ts); --bitmap-resolution (bitmap-resolution.ts); and --theme
 // (theme.ts).
+import { allowedSocketsArgument, describeAllowedSockets } from "./allowed-sockets.ts";
 import { apiVersionArgument } from "./api-version.ts";
 import { bitmapResolutionArgument } from "./bitmap-resolution.ts";
 import { embeddingArguments } from "./embedding.ts";
@@ -97,7 +98,8 @@ if (unverified) {
 }
 
 const unverifiedHost = (host: string) =>
-  !!unverified && (unverified.all || unverified.hosts.includes(host.toLowerCase()));
+  !!unverified &&
+  (unverified.all || unverified.hosts.includes(host.toLowerCase().replace(/\.$/, "")));
 
 /**
  * --ignore-policy-files[=host,...]: hosts whose cross-domain policy files
@@ -142,6 +144,36 @@ export const proxy = proxied?.proxy ?? null;
 if (proxy) {
   process.stderr.write(
     `swf2es: --proxy: the SWF's requests, sockets and WebSockets go through ${describeProxy(proxy)}\n`,
+  );
+}
+
+/**
+ * --allow-socket=host:port,...: the servers the SWF the command line opens
+ * connects a socket to without asking (allowed-sockets.ts). For this run
+ * alone, never kept, and said aloud. One that does not read stops the app
+ * rather than leaving it at a prompt no one may be there to answer.
+ */
+const allowing = allowedSocketsArgument(own.slice(1));
+if (allowing && "error" in allowing) {
+  process.stderr.write(`swf2es: ${allowing.error}\n`);
+  process.exit(2);
+}
+
+export const allowedSockets = allowing?.sockets ?? [];
+
+/**
+ * Say on stderr what --allow-socket grants, once what the command line opens is known: nothing
+ * where it opens no SWF, an AIR application asking no one.
+ */
+export function announceAllowedSockets(opensSwf: boolean): void {
+  if (allowedSockets.length === 0) {
+    return;
+  }
+
+  process.stderr.write(
+    opensSwf
+      ? `swf2es: --allow-socket: the SWF the command line opens connects to ${describeAllowedSockets(allowedSockets)} without asking; a remote one still needs a socket policy\n`
+      : "swf2es: --allow-socket: the command line opens no SWF, so it allows nothing\n",
   );
 }
 

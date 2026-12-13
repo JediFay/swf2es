@@ -15,6 +15,7 @@ const SOURCES = [
   "air/net/WebSocket.as",
   "flash/events/WebSocketEvent.as",
   "flash/events/PermissionEvent.as",
+  "flash/events/VsyncStateChangeAvailabilityEvent.as",
   "flash/permissions/PermissionStatus.as",
 ];
 export const GENERATED = `${root}packages/player/src/playerglobal/air-library.ts`;

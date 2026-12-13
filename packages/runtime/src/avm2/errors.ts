@@ -47,23 +47,26 @@ export function stackOf(error: Value): string | null {
  * the unchecked one it calls ("$u" after the name) are one frame; frames
  * of anything else are left out.
  */
-export function stackNames(stack: string | undefined): string[] {
+export function stackNames(stack: string | undefined, omitNativeEntry = false): string[] {
   const names: string[] = [];
   let previous = "";
   for (const line of stack?.split("\n") ?? []) {
     // V8's "at Type.name [as alias] (site)", or another engine's "name@site".
     const v8 = /^\s*at (?:async )?(?:new )?(\S+)/.exec(line);
     const text = v8 ? v8[1] : line.slice(0, Math.max(0, line.indexOf("@")));
-    const id = /(?:^|[.\s/])(\$_[\w$]+)$/.exec(text)?.[1];
+    const id = /(?:^|[.\s/])(\$[_N][\w$]+)$/.exec(text)?.[1];
     const name = id === undefined ? null : decodeStackName(id);
     if (name === null) {
       continue;
     }
 
-    if (`${id}$u` !== previous) {
+    // A native may check a class-typed argument itself. Flash checks it
+    // before entering the method, so the caller is its innermost frame.
+    if (`${id}$u` !== previous && !(omitNativeEntry && id?.startsWith("$N"))) {
       names.push(name);
     }
 
+    omitNativeEntry = false;
     previous = id as string;
   }
 

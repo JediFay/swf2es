@@ -12,6 +12,7 @@ import {
   type FetchHost,
   type FileHost,
   type FileSystemHost,
+  type MemoryUsage,
   type ModuleCache,
   playerglobalLibrary,
   type SocketHost,
@@ -78,9 +79,17 @@ export interface Configuration {
   allowCapture?: boolean;
   /**
    * A host of the embedder's own for air.net.WebSocket, in place of the
-   * page's WebSocket: a desktop app's, whose page has no network.
+   * page's WebSocket: a desktop app's, whose page has no network. Null
+   * disables air.net.WebSocket.
    */
-  webSockets?: WebSocketHost;
+  webSockets?: WebSocketHost | null;
+  /**
+   * Allow standalone SWFs auto-promoted to AIR mode to use the page's
+   * WebSocket for air.net.WebSocket. Off by default; applications loaded
+   * with loadAir() or configured with an explicit webSockets host are
+   * unaffected.
+   */
+  autoAirWebSockets?: boolean;
   fileHost?: FileHost | null;
   /**
    * A fetch of the embedder's own for what the SWFs load, the SWF the
@@ -93,6 +102,14 @@ export interface Configuration {
   fetch?: FetchHost;
   /** Takes the policy files a SWF names with Security.loadPolicyFile, for such a fetch. */
   loadPolicyFile?: (url: string) => void;
+  /**
+   * What flash.system.System reports of memory: none by default, where it
+   * reports 0, as before. `browserMemory()` (@swf2es/player) reads
+   * Chrome's performance.memory, which counts the whole page's heap, the
+   * player's own caches and compiler included, so a SWF that acts once
+   * totalMemory passes a mark may act sooner than in Flash.
+   */
+  memory?: (() => MemoryUsage) | null;
   /** Security.sandboxType of the SWFs the element plays next: "remote" by default. */
   sandboxType?: string;
   /**

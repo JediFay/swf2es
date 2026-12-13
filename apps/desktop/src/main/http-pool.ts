@@ -26,7 +26,7 @@ export interface PoolTarget {
   secure: boolean;
   /** The host's name as the URL has it, bare: TLS's server name. */
   host: string;
-  /** The address the request pinned the name to. */
+  /** The address the request pinned the name to, or through a proxy the name itself. */
   address: string;
   port: number;
   /** Whether the host's certificate goes unchecked; https only. */

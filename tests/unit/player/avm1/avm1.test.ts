@@ -8,7 +8,13 @@ import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
-import { Avm1, type Avm1Options } from "../../../../packages/player/dist/avm1/avm1.js";
+import {
+  Avm1,
+  type Avm1Options,
+  avm1LabelFrame,
+} from "../../../../packages/player/dist/avm1/avm1.js";
+import { asciiLower } from "../../../../packages/player/dist/avm1/paths.js";
+import type { FrameName, Timeline } from "../../../../packages/player/dist/display/timeline.js";
 import { platformCapabilities } from "../../../../packages/player/dist/hosts.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { Avm1Assembler, constant, type PushValue, register } from "../../../avm1-assembler.ts";
@@ -1253,4 +1259,66 @@ var once = setInterval(this, "getURL", 1, "FSCommand:timer");`),
     ["childFunction", ["http://b.test/child.swf"]],
     ["timer", both],
   ]);
+});
+
+const timeline = (gotoLabels: FrameName[]) => ({ gotoLabels }) as Timeline;
+
+// What the lookup replaced: the goto labels scanned, each lowered.
+const scanned = (t: Timeline, label: string) =>
+  t.gotoLabels.find((l) => asciiLower(l.name) === asciiLower(label))?.frame;
+
+test("a label is found without ASCII case, the first of a name in order", () => {
+  const t = timeline([
+    { name: "Intro", frame: 1 },
+    { name: "intro", frame: 2 },
+    { name: "Loop", frame: 3 },
+    { name: "LOOP", frame: 5 },
+    { name: "Ünïcode", frame: 6 },
+    { name: "ünïcode", frame: 7 },
+    { name: "late", frame: 9 },
+    { name: "Loop", frame: 4 },
+  ]);
+  const queries = [
+    "intro",
+    "INTRO",
+    "Intro",
+    "loop",
+    "LOOP",
+    "LoOp",
+    "Ünïcode",
+    "ünïcode",
+    "ÜNÏCODE",
+  ];
+  for (const q of [...queries, "late", "LATE", "missing", ""]) {
+    assert.equal(avm1LabelFrame(t, q), scanned(t, q), q);
+  }
+
+  assert.equal(avm1LabelFrame(t, "INTRO"), 1);
+  assert.equal(avm1LabelFrame(t, "loop"), 3);
+  // A label as written finds the first of its lower case, not itself.
+  assert.equal(avm1LabelFrame(t, "intro"), 1);
+  assert.equal(avm1LabelFrame(t, "LOOP"), 3);
+  // ASCII's letters alone: Ï is not ï.
+  assert.equal(avm1LabelFrame(t, "ÜNïCODE"), 6);
+  assert.equal(avm1LabelFrame(t, "ÜNÏCODE"), undefined);
+  assert.equal(avm1LabelFrame(t, "missing"), undefined);
+});
+
+test("a lower-case label scanned before a capitalised one is the one found", () => {
+  const t = timeline([
+    { name: "ab", frame: 5 },
+    { name: "AB", frame: 2 },
+  ]);
+  for (const q of ["ab", "AB", "Ab", "aB"]) {
+    assert.equal(avm1LabelFrame(t, q), scanned(t, q), q);
+    assert.equal(avm1LabelFrame(t, q), 5, q);
+  }
+});
+
+test("each timeline has its own labels", () => {
+  const a = timeline([{ name: "Start", frame: 2 }]);
+  const b = timeline([{ name: "start", frame: 7 }]);
+  assert.equal(avm1LabelFrame(a, "start"), 2);
+  assert.equal(avm1LabelFrame(b, "START"), 7);
+  assert.equal(avm1LabelFrame(timeline([]), "start"), undefined);
 });

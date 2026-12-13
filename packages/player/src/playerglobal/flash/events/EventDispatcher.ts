@@ -3,6 +3,7 @@
 // object's parent chain. The player broadcasts its frame and activation
 // events through it.
 import { avm2 } from "@swf2es/runtime";
+import { gameInputs } from "../../../input/gamepad.js";
 import { microphoneStates } from "../../../media/microphone.js";
 import {
   ACTIVATION,
@@ -10,10 +11,10 @@ import {
   dispatchEvent,
   displayOf,
   handlerOf,
-  hears,
   holdsTarget,
   type Listener,
   listenersChanged,
+  listens,
 } from "../../../scripting/events.js";
 import type { Scripting } from "../../../scripting.js";
 
@@ -96,6 +97,11 @@ export function addListener(
 
   if (key === "sampleData") {
     microphoneStates.get(o)?.sync();
+  } else if (
+    (key === "deviceAdded" || key === "deviceRemoved") &&
+    o.$traits?.name === "flash.ui::GameInput"
+  ) {
+    gameInputs(s).listen(o);
   }
 
   return true;
@@ -129,7 +135,7 @@ export function eventDispatcherNatives(s: Scripting): avm2.Natives {
   class EventDispatcherNatives {
     /** The IEventDispatcher a composed dispatcher stands in for, as events' target. */
     declare $target: Value;
-    declare $listeners: Map<string, Listener[]> | undefined;
+    declare $listeners: Map<string, Listener[]> | null | undefined;
     declare $display: AsObject | undefined;
 
     "flash.events:EventDispatcher::ctor"(target: Value): void {
@@ -151,13 +157,13 @@ export function eventDispatcherNatives(s: Scripting): avm2.Natives {
     }
 
     hasEventListener(type: Value): boolean {
-      return hears(this.$listeners?.get(typeOf(type)));
+      return listens(this, typeOf(type));
     }
 
     willTrigger(type: Value): boolean {
       const key = typeOf(type);
       for (let o: AsObject | null = this; o; o = displayOf(o)?.parent?.object ?? null) {
-        if (hears(o.$listeners?.get(key))) {
+        if (listens(o, key)) {
           return true;
         }
       }

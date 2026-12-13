@@ -7,15 +7,189 @@
 import type { Sound } from "@swf2es/format";
 import { decodeAdpcm, NellymoserDecoder } from "@swf2es/native/audio";
 import { Mp3Decoder, mp3Available } from "@swf2es/native/mp3";
-import { mp3Frames } from "./mp3.js";
+import { type Mp3Frames, mp3Frames } from "./mp3.js";
 
 export const EXTRACT_RATE = 44100;
+
+/** Frames kept in a streaming MP3 decoder's ring buffer (~0.42 s at 44.1 kHz, ~144 KB stereo). */
+const RING_FRAMES = 16;
+const RING_MASK = RING_FRAMES - 1;
+/** Maximum MPEG Layer III bit-reservoir reach (511 bytes MPEG-1, 255 bytes MPEG-2/2.5). */
+const MAX_BIT_RESERVOIR = 511;
+
+/**
+ * Main-data bytes carried by one MP3 frame (excluding header, optional CRC,
+ * and Layer III side information), used to bound bit-reservoir priming.
+ */
+function frameMainDataBytes(bytes: Uint8Array, start: number, end: number): number {
+  const length = end - start;
+  if (length < 4) {
+    return 0;
+  }
+
+  const b1 = bytes[start + 1];
+  const b3 = bytes[start + 3];
+  const mpeg1 = (b1 & 0x18) === 0x18;
+  const layer = (b1 >> 1) & 3;
+  const crc = (b1 & 0x01) === 0 ? 2 : 0;
+  const mono = b3 >> 6 === 3;
+  const sideInfo = layer === 1 ? (mpeg1 ? (mono ? 17 : 32) : mono ? 9 : 17) : 0;
+  return Math.max(0, length - 4 - crc - sideInfo);
+}
+
+/** On-demand frame decoder attached to a streaming ExtractSource. */
+export interface FrameStream {
+  readonly rate: number;
+  readonly channels: number;
+  readonly samplesPerFrame: number;
+  readonly frameCount: number;
+  readonly samples: number;
+  frame(index: number): Float32Array;
+}
+
+/**
+ * Decodes whole MP3 frames on demand, keeping only a small ring of recently
+ * decoded frames in memory. Seeks outside the ring prime a fresh decoder from
+ * just enough preceding frames to fill the bit reservoir plus MDCT/QMF overlap
+ * so output stays byte-identical to a full decode without re-decoding from 0.
+ */
+class Mp3Stream implements FrameStream {
+  readonly rate: number;
+  readonly channels: number;
+  readonly samplesPerFrame: number;
+  readonly frameCount: number;
+  readonly samples: number;
+  private readonly bytes: Uint8Array;
+  private readonly whole: number[];
+  private decoder: Mp3Decoder | null = null;
+  /** Index of the last frame fed through `decoder`, or -1 before any frame is decoded. */
+  private decodedFrame = -1;
+  /** Oldest frame index currently valid in `ring`. */
+  private ringStart = 0;
+  private readonly ring: (Float32Array | null)[] = new Array(RING_FRAMES).fill(null);
+
+  constructor(bytes: Uint8Array, mp3: Mp3Frames) {
+    this.bytes = bytes;
+    this.whole = mp3.whole;
+    this.rate = mp3.rate;
+    this.channels = mp3.channels;
+    this.samplesPerFrame = mp3.samplesPerFrame;
+    this.frameCount = mp3.whole.length / 2;
+    this.samples = this.frameCount * mp3.samplesPerFrame;
+  }
+
+  /** Interleaved PCM for frame `index`, decoding on demand with reservoir priming on seeks. */
+  frame(index: number): Float32Array {
+    if (index >= this.ringStart && index <= this.decodedFrame) {
+      return this.ring[index & RING_MASK] as Float32Array;
+    }
+
+    let keepFrom: number;
+    if (this.decoder && index > this.decodedFrame) {
+      const start = this.primeStart(index);
+      if (start <= this.decodedFrame + 1) {
+        // Sequential or short forward step: continue from the current decoder state.
+        keepFrom = Math.max(this.ringStart, index - RING_MASK);
+      } else {
+        // Large forward jump: reset the decoder and prime close to `index` rather than the gap.
+        this.freshDecoder();
+        this.decodedFrame = start - 1;
+        this.ringStart = index;
+        keepFrom = index;
+      }
+    } else {
+      // Backward seek or first read. When stepping backwards just behind the ring, fill the
+      // lower half of the ring so reverse reads amortise priming across multiple chunks.
+      const fillFrom =
+        this.decoder && index < this.ringStart && this.ringStart - index <= RING_FRAMES
+          ? Math.max(0, index - (RING_FRAMES >> 1))
+          : index;
+      const start = this.primeStart(fillFrom);
+      this.freshDecoder();
+      this.decodedFrame = start - 1;
+      this.ringStart = fillFrom;
+      keepFrom = fillFrom;
+    }
+
+    const decoder = this.decoder as Mp3Decoder;
+    for (let f = this.decodedFrame + 1; f <= index; f++) {
+      const k = f * 2;
+      const count = decoder.read(this.bytes.subarray(this.whole[k], this.whole[k + 1]));
+      if (f >= keepFrom) {
+        const slot = this.slotOf(f);
+        if (decoder.channels === this.channels && decoder.rate === this.rate) {
+          const take = Math.min(count, this.samplesPerFrame);
+          const values = take * this.channels;
+          if (values > 0) {
+            slot.set(decoder.pcm.subarray(0, values));
+          }
+
+          if (values < slot.length) {
+            slot.fill(0, values);
+          }
+        } else {
+          slot.fill(0);
+        }
+      }
+    }
+
+    this.decodedFrame = index;
+    this.ringStart = Math.max(this.ringStart, keepFrom);
+    return this.ring[index & RING_MASK] as Float32Array;
+  }
+
+  /**
+   * Earliest frame to feed a fresh decoder so frame `target` has exact bit
+   * reservoir, MDCT overlap, and QMF synthesis state. Two preceding frames
+   * flush MDCT overlap and QMF state even for single-granule MPEG-2/2.5 and
+   * Layer I/II frames; earlier frames accumulate at least MAX_BIT_RESERVOIR
+   * main-data bytes before those overlap frames.
+   */
+  private primeStart(target: number): number {
+    let p = target - 2;
+    if (p <= 0) {
+      return 0;
+    }
+
+    let reservoir = 0;
+    while (p > 0 && reservoir < MAX_BIT_RESERVOIR) {
+      p--;
+      const k = p * 2;
+      reservoir += frameMainDataBytes(this.bytes, this.whole[k], this.whole[k + 1]);
+    }
+
+    return p;
+  }
+
+  private freshDecoder(): Mp3Decoder {
+    if (this.decoder) {
+      this.decoder.reset();
+    } else {
+      this.decoder = new Mp3Decoder();
+    }
+
+    return this.decoder;
+  }
+
+  private slotOf(index: number): Float32Array {
+    const at = index & RING_MASK;
+    let slot = this.ring[at];
+    if (!slot) {
+      slot = new Float32Array(this.samplesPerFrame * this.channels);
+      this.ring[at] = slot;
+    }
+
+    return slot;
+  }
+}
 
 /** A sound's samples to extract from. */
 export interface ExtractSource {
   rate: number;
-  /** One channel, which extract writes to both, or two. */
+  /** One channel, which extract writes to both, or two; empty when `stream` decodes on demand. */
   channels: Float32Array[];
+  /** On-demand MP3 frame decoder; when present, `extractSamples` reads frames from it. */
+  stream?: FrameStream;
   /** Samples at the start that extract never reaches: an MP3 DefineSound's seekSamples. */
   skip: number;
   /**
@@ -28,6 +202,28 @@ export interface ExtractSource {
   starts?: number;
   /** Where a start lands, for a sound whose seeking adl gets wrong. */
   seek?: (start: number) => number;
+}
+
+/**
+ * Streaming MP3 extract source: scans frame headers only and decodes frames
+ * sequentially as `extractSamples` requests them.
+ */
+export function mp3StreamSource(
+  bytes: Uint8Array,
+  parsed?: Mp3Frames | null,
+): ExtractSource | null {
+  const mp3 = parsed ?? mp3Frames(bytes);
+  if (!mp3?.whole.length || !mp3Available()) {
+    return null;
+  }
+
+  return {
+    rate: mp3.rate,
+    channels: [],
+    stream: new Mp3Stream(bytes, mp3),
+    skip: 0,
+    whole: false,
+  };
 }
 
 /**
@@ -168,7 +364,8 @@ export function extractSamples(
   position: number,
   length: number,
 ): { samples: Float32Array; position: number; count: number } {
-  const total = source.channels[0].length - source.skip;
+  const stream = source.stream;
+  const total = (stream ? stream.samples : source.channels[0].length) - source.skip;
   const ratio = EXTRACT_RATE / source.rate;
   const room = Math.max(0, total - position);
   const wanted = Math.floor(length);
@@ -178,12 +375,43 @@ export function extractSamples(
   }
 
   const read = Math.min(room, Math.ceil(written / ratio));
-  const [left, right = left] = source.channels;
   const samples = new Float32Array(written * 2);
-  for (let i = 0; i < written; i++) {
-    const at = source.skip + position + Math.floor(i / ratio);
-    samples[i * 2] = left[at];
-    samples[i * 2 + 1] = right[at];
+  if (stream) {
+    const spf = stream.samplesPerFrame;
+    const stereo = stream.channels === 2;
+    let loadedFrame = -1;
+    let frameData!: Float32Array;
+    for (let i = 0; i < written; i++) {
+      const at = source.skip + position + Math.floor(i / ratio);
+      if (at < 0 || at >= stream.samples) {
+        samples[i * 2] = Number.NaN;
+        samples[i * 2 + 1] = Number.NaN;
+        continue;
+      }
+
+      const f = Math.floor(at / spf);
+      if (f !== loadedFrame) {
+        frameData = stream.frame(f);
+        loadedFrame = f;
+      }
+
+      const offset = at - f * spf;
+      if (stereo) {
+        samples[i * 2] = frameData[offset * 2];
+        samples[i * 2 + 1] = frameData[offset * 2 + 1];
+      } else {
+        const v = frameData[offset];
+        samples[i * 2] = v;
+        samples[i * 2 + 1] = v;
+      }
+    }
+  } else {
+    const [left, right = left] = source.channels;
+    for (let i = 0; i < written; i++) {
+      const at = source.skip + position + Math.floor(i / ratio);
+      samples[i * 2] = left[at];
+      samples[i * 2 + 1] = right[at];
+    }
   }
 
   const end = position + read >= total;

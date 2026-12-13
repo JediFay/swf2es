@@ -3,9 +3,9 @@
 // helpers its requests share. Without Electron, as network.ts is.
 import { isIP, isIPv4, isIPv6 } from "node:net";
 import * as tls from "node:tls";
-import { type AddressClass, addressClass, badPort } from "./addresses.ts";
+import { type AddressClass, addressClass, badPort } from "@swf2es/player-hosts/addresses";
+import type { Requester } from "@swf2es/player-hosts/policy";
 import { type NetResponse, Refused } from "./network-types.ts";
-import type { Requester } from "./policy.ts";
 import { ProxyError } from "./proxy.ts";
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -35,7 +35,8 @@ export interface HostList {
  * A host as a URL's hostname has it, for comparing a host named on the
  * command line, or a socket's, with a URL's: lower case, an IPv6 address
  * without its brackets and in its shortest form, an IPv4 address in its
- * dotted decimal form, an international name in its ASCII form. Null for
+ * dotted decimal form, an international name in its ASCII form, a name
+ * without its root's dot, which names the same host. Null for
  * anything but a host alone: a URL's parser would drop a scheme,
  * credentials, a port, a path, a query or a fragment, or decode an escape,
  * that a resolver might take as part of the name, so that a SWF's
@@ -73,7 +74,7 @@ export function hostOf(text: string): string | null {
     return null;
   }
 
-  return name;
+  return name.replace(/\.$/, "") || null;
 }
 
 /**
@@ -98,7 +99,7 @@ function listedHost(given: string, say: (message: string) => void): string | nul
 
   if (port) {
     say(`${given} names a port: every port of ${host} is taken`);
-  } else if (host !== bare(text).toLowerCase()) {
+  } else if (host !== bare(text).toLowerCase().replace(/\.$/, "")) {
     say(`${given} is taken as ${host}`);
   }
 

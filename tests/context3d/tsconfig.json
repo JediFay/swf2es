@@ -10,7 +10,8 @@
     "stress-page.ts",
     "reclamation-page.ts",
     "host-page.ts",
-    "bench-page.ts"
+    "bench-page.ts",
+    "constants-bench-page.ts"
   ],
   "exclude": []
 }

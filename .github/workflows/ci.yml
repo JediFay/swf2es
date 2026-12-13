@@ -12,7 +12,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: true
       - uses: ./.github/actions/setup
@@ -37,7 +37,7 @@ jobs:
   codegen:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: true
       - uses: ./.github/actions/setup
@@ -80,12 +80,13 @@ jobs:
     env:
       SWF2ES_CHECKED: ${{ matrix.mode == 'checked' && '1' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: true
       - uses: ./.github/actions/setup
         with:
           oracle: "true"
+          chromium: "true"
           store: ${{ matrix.mode }}-${{ matrix.part.name }}
       - run: ${{ matrix.part.run }}
       # After the conformance and programs runners, whose ABCs it compiles again.
@@ -104,13 +105,14 @@ jobs:
     env:
       SWF2ES_CHECKED: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: true
       # builtin.abc, which the tests' code links against, comes out of the oracle's image.
       - uses: ./.github/actions/setup
         with:
           oracle: "true"
+          chromium: "true"
       # Fetched, never committed; a commit's corpus never changes, so it keys the cache.
       - id: ruffle
         run: |
@@ -118,7 +120,7 @@ jobs:
           test -n "$commit"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - id: cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: tests/player/corpus/ruffle
           key: ruffle-corpus-${{ steps.ruffle.outputs.commit }}
@@ -126,7 +128,7 @@ jobs:
         run: node tests/player/corpus/fetch-ruffle.ts
       # Saved before the run, which a failing run would otherwise prevent.
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: tests/player/corpus/ruffle
           key: ruffle-corpus-${{ steps.ruffle.outputs.commit }}

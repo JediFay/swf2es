@@ -18,12 +18,21 @@ export function coerceArgument(s: Scripting, v: Value, qualified: string): Value
     return null;
   }
 
-  const cls = s.rt.classNamed(qualified);
+  return coerceInstance(s, v, s.rt.classNamed(qualified));
+}
+
+/** The same check for a non-null argument and an already resolved class. */
+export function coerceInstance(s: Scripting, v: Value, cls: avm2.AsObject): Value {
   if (s.rt.isInstance(v, cls)) {
     return v;
   }
 
-  throw s.rt.error("TypeError", 1034, s.rt.describe(v), cls.$it.errorName);
+  const error = s.rt.error("TypeError", 1034, s.rt.describe(v), cls.$it.errorName);
+  if (s.rt.debugger) {
+    Object.defineProperty(error, "$omitNativeEntry", { value: true });
+  }
+
+  throw error;
 }
 
 export function interactiveObjectNatives(s: Scripting): avm2.Natives {

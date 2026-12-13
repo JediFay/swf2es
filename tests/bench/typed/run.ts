@@ -1,7 +1,6 @@
-// Times typed code, Typed.as, compiled by swf2es and run in node: `new` of
-// classes and calls of methods the compiler binds, whose arguments the
-// callee coerces on entry. Its sections trace their times ("time: newDeep
-// 120"), and its other lines must match avmshell's, which the oracle prints.
+// Times typed code in node. Shell.as includes Typed.as (construction and
+// method calls), then tests static astype and istype and ASC's astypelate.
+// Each section traces its time ("time: newDeep 120"). Other output must match avmshell's.
 //
 //   node tests/bench/typed/run.ts [runs, 5]                   the builds now
 //   node tests/bench/typed/run.ts <dir A> <dir B> [runs, 7]   two snapshots
@@ -23,7 +22,7 @@ if (process.argv[2] === "--child") {
   const { runSwf2es } = await import("../../conformance/swf2es.ts");
   const lines = await runSwf2es(
     [read("lib/builtin.abc"), read("lib/shell_toplevel.abc")],
-    read("Typed.abc"),
+    read("Shell.abc"),
   );
   console.log(lines.join("\n"));
   process.exit(0);
@@ -35,9 +34,9 @@ const runs = Number(args[builds.length] ?? (builds.length ? 7 : 5));
 
 // avmshell's run, which also compiles the ABC, and the builtins it loads.
 const engine = containerEngine();
-const [oracle] = runOracle([`${here}Typed.as`], out, { engine, timeoutSeconds: 120 });
+const [oracle] = runOracle([`${here}Shell.as`], out, { engine, timeoutSeconds: 120 });
 if (!oracle.compiled || oracle.exitCode !== 0) {
-  console.log(`Typed.as: avmshell exit ${oracle.exitCode}\n${oracle.compileLog}${oracle.output}`);
+  console.log(`Shell.as: avmshell exit ${oracle.exitCode}\n${oracle.compileLog}${oracle.output}`);
   process.exit(1);
 }
 

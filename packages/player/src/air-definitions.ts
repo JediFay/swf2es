@@ -74,6 +74,7 @@ export const AIR_DEFINITIONS: ReadonlySet<string> = new Set([
   "flash.events::ServerSocketConnectEvent",
   "flash.events::StageOrientationEvent",
   "flash.events::StorageVolumeChangeEvent",
+  "flash.events::VsyncStateChangeAvailabilityEvent",
   "flash.events::WebSocketEvent",
   "flash.external::ExtensionContext",
   "flash.filesystem::File",

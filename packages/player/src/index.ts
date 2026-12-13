@@ -5,6 +5,7 @@
  * module cache, those the swf2es command compiled ahead of time included.
  */
 
+export { fileAttributes } from "@swf2es/format";
 export { nativeMemory } from "@swf2es/native/memory";
 export { AIR_DEFINITIONS } from "./air-definitions.js";
 export { Avm1, type Avm1Options } from "./avm1/avm1.js";
@@ -54,6 +55,7 @@ export type {
   FileStat,
   FileSystemHost,
   FullScreenHost,
+  MemoryUsage,
   MicrophoneCapture,
   MicrophoneEvents,
   MicrophoneMode,
@@ -79,7 +81,7 @@ export type {
   WorkerHost,
   WorkerThread,
 } from "./hosts.js";
-export { AMF3_KEY, browserClipboard, globalWebSocketHost } from "./hosts.js";
+export { AMF3_KEY, browserClipboard, browserMemory, globalWebSocketHost } from "./hosts.js";
 export { bindActivation } from "./input/activation.js";
 export type { MenuItem } from "./input/context-menu.js";
 export type { FocusHighlight } from "./input/focus-highlight.js";

@@ -98,19 +98,85 @@ export class SwfReader {
   }
 
   ub(n: number): number {
-    let v = 0;
-    for (let i = 0; i < n; i++) {
-      if (this.bit === 0) {
-        this.byte = this.pos < this.end ? this.bytes[this.pos] : 0;
-        this.pos++;
-        this.bit = 8;
-      }
-
-      this.bit--;
-      v = v * 2 + ((this.byte >> this.bit) & 1);
+    if (n <= 0) {
+      return 0;
     }
 
+    if (n <= this.bit) {
+      this.bit -= n;
+      return (this.byte >>> this.bit) & ((1 << n) - 1);
+    }
+
+    const bytes = this.bytes;
+    const end = this.end;
+    let pos = this.pos;
+    let v = this.bit > 0 ? this.byte & ((1 << this.bit) - 1) : 0;
+    let rem = n - this.bit;
+
+    if (n <= 32) {
+      while (rem >= 8) {
+        v = (v << 8) | (pos < end ? bytes[pos] : 0);
+        pos++;
+        rem -= 8;
+      }
+
+      if (rem > 0) {
+        const next = pos < end ? bytes[pos] : 0;
+        pos++;
+        const bit = 8 - rem;
+        this.byte = next;
+        this.bit = bit;
+        this.pos = pos;
+        return ((v << rem) | (next >>> bit)) >>> 0;
+      }
+
+      this.bit = 0;
+      this.pos = pos;
+      return v >>> 0;
+    }
+
+    while (rem >= 8) {
+      v = v * 256 + (pos < end ? bytes[pos] : 0);
+      pos++;
+      rem -= 8;
+    }
+
+    if (rem > 0) {
+      const next = pos < end ? bytes[pos] : 0;
+      pos++;
+      const bit = 8 - rem;
+      this.byte = next;
+      this.bit = bit;
+      this.pos = pos;
+      return v * (1 << rem) + (next >>> bit);
+    }
+
+    this.bit = 0;
+    this.pos = pos;
     return v;
+  }
+
+  /** Advance past `n` bits without decoding them, keeping `pos` and `overrun` exact. */
+  skipBits(n: number): void {
+    if (n <= 0) {
+      return;
+    }
+
+    if (n <= this.bit) {
+      this.bit -= n;
+      return;
+    }
+
+    const rem = n - this.bit;
+    const tail = rem & 7;
+    this.pos += rem >>> 3;
+    if (tail > 0) {
+      this.byte = this.pos < this.end ? this.bytes[this.pos] : 0;
+      this.pos++;
+      this.bit = 8 - tail;
+    } else {
+      this.bit = 0;
+    }
   }
 
   sb(n: number): number {

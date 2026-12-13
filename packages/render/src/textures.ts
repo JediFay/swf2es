@@ -22,6 +22,13 @@ export interface TextureData {
   line?: number;
   /** Whether its pixels are a ramp's record, which the backend builds the line from (addRamp). */
   ramp?: boolean;
+  /**
+   * The rows [rowsFrom, rowsTo) that changed since the last upload, which
+   * the backend uploads alone where it can (setRows); absent, the whole
+   * texture is uploaded. Every other way of setting a texture clears them.
+   */
+  rowsFrom?: number;
+  rowsTo?: number;
 }
 
 /**
@@ -182,6 +189,30 @@ export class Textures extends Registry {
   }
 
   /**
+   * As set, at the size it has, where only rows [from, to) of `pixels`
+   * changed since they were last set, as a glyph atlas's do when a glyph is
+   * drawn into it: the backend may upload those rows alone. A band still
+   * waiting to be uploaded widens to take this one in; an upload of the
+   * whole texture still waiting stays whole.
+   */
+  setRows(id: number, pixels: Uint8Array, from: number, to: number): void {
+    const data = this.data[id];
+    if (!data) {
+      return;
+    }
+
+    const pending = data.pixels !== null;
+    const whole = pending && data.rowsFrom === undefined;
+    const before = pending ? data.rowsFrom : undefined;
+    const beforeTo = pending ? data.rowsTo : undefined;
+    this.setAs(id, data.width, data.height, pixels, undefined, true);
+    if (!whole) {
+      data.rowsFrom = before === undefined ? from : Math.min(before, from);
+      data.rowsTo = beforeTo === undefined ? to : Math.max(beforeTo, to);
+    }
+  }
+
+  /**
    * As set, for pixels made anew whole each time, as a gradient's are for
    * each colour transform taken into its stops: their bytes are spared once
    * uploaded, as an added texture's are, not kept for KEEP_FRAMES, so that
@@ -209,6 +240,8 @@ export class Textures extends Registry {
       data.source = source;
       data.pixels = null;
       data.fill = null;
+      data.rowsFrom = undefined;
+      data.rowsTo = undefined;
       this.keep(id, null);
       this.pending.push(id);
     }
@@ -278,6 +311,8 @@ export class Textures extends Registry {
       data.pixels = pixels;
       data.source = null;
       data.fill = null;
+      data.rowsFrom = undefined;
+      data.rowsTo = undefined;
       this.keep(id, pixels);
       this.changing[id] = changing;
       this.pending.push(id);

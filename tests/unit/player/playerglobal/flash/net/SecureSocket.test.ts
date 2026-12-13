@@ -357,7 +357,7 @@ test("AS3 SecureSocket traces success, validation failure and explicit self-sign
     const port = String((server.address() as { port: number }).port);
     let player: Player | undefined;
     try {
-      const run = await setup(nodeSocketHost(), "SecureSockets", {
+      const run = await setup(nodeSocketHost({ sandboxType: "localTrusted" }), "SecureSockets", {
         ...scenario.parameters,
         port,
       });

@@ -302,8 +302,10 @@ URLs), no sockets or WebSockets (not
 even the global WebSocket the primordial defaults to), no
 ExternalInterface, `fscommand`, `navigateToURL`, `sendToURL`, policy
 files, file dialogs, clipboard or sound, and its SharedObjects are kept in
-memory, for its life only. It reports the primordial's
-`Security.sandboxType`. A worker never has more than the primordial; giving
+memory, for its life only. It reports the primordial's URL and
+`Security.sandboxType` as `remote` when the primordial is remote or
+`localWithNetwork` otherwise, matching `adl`'s demotion of local and
+application sandboxes. A worker never has more than the primordial; giving
 it the primordial's hosts through the thread is later work.
 
 A worker evaluates what it is handed as the primordial did: the modules

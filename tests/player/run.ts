@@ -84,6 +84,7 @@ if (drawer && update) {
 const CPU_CASES = [
   "draw-objects",
   "draw-scroll",
+  "scroll-bounds",
   "draw-idle",
   // Slice 2a, bitmaps and bitmap fills, and its two erase cases.
   "bitmap-placement",
@@ -114,6 +115,12 @@ const CPU_CASES = [
   "filter-masks",
   "filtered-colors",
   "filter-chain-edges",
+  "filter-edges-turned",
+  // TextLine's device glyphs, rasterized on a canvas in the browser.
+  "text-direction",
+  "text-line",
+  "text-line-reuse",
+  "text-spacing",
 ];
 
 /**
@@ -137,9 +144,11 @@ const CHECK_CASES = [
   "draw-objects",
   "draw-root-blend",
   "draw-scroll",
+  "scroll-bounds",
   "draw-triangles",
   "draw-triangles-culling",
   "filter-chain-edges",
+  "filter-edges-turned",
   "filter-distances",
   "filter-masks",
   "filtered-colors",
@@ -152,6 +161,10 @@ const CHECK_CASES = [
   "scale9-changes",
   "short-text-field",
   "text-advanced-draw",
+  "text-direction",
+  "text-line",
+  "text-line-reuse",
+  "text-spacing",
   "text-autosize-text-later",
   "text-snapshot-selection",
   "three-d-mixed",

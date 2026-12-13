@@ -1,8 +1,6 @@
-import { FloatValue } from "../float.js";
-import { FloatVector } from "./float-vector.js";
 // JSON's natives, as avmplus' JSONParser and JSONSerializer: the parser's
 // tokens and SyntaxError 1132, and stringify's toJSON (public only: see
-// toJSONOf), replacers, gaps, numbers as the host writes them, and a
+// toJSONOfUncached), replacers, gaps, numbers as the host writes them, and a
 // class instance's public variables and readable accessors before its
 // dynamic properties, leaving out [Transient] ones.
 //
@@ -10,13 +8,62 @@ import { FloatVector } from "./float-vector.js";
 // Mozilla Public License, v. 2.0: http://mozilla.org/MPL/2.0/.
 
 import type { AsObject, Value } from "../descriptors.js";
-import { NS_Public, publicQname } from "../names.js";
+import { FloatValue } from "../float.js";
+import { Namespace, NS_Public, publicQname } from "../names.js";
 import type { Runtime } from "../runtime.js";
-import type { Traits } from "../traits.js";
+import { methodKey, slotKey, type Traits } from "../traits.js";
 import type { Natives } from "./define.js";
+import { FloatVector } from "./float-vector.js";
 
-/** Whether each traits binds a public toJSON, found once. */
-const boundToJSON = new WeakMap<Traits, boolean>();
+const PROP_SLOT = 0;
+const PROP_GETTER = 1;
+const PROP_GET = 2;
+
+interface DescribedProp {
+  readonly name: string;
+  readonly key: string;
+  readonly mode: number;
+}
+
+interface JsonTraitsInfo {
+  readonly apiVersion: number;
+  readonly isArrayLike: boolean;
+  readonly isNumericVector: boolean;
+  readonly hasToJSON: boolean;
+  props: DescribedProp[] | null;
+}
+
+/** Cached JSON metadata per Traits (array/vector check, bound toJSON, lazy described properties). */
+const traitsInfoCache = new WeakMap<Traits, JsonTraitsInfo>();
+
+function isNumericVectorTraits(traits: Traits): boolean {
+  const name = traits.name;
+  return (
+    name === "__AS3__.vec::Vector$int" ||
+    name === "__AS3__.vec::Vector$uint" ||
+    name === "__AS3__.vec::Vector$double"
+  );
+}
+
+function jsonTraitsInfo(rt: Runtime, traits: Traits): JsonTraitsInfo {
+  const cached = traitsInfoCache.get(traits);
+  if (cached !== undefined && cached.apiVersion === rt.apiVersion) {
+    return cached;
+  }
+
+  const isNumericVector = isNumericVectorTraits(traits);
+  const isArrayLike = isNumericVector || isA(traits, "Array") || isVector(traits);
+  const hasToJSON = traits.find(rt.toJSONName) !== 0;
+  const info: JsonTraitsInfo = {
+    apiVersion: rt.apiVersion,
+    isArrayLike,
+    isNumericVector,
+    hasToJSON,
+    props: null,
+  };
+  traitsInfoCache.set(traits, info);
+  return info;
+}
 
 /**
  * As JSONParser, through the host's JSON.parse, then its values made AS3's
@@ -57,17 +104,21 @@ function fromHost(rt: Runtime, v: unknown, depth = 0): Value {
 
   if (Array.isArray(v)) {
     for (let i = 0; i < v.length; i++) {
-      v[i] = fromHost(rt, v[i], depth + 1);
+      const item = v[i];
+      if (typeof item === "object" && item !== null) {
+        v[i] = fromHost(rt, item, depth + 1);
+      }
     }
 
     return rt.array(v);
   }
 
-  const o = rt.newObject([]);
+  const o = rt.objectTraits.instance();
   const d: Map<string, Value> = o.$d;
   const from = v as Record<string, unknown>;
   for (const key in from) {
-    d.set(key, fromHost(rt, from[key], depth + 1));
+    const val = from[key];
+    d.set(key, typeof val === "object" && val !== null ? fromHost(rt, val, depth + 1) : val);
   }
 
   return o;
@@ -346,34 +397,138 @@ function parse(rt: Runtime, text: string): Value {
   return result;
 }
 
-/** A class instance's public variables and readable accessors but [Transient] ones, the class's own first, as TypeDescriber lists them. */
-function describedNames(traits: Traits, apiVersion: number): [string[], string[]] {
-  const variables: string[] = [];
-  const accessors: string[] = [];
-  for (let t: Traits | null = traits; t && t.name !== "Object"; t = t.base) {
-    for (const [name, list] of t.bindings) {
-      for (const b of list) {
+function hasPendingInterfaces(traits: Traits, ifaces: ReadonlySet<Traits>): boolean {
+  for (let c: Traits | null = traits; c; c = c.base) {
+    if (c.pendingInterfaces !== null) {
+      return true;
+    }
+  }
+
+  for (const iface of ifaces) {
+    if (iface.pendingInterfaces !== null) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * A class instance's public variables and readable accessors (excluding [Transient]
+ * and interface bindings), flattened base-first as avmplus' TypeDescriber::addBindings does.
+ */
+function describeProps(
+  rt: Runtime,
+  traits: Traits,
+): { props: DescribedProp[]; cacheable: boolean } {
+  const apiVersion = rt.apiVersion;
+  const chain: Traits[] = [];
+  for (let c: Traits | null = traits; c; c = c.base) {
+    if (!c.base && !c.isInterface) {
+      break;
+    }
+
+    chain.push(c);
+  }
+
+  const found = new Map<string, { name: string; uri: string; value: number }>();
+  for (let ci = chain.length - 1; ci >= 0; ci--) {
+    const owner = chain[ci];
+    for (const [name, list] of owner.bindings) {
+      for (let i = 0; i < list.length; i++) {
+        const b = list[i];
         // A member of a later version, AIR-only or VM-internal, is not the code's to see.
-        if (
-          b.ns.kind !== NS_Public ||
-          b.ns.uri !== "" ||
-          b.version > apiVersion ||
-          traits.isTransient(b.value)
-        ) {
+        if (b.ns.kind !== NS_Public || b.version > apiVersion) {
           continue;
         }
 
-        const kind = b.value & 7;
-        if (kind === 2 || kind === 3) {
-          variables.push(name);
-        } else if (kind === 5 || kind === 7) {
-          accessors.push(name);
+        const uri = b.ns.uri ?? "";
+        const mapKey = uri === "" ? name : `${uri}\u0000${name}`;
+        found.set(mapKey, { name, uri, value: b.value });
+      }
+    }
+  }
+
+  let cacheable = true;
+  if (!traits.isInterface) {
+    const ifaces = traits.everyInterface();
+    cacheable = !hasPendingInterfaces(traits, ifaces);
+    if (ifaces.size > 0) {
+      // Wipe out bindings declared by implemented interfaces under their own namespace URIs,
+      // matching avmplus' TypeDescriber.
+      for (const iface of ifaces) {
+        for (const [name, list] of iface.bindings) {
+          for (let i = 0; i < list.length; i++) {
+            const b = list[i];
+            if (b.ns.kind !== NS_Public) {
+              continue;
+            }
+
+            const uri = b.ns.uri ?? "";
+            found.delete(uri === "" ? name : `${uri}\u0000${name}`);
+          }
         }
       }
     }
   }
 
-  return [variables, accessors];
+  if (found.size === 0) {
+    return { props: [], cacheable };
+  }
+
+  const variables: DescribedProp[] = [];
+  const accessors: DescribedProp[] = [];
+  const hooked = traits.properties !== null;
+  for (const entry of found.values()) {
+    const kind = entry.value & 7;
+    const isVar = kind === 2 || kind === 3;
+    const isAcc = kind === 5 || kind === 7;
+    if (!isVar && !isAcc) {
+      continue;
+    }
+
+    if (traits.isTransient(entry.value)) {
+      continue;
+    }
+
+    const name = entry.name;
+    let prop: DescribedProp;
+    if (hooked || entry.uri !== "") {
+      // Custom public-namespace entries still resolve through the unqualified public name,
+      // matching avmplus' JOPropMultiname (throws #1069 on sealed classes without one).
+      prop = { name, key: "", mode: PROP_GET };
+    } else if (isVar) {
+      prop = { name, key: slotKey(entry.value >> 3), mode: PROP_SLOT };
+    } else {
+      prop = { name, key: methodKey(entry.value >> 3), mode: PROP_GETTER };
+    }
+
+    if (isVar) {
+      variables.push(prop);
+    } else {
+      accessors.push(prop);
+    }
+  }
+
+  if (variables.length === 0) {
+    return { props: accessors, cacheable };
+  }
+
+  if (accessors.length === 0) {
+    return { props: variables, cacheable };
+  }
+
+  const props = new Array<DescribedProp>(variables.length + accessors.length);
+  let n = 0;
+  for (let i = 0; i < variables.length; i++) {
+    props[n++] = variables[i];
+  }
+
+  for (let i = 0; i < accessors.length; i++) {
+    props[n++] = accessors[i];
+  }
+
+  return { props, cacheable };
 }
 
 /**
@@ -386,19 +541,61 @@ function describedNames(traits: Traits, apiVersion: number): [string[], string[]
  */
 class Serializer {
   private readonly active = new Set<AsObject>();
+  private protoCacheValid = false;
+  private numberToJSON: Value = null;
+  private stringToJSON: Value = null;
+  private booleanToJSON: Value = null;
+  private readonly protoToJSON = new Map<AsObject | null, Value>();
+  private lastTraits: Traits | null = null;
+  private lastInfo: JsonTraitsInfo | null = null;
 
   constructor(
     private readonly rt: Runtime,
     private readonly propertyList: string[] | null,
     private readonly replacer: AsObject | null,
     private readonly gap: string,
-  ) {}
+  ) {
+    if (replacer === null) {
+      this.refreshProtoCache();
+    }
+  }
+
+  private refreshProtoCache(): void {
+    this.numberToJSON = this.toJSONOfUncached(0);
+    this.stringToJSON = this.toJSONOfUncached("");
+    this.booleanToJSON = this.toJSONOfUncached(false);
+    this.protoToJSON.clear();
+    this.protoCacheValid = true;
+  }
+
+  private invalidateProtoCache(): void {
+    if (this.protoCacheValid) {
+      this.protoCacheValid = false;
+      this.protoToJSON.clear();
+    }
+  }
+
+  private infoOf(traits: Traits): JsonTraitsInfo {
+    if (traits === this.lastTraits && this.lastInfo !== null) {
+      return this.lastInfo;
+    }
+
+    const info = jsonTraitsInfo(this.rt, traits);
+    this.lastTraits = traits;
+    this.lastInfo = info;
+    return info;
+  }
 
   stringify(v: Value): Value {
-    const wrapper = this.rt.newObject([]);
+    if (this.replacer === null) {
+      const tree = this.str("", v, null);
+      return tree === undefined ? null : JSON.stringify(tree, null, this.gap);
+    }
+
+    const wrapper = this.rt.objectTraits.instance();
     wrapper.$d.set("", v);
     const tree = this.str("", v, wrapper);
-    return tree === undefined ? undefined : JSON.stringify(tree, null, this.gap);
+    return tree === undefined ? null : JSON.stringify(tree, null, this.gap);
   }
 
   /**
@@ -406,12 +603,65 @@ class Serializer {
    * undefined for none. A number the host writes as null if it is not
    * finite, as avmplus does.
    */
-  private str(key: string, valueIn: Value, holder: AsObject): unknown {
+  private str(key: string, valueIn: Value, holder: AsObject | null): unknown {
     const rt = this.rt;
     let value = valueIn;
+
+    if (this.protoCacheValid) {
+      switch (typeof value) {
+        case "number":
+          if (this.numberToJSON === null) {
+            return value;
+          }
+          break;
+        case "string":
+          if (this.stringToJSON === null) {
+            return value;
+          }
+          break;
+        case "boolean":
+          if (this.booleanToJSON === null) {
+            return value;
+          }
+          break;
+        case "undefined":
+          return undefined;
+        case "object": {
+          if (value === null) {
+            return null;
+          }
+
+          if (!(value instanceof FloatValue)) {
+            const traits: Traits | undefined = value.$traits;
+            if (traits !== undefined) {
+              const info = this.infoOf(traits);
+              const probe = this.objectToJSON(value, info);
+              if (!probe?.$f) {
+                if (value.$f) {
+                  return undefined;
+                }
+
+                return info.isArrayLike
+                  ? this.array(value, info)
+                  : this.object(value, traits, info);
+              }
+
+              this.invalidateProtoCache();
+              value = rt.callValue(probe, value, [key], null);
+              return this.strAfterProbe(value);
+            }
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
+
     if (value !== null && value !== undefined) {
-      const probe = this.toJSONOf(value);
+      const probe = this.toJSONOfUncached(value);
       if (probe?.$f) {
+        this.invalidateProtoCache();
         value = rt.callValue(probe, value, [key], null);
       }
     }
@@ -420,6 +670,10 @@ class Serializer {
       value = rt.callValue(this.replacer, holder, [key, value], null);
     }
 
+    return this.strAfterProbe(value);
+  }
+
+  private strAfterProbe(value: Value): unknown {
     if (value instanceof FloatValue) {
       return value.value;
     }
@@ -439,16 +693,46 @@ class Serializer {
       return null;
     }
 
-    if (value.$f) {
+    if (value.$f || value instanceof Namespace) {
       return undefined;
     }
 
-    const traits: Traits = rt.traitsOf(value);
-    if (isA(traits, "Array") || isVector(traits)) {
-      return this.array(value);
+    const traits: Traits = this.rt.traitsOf(value);
+    const info = this.infoOf(traits);
+    if (info.isArrayLike) {
+      return this.array(value, info);
     }
 
-    return this.object(value, traits);
+    return this.object(value, traits, info);
+  }
+
+  private objectToJSON(value: AsObject, info: JsonTraitsInfo): Value {
+    if (info.hasToJSON) {
+      this.invalidateProtoCache();
+      return this.rt.getProperty(value, this.rt.toJSONName);
+    }
+
+    const own: Map<string, Value> | null | undefined = value.$d;
+    if (own !== null && own !== undefined && own.size > 0 && own.has("toJSON")) {
+      return own.get("toJSON");
+    }
+
+    const proto: AsObject | null = value.$p ?? null;
+    const cached = this.protoToJSON.get(proto);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    let found: Value = null;
+    for (let p = proto; p; p = p.$p) {
+      if (p.$d?.has("toJSON")) {
+        found = p.$d.get("toJSON");
+        break;
+      }
+    }
+
+    this.protoToJSON.set(proto, found);
+    return found;
   }
 
   /**
@@ -462,16 +746,10 @@ class Serializer {
    * (theirs are its prototypes'), and a script's AS3 toJSON is never
    * found, even when it has no public one. So only the public one is.
    */
-  private toJSONOf(value: Value): Value {
+  private toJSONOfUncached(value: Value): Value {
     const rt = this.rt;
     const traits = rt.traitsOf(value);
-    let bound = boundToJSON.get(traits);
-    if (bound === undefined) {
-      bound = traits.find(rt.toJSONName) !== 0;
-      boundToJSON.set(traits, bound);
-    }
-
-    if (bound) {
+    if (this.infoOf(traits).hasToJSON) {
       return rt.getProperty(value, rt.toJSONName);
     }
 
@@ -498,42 +776,129 @@ class Serializer {
     this.active.add(value);
   }
 
+  private writeProp(out: Record<string, unknown>, holder: AsObject, name: string, v: Value): void {
+    const written = this.str(name, v, holder);
+    if (written === undefined) {
+      return;
+    }
+
+    if (name === "__proto__") {
+      // Assigned, it would set the prototype, not the key.
+      Object.defineProperty(out, name, { value: written, enumerable: true, writable: true });
+    } else {
+      out[name] = written;
+    }
+  }
+
   /** As JO: the property list, or the described properties and then the dynamic ones. */
-  private object(value: AsObject, traits: Traits): Record<string, unknown> {
+  private object(value: AsObject, traits: Traits, info: JsonTraitsInfo): Record<string, unknown> {
+    if (this.replacer === null && !this.protoCacheValid) {
+      this.refreshProtoCache();
+    }
+
     const rt = this.rt;
     this.enter(value);
     const out: Record<string, unknown> = {};
-    const own: Map<string, Value> | null = value.$d;
-    const prop = (name: string) => {
-      // A dynamic property of its own is where getProperty would find it.
-      const v = own?.has(name)
-        ? own.get(name)
-        : rt.getProperty(value, publicQname(name, rt.userVersions));
-      const written = this.str(name, v, value);
-      if (written === undefined) {
-        return;
-      }
-
-      if (name === "__proto__") {
-        // Assigned, it would set the prototype, not the key.
-        Object.defineProperty(out, name, { value: written, enumerable: true, writable: true });
-      } else {
-        out[name] = written;
-      }
-    };
+    const own: Map<string, Value> | null = value.$d ?? null;
 
     if (this.propertyList) {
-      for (const name of this.propertyList) {
-        prop(name);
+      const list = this.propertyList;
+      for (let i = 0; i < list.length; i++) {
+        const name = list[i];
+        let v: Value;
+        if (own !== null && own.size > 0 && own.has(name)) {
+          v = own.get(name);
+        } else {
+          this.invalidateProtoCache();
+          v = rt.getProperty(value, publicQname(name, rt.userVersions));
+        }
+
+        this.writeProp(out, value, name, v);
       }
     } else {
-      const [variables, accessors] = describedNames(traits, rt.apiVersion);
-      for (const name of [...variables, ...accessors]) {
-        prop(name);
+      let props = info.props;
+      if (props === null) {
+        const described = describeProps(rt, traits);
+        props = described.props;
+        if (described.cacheable) {
+          info.props = props;
+        }
       }
 
-      for (const name of rt.enumerableNames(value)) {
-        prop(name);
+      for (let i = 0; i < props.length; i++) {
+        const p = props[i];
+        let v: Value;
+        if (own !== null && own.size > 0 && own.has(p.name)) {
+          v = own.get(p.name);
+        } else {
+          switch (p.mode) {
+            case PROP_SLOT:
+              v = value[p.key];
+              break;
+            case PROP_GETTER:
+              this.invalidateProtoCache();
+              v = traits.proto[p.key].call(value);
+              break;
+            default:
+              this.invalidateProtoCache();
+              v = rt.getProperty(value, publicQname(p.name, rt.userVersions));
+              break;
+          }
+        }
+
+        this.writeProp(out, value, p.name, v);
+      }
+
+      if (own !== null && own.size > 0 && value.$a === undefined && this.replacer === null) {
+        const hidden: Set<string> | undefined = value.$dontEnum;
+        const size = own.size;
+        const keys = new Array<string>(size);
+        const iter = own.keys();
+        let count = 0;
+        for (let i = 0; i < size; i++) {
+          const name = iter.next().value as string;
+          if (hidden?.has(name)) {
+            continue;
+          }
+
+          keys[count++] = name;
+        }
+
+        for (let i = 0; i < count; i++) {
+          const name = keys[i];
+
+          let v: Value;
+          if (own.has(name)) {
+            v = own.get(name);
+          } else {
+            this.invalidateProtoCache();
+            v = rt.getProperty(value, publicQname(name, rt.userVersions));
+          }
+
+          this.writeProp(out, value, name, v);
+        }
+      } else if (own !== null && own.size > 0) {
+        const names = rt.enumerableNames(value);
+        for (let i = 0; i < names.length; i++) {
+          const name = names[i];
+          let v: Value;
+          if (own.has(name)) {
+            v = own.get(name);
+          } else {
+            this.invalidateProtoCache();
+            v = rt.getProperty(value, publicQname(name, rt.userVersions));
+          }
+
+          this.writeProp(out, value, name, v);
+        }
+      } else if (value.$a !== undefined) {
+        const names = rt.enumerableNames(value);
+        for (let i = 0; i < names.length; i++) {
+          const name = names[i];
+          this.invalidateProtoCache();
+          const v = rt.getProperty(value, publicQname(name, rt.userVersions));
+          this.writeProp(out, value, name, v);
+        }
       }
     }
 
@@ -542,7 +907,19 @@ class Serializer {
   }
 
   /** As JAfinish: each element, null for one that writes nothing. */
-  private array(value: AsObject): unknown[] {
+  private array(value: AsObject, info: JsonTraitsInfo): unknown[] {
+    if (this.replacer === null && !this.protoCacheValid) {
+      this.refreshProtoCache();
+    }
+
+    if (info.isNumericVector && this.protoCacheValid && this.numberToJSON === null) {
+      if (this.active.has(value)) {
+        throw this.rt.error("TypeError", 1129);
+      }
+
+      return value.$a.slice();
+    }
+
     this.enter(value);
     const length: number = value.$a.length;
     const out = new Array<unknown>(length);
@@ -552,10 +929,48 @@ class Serializer {
       // since removed, is got as getUintProperty gets it: from the
       // prototype chain, or a Vector's RangeError.
       const elements: Value[] = value.$a;
-      const element =
-        !(elements instanceof FloatVector) && i in elements
-          ? elements[i]
-          : this.rt.getProperty(value, this.rt.publicName(i));
+      let element: Value;
+      if (!(elements instanceof FloatVector) && i in elements) {
+        element = elements[i];
+      } else {
+        this.invalidateProtoCache();
+        element = this.rt.getProperty(value, this.rt.publicName(i));
+      }
+
+      if (this.protoCacheValid) {
+        switch (typeof element) {
+          case "number":
+            if (this.numberToJSON === null) {
+              out[i] = element;
+              continue;
+            }
+            break;
+          case "string":
+            if (this.stringToJSON === null) {
+              out[i] = element;
+              continue;
+            }
+            break;
+          case "boolean":
+            if (this.booleanToJSON === null) {
+              out[i] = element;
+              continue;
+            }
+            break;
+          case "undefined":
+            out[i] = null;
+            continue;
+          case "object":
+            if (element === null) {
+              out[i] = null;
+              continue;
+            }
+            break;
+          default:
+            break;
+        }
+      }
+
       const written = this.str(String(i), element, value);
       out[i] = written === undefined ? null : written;
     }

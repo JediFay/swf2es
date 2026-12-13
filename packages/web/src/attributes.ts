@@ -2,13 +2,21 @@
 // FlashVars, allowScriptAccess and quality; and the element's own.
 import type { ApiVersionOption } from "@swf2es/player";
 
-/** "550" is pixels, as an <embed>'s width is; "100%" and other CSS lengths are themselves. */
+/**
+ * "550" is pixels, as an <embed>'s width is; "100%" and other CSS lengths are
+ * themselves. Strings containing rule or declaration separators are rejected.
+ */
 export function cssLength(value: string | null): string | null {
-  if (value === null || value.trim() === "") {
+  if (value === null) {
     return null;
   }
 
-  return /^\s*\d+(\.\d+)?\s*$/.test(value) ? `${Number(value)}px` : value.trim();
+  const trimmed = value.trim();
+  if (trimmed === "" || /[;{}\r\n\0]/.test(trimmed)) {
+    return null;
+  }
+
+  return /^\d+(\.\d+)?$/.test(trimmed) ? `${Number(trimmed)}px` : trimmed;
 }
 
 /** A colour as Flash's bgcolor gives it, "#RRGGBB" or "RRGGBB"; null for none or another form. */
@@ -40,8 +48,16 @@ export function scriptAccess(value: string | null, swfUrl: string, pageUrl: stri
       return false;
     default:
       try {
-        const origin = new URL(swfUrl, pageUrl).origin;
-        // An opaque origin ("null": data:, a sandboxed frame) is no one's domain, not even its own.
+        const parsed = new URL(swfUrl, pageUrl);
+        // blob: inherits the creating page's origin even for user-supplied SWFs,
+        // so treat it as opaque.
+        if (parsed.protocol === "blob:") {
+          return false;
+        }
+
+        const origin = parsed.origin;
+        // An opaque origin ("null": data:, about:, a sandboxed frame) is no one's
+        // domain, not even its own.
         return origin !== "null" && origin === new URL(pageUrl).origin;
       } catch {
         return false;

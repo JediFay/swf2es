@@ -41,10 +41,8 @@ export function namesCapture(abcs: Uint8Array[]): boolean {
       return true;
     }
 
-    for (const name of abcReferences(abc)) {
-      if (QUALIFIED.has(name)) {
-        return true;
-      }
+    if (abcReferences(abc, QUALIFIED).size > 0) {
+      return true;
     }
   }
 

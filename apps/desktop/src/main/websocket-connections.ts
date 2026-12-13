@@ -10,9 +10,9 @@ import { lookup } from "node:dns/promises";
 import { connect, isIP, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import * as tls from "node:tls";
+import { type AddressClass, addressClass } from "@swf2es/player-hosts/addresses";
 import WebSocket from "ws";
 import type { WebSocketEvent } from "../shared/api.js";
-import { type AddressClass, addressClass } from "./addresses.ts";
 import { abortable, bare, defaultCa } from "./network-rules.ts";
 import { connectThrough, type ProxyConfig, ProxyError } from "./proxy.ts";
 
@@ -338,15 +338,17 @@ export class WebSocketConnections {
   }
 
   /**
-   * Drop every connection without a word, as AIR's go as it exits: the
-   * page that held them is gone, and the next numbers its own from 1.
+   * Drop every connection without a close frame, as AIR's go as it exits, and
+   * return the ids dropped so a reset on a live page can tell it each closed.
    */
-  closeAll(): void {
+  closeAll(): number[] {
+    const ids = [...this.connections.keys()];
     for (const connection of this.connections.values()) {
       this.silence(connection);
     }
 
     this.connections.clear();
+    return ids;
   }
 
   /**

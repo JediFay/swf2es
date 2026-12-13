@@ -3,9 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test --test-force-exit addresses.test.ts air.test.ts api-version.test.ts bitmap-resolution.test.ts case-paths.test.ts connections.test.ts embedding.test.ts files.test.ts files-main.test.ts http-cache.test.ts http-pool.test.ts netlog.test.ts network.test.ts policy.test.ts proxy.test.ts relay.test.ts sandbox.test.ts settings.test.ts theme.test.ts websocket-connections.test.ts && node smoke.ts && node secure-socket.ts && node capture.ts && node page-gone.ts && node params.ts && node stage3d.ts && node xvfb.ts"
+    "test": "node --test --test-force-exit air.test.ts allowed-sockets.test.ts api-version.test.ts bitmap-resolution.test.ts case-paths.test.ts connections.test.ts embedding.test.ts files.test.ts files-main.test.ts http-cache.test.ts http-pool.test.ts netlog.test.ts network.test.ts proxy.test.ts relay.test.ts sandbox.test.ts settings.test.ts theme.test.ts websocket-connections.test.ts && node smoke.ts && node secure-socket.ts && node capture.ts && node page-gone.ts && node params.ts && node stage3d.ts && node xvfb.ts"
   },
   "dependencies": {
-    "@swf2es/desktop": "workspace:*"
+    "@swf2es/desktop": "workspace:*",
+    "@swf2es/player-hosts": "workspace:*"
   }
 }

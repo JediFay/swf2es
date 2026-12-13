@@ -129,9 +129,10 @@ controls") and its Cross Domain Policy File Specification (2.0):
 - A **local-with-networking** SWF has no domain: it loads content from
   anywhere, sends anywhere, and reads data only where a policy file
   grants every domain (`domain="*"`), as the Developer's Guide says.
-- **Policy files** (`src/main/policy.ts`) are read as the specification
-  defines them. The master policy file is `/crossdomain.xml`; others,
-  named with `Security.loadPolicyFile`, count only as the master's
+- **Policy files** (`@swf2es/player-hosts/policy`, shared with node's
+  hosts) are read as the specification defines them. The master policy
+  file is `/crossdomain.xml`; others, named with
+  `Security.loadPolicyFile`, count only as the master's
   meta-policy permits (site-control, or the
   `X-Permitted-Cross-Domain-Policies` header, the stricter of the two
   winning), and Flash Player 10's default is master-only: a site without
@@ -166,8 +167,9 @@ its origin alone to another, and none from an https SWF to what is not
 potentially trustworthy (http, but for this machine's loopback addresses
 and localhost names), a URL past 4096 characters going as its origin; a
 local SWF sends none. `x-flash-version` goes as Flash Player 32 sent it.
-Every address is placed (`src/main/addresses.ts`): on this machine
-(127/8, ::1), on a private network (10/8, 172.16/12, 192.168/16,
+Every address is placed (`@swf2es/player-hosts/addresses`, shared with
+node's hosts): on this machine (127/8, ::1), on a private network (10/8,
+172.16/12, 192.168/16,
 100.64/10, link-local 169.254/16, where clouds keep their metadata
 service, unique and link-local IPv6, the documentation blocks), or
 public; an IPv4 address inside an IPv6 one, mapped, translated
@@ -288,8 +290,9 @@ roots and the system's. A response is read up to 128 MB, and a movie's
 responses under way hold 256 MB at most all told (no compression is
 asked for, and a body a server compresses anyway, gzip, deflate or br,
 is decompressed as it comes, the limits counting what comes out, so a
-small bomb stops at them (`decompress.ts`); gzip's header is read by the main process and
-its stream inflated raw, so what follows the stream is ignored, as
+small bomb stops at them (`@swf2es/player-hosts/decompress`, shared with
+node's hosts); gzip's header is read by the main process and its stream
+inflated raw, so what follows the stream is ignored, as
 Chromium ignores it, deflate is zlib's or raw as its first two bytes
 tell, and a body coded twice is refused), past which the next is refused
 (each is copied once, into memory of its own, and counts until the main
@@ -467,8 +470,37 @@ and place that address, and the proxy is then asked for that address,
 never the name: a proxy's DNS that answers otherwise, or rebinding
 between the two, reaches nothing the judgement did not, and the policy
 file that granted an address came through the same proxy from that very
-address. So DNS stays local wherever a rule judges; a name only the
-proxy resolves is not reached. Where no rule judges an address, a local
+address. So DNS stays local wherever a rule judges and this machine
+answers.
+
+A name this machine does not resolve (a `.onion`, a host of the network
+behind the proxy) is pinned to itself instead (`proxyName` in
+`network.ts`, lower case, without its root's dot): the proxy is asked for
+the name, SOCKS5's domain address or `CONNECT`'s host, and resolves it
+for each connection apart. Nothing here placed it, so:
+
+- As a SWF's origin it stands for the internet (rank public), its
+  redirects within the host the user opened followed, one to another
+  such name refused as more private. So an address on this machine or a
+  private network, or a name this machine places there, needs its
+  policy file, as for a SWF from the internet.
+- As a target it is a private network's, a name under `localhost` this
+  machine's, and the proxy may bind it to another machine for each
+  connection: whoever answers for the name at the proxy's resolver can
+  serve a policy file, or the SWF itself, from their own server, then
+  point the name at an inside host for the next connection, once a
+  keep-alive has gone. So no policy file grants it, URL or socket, and
+  not even its own SWF reaches it by being from there: a SWF reaches it
+  only where `--ignore-policy-files` names it (written in any case, with
+  or without its root's dot; the switch alone, which covers public
+  addresses, does not), and an AIR application unasked. The one
+  exception is a name no one can rebind, an onion service's (`.onion`,
+  its key) or an I2P destination's (`.i2p`): the SWF from that very host
+  reaches it by name as its own origin (another port's data, as for any
+  host, needing its policy file there).
+
+A name this machine resolves goes by its address as before. Where no
+rule judges an address, a local
 SWF's sockets and an AIR application's sockets and WebSockets, the
 proxy is asked for the name, and resolves it itself. A socket
 (`connections.ts`) is opened once the tunnel is, its peer reported as
@@ -654,7 +686,18 @@ first connection to each host and port asks, Allow Once (until the SWF
 closes), Always Allow for This
 SWF (kept in the settings by the SWF's real path) or Deny (until it
 closes); connections there while the question is open wait on its
-answer, and where no one can be asked it is a refusal. A remote SWF then
+answer, and where no one can be asked it is a refusal.
+`--allow-socket=host:port,...` (`src/main/allowed-sockets.ts`) answers
+for the user, for the SWF the command line opens alone (a second
+start's too, and kept as it is reloaded, as `--flashvars` is): each
+server it names, its host compared as a URL's (`hostOf`) and its port or
+`*` for every port, is allowed without the question, never kept in the
+settings. Like the user's answers it is the root SWF's, so what it loads
+shares it. It names hosts exactly, without their root's dot; a wildcard
+host, or an entry it does
+not read, stops the app rather than leaving it at a question no one
+answers. It stands for the user's answer alone: the SWF still needs the
+network, and a remote one the socket policy below. A remote SWF then
 needs the server's socket policy too, as Flash Player 9.0.124 and later
 asked of every socket, its own server's included: the main process
 connects to port 843, sends `<policy-file-request/>` and its NUL and
@@ -734,7 +777,10 @@ A batch is one task of the page's: its listener
 in one loop, and one that throws leaves the rest to run. What is
 gathered is dropped with the connections, its timer cleared, as the page
 navigates or goes, so that no event of the last page's reaches the next,
-which numbers its connections from 1 again.
+which numbers its connections from 1 again. Switching or closing a movie
+reuses the same page without navigating, so it also closes open and
+pending connections, drops queued events, and tells the page each
+dropped id closed so its open map clears.
 
 On Windows a timer waits for the system's timer resolution, about
 15.6 ms unless the process has raised it, as Chromium does only at times,
@@ -828,7 +874,10 @@ while bounding what one connection holds as a message comes. Its events reach th
 ([Sockets](#sockets)). A page's WebSockets drop, silently, as it
 navigates or reloads, as its process goes, and with it, without a close frame, as AIR's go as
 it exits; what is still being made, a lookup, a tunnel or a question
-about a certificate, goes with them. `--log-network` says each connection
+about a certificate, goes with them. Switching or closing a movie on the
+reused page drops them the same way, discards queued events, and sends a
+close (1006) for each dropped id so the page clears its open map.
+`--log-network` says each connection
 asked for, opened, refused, failed and closed, and each certificate
 asked about and answered, and `--log-sockets` each frame sent and message
 received, a text one as its text (`src/main/netlog.ts`).
@@ -930,8 +979,9 @@ deadlines, the address each name resolves to, rebinding included, and
 certificates, self-signed ones accepted, refused or unanswered, expired
 ones refused, `relay.test.ts` the events
 gathered for the page, the window's leading edge, the order kept, reads
-joined, a batch sent at 256 KB and dropped with the page, `addresses.test.ts` where each address is, in every form an IPv4
-address takes inside an IPv6 one, `policy.test.ts` the policy parser and
+joined, a batch sent at 256 KB and dropped with the page,
+`addresses.test.ts` (in tests/unit/player-hosts) where each address is, in
+every form an IPv4 address takes inside an IPv6 one, `policy.test.ts` the policy parser and
 what policies grant, by the specification's examples, and
 `proxy.test.ts` `--proxy`'s URL and the tunnels through a SOCKS5 and an
 HTTP proxy of its own (`proxy-server.ts`): by address and by name, IPv6,

@@ -1,7 +1,7 @@
 {
   "name": "@swf2es/player-hosts",
-  "version": "0.1.52",
-  "description": "Optional Node and WebSocket transports, worker threads, an IndexedDB module cache and precompiled modules for the swf2es player",
+  "version": "0.1.56",
+  "description": "Optional Node and WebSocket transports, headless playback in Node, worker threads, an IndexedDB module cache and precompiled modules for the swf2es player",
   "keywords": [
     "swf",
     "flash",
@@ -40,6 +40,22 @@
       "types": "./dist/node.d.ts",
       "default": "./dist/node.js"
     },
+    "./node-play": {
+      "types": "./dist/node-play.d.ts",
+      "default": "./dist/node-play.js"
+    },
+    "./addresses": {
+      "types": "./dist/addresses.d.ts",
+      "default": "./dist/addresses.js"
+    },
+    "./decompress": {
+      "types": "./dist/decompress.d.ts",
+      "default": "./dist/decompress.js"
+    },
+    "./policy": {
+      "types": "./dist/policy.d.ts",
+      "default": "./dist/policy.js"
+    },
     "./workers": {
       "types": "./dist/workers.d.ts",
       "default": "./dist/workers.js"
@@ -72,6 +88,7 @@
     "LICENSE.third-party"
   ],
   "dependencies": {
+    "@swf2es/codegen": "workspace:*",
     "@swf2es/player": "workspace:*"
   }
 }

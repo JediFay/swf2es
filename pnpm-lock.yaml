@@ -14,6 +14,9 @@ importers:
       '@types/node':
         specifier: ^24.19.0
         version: 24.19.0
+      playwright-core:
+        specifier: 1.65.2
+        version: 1.65.2
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -130,6 +133,9 @@ importers:
 
   packages/player-hosts:
     dependencies:
+      '@swf2es/codegen':
+        specifier: workspace:*
+        version: link:../codegen
       '@swf2es/player':
         specifier: workspace:*
         version: link:../player
@@ -200,6 +206,9 @@ importers:
       '@swf2es/desktop':
         specifier: workspace:*
         version: link:../../apps/desktop
+      '@swf2es/player-hosts':
+        specifier: workspace:*
+        version: link:../../packages/player-hosts
 
   tests/fuzz:
     dependencies:
@@ -1802,6 +1811,11 @@ packages:
   picomatch@4.0.7:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
+
+  playwright-core@1.65.2:
+    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   postcss-nested@7.0.2:
     resolution: {integrity: sha512-5osppouFc0VR9/VYzYxO03VaDa3e8F23Kfd6/9qcZTUI8P58GIYlArOET2Wq0ywSl2o2PjELhYOFI4W7l5QHKw==}
@@ -3738,6 +3752,8 @@ snapshots:
   picomatch@2.3.2: {}
 
   picomatch@4.0.7: {}
+
+  playwright-core@1.65.2: {}
 
   postcss-nested@7.0.2(postcss@8.5.32):
     dependencies:

@@ -362,7 +362,7 @@ export class Drawing {
    * own beside the fill's, with the same fill. Its first contour begins at
    * the pen, and none it draws is closed with a line, as in Flash.
    */
-  drawPath(commands: number[], data: number[], winding: Winding): void {
+  drawPath(commands: readonly number[], data: readonly number[], winding: Winding): void {
     this.version++;
     if (this.fill && this.fillLayer && this.fill.winding !== winding) {
       if (this.fill.contours.some((c) => c.length > 3)) {

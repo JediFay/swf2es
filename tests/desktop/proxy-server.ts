@@ -1,7 +1,8 @@
 // Proxies of the tests' own, on 127.0.0.1, with node:net alone: a SOCKS5
 // one (RFC 1928, with RFC 1929's username and password where it asks for
 // them) and an HTTP one that makes CONNECT tunnels, each keeping the
-// targets it was asked for and refusing those `refuse` names.
+// targets it was asked for, refusing those `refuse` names and resolving
+// those `hosts` names itself.
 import { createServer, type Server, type Socket, connect as tcpConnect } from "node:net";
 
 export interface TestProxy {
@@ -20,6 +21,8 @@ export interface TestProxyOptions {
   credentials?: { username: string; password: string };
   /** A SOCKS reply code, or an HTTP status, to refuse a target with; null lets it through. */
   refuse?: (host: string, port: number) => number | null;
+  /** Names the proxy resolves itself, as its own DNS would; any other by the system's. */
+  hosts?: Record<string, string>;
 }
 
 /** Reads a socket's bytes as the proxy's side of a handshake needs them. */
@@ -183,7 +186,9 @@ async function socks(client: Socket, proxy: TestProxy, options: TestProxyOptions
     return;
   }
 
-  tunnel(client, host, port, read.rest, (ok) => client.write(reply(ok ? 0 : 5)));
+  tunnel(client, options.hosts?.[host] ?? host, port, read.rest, (ok) =>
+    client.write(reply(ok ? 0 : 5)),
+  );
 }
 
 async function http(client: Socket, proxy: TestProxy, options: TestProxyOptions): Promise<void> {
@@ -218,7 +223,7 @@ async function http(client: Socket, proxy: TestProxy, options: TestProxyOptions)
     return;
   }
 
-  tunnel(client, host, port, read.rest, (ok) =>
+  tunnel(client, options.hosts?.[host] ?? host, port, read.rest, (ok) =>
     client.write(
       ok ? "HTTP/1.1 200 Connection Established\r\n\r\n" : "HTTP/1.1 502 Bad Gateway\r\n\r\n",
     ),

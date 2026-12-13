@@ -35,18 +35,43 @@ npm install @swf2es/player-hosts
   never reach the relay, and a relay over plain `ws://` is refused unless it
   is on the loopback.
 - `@swf2es/player-hosts/node`: `nodeSocketHost()`, flash.net.Socket over
-  node's TCP and flash.net.SecureSocket over TLS, and `nodeWorkerHost()`,
-  flash.system.Worker on worker threads, and `nodeRasterThreads()`, worker
-  threads the CPU drawer (`@swf2es/player/cpu`) draws a large draw's bands
-  on, which run `@swf2es/player-hosts/node-raster-thread`. TLS uses node's default and system
-  trust stores, plus certificates the SWF adds to that socket. The node
-  entry also exports `tlsSocket()` for hosts that provide their own TCP
-  routing and permission checks.
+  node's TCP and flash.net.SecureSocket over TLS, each once the server's
+  socket policy allows it, as Flash Player asked, and to the address the
+  policy was read at (`ignorePolicyFiles` asks none of the public hosts,
+  or of the hosts it lists; `sandboxType: "localTrusted"` asks none
+  anywhere), and `nodeWorkerHost()`,
+  flash.system.Worker on worker threads. `nodeRasterThreads()` runs the CPU
+  drawer's bands on worker threads (`@swf2es/player-hosts/node-raster-thread`).
+  TLS uses node's default and system
+  trust stores, plus certificates the SWF adds to that socket. `NodeNetwork`
+  judges a SWF's requests and sockets by its sandbox and the sites' policy
+  files, and `nodeMemory()` reports the process's memory for
+  flash.system.System. The node entry also exports `tlsSocket()` for hosts
+  that provide their own TCP routing and permission checks.
+- `@swf2es/player-hosts/node-play`: `playInNode(swf, options)`, a SWF
+  played headless in node, in real time or stepped by hand, its traces on
+  stdout and as events, until `fscommand("quit")`, `System.exit` or
+  `stop()`; and `nodeFetchHost()`, the fetch it loads through, node's
+  HTTP and file system judged by a `NodeNetwork`, each request sent to the
+  address it was judged at.
+- `@swf2es/player-hosts/policy`: Flash's cross-domain policy files, URL
+  and socket: the parser, and what a set of them grants a SWF.
+- `@swf2es/player-hosts/addresses`: where an IP address is, on this
+  machine, a private network or the internet, and the ports no request
+  reaches, as the desktop app and `NodeNetwork` rank them.
 - `@swf2es/player-hosts/workers`: `webWorkerHost()`, flash.system.Worker
   on Web Workers, which run `@swf2es/player-hosts/web-worker`
   (`node-worker` is node's).
 - `@swf2es/player-hosts/stage3d`: `stage3DCanvasHost()`, Stage3D's canvas
   layers in a page.
+
+```js
+import { playInNode } from "@swf2es/player-hosts/node-play";
+
+const play = playInNode("movie.swf", { parameters: { level: "2" } });
+play.on("trace", (line) => console.error("[swf]", line));
+process.exitCode = await play.exited;
+```
 
 ```js
 import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";

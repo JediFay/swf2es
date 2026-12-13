@@ -347,12 +347,12 @@ export class DisplayObject {
    * keeps them apart from the matrix; set whole, it is taken apart into them.
    */
   matrix: Matrix = { ...IDENTITY };
-  scaleX = 1;
-  scaleY = 1;
-  /** In degrees, -180 to 180, as Flash reports it. */
-  rotation = 0;
-  /** The second column's turn beyond the first's, in degrees: 0 but for a matrix that skews. */
-  skew = 0;
+  private _scaleX = 1;
+  private _scaleY = 1;
+  private _rotation = 0;
+  private _skew = 0;
+  /** Whether `_scaleX`, `_scaleY`, `_rotation` and `_skew` match `matrix`; cleared by `adoptMatrix`. */
+  private decomposed = true;
   /**
    * Whether the matrix is not the one the scales, rotation and skew make:
    * the identity matrix3D set to null leaves, which a scale set then makes
@@ -684,11 +684,55 @@ export class DisplayObject {
     this.transformed = true;
   }
 
+  get scaleX(): number {
+    if (!this.decomposed) {
+      this.decompose();
+    }
+
+    return this._scaleX;
+  }
+
+  get scaleY(): number {
+    if (!this.decomposed) {
+      this.decompose();
+    }
+
+    return this._scaleY;
+  }
+
+  /** In degrees, -180 to 180, as Flash reports it. */
+  get rotation(): number {
+    if (!this.decomposed) {
+      this.decompose();
+    }
+
+    return this._rotation;
+  }
+
+  /** The second column's turn beyond the first's, in degrees: 0 but for a matrix that skews. */
+  get skew(): number {
+    if (!this.decomposed) {
+      this.decompose();
+    }
+
+    return this._skew;
+  }
+
+  /** Take the adopted 2D matrix apart into scales, rotation and skew on first need. */
+  private decompose(): void {
+    const m = this.matrix;
+    this._scaleX = Math.hypot(m.a, m.b);
+    this._scaleY = Math.hypot(m.c, m.d);
+    this._rotation = Math.atan2(m.b, m.a) * DEGREES;
+    this._skew = normalizeDegrees(Math.atan2(-m.c, m.d) * DEGREES - this._rotation);
+    this.decomposed = true;
+  }
+
   /**
-   * The matrix set whole, and taken apart: the scales are its columns'
-   * lengths, the rotation the first column's angle, the skew the second's
-   * beyond that. A negative scale set as such is not recovered: a half
-   * turn is what the matrix says. It leaves 3D.
+   * The matrix set whole, and taken apart on demand: the scales are its
+   * columns' lengths, the rotation the first column's angle, the skew the
+   * second's beyond that. A negative scale set as such is not recovered: a
+   * half turn is what the matrix says. It leaves 3D.
    */
   setMatrix(m: Matrix): void {
     this.adoptMatrix({ ...m });
@@ -701,10 +745,7 @@ export class DisplayObject {
     this.space = null;
     this.unmade = false;
     this.matrix = m;
-    this.scaleX = Math.hypot(m.a, m.b);
-    this.scaleY = Math.hypot(m.c, m.d);
-    this.rotation = Math.atan2(m.b, m.a) * DEGREES;
-    this.skew = normalizeDegrees(Math.atan2(-m.c, m.d) * DEGREES - this.rotation);
+    this.decomposed = false;
     this.invalidate(TRANSFORM, move);
   }
 
@@ -723,14 +764,18 @@ export class DisplayObject {
       return;
     }
 
+    if (!this.decomposed) {
+      this.decompose();
+    }
+
     if (this.unmade) {
-      this.scaleX = v;
+      this._scaleX = v;
       this.remake();
       return;
     }
 
-    const column = scaled(v, this.scaleX, this.matrix.a, this.matrix.b);
-    this.scaleX = v;
+    const column = scaled(v, this._scaleX, this.matrix.a, this.matrix.b);
+    this._scaleX = v;
     if (column) {
       this.matrix = { ...this.matrix, a: column[0], b: column[1] };
       this.invalidate(TRANSFORM);
@@ -745,14 +790,18 @@ export class DisplayObject {
       return;
     }
 
+    if (!this.decomposed) {
+      this.decompose();
+    }
+
     if (this.unmade) {
-      this.scaleY = v;
+      this._scaleY = v;
       this.remake();
       return;
     }
 
-    const column = scaled(v, this.scaleY, this.matrix.c, this.matrix.d);
-    this.scaleY = v;
+    const column = scaled(v, this._scaleY, this.matrix.c, this.matrix.d);
+    this._scaleY = v;
     if (column) {
       this.matrix = { ...this.matrix, c: column[0], d: column[1] };
       this.invalidate(TRANSFORM);
@@ -767,7 +816,11 @@ export class DisplayObject {
       return;
     }
 
-    this.rotation = normalizeDegrees(degrees);
+    if (!this.decomposed) {
+      this.decompose();
+    }
+
+    this._rotation = normalizeDegrees(degrees);
     if (!Number.isNaN(degrees)) {
       this.remake();
     }
@@ -775,13 +828,13 @@ export class DisplayObject {
 
   private remake(): void {
     this.unmade = false;
-    const [sinR, cosR] = sinCos(this.rotation || 0);
-    const [sinQ, cosQ] = sinCos((this.rotation || 0) + this.skew);
+    const [sinR, cosR] = sinCos(this._rotation || 0);
+    const [sinQ, cosQ] = sinCos((this._rotation || 0) + this._skew);
     this.matrix = {
-      a: (this.scaleX || 0) * cosR,
-      b: (this.scaleX || 0) * sinR,
-      c: -(this.scaleY || 0) * sinQ,
-      d: (this.scaleY || 0) * cosQ,
+      a: (this._scaleX || 0) * cosR,
+      b: (this._scaleX || 0) * sinR,
+      c: -(this._scaleY || 0) * sinQ,
+      d: (this._scaleY || 0) * cosQ,
       tx: this.matrix.tx,
       ty: this.matrix.ty,
     };
@@ -864,16 +917,24 @@ export class DisplayObject {
    * `adopt`s `raw` itself, a Matrix3D's that a script set.
    */
   setMatrix3D(raw: Float32Array | null, flat = false, adopt = false): void {
-    const before = this.space?.flat ?? [this.scaleX, this.scaleY, this.rotation, this.skew];
     if (!raw) {
       if (this.space) {
+        const before = this.space.flat;
         this.setMatrix(IDENTITY);
-        [this.scaleX, this.scaleY, this.rotation, this.skew] = before;
+        [this._scaleX, this._scaleY, this._rotation, this._skew] = before;
+        this.decomposed = true;
         this.unmade = true;
       }
 
       return;
     }
+
+    // Only a 2D matrix waits to be taken apart: flatten() leaves a 3D one decomposed.
+    if (!this.decomposed) {
+      this.decompose();
+    }
+
+    const before = this.space?.flat ?? [this._scaleX, this._scaleY, this._rotation, this._skew];
 
     const kept = this.space?.raw;
     const [[x, y, z], rotation, [scaleX, scaleY, scaleZ]] = decompose3D(raw, "eulerAngles");
@@ -925,10 +986,11 @@ export class DisplayObject {
     const space = this.space as Space;
     const m = space.shown;
     this.matrix = { a: m[0], b: m[1], c: m[4], d: m[5], tx: m[12], ty: m[13] };
-    this.scaleX = space.scaleX;
-    this.scaleY = space.scaleY;
-    this.rotation = space.rotationZ;
-    this.skew = 0;
+    this._scaleX = space.scaleX;
+    this._scaleY = space.scaleY;
+    this._rotation = space.rotationZ;
+    this._skew = 0;
+    this.decomposed = true;
     this.invalidate(TRANSFORM);
   }
 

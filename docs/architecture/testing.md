@@ -67,10 +67,50 @@
   (`run.ts` and `runFlash` refuse others, the latter for that job alone).
   An error it leaves uncaught before its first frame ends stops it with
   AIR's dialog, and it comes back incomplete, not run again; a root job
-  times out a while after its last output. adl is not in CI (here it runs the Windows AIR
+  times out a while after its last output. adl is not in CI (it runs the Windows AIR
   runtime under Wine), so what the player's tests compare against is drawn
   once and committed (`tests/player/references`, `node tests/player/run.ts
-  --update`); CI needs only Chrome.
+  --update`); CI needs only Chrome, and that Chrome is pinned: the
+  Chrome for Testing build that the root's exact `playwright-core`
+  devDependency names (on Linux arm64, Playwright's own Chromium build),
+  with every codec branded Chrome has, which `pnpm exec playwright-core
+  install --no-shell chromium` puts in Playwright's browser cache
+  (`~/.cache/ms-playwright` on Linux, `~/Library/Caches/ms-playwright` on
+  macOS, `%LOCALAPPDATA%\ms-playwright` on Windows;
+  `PLAYWRIGHT_BROWSERS_PATH` moves it). It is the full build, not the
+  headless shell, as the tests run `--headless=new` and the bench's
+  `--gpu` path. `tests/player/chrome.ts` finds it by Playwright's
+  `chromium.executablePath()` and launches it through its own
+  DevTools-protocol driver, not Playwright's, printing its version once a
+  run. A Chrome update, or SwiftShader's in it, moves what the cases draw,
+  so it comes only with a bump of playwright-core, the references and
+  draw counts checked again. Another Chromium draws other pixels (one
+  that adds noise to canvases against fingerprinting failed over a
+  hundred cases), and so may Chrome of another version: none on the PATH
+  stands in for a missing build, `SWF2ES_CHROME` is best left unset, and a
+  browser it names is warned about unless it is Google Chrome of the
+  pinned version. CI caches the build by playwright-core's version.
+  Firefox and WebKit install the same way (`pnpm exec playwright-core
+  install firefox webkit`), for a later runner across engines. The
+  oracles take adl and amxmlc from `SWF2ES_ADL` and `SWF2ES_AMXMLC`, else, on Linux
+  with podman or docker, from swf2es's own container
+  (`oracle/containers.ts`, its image built from `oracle/containers/`),
+  else from an AIR SDK on PATH (`oracle/air-tools.ts`), and say which adl
+  as they start. The image is built on first use, which asks for the
+  runtimes' licences to be accepted (or takes
+  `SWF2ES_FLASH_ACCEPT_LICENSES=yes`), in the foreground before any adl
+  the oracle spawns. The container,
+  the AIR SDK 51.5.1.1 under Wine 11.0 on Xvfb, gives what a desktop's adl
+  gives, byte for byte, but for device text, which follows the X session
+  (a desktop's Xft settings move a pixel by 1 here and there); results are
+  cached without regard to which adl drew them. Stage3D in a container
+  draws on the CPU, where some of `tests/context3d`'s probes differ from
+  their references, drawn on a GPU: `SWF2ES_FLASH_GPU=/dev/dri/renderD<n>`
+  gives the container an Intel or AMD GPU's render node to draw on. The
+  context3d oracles that capture adl's window from the host's display
+  (composition, viewport and stage layout) take no container for adl:
+  `SWF2ES_ADL`'s, or an AIR SDK's on PATH; their amxmlc may still come from the
+  container.
   [Ruffle's test corpus](https://github.com/ruffle-rs/ruffle/tree/master/tests/tests/swfs)
   supplies thousands of SWFs with Flash Player's traces, and some with its
   frames (`tests/player/corpus/fetch-ruffle.ts` fetches it, uncommitted). Flash

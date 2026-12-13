@@ -1,6 +1,7 @@
 // Whether the SWF playing may open a socket or a WebSocket, and where to:
 // the user asked once a server, and a remote SWF's socket policy.
 import { dialog } from "electron";
+import { socketAllowedBy } from "./allowed-sockets.ts";
 import { allowedOnce, current, deniedOnce, networkMovie } from "./open.ts";
 import { sandbox, settings, window } from "./state.ts";
 import { network } from "./switches.ts";
@@ -11,7 +12,8 @@ const asking = new Map<string, Promise<boolean>>();
 /**
  * Whether the SWF playing may connect a socket to `host`:`port`, and where
  * to: only with the network, and only as the user allows, once or always
- * for that SWF, when it first asks for that server; and for a remote SWF,
+ * for that SWF, when it first asks for that server, or --allow-socket did
+ * for the SWF the command line opened; and for a remote SWF,
  * as that server's socket policy allows, at the address it came from, or
  * --ignore-policy-files in its place.
  * Denied where no one can be asked.
@@ -33,7 +35,10 @@ export async function permitSocket(
     return null;
   }
 
-  if (!(await allowedByUser(playing, swf, endpoint))) {
+  if (
+    !socketAllowedBy(playing.sockets, host, port) &&
+    !(await allowedByUser(playing, swf, endpoint))
+  ) {
     return null;
   }
 

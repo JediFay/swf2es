@@ -1,6 +1,7 @@
 // flash.utils.Dictionary.
 import type { AsObject, Value } from "../descriptors.js";
 import { DictionaryKeys } from "../dictionary-keys.js";
+import type { ClassHook } from "../hooks.js";
 import { type Natives, plain } from "./define.js";
 
 export const dictionaryNatives: Natives = {
@@ -15,4 +16,10 @@ export const dictionaryNatives: Natives = {
     this.$keys = new DictionaryKeys(!!weakKeys);
     this.$weakKeys = !!weakKeys;
   }),
+};
+
+export const dictionaryHooks: Record<string, ClassHook> = {
+  "flash.utils::Dictionary": {
+    created: (rt, cls) => rt.noteDictionaryClass(cls),
+  },
 };

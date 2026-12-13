@@ -1,10 +1,12 @@
 // What network.ts's requests are and what bounds them: the request and
 // response a SWF's fetch carries, the movie they are judged for, the
 // limits, and the state one movie's requests share.
-import type { AddressClass } from "./addresses.ts";
+
+import type { AddressClass } from "@swf2es/player-hosts/addresses";
+import { MAX_RESPONSE } from "@swf2es/player-hosts/decompress";
+import type { Requester, SocketPolicy, UrlPolicy } from "@swf2es/player-hosts/policy";
 import type { PoolLimits } from "./http-pool.ts";
 import type { HostList } from "./network-rules.ts";
-import type { Requester, SocketPolicy, UrlPolicy } from "./policy.ts";
 import type { ProxyConfig } from "./proxy.ts";
 
 export type Purpose = "movie" | "content" | "data" | "send";
@@ -103,7 +105,7 @@ export const LIMITS: Limits = {
   headers: 32,
   headerBytes: 8 * 1024,
   body: 32 * 1024 * 1024,
-  response: 128 * 1024 * 1024,
+  response: MAX_RESPONSE,
   policy: 1024 * 1024,
   redirects: 10,
   timeout: 30_000,
@@ -163,6 +165,7 @@ export interface Origin {
 }
 
 export interface Pinned {
+  /** The address, or through a proxy a name it alone resolves (network.ts' proxyName). */
   address: string;
   place: AddressClass;
   rank: number;

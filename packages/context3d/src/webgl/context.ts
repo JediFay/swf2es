@@ -231,6 +231,10 @@ export class WebGLContext3D implements Context3D {
   /** @internal */
   topDown = new Uint8Array(0);
   /** @internal */
+  uploadFloats = new Float32Array(0);
+  /** @internal */
+  uploadIndices = new Uint16Array(0);
+  /** @internal */
   readonly vao: WebGLVertexArrayObject;
   private readonly budgets: ReturnType<typeof resourceLimits>;
   /** @internal */
@@ -2141,6 +2145,8 @@ export class WebGLContext3D implements Context3D {
     this.depthBuffer = null;
     this.pixels = new Uint8Array(0);
     this.topDown = new Uint8Array(0);
+    this.uploadFloats = new Float32Array(0);
+    this.uploadIndices = new Uint16Array(0);
     this.texturesApplied.fill(0);
     this.indexBuffer = null;
     this.drawState.forget();

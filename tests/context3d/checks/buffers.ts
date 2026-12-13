@@ -168,6 +168,92 @@ export async function bufferBytes() {
       gl.bufferSubData = upload;
     }
 
+    // Vector uploads reuse growing scratch buffers, honor partial offsets/lengths and tolerate re-entrancy.
+    const vecVertices = c.createBuffer(6, 4);
+    const vecIndices = c.createBuffer(6, 0);
+    const seenVertexViews = new Set<ArrayBufferView>();
+    const seenIndexViews = new Set<ArrayBufferView>();
+    const seenLengths: number[] = [];
+    let vecUploads = 0;
+    gl.bufferSubData = (
+      target: number,
+      offset: number,
+      data: AllowSharedBufferSource,
+      sourceOffset: number = 0,
+      length?: number,
+    ) => {
+      vecUploads++;
+      check(ArrayBuffer.isView(data), "vector upload expected a view");
+      if (target === gl.ARRAY_BUFFER) {
+        seenVertexViews.add(data);
+      } else {
+        seenIndexViews.add(data);
+      }
+      if (length !== undefined) {
+        seenLengths.push(length);
+      }
+      upload.call(gl, target, offset, data, sourceOffset, length);
+    };
+    try {
+      // Grow scratch buffers past the later partial upload size, then verify exact reuse and bounds.
+      vecVertices.upload(new Array(24).fill(0), 0, 6);
+      vecIndices.upload([0, 1, 2, 0, 1, 2], 0, 6);
+      seenVertexViews.clear();
+      seenIndexViews.clear();
+      seenLengths.length = 0;
+      for (let i = 0; i < 8; i++) {
+        vecVertices.upload(values, 3, 3);
+        vecIndices.upload([3, 4, 5], 3, 3);
+      }
+      check(seenVertexViews.size === 1, "vertex vector uploads did not reuse scratch buffer");
+      check(seenIndexViews.size === 1, "index vector uploads did not reuse scratch buffer");
+      check(
+        seenLengths.every((n, i) => n === (i % 2 === 0 ? 12 : 3)),
+        "partial vector uploads passed wrong element counts",
+      );
+      const beforeEmpty = vecUploads;
+      vecVertices.upload(values, 6, 0);
+      vecIndices.upload([0, 1, 2], 6, 0);
+      check(vecUploads === beforeEmpty, "empty vector upload sent data to WebGL");
+
+      // Re-entrant upload inside a value getter must not corrupt the outer upload's data.
+      const otherVertices = c.createBuffer(3, 4);
+      let nested = false;
+      const reentrant: ArrayLike<number> = {
+        length: 12,
+        ...Object.fromEntries(values.map((v, i) => [i, v])),
+      };
+      Object.defineProperty(reentrant, 4, {
+        get() {
+          if (!nested) {
+            nested = true;
+            otherVertices.upload(new Array(12).fill(99), 0, 3);
+          }
+          return values[4];
+        },
+      });
+      vecVertices.upload(reentrant, 0, 3);
+      const readBack = new Float32Array(12);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.getParameter(gl.ARRAY_BUFFER_BINDING));
+      gl.getBufferSubData(gl.ARRAY_BUFFER, 0, readBack);
+      for (let i = 0; i < values.length; i++) {
+        check(
+          Math.abs(readBack[i] - values[i]) < 1e-6,
+          "re-entrant upload corrupted outer vertex data",
+        );
+      }
+      otherVertices.dispose();
+    } finally {
+      gl.bufferSubData = upload;
+    }
+    c.setVertex(0, vecVertices, 0, "float4");
+    c.clear(0, 0, 1, 1);
+    c.draw(vecIndices, 3, 1);
+    check(color(c.read(), 16, 16, 32) === "ffff0000", "partial vector upload drew wrong pixels");
+    c.setVertex(0, vertices, 0, "float4");
+    vecVertices.dispose();
+    vecIndices.dispose();
+
     // Updating byte indices must also update the CPU bounds checks used by draw().
     indexSource.fill(255);
     indices.uploadBytes(indexSource, 3, 0, 3);

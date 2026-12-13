@@ -1,0 +1,74 @@
+# AIR's adl, the Windows AIR runtime run by Wine on a virtual X display,
+# and the AIR SDK's compilers (amxmlc and the rest) on Linux's Java.
+#
+# Built from oracle/containers/ (the build context) on the wine image,
+# which oracle/containers.ts builds first:
+#   podman build -f oracle/containers/adl/Containerfile --build-arg BASE=<wine image> \
+#     --build-arg ACCEPT_LICENSE=yes oracle/containers
+#
+# Nothing of Adobe's or HARMAN's is in swf2es: the SDK is downloaded
+# here, from a pinned version's URL, and checked against its sha256.
+
+ARG BASE=localhost/swf2es-flash-wine
+FROM ${BASE}
+
+# The AIR SDK's licence, which its downloads page asks to be acknowledged.
+ARG ACCEPT_LICENSE=no
+RUN if [ "$ACCEPT_LICENSE" != yes ]; then \
+      echo "The AIR SDK is HARMAN's, under its own licence (https://airsdk.dev)."; \
+      echo "Build with --build-arg ACCEPT_LICENSE=yes to accept it."; \
+      exit 1; \
+    fi
+
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openjdk-21-jre-headless; \
+    rm -rf /var/lib/apt/lists/*
+
+ENV AIR_SDK_HOME=/opt/airsdk
+
+# The AIR SDK, without what adl and the compilers do not use (Android, iOS,
+# the captive runtimes): about 80 MB of its 600. Its downloads page hands a
+# session id to each visitor; the versioned link is the pinned part.
+ARG AIR_SDK_VERSION=51.5.1.1
+ARG AIR_SDK_SHA256=34c7ae20d12b87fa13dd67fa2fe7cde77fc2e69374e572fb4d1fb8cbc1e647df
+ARG AIR_SDK_SITE=https://airsdk.wxlift.com
+RUN set -eux; \
+    cd /tmp; \
+    ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"; \
+    curl -fsS -c jar -A "$ua" -o config.json "$AIR_SDK_SITE/api/config-settings/download"; \
+    id=$(grep -o '"id":[0-9]*}$' config.json | tr -dc 0-9); \
+    curl -fsS -b jar -A "$ua" -o sdk.zip "$AIR_SDK_SITE/api/versions/$AIR_SDK_VERSION/sdks/AIRSDK_Windows.zip?id=$id"; \
+    echo "$AIR_SDK_SHA256  sdk.zip" | sha256sum -c -; \
+    unzip -q -W sdk.zip -d "$AIR_SDK_HOME" \
+      'bin/**' 'lib/*.jar' 'lib/legacy/**' 'lib/bouncycastle/**' 'frameworks/**' \
+      'runtimes/air/win64/**' airsdk.xml air-sdk-description.xml \
+      'AIR SDK license.pdf' 'AIR SDK Readme.txt'; \
+    rm -f sdk.zip config.json jar; \
+    chmod +x "$AIR_SDK_HOME"/bin/*; \
+    grep -q "<version>${AIR_SDK_VERSION%.*}</version>" "$AIR_SDK_HOME/air-sdk-description.xml"
+
+COPY adl/entrypoint.sh /usr/local/bin/flash-entrypoint
+COPY adl/warmup /usr/local/lib/swf2es-flash/warmup
+
+# A first run, here rather than in each container: AIR's and Wine's
+# per-user setup and font caches go into the image, and the image is known
+# to trace before it is tagged. Then what Wine writes as it runs is made
+# writable by any user, for rootful Docker's (the entrypoint): the prefix's
+# registry and its users' and temporary directories.
+RUN set -eux; \
+    chmod +x /usr/local/bin/flash-entrypoint; \
+    cd /usr/local/lib/swf2es-flash/warmup; \
+    flash-entrypoint amxmlc -compiler.float=false -omit-trace-statements=false \
+      -output Warmup.swf Warmup.as; \
+    flash-entrypoint adl warmup.xml . -- ready 2> trace.txt; \
+    cat trace.txt; \
+    grep -q "swf2es-flash: ready" trace.txt; \
+    rm -f trace.txt; \
+    rm -rf /tmp/.wine-* /tmp/.X* "$WINEPREFIX"/drive_c/users/*/Temp/*; \
+    chmod a+rwx "$WINEPREFIX"; \
+    chmod a+rw "$WINEPREFIX"/*.reg; \
+    chmod -R a+rwX "$WINEPREFIX"/drive_c/users "$WINEPREFIX"/drive_c/windows/temp
+
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/flash-entrypoint"]
+CMD ["shell"]

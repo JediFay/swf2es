@@ -6,6 +6,7 @@
 // docs/architecture/services.md ("AIR's WebSocket").
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ import {
   WebSocketConnections,
   type WebSocketOptions,
 } from "../../apps/desktop/src/main/websocket-connections.ts";
+import { bridgeWebSockets } from "../../apps/desktop/src/main/websockets.ts";
 import type { WebSocketEvent } from "../../apps/desktop/src/shared/api.ts";
 import { testProxy } from "./proxy-server.ts";
 import { type Handlers, type Peer, webSocketServer } from "./websocket-server.ts";
@@ -951,4 +953,105 @@ test("an expired self-signed certificate is refused without a question", async (
   assert.deepEqual(await next("error"), { type: "error" });
   await next("close");
   await old.close();
+});
+
+test("bridgeWebSockets reset drops queued messages and sends close to the page", async () => {
+  let peers = 0;
+  let closedPeers = 0;
+  let onPeer: ((peer: Peer) => void) | null = null;
+  let onClosed: (() => void) | null = null;
+  const server = await listening({
+    open: (peer) => {
+      peers++;
+      peer.request.socket.once("end", () => {
+        closedPeers++;
+        onClosed?.();
+      });
+      onPeer?.(peer);
+    },
+  });
+
+  const ipc = new EventEmitter();
+  const sent: [number, WebSocketEvent][] = [];
+  let onBatch: (() => void) | null = null;
+  const sender = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false,
+    isCrashed: () => false,
+    send: (_channel: string, batch: [number, WebSocketEvent][]) => {
+      sent.push(...batch);
+      onBatch?.();
+    },
+  });
+  const waitFor = (predicate: () => boolean) =>
+    predicate()
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          const check = () => {
+            if (predicate()) {
+              onBatch = null;
+              resolve();
+            }
+          };
+          onBatch = check;
+        });
+
+  let onStaleQueued: (() => void) | null = null;
+  const reset = bridgeWebSockets(
+    () => true,
+    () => true,
+    { resolve: async () => ["127.0.0.1"] },
+    ipc as unknown as Parameters<typeof bridgeWebSockets>[3],
+    (line) => {
+      if (line.includes("stale")) {
+        // log runs synchronously right before relay.push; microtask runs after push, before flush.
+        queueMicrotask(() => onStaleQueued?.());
+      }
+    },
+    true,
+  );
+  opened.push(reset);
+  const event = { sender };
+
+  const firstPeer = new Promise<Peer>((resolve) => {
+    onPeer = resolve;
+  });
+  ipc.emit("websocket:connect", event, 1, `ws://127.0.0.1:${server.port}/`, []);
+  const peer = await firstPeer;
+  await waitFor(() => sent.some(([id, e]) => id === 1 && e.type === "open"));
+  assert.equal(peers, 1);
+
+  // Wait until the message actually lands in the relay queue, then reset before it flushes.
+  const firstClosed = new Promise<void>((resolve) => {
+    onClosed = resolve;
+  });
+  const queued = new Promise<void>((resolve) => {
+    onStaleQueued = () => {
+      onStaleQueued = null;
+      assert.equal(
+        sent.some(([, e]) => e.type === "message"),
+        false,
+      );
+      reset();
+      resolve();
+    };
+  });
+  peer.send("stale");
+  await queued;
+  await firstClosed;
+  await waitFor(() => sent.some(([id, e]) => id === 1 && e.type === "close" && e.code === 1006));
+  assert.equal(closedPeers, 1);
+  assert.equal(
+    sent.some(([, e]) => e.type === "message"),
+    false,
+  );
+
+  // Reconnect with a later id, as the reused page keeps counting across switches.
+  const secondPeer = new Promise<Peer>((resolve) => {
+    onPeer = resolve;
+  });
+  ipc.emit("websocket:connect", event, 2, `ws://127.0.0.1:${server.port}/`, []);
+  await secondPeer;
+  assert.equal(peers, 2);
+  reset();
+  await waitFor(() => sent.some(([id, e]) => id === 2 && e.type === "close" && e.code === 1006));
 });

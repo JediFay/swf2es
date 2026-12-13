@@ -193,6 +193,8 @@ pub fn instruction(em: *MethodEmitter, i: u32) Error!void {
             try em.assign(i, false);
             if ((values.isNumeric(em, em.src(i, 0)) and values.isNumeric(em, em.src(i, 1))) or values.concatenates(em, i)) {
                 try values.binary(em, i, " + ");
+            } else if (values.addGuards(em, i)) {
+                try values.numberGuard(em, i, " + ", "rt.add(");
             } else {
                 try values.call2(em, "rt.add(", i);
             }

@@ -213,8 +213,8 @@ test("the API: each listed native is declared, and leaves its member missing", (
   // A static getter and a property's two accessors are one member each.
   assert.ok(row("flash.net.drm", "DRMManager")?.missing.includes("static isSupported"));
   assert.deepEqual(
-    row("flash.ui", "GameInputDevice")?.missing.filter((m) => m === "enabled"),
-    ["enabled"],
+    row("flash.media", "StageVideo")?.missing.filter((m) => m === "pan"),
+    ["pan"],
   );
 
   for (const p of score.packages) {
@@ -223,6 +223,8 @@ test("the API: each listed native is declared, and leaves its member missing", (
     }
   }
 
+  assert.deepEqual(row("flash.ui", "GameInputDevice")?.missing, []);
+  assert.deepEqual(row("flash.ui", "GameInputControl")?.missing, []);
   assert.equal(row("flash.geom", "Matrix")?.missing.length, 0);
   assert.ok(row("flash.net", PACKAGE_LEVEL));
 
@@ -251,5 +253,9 @@ test("every figure the page shows comes out of the repository", () => {
   );
   assert.ok(c.corpus.all.tests.done > 0);
   assert.ok(c.api.members.done > 0);
-  assert.ok(c.groups.textEngine.natives > 0);
+  assert.ok(Object.values(c.groups).some((group) => group.natives > 0));
+  const engine = c.api.packages.find((pkg) => pkg.name === "flash.text.engine");
+  assert.ok(engine && engine.members.of > 0);
+  assert.equal(engine.members.done, engine.members.of);
+  assert.equal(engine.classes.done, engine.classes.of);
 });

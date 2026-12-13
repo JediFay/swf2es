@@ -1,11 +1,21 @@
 // Plays SWFs in swf2es's player in headless Chrome, over the DevTools
 // protocol, and gives back the frames asked for as PNGs. Chrome's software
 // WebGL (SwiftShader) draws them, so the result does not depend on the
-// machine's GPU. CHROME names the browser; by default google-chrome.
-import { type ChildProcess, spawn } from "node:child_process";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// machine's GPU. The browser is the Chrome for Testing build that the root's
+// playwright-core pins, so that what the tests draw moves only with that
+// version; SWF2ES_CHROME names another.
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { GeometryTally } from "./census.ts";
 import type { DrawChecks } from "./check-drawer.ts";
 import { serve } from "./serve.ts";
@@ -162,6 +172,94 @@ export class DevTools {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** The browser this process launches, once found. */
+let executable: string | undefined;
+
+/** Whether its version has been printed, which the run's log then shows once. */
+let announced = false;
+
+/** The version of the Chromium playwright-core pins, as the browsers.json beside its package.json has it. */
+function pinnedVersion(): string | undefined {
+  try {
+    const manifest = join(
+      dirname(createRequire(import.meta.url).resolve("playwright-core/package.json")),
+      "browsers.json",
+    );
+    const { browsers } = JSON.parse(readFileSync(manifest, "utf8")) as {
+      browsers: { name: string; browserVersion?: string }[];
+    };
+    return browsers.find((b) => b.name === "chromium")?.browserVersion;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Warns when SWF2ES_CHROME is not the pinned build: not Chrome, or Chrome of another version. */
+function checkNamed(named: string): void {
+  // chrome.exe opens a window for --version rather than printing it.
+  if (process.platform === "win32") {
+    return;
+  }
+
+  let version = "";
+  try {
+    version = execFileSync(named, ["--version"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 10_000,
+    }).trim();
+  } catch {
+    // The launch says what is wrong with it.
+  }
+
+  if (!version) {
+    return;
+  }
+
+  const pinned = pinnedVersion();
+  if (!version.startsWith("Google Chrome")) {
+    console.error(
+      `warning: SWF2ES_CHROME is ${version}, not Google Chrome; the references and draw counts are from the pinned Chrome for Testing${pinned ? ` ${pinned}` : ""}`,
+    );
+  } else if (pinned && version.match(/\d+(?:\.\d+)+/)?.[0] !== pinned) {
+    console.error(
+      `warning: SWF2ES_CHROME is ${version}, the pinned build is ${pinned}; results may differ`,
+    );
+  }
+}
+
+/**
+ * The Chrome for Testing build playwright-core pins, or SWF2ES_CHROME. The
+ * references and draw counts are that build's, and another Chromium, or
+ * Chrome of another version, may draw other pixels (one that adds noise
+ * to canvases against fingerprinting failed over a hundred cases), so none
+ * stands in for a missing build, and one SWF2ES_CHROME names that is not the
+ * pinned build is warned about.
+ */
+async function browser(): Promise<string> {
+  if (executable) {
+    return executable;
+  }
+
+  const named = process.env.SWF2ES_CHROME;
+  if (named) {
+    checkNamed(named);
+    executable = named;
+    return named;
+  }
+
+  const { chromium } = await import("playwright-core");
+  const path = chromium.executablePath();
+  if (!existsSync(path)) {
+    throw new Error(
+      `the tests' Chrome for Testing is not installed (no ${path}): run \`pnpm exec playwright-core install --no-shell chromium\`, or name a browser in SWF2ES_CHROME`,
+    );
+  }
+
+  executable = path;
+  return path;
+}
+
 /** What `Runtime.evaluate` gives: the value, or what threw. */
 interface Evaluated<T> {
   value?: T;
@@ -185,12 +283,13 @@ export async function withPage<T>(
   options: RunOptions = {},
 ): Promise<T> {
   const { timeout, mounts, csp, page = "", isolated = true, args = [], drawer, threads } = options;
+  const path = await browser();
   const { server, url } = await serve(mounts, csp, isolated);
   const profile = mkdtempSync(join(tmpdir(), "swf2es-chrome-"));
   let chrome: ChildProcess | null = null;
   try {
     chrome = spawn(
-      process.env.CHROME ?? "google-chrome",
+      path,
       [
         "--headless=new",
         "--no-sandbox",
@@ -259,6 +358,13 @@ export async function withPage<T>(
     const devtools = new DevTools(socket);
     await devtools.send("Page.enable");
     await devtools.send("Runtime.enable");
+    // Each run's log says which browser drew, on stderr, apart from what a test prints.
+    if (!announced) {
+      announced = true;
+      const { product } = await devtools.send<{ product: string }>("Browser.getVersion");
+      console.error(`${product} (${path})`);
+    }
+
     // Navigating answers once the new document has replaced the old, and
     // brings a crashed page back in a new renderer.
     const fresh = async () => {

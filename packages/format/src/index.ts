@@ -131,6 +131,8 @@ export {
   readShape,
   type Shape,
   type ShapeRecord,
+  type ShapeSummary,
+  scanShape,
 } from "./shape.js";
 export {
   type ButtonSounds,

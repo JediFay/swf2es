@@ -4,6 +4,7 @@ import type { AsObject, Value } from "../descriptors.js";
 import type { DynamicProperties } from "../dynamic-properties.js";
 import { FloatValue } from "../float.js";
 import type { ClassHook } from "../hooks.js";
+import type { CountedMethod } from "../method-factories.js";
 import { type Runtime, SEALED_ELEMENTS } from "../runtime.js";
 import {
   AS3,
@@ -42,7 +43,32 @@ function arrayElements(rt: Runtime, o: Value): Value[] | null {
     return null;
   }
 
-  return rt.traitsOf(o).isSubtypeOf(rt.builtinClass("Array").$it) ? o.$a : null;
+  const arrayTraits = rt.arrayTraits ?? rt.builtinClass("Array").$it;
+  if (o.$traits === arrayTraits) {
+    return o.$a;
+  }
+
+  return rt.traitsOf(o).isSubtypeOf(arrayTraits) ? o.$a : null;
+}
+
+/**
+ * Whether an exact Array's prototype chain has no elements or indexed
+ * dynamic properties, without looping when the chain is still the builtin's.
+ */
+function arrayPrototypesClean(rt: Runtime, o: AsObject): boolean {
+  const ap = rt.arrayPrototype;
+  if (ap !== null && o.$p === ap) {
+    const op: AsObject | null = ap.$p;
+    return (
+      (ap.$a as Value[]).length === 0 &&
+      (ap.$d as DynamicProperties).indexed !== true &&
+      op !== null &&
+      op.$p === null &&
+      (op.$d as DynamicProperties).indexed !== true
+    );
+  }
+
+  return !prototypesHaveElements(o);
 }
 
 /**
@@ -82,6 +108,26 @@ function prototypesHaveElements(o: AsObject): boolean {
   }
 
   return false;
+}
+
+/**
+ * Backing array for an exact builtin Array when `v` is neither undefined nor
+ * a FloatValue and the builtin Array/Object prototypes have no indexed elements.
+ */
+function plainArrayElements(rt: Runtime, o: Value, v: Value): Value[] | null {
+  if (
+    o !== null &&
+    typeof o === "object" &&
+    rt.arrayTraits !== null &&
+    o.$traits === rt.arrayTraits &&
+    v !== undefined &&
+    (typeof v !== "object" || v === null || !(v instanceof FloatValue)) &&
+    arrayPrototypesClean(rt, o)
+  ) {
+    return o.$a;
+  }
+
+  return null;
 }
 
 /** As AvmCore::toInteger: a number, truncated, NaN as 0. */
@@ -277,10 +323,42 @@ export const arrayNatives: Natives = {
         }
       }
     },
-  [`Array#${AS3}::push`]: (rt) =>
-    function (this: AsObject, ...args: Value[]) {
-      return sealed(rt, this, args.length) ? 0 : this.$a.push(...args);
-    },
+  [`Array#${AS3}::push`]: (rt) => {
+    const push: CountedMethod = function (this: AsObject, first?: Value) {
+      // biome-ignore lint/complexity/noArguments: avoid allocating a rest array on push
+      const argc = arguments.length;
+      const a: Value[] = this.$a;
+      if (argc === 1 && a !== SEALED_ELEMENTS) {
+        return a.push(first);
+      }
+
+      if (a === SEALED_ELEMENTS) {
+        if (argc > 0) {
+          throw rt.error("ReferenceError", 1056, "0", this.$traits.errorName);
+        }
+
+        return 0;
+      }
+
+      if (argc === 0) {
+        return a.length;
+      }
+
+      if (argc === 2) {
+        // biome-ignore lint/complexity/noArguments: read second argument without a rest array
+        return a.push(first, arguments[1]);
+      }
+
+      for (let i = 0; i < argc; i++) {
+        // biome-ignore lint/complexity/noArguments: read remaining arguments without a rest array
+        a.push(arguments[i]);
+      }
+
+      return a.length;
+    };
+    push.$length = 0;
+    return push;
+  },
   [`Array#${AS3}::pop`]: (rt) =>
     function (this: AsObject) {
       return sealed(rt, this, 0) ? undefined : this.$a.pop();
@@ -395,6 +473,23 @@ export const arrayNatives: Natives = {
     return genericSplice(rt, new Generic(rt, o), length, at, deleted, a);
   },
   "Array.Array::_indexOf": (rt) => (o: Value, v: Value, from: Value) => {
+    const fast = plainArrayElements(rt, o, v);
+    if (fast !== null) {
+      const start = typeof from === "number" ? from | 0 : rt.toInt(from);
+      const length = fast.length;
+      if (length <= 32) {
+        for (let i = clampIndexInt(start, length); i < length; i++) {
+          if (fast[i] === v) {
+            return i;
+          }
+        }
+
+        return -1;
+      }
+
+      return fast.indexOf(v, start);
+    }
+
     if (!isObject(o)) {
       return -1;
     }
@@ -427,6 +522,32 @@ export const arrayNatives: Natives = {
     return -1;
   },
   "Array.Array::_lastIndexOf": (rt) => (o: Value, v: Value, from: Value) => {
+    const fast = plainArrayElements(rt, o, v);
+    if (fast !== null) {
+      const length = fast.length;
+      if (length === 0) {
+        return -1;
+      }
+
+      const raw = typeof from === "number" ? from | 0 : rt.toInt(from);
+      let start = clampIndexInt(raw, length);
+      if (start === length) {
+        start--;
+      }
+
+      if (length <= 32) {
+        for (let i = start; i >= 0; i--) {
+          if (fast[i] === v) {
+            return i;
+          }
+        }
+
+        return -1;
+      }
+
+      return start < 0 ? -1 : fast.lastIndexOf(v, start);
+    }
+
     if (!isObject(o)) {
       return -1;
     }

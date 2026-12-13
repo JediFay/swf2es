@@ -1,6 +1,6 @@
 // Reusing a larger multisampled framebuffer must resolve only the requested rectangle,
-// clear old pixels, and release it when idle or destroyed; a filter's exact layer may use a
-// larger texture as one of its own size.
+// clear old pixels, never take one larger than the texture it resolves into, and release it
+// when idle or destroyed; a filter's exact layer may use a larger texture as one of its own size.
 import assert from "node:assert/strict";
 import { withPage } from "./chrome.ts";
 
@@ -32,7 +32,11 @@ const { value, exception } = await withPage(
     };
     const resolve = (layer, msaa) => pool.resolve({layer, msaa}, layer.width, layer.height);
     const big = pool.takeLayer(96, 64, true);
+    // Used as 80 by 48 on a texture of big's size, which a buffer of big's size may resolve into.
+    pool.giveLayer(pool.takeLayer(96, 64, true));
     const small = pool.takeLayer(80, 48, true);
+    check(small !== big && small.width === 80 && small.textureWidth === 96 &&
+      small.textureHeight === 64, "an exact layer takes a larger free texture");
     const tiny = pool.takeLayer(16, 16, true);
     const original = pool.layerMsaa(big, 4);
     check(!!original, "initial target");
@@ -72,6 +76,13 @@ const { value, exception } = await withPage(
       const bounded = pool.layerMsaa(tiny, 4);
       check(bounded !== original && bounded !== other, "small layers must not take huge buffers");
       resolve(tiny, bounded);
+      // A free buffer large enough for it but larger than its texture is not taken.
+      const snug = pool.makeLayer(88, 56);
+      const snugMsaa = pool.layerMsaa(snug, 4);
+      check(snugMsaa !== original && snugMsaa.width <= 88 && snugMsaa.height <= 56,
+        "multisampled buffers must be no larger than the texture they resolve into");
+      resolve(snug, snugMsaa);
+      pool.giveLayer(snug);
       pool.giveLayer(big);
       pool.giveLayer(small);
       pool.giveLayer(tiny);
@@ -111,7 +122,7 @@ const { value, exception } = await withPage(
 assert.equal(exception, null);
 assert.ok(value);
 assert.equal(value.error, 0);
-assert.equal(value.created, 4);
+assert.equal(value.created, 5);
 // The driver asked about the first alone: the others, no larger, have its formats and samples.
 assert.equal(value.asked, 1);
 console.log(`render-targets: ${value.checks} pixel/reuse checks, bounded allocation and cleanup`);

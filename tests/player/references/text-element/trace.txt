@@ -1,0 +1,27 @@
+constructor abc abc true true true rotate90
+shared true true
+group true true true rotate90
+graphic true true true rotate180
+clear null null true
+assign true true
+coercion 1034 	at TextElementTest()
+rotation 2008 true
+control 9 9 true 13 10 0 65007
+0 0 [x] true
+0 0 (null) true
+0 0 [] true
+1 2 [ac] true
+0 3 [] true
+0 3 [] true
+2 1 [abXbc] true
+3 0 [abcabc] true
+3 3 [abc!] true
+error RangeError 2006
+-1 1 [abc] true
+error RangeError 2006
+1 4 [abc] true
+error RangeError 2006
+4 1 [abc] true
+error RangeError 2006
+1 -1 [abc] true
+1 3 [aXb] true

@@ -196,7 +196,9 @@
 // frame a tenth of them take new text and a seventh move half a pixel:
 // what drawing text, and drawing it again, costs. --device makes them
 // fields of 90 by 20 in the device font, _sans 12, every one of which
-// takes new text each frame, as a page of counters does.
+// takes new text each frame, as a page of counters does; --still keeps
+// their text and moves their parent a pixel each frame instead, as a page
+// of labels is drawn again under something else that moves.
 //
 // --vectors N plays N shapes built once, each a lined rounded rectangle and a translucent circle.
 // They move and turn each frame, isolating submission and GPU work from rebuilding geometry.
@@ -284,7 +286,7 @@
 //     | --scripted N [--still] | --town N | --still-crowd N | --timelines N [--loop K] [--apart]
 //     | --scroll N | --readback N [--opaque] | --stamps N | --pen N
 //     | --avatar N [--filtered K] [--changing] [--node [--threads 0,1,3,7] [--runs R] [--digest]]
-//     | --triangles N [--culled] | --redraw N | --burst N [--every K] | --vectors N | --text N [--normal | --device]
+//     | --triangles N [--culled] | --redraw N | --burst N [--every K] | --vectors N | --text N [--normal | --device [--still]]
 //     | --deck N [--paint solid|gradient|bitmap] [--ratio-change] [--deck-turn T]
 //     | --bitmaps N [--drawn K] [--respawn]
 //     | --gradients N [--copies K] [--size S] [--tint none|scale|clamp|still|linear]]
@@ -1622,8 +1624,11 @@ function gradientsSwf(fills: number, copies: number, tint: string, size: number)
   });
 }
 
-/** N TextFields of 90 by 20 in _sans 12 (--text N --device), every one taking new text each frame. */
-function deviceTextSwf(count: number): Uint8Array {
+/**
+ * N TextFields of 90 by 20 in _sans 12 (--text N --device), every one taking new text each frame;
+ * `still` (--still), none, their parent moved a pixel instead.
+ */
+function deviceTextSwf(count: number, still: boolean): Uint8Array {
   const source = `package {
   import flash.display.Sprite;
   import flash.events.Event;
@@ -1632,8 +1637,11 @@ function deviceTextSwf(count: number): Uint8Array {
   public class Main extends Sprite {
     private var fields:Array = [];
     private var n:int = 0;
+    private var page:Sprite = new Sprite();
+    private var still:Boolean = ${still};
 
     public function Main() {
+      addChild(page);
       for (var i:int = 0; i < ${count}; i++) {
         var t:TextField = new TextField();
         t.defaultTextFormat = new TextFormat("_sans", 12, 0x000000);
@@ -1642,7 +1650,7 @@ function deviceTextSwf(count: number): Uint8Array {
         t.text = "text " + i;
         t.x = (i % 8) * 100;
         t.y = (int(i / 8) * 20) % 600;
-        addChild(t);
+        page.addChild(t);
         fields.push(t);
       }
 
@@ -1651,6 +1659,11 @@ function deviceTextSwf(count: number): Uint8Array {
 
     private function frame(e:Event):void {
       n++;
+      if (still) {
+        page.x = n % 2;
+        return;
+      }
+
       for (var i:int = 0; i < fields.length; i++) {
         fields[i].text = "text " + i + " " + n;
       }
@@ -2761,7 +2774,7 @@ const swf =
                 ? penSwf(pen)
                 : texts > 0
                   ? args.includes("--device")
-                    ? deviceTextSwf(texts)
+                    ? deviceTextSwf(texts, args.includes("--still"))
                     : textSwf(texts, args.includes("--normal"))
                   : triangles > 0
                     ? trianglesSwf(triangles, args.includes("--culled"))
@@ -2918,7 +2931,7 @@ const summary = {
               : pen > 0
                 ? `pen of ${pen}`
                 : texts > 0
-                  ? `${texts} text fields, ${args.includes("--device") ? "device font" : args.includes("--normal") ? "normal" : "advanced"}`
+                  ? `${texts} text fields, ${args.includes("--device") ? (args.includes("--still") ? "device font, still" : "device font") : args.includes("--normal") ? "normal" : "advanced"}`
                   : triangles > 0
                     ? `${triangles} textured triangles drawn each frame${args.includes("--culled") ? ", culled" : ""}`
                     : scrolled > 0

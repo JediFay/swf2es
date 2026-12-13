@@ -183,7 +183,7 @@ test("each filter's records, run by native's kernels, are applyFilter's pixels",
     const dest = new BitmapStore(width, height, true, 0);
     // Where the two are compared: the layer, or what the GPU's pass draws of it.
     let compared = { x: 0, y: 0, width, height };
-    // The object's pixels and the one more right and down, which a convolution and a displacement read.
+    // The object's pixels and the one more right and down, which a displacement reads.
     const box = {
       x: inset,
       y: inset,
@@ -192,6 +192,14 @@ test("each filter's records, run by native's kernels, are applyFilter's pixels",
     };
     switch (kind) {
       case "convolution": {
+        // The record's box, which a layer cut to an object's pixels, as here, gives no pixel more.
+        const v = pass.values;
+        const box = {
+          x: v[11],
+          y: v[12],
+          width: width - v[11] - v[13],
+          height: height - v[12] - v[14],
+        };
         const bitmap = new BitmapStore(box.width, box.height, true, 0);
         for (let y = 0; y < box.height; y++) {
           const at = (box.y + y) * width + box.x;
@@ -218,15 +226,15 @@ test("each filter's records, run by native's kernels, are applyFilter's pixels",
       case "gradientGlow":
       case "gradientBevel": {
         applyFilter(dest, source, { x: 0, y: 0, width, height }, 0, 0, f);
-        // The object's bitmap grown by the filter's rect, as the pass's region.
+        // The object's box grown by the filter's rect, as the pass's region.
         const v = pass.values;
-        const x0 = Math.max(0, inset - v[11]);
-        const y0 = Math.max(0, inset - v[12]);
+        const x0 = Math.max(0, v[10] - v[14]);
+        const y0 = Math.max(0, v[11] - v[15]);
         compared = {
           x: x0,
           y: y0,
-          width: Math.min(width, width - inset + 1 + v[13]) - x0,
-          height: Math.min(height, height - inset + 1 + v[14]) - y0,
+          width: Math.min(width, width - v[12] + 1 + v[16]) - x0,
+          height: Math.min(height, height - v[13] + 1 + v[17]) - y0,
         };
         break;
       }
@@ -358,7 +366,7 @@ test("a chain the CPU does not run, or at other units, is refused", () => {
   assert.ok(plan);
   filters.add(plan.passes[0].kind, plan.passes[0].values, -1);
   const doubled = filters.close();
-  filters.add(6, [16, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, ...new Array(16).fill(1)]);
+  filters.add(6, [16, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 2, 2, 2, ...new Array(16).fill(1)]);
   const wide = filters.close();
   // A gradient's texture of another size than its 256 colours.
   const ramp = planFilters([filterDefaults("gradientGlow")], 1);

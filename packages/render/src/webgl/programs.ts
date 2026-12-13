@@ -787,6 +787,30 @@ vec3 hardlight(vec3 cb, vec3 cf) {
 }
 `;
 
+/** A composite program's uniforms, but uMode, which compositeFragment adds. */
+const COMPOSITE_UNIFORMS = `uniform sampler2D uLayer;
+uniform sampler2D uBack;
+uniform highp sampler2D uRows;
+uniform int uRow;
+uniform ivec2 uOffset;
+uniform bool uFlip;
+uniform ivec2 uBackOffset;
+out vec4 finalColor;
+`;
+
+/**
+ * A composite's layer pixel at the fragment, `front`, clear where it covers
+ * nothing, coloured by its row's colour transform (LAYER_COLOR).
+ */
+const COMPOSITE_FRONT = `  ivec2 frag = ivec2(gl_FragCoord.xy);
+  ivec2 at = ivec2(frag.x - uOffset.x, uFlip ? uOffset.y - frag.y : frag.y - uOffset.y);
+  vec4 front = texelFetch(uLayer, at, 0);
+  if (front.a == 0.0) {
+    front = vec4(0.0);
+  }
+
+${LAYER_COLOR}`;
+
 /**
  * A layer composited onto what is below over its rectangle, pixel for
  * pixel: its rows run down, as the filters read them, and the target's up
@@ -797,27 +821,52 @@ vec3 hardlight(vec3 cb, vec3 cf) {
  */
 export const compositeFragment = `#version 300 es
 precision highp float;
-uniform sampler2D uLayer;
-uniform sampler2D uBack;
-uniform highp sampler2D uRows;
-uniform int uRow;
-uniform int uMode;
-uniform ivec2 uOffset;
-uniform bool uFlip;
-uniform ivec2 uBackOffset;
-out vec4 finalColor;
+precision highp int;
+${COMPOSITE_UNIFORMS}uniform int uMode;
 
 ${BLEND_HELPERS}
 void main(void) {
-  ivec2 frag = ivec2(gl_FragCoord.xy);
-  ivec2 at = ivec2(frag.x - uOffset.x, uFlip ? uOffset.y - frag.y : frag.y - uOffset.y);
-  vec4 front = texelFetch(uLayer, at, 0);
-  if (front.a == 0.0) {
-    front = vec4(0.0);
-  }
-
-${LAYER_COLOR}
+${COMPOSITE_FRONT}
 ${BLEND_FRONT}}
+`;
+
+/**
+ * A layer composited as compositeFragment composites one whose blend GL's
+ * blending computes from its pixel alone (readsBelow false): that pixel,
+ * the one branch of BLEND_FRONT such a composite takes. A program of its
+ * own, as SwiftShader runs a shader's branches not taken too, and most
+ * layers composited, filters' outputs among them, are these.
+ */
+export const plainCompositeFragment = `#version 300 es
+precision highp float;
+precision highp int;
+${COMPOSITE_UNIFORMS}
+void main(void) {
+${COMPOSITE_FRONT}
+  finalColor = front;
+}
+`;
+
+/**
+ * An alpha mask's layer (ALPHA_MASK) composited as compositeFragment
+ * composites a layer, keeping of what is below it what Flash keeps of a
+ * masked pixel: each premultiplied byte d times the mask's alpha m as
+ * (d × m) >> 8, d itself where m is 255 (adl's, the
+ * `alpha-mask-arithmetic` case). GL's blending rounds d × m / 255 instead,
+ * a level over Flash's at nearly every byte, which a glow then magnifies.
+ * A program of its own, not a mode of compositeFragment's, so that no other
+ * composite runs its read of what is below in SwiftShader.
+ */
+export const maskedCompositeFragment = `#version 300 es
+precision highp float;
+precision highp int;
+${COMPOSITE_UNIFORMS}
+void main(void) {
+${COMPOSITE_FRONT}
+  ivec4 d = ivec4(round(texelFetch(uBack, frag - uBackOffset, 0) * 255.0));
+  int m = int(round(front.a * 255.0));
+  finalColor = vec4(m == 255 ? d : (d * m) >> 8) / 255.0;
+}
 `;
 
 /**

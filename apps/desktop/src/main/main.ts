@@ -9,7 +9,10 @@
 // --ignore-certificate-errors[=host,...] leaves HTTPS and WSS certificates unchecked.
 // --ignore-policy-files[=host,...] takes every public host's, or those hosts', cross-domain
 //   policy files to grant the SWF; this machine and private networks only when named.
-// --proxy=socks5://[user:pass@]host:port (or http://...) sends the SWF's network through a proxy.
+// --proxy=socks5://[user:pass@]host:port (or http://...) sends the SWF's network through a proxy;
+//   a name this machine cannot resolve goes to it unresolved.
+// --allow-socket=host:port[,host:port...] lets the SWF the command line opens connect those
+//   sockets without asking (host:* for every port of a host); a remote one still needs a policy.
 // --no-http-cache neither reads nor keeps the HTTP cache.
 // --software-gl draws with SwiftShader, on the CPU: where Chromium takes no GPU, or even where it does.
 // --api-version=root|latest|<SWF version> plays the SWFs at that API version (api-version.ts).
@@ -41,6 +44,7 @@ import {
 import type { NetworkResponse, StartState } from "../shared/api.js";
 import { airCommand } from "./air.ts";
 import { listenForAir } from "./air-bridge.ts";
+import { allowedSocketsArgument } from "./allowed-sockets.ts";
 import { capturePermissions, releaseRetiredCapture, resetCapture } from "./capture.ts";
 import { chooseLibrary, fromPrompt, prompt, showOpenDialog, showUrlDialog } from "./dialogs.ts";
 import { embeddingArguments, exactArguments, settleEmbedding } from "./embedding.ts";
@@ -54,6 +58,7 @@ import {
   current,
   movieFromArguments,
   networkMovie,
+  onMovieReset,
   openAir,
   openChosen,
   openEntry,
@@ -82,6 +87,8 @@ import {
   window,
 } from "./state.ts";
 import {
+  allowedSockets,
+  announceAllowedSockets,
   announcePolicySwitch,
   apiVersion,
   bitmapResolutionOverride,
@@ -331,18 +338,20 @@ function createWindow(): void {
 }
 
 function listen(): void {
-  bridgeFiles(
-    trusted,
-    () => window,
-    () => {
-      if (performance.now() - gestureAt > GESTURE_MS) {
-        return false;
-      }
+  onMovieReset(
+    bridgeFiles(
+      trusted,
+      () => window,
+      () => {
+        if (performance.now() - gestureAt > GESTURE_MS) {
+          return false;
+        }
 
-      gestureAt = Number.NEGATIVE_INFINITY;
-      return true;
-    },
-    { ipcMain, dialog },
+        gestureAt = Number.NEGATIVE_INFINITY;
+        return true;
+      },
+      { ipcMain, dialog },
+    ),
   );
   ipcMain.handle("desktop:start", (event): StartState => {
     if (!trusted(event)) {
@@ -404,12 +413,16 @@ function listen(): void {
       void chooseLibrary(name);
     }
   });
-  bridgeSockets(trusted, permitSocket, netLog, logSockets, {
-    proxy,
-    warn,
-    application: () => sandbox.application,
-  });
-  bridgeWebSockets(trusted, permitWebSocket, webSocketOptions, netLog, logSockets, via);
+  onMovieReset(
+    bridgeSockets(trusted, permitSocket, ipcMain, netLog, logSockets, {
+      proxy,
+      warn,
+      application: () => sandbox.application,
+    }),
+  );
+  onMovieReset(
+    bridgeWebSockets(trusted, permitWebSocket, webSocketOptions, ipcMain, netLog, logSockets, via),
+  );
   ipcMain.handle("net:fetch", (event, id: unknown, request: unknown, stream: unknown) => {
     if (!trusted(event) || typeof id !== "number") {
       throw new Error("not the app's page");
@@ -615,7 +628,12 @@ app.on("second-instance", (_event, given, workingDirectory, data) => {
   // Its own embedding, what it leaves out said by the second start itself, below.
   const entry = movieFromArguments(argv, workingDirectory);
   if (entry && settings) {
-    void openEntry(entry, settleEmbedding(embeddingArguments(argv).params, entry, false).params);
+    const allowing = allowedSocketsArgument(argv.slice(1));
+    void openEntry(
+      entry,
+      settleEmbedding(embeddingArguments(argv).params, entry, false).params,
+      allowing && "sockets" in allowing ? allowing.sockets : [],
+    );
   }
 });
 
@@ -627,6 +645,7 @@ const pendingAir = airCommand(process.argv.slice(process.defaultApp ? 2 : 1), pr
 // The command line's embedding for what it names, what it leaves out said once, here, by the
 // start it was given to, a second start's too, whose app already open plays it.
 const settled = settleEmbedding(embedding.params, pending, pendingAir !== null);
+announceAllowedSockets(pending !== null && pendingAir === null);
 for (const warning of settled.warnings) {
   warn(warning);
 }
@@ -716,6 +735,6 @@ void app.whenReady().then(() => {
   if (pendingAir) {
     void openAir(pendingAir, process.cwd());
   } else if (pending) {
-    void (pendingChosen ? openChosen(pending) : openEntry(pending, settled.params));
+    void (pendingChosen ? openChosen(pending) : openEntry(pending, settled.params, allowedSockets));
   }
 });

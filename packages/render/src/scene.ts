@@ -71,7 +71,8 @@ export function blendsDirect(mode: number): boolean {
  * not compute, onto a target `opaque` throughout or not. Over an opaque
  * one, multiply's src × (1 − da) term is none, and premultiplied it is
  * s × d + d × (1 − sa), alpha as normal's: GL's blending (setModeBlend).
- * An alpha mask's is d × sa (ALPHA_MASK). Any mode reads what is below in
+ * An alpha mask reads it too, as Flash's (d × m) >> 8 is no blending's
+ * (maskedCompositeFragment). Any mode reads what is below in
  * a layer drawn for its blend mode alone where that reads otherwise than
  * it is stored (`below`, SceneList.below), which GL's blending cannot.
  */
@@ -79,7 +80,6 @@ export function readsBelow(mode: number, opaque = false, below = 0): boolean {
   return !(
     below === 0 &&
     (mode === NORMAL ||
-      mode === ALPHA_MASK ||
       mode === LAYER ||
       mode === ADD ||
       mode === SCREEN ||

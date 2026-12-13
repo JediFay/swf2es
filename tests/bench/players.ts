@@ -4,15 +4,19 @@
 // themselves for avmshell (enumeration, dictionary, primitives, typed,
 // untyped and native-collections under their names), random/Random.as,
 // Math.random in loops, vector/VectorAccess.as,
-// indexed access to Vectors and Arrays, and pixels/BitmapPixels.as, a
-// bitmap's pixels set and read whole, each compiled against playerglobal
+// indexed access to Vectors and Arrays, pixels/BitmapPixels.as, a
+// bitmap's pixels set and read whole, bitmap-ops/BitmapOps.as,
+// BitmapData's other common operations, and draw-path/DrawPath.as, a path
+// drawn again and again, each compiled against playerglobal
 // into a SWF whose document class is empty: their script runs as it is
 // loaded, its sections tracing their times ("time: dense1k-in 120") by the
 // Date, which each player keeps the same way. Their other lines must be as
-// Flash traces them. display/Display.as and display/EnterFrame.as are
-// whole files whose document class runs them, beside a library clip "ball"
-// linked to Ball; display-frames times ENTER_FRAME on many Sprites over
-// frames. as3pb is tests/programs/as3pb's benchmark, protobuf through
+// Flash traces them. display/Display.as, display/Readd.as and
+// display/EnterFrame.as are whole files whose document class runs them,
+// beside a library clip "ball" linked to Ball where they use one;
+// display-readd times the same Sprites added and removed again beside
+// others left off the list, and display-frames ENTER_FRAME on many Sprites
+// over frames. as3pb is tests/programs/as3pb's benchmark, protobuf through
 // ByteArray and domain memory against AMF3 and JSON, and lz4 LZ4's C as
 // Crossbridge's gcc builds it into a SWF, with lz4/Console.as its console.
 //
@@ -26,7 +30,7 @@
 //     [--write-swf OUT] [bench...]
 //
 // DIR is Ruffle's self-hosted web build, unpacked (its ruffle.js inside),
-// or RUFFLE names it; without one Ruffle is left out. Flash needs adl as
+// or SWF2ES_RUFFLE names it; without one Ruffle is left out. Flash needs adl as
 // oracle/flash.ts does. The players take turns, in an order that changes
 // each run, so that none always runs after another; the table gives each
 // section's median in each, and the others against swf2es. --write-swf
@@ -75,12 +79,15 @@ const BENCHES: Record<string, Bench> = {
   dictionary: { source: "dictionary/DictionaryAccess.as" },
   vector: { source: "vector/VectorAccess.as" },
   pixels: { source: "pixels/BitmapPixels.as" },
+  "bitmap-ops": { source: "bitmap-ops/BitmapOps.as" },
+  "draw-path": { source: "draw-path/DrawPath.as" },
   primitives: { source: "primitives/Primitives.as" },
   random: { source: "random/Random.as" },
   typed: { source: "typed/Typed.as" },
   untyped: { source: "untyped/Untyped.as" },
   "native-collections": { source: "native-collections/Collections.as" },
   display: { source: "display/Display.as", main: true, ball: true },
+  "display-readd": { source: "display/Readd.as", main: true },
   // As avm1-frames: three phases of 30 frames and one more each, at SWF's most frames a second.
   "display-frames": { source: "display/EnterFrame.as", main: true, frames: [100, 255] },
   as3pb: { build: as3pbSwf, sections: as3pbSections },
@@ -109,7 +116,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     runs: { type: "string", default: "3" },
-    ruffle: { type: "string", default: process.env.RUFFLE },
+    ruffle: { type: "string", default: process.env.SWF2ES_RUFFLE },
     only: { type: "string", default: PLAYERS.join(",") },
     "write-swf": { type: "string" },
   },
@@ -121,7 +128,7 @@ const players = values.only
   .filter((p): p is PlayerName => (PLAYERS as readonly string[]).includes(p))
   .filter((p) => p !== "ruffle" || ruffle !== undefined);
 if (values.only.includes("ruffle") && ruffle === undefined) {
-  console.log("Ruffle left out: --ruffle or RUFFLE names its self-hosted web build");
+  console.log("Ruffle left out: --ruffle or SWF2ES_RUFFLE names its self-hosted web build");
 }
 
 const benches = (positionals.length ? positionals : Object.keys(BENCHES)).flatMap(

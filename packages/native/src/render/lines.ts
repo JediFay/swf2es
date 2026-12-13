@@ -1,4 +1,4 @@
-import { renderInstance, renderModule } from "./module.js";
+import { measureInstance, renderInstance, renderModule } from "./module.js";
 
 /** A layer's lines as triangles: two floats a vertex, its colour, and three indices a triangle. */
 export interface LineGeometry {
@@ -82,6 +82,7 @@ export class LineBuilder {
     if (n > this.view.length || this.view.buffer !== x.memory.buffer) {
       const size = Math.max(n, this.view.length * 2, 1024);
       const at = x.lineInput(size);
+      measureInstance(x);
       if (!at) {
         this.dispose();
         return null;
@@ -137,6 +138,7 @@ export class LineBuilder {
       this.lastUnwound = true;
       return undefined;
     } finally {
+      measureInstance(this.instance);
       if (this.capacity > this.keep) {
         this.dispose();
       }
@@ -154,6 +156,7 @@ export class LineBuilder {
 
   /** The instance let go, its memory with it; the next input() makes another. */
   dispose(): void {
+    measureInstance(this.instance);
     this.instance = null;
     this.view = new Float64Array(0);
     this.layout = new Uint32Array(0);

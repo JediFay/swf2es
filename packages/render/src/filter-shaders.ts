@@ -70,9 +70,41 @@ void main(void) {
 }`;
 
 /**
+ * Premultiplied pixels in whole 255ths, as Flash's bitmap filters work them out (blur.zig, the
+ * CPU's kernels, which applyFilter's pixels hold to the bit): a texel to its bytes, `unmultiply`
+ * and `premultiply` as color.zig rounds them.
+ */
+const BYTES = `ivec4 bytesOf(vec4 c) {
+  return ivec4(floor(c * 255.0 + 0.5));
+}
+ivec3 unmultiply(ivec4 s) {
+  if (s.a == 255) {
+    return s.rgb;
+  }
+  if (s.a == 0) {
+    return ivec3(0);
+  }
+  return min(ivec3(255), (s.rgb * (0xff00 / s.a) + 127) >> 8);
+}
+ivec4 premultiply(int a, ivec3 c) {
+  if (a == 255) {
+    return ivec4(c, 255);
+  }
+  if (a == 0) {
+    return ivec4(0);
+  }
+  return ivec4((c * a + 127) / 255, a);
+}`;
+
+/**
  * A glow or a shadow: the input's blurred alpha (uBlurred), from `uOffset`
- * texels back for a shadow, times strength and alpha, in its colour; behind
- * the object, or atop it for an inner one; the object kept, or not.
+ * texels back for a shadow, times strength (truncated, to 255) and alpha
+ * (rounded), in its colour; behind the object, or atop it for an inner one;
+ * the object kept, or not. In whole 255ths, each product rounded, as blur.zig's
+ * glow and adl round them: truncating them instead takes a trace of colour
+ * off a thin glow, which an alpha offset after it magnifies. Strength and
+ * alpha come as 32-bit floats, where blur.zig has 64-bit ones, so a product
+ * on a half may round the other way.
  */
 export const GLOW = `in vec2 vTextureCoord;
 out vec4 finalColor;
@@ -87,24 +119,76 @@ uniform vec2 uBlurredScale;
 uniform float uInner;
 uniform float uKnockout;
 uniform float uHide;
+${BYTES}
 void main(void) {
-  vec4 src = texture(uTexture, vTextureCoord);
-  float a = texture(uBlurred, (vTextureCoord - uOffset * uInputSize.zw) * uBlurredScale).a;
-  vec4 c;
-  if (uInner > 0.5) {
-    float raw = clamp((1.0 - a) * uStrength, 0.0, 1.0) * uAlpha;
-    float g = raw * src.a;
-    vec4 glow = vec4(uColor * g, g);
-    // A shadow that hides its object leaves the inner shadow alone, as knocked out (adl). Kept, the
-    // object's straight colour gives way by the glow's own alpha, not that times the object's, and
-    // keeps its alpha: over a half-transparent object a full glow is its colour alone (adl).
-    c = uKnockout > 0.5 || uHide > 0.5 ? glow : glow + src * (1.0 - raw);
-  } else {
-    float g = clamp(a * uStrength, 0.0, 1.0) * uAlpha;
-    vec4 glow = vec4(uColor * g, g);
-    c = uKnockout > 0.5 ? glow * (1.0 - src.a) : uHide > 0.5 ? glow : src + glow * (1.0 - src.a);
+  ivec4 s = bytesOf(texture(uTexture, vTextureCoord));
+  // The blur read in whole 255ths, truncated, as blur.zig reads its moved plane, where a shadow's
+  // offset falls between texels. A shrunk blur read back between its texels stands for the full
+  // blur's value there, which truncating would take a further half level off on average.
+  vec2 at = (vTextureCoord - uOffset * uInputSize.zw) * uBlurredScale;
+  float a = texture(uBlurred, at).a * 255.0;
+  if (uBlurredScale == vec2(1.0)) {
+    a = floor(a + 0.001);
   }
-  finalColor = ${TRUNCATE};
+  bool inner = uInner > 0.5;
+  // An inner one takes 255 less the blur of the alpha, where blur.zig blurs 255 less the alpha:
+  // each run of the box truncates the other way, so it may be a level higher for each.
+  float v = inner ? 255.0 - a : a;
+  int raw = int(floor(min(255.0, floor(v * uStrength + 0.001)) * uAlpha + 0.5));
+  ivec3 color = bytesOf(vec4(uColor, 0.0)).rgb;
+  ivec4 o;
+  if (inner && uKnockout < 0.5 && uHide < 0.5) {
+    // Over the object's straight colour by the glow's own alpha, in 256ths, keeping its alpha: over
+    // a half-transparent object a full glow is its colour alone (adl).
+    o = premultiply(s.a, (color * raw + 127) / 255 + ((unmultiply(s) * (256 - raw)) >> 8));
+  } else {
+    int ga = inner ? (raw * s.a + 127) / 255 : raw;
+    int behind = 255 - s.a;
+    // A shadow that hides its object leaves the inner shadow alone, as knocked out (adl).
+    if (uKnockout > 0.5 && !inner) {
+      o = ivec4((color * ga * behind + 32512) / 65025, (ga * behind + 127) / 255);
+    } else if (uKnockout > 0.5 || uHide > 0.5) {
+      o = ivec4((color * ga + 127) / 255, ga);
+    } else {
+      o = ivec4(s.rgb + (color * ga * behind + 32512) / 65025, s.a + (ga * behind + 127) / 255);
+    }
+    o.a = min(o.a, 255);
+    o.rgb = min(o.rgb, ivec3(o.a));
+  }
+  finalColor = vec4(o) / 255.0;
+}`;
+
+/**
+ * How a bevel or a gradient filter places its layer (premultiplied, in
+ * 255ths) on the object's pixel, as blur.zig's placer does: masked to where
+ * the object is (uType 0, inner) or, knocked out, is not (1, outer); inner
+ * atop its straight colour by the layer's alpha in 256ths, outer behind it,
+ * full (2) over it, each in 256ths; knocked out alone. Rounded and
+ * truncated where adl's are.
+ */
+const PLACE = `${BYTES}
+int over(int top, int ta, int bottom) {
+  return min(255, top + ((bottom * (256 - ta)) >> 8));
+}
+ivec3 over(ivec3 top, int ta, ivec3 bottom) {
+  return min(ivec3(255), top + ((bottom * (256 - ta)) >> 8));
+}
+ivec4 place(ivec4 s, ivec4 layer) {
+  bool inner = uType < 0.5;
+  bool outer = !inner && uType < 1.5;
+  int m = inner ? s.a : (outer && uKnockout > 0.5 ? 255 - s.a : 255);
+  ivec4 masked = (layer * m + 127) / 255;
+  ivec4 o;
+  if (uKnockout > 0.5) {
+    o = masked;
+  } else if (outer) {
+    o = ivec4(over(s.rgb, s.a, masked.rgb), over(s.a, s.a, masked.a));
+  } else if (inner) {
+    return premultiply(s.a, min(ivec3(255), layer.rgb + ((unmultiply(s) * (256 - layer.a)) >> 8)));
+  } else {
+    o = ivec4(over(masked.rgb, masked.a, s.rgb), over(masked.a, masked.a, s.a));
+  }
+  return ivec4(min(o.rgb, ivec3(o.a)), o.a);
 }`;
 
 /**
@@ -128,6 +212,7 @@ uniform float uStrength;
 uniform vec2 uOffset;
 uniform float uType;
 uniform float uKnockout;
+${PLACE}
 void main(void) {
   // Keep source samples sharp; the bevel reads alpha at a stage pixel's centre.
   vec2 at = (floor(vTextureCoord * uInputSize.xy) + 0.5) * uInputSize.zw;
@@ -139,36 +224,9 @@ void main(void) {
   float d = on - back;
   bool lit = d > 0.0;
   float strong = min(255.0, floor(abs(d) * uStrength + 0.001));
-  float la = floor(strong * (lit ? uHighlightAlpha : uShadowAlpha) + 0.5) / 255.0;
-  float m = uType < 0.5 ? src.a : (uType < 1.5 && uKnockout > 0.5 ? 1.0 - src.a : 1.0);
-  vec4 layer = vec4((lit ? uHighlight : uShadow) * la, la) * m;
-  vec4 c;
-  if (uKnockout > 0.5) {
-    c = layer;
-  } else if (uType > 0.5 && uType < 1.5) {
-    c = src + layer * (1.0 - src.a);
-  } else {
-    c = layer + src * (1.0 - (uType < 0.5 ? la : layer.a));
-  }
-  finalColor = ${TRUNCATE};
-}`;
-
-/**
- * How a bevel or a gradient filter places its layer (premultiplied) on the
- * object's pixel, as bitmap/filters' placer does: masked to where the
- * object is (uType 0, inner) or, knocked out, is not (1, outer); inner
- * atop it, outer behind it, full (2) over it, knocked out alone.
- */
-export const PLACE = `vec4 place(vec4 src, vec4 layer) {
-  float m = uType < 0.5 ? src.a : (uType < 1.5 && uKnockout > 0.5 ? 1.0 - src.a : 1.0);
-  vec4 masked = layer * m;
-  if (uKnockout > 0.5) {
-    return masked;
-  }
-  if (uType > 0.5 && uType < 1.5) {
-    return src + masked * (1.0 - src.a);
-  }
-  return masked + src * (1.0 - (uType < 0.5 ? layer.a : masked.a));
+  int la = int(floor(strong * (lit ? uHighlightAlpha : uShadowAlpha) + 0.5));
+  ivec3 color = bytesOf(vec4(lit ? uHighlight : uShadow, 0.0)).rgb;
+  finalColor = vec4(place(bytesOf(src), ivec4(color * la / 255, la))) / 255.0;
 }`;
 
 /**
@@ -176,7 +234,7 @@ export const PLACE = `vec4 place(vec4 src, vec4 layer) {
  * as a shadow reads it, times strength, picking a texel of the gradient
  * (uGradient, 256 wide); a gradient bevel (uBevel 1): the difference of
  * that alpha on and back, the middle of the gradient where they agree.
- * Each pixel is evaluated once, at its centre, in 255ths truncated.
+ * Each pixel is evaluated once, at its centre, in whole 255ths.
  */
 export const GRADIENT = `in vec2 vTextureCoord;
 out vec4 finalColor;
@@ -211,9 +269,8 @@ void main(void) {
   } else {
     index = min(255.0, floor(alphaAt(at - step_) * uStrength + 0.001));
   }
-  vec4 layer = texture(uGradient, vec2((index + 0.5) / 256.0, 0.5));
-  vec4 c = place(src, layer);
-  finalColor = ${TRUNCATE};
+  ivec4 layer = bytesOf(texture(uGradient, vec2((index + 0.5) / 256.0, 0.5)));
+  finalColor = vec4(place(bytesOf(src), layer)) / 255.0;
 }`;
 
 /**
@@ -292,8 +349,10 @@ void main(void) {
 }`;
 
 /**
- * A colour matrix of a pixel's straight colour, its offsets in 255ths,
- * transparent pixels too, over uBox, the object grown by the filters
+ * A colour matrix of a pixel's straight colour, its offsets in 255ths, in
+ * whole 255ths as pixels.zig's matrixOf maps a bitmap's (but at exact halves
+ * that float32 cannot tell from the values beside them), transparent pixels
+ * too, over uBox, the object grown by the filters
  * before it, as adl maps its bitmap; clear past it, which an alpha offset
  * would otherwise fill to the layer's edge. Each texel read at its centre:
  * a read a float's error off it takes a trace of its neighbours, which over
@@ -315,10 +374,15 @@ void main(void) {
     return;
   }
   vec4 src = texture(uTexture, (floor(vTextureCoord * uInputPixel.xy) + 0.5) * uInputPixel.zw);
-  vec4 straight = src.a > 0.0 ? vec4(src.rgb / src.a, src.a) : vec4(0.0);
-  vec4 s = clamp(uMatrix * straight + uOffset, 0.0, 1.0);
-  vec4 c = vec4(s.rgb * s.a, s.a);
-  finalColor = ${TRUNCATE};
+  ivec4 b = ivec4(floor(src * 255.0 + 0.5));
+  vec4 straight = b.a > 0 ? vec4(vec3(b.rgb) / float(b.a), float(b.a) / 255.0) : vec4(0.0);
+  // Mapped, rounded a half up to whole 255ths and clamped, then premultiplied by the new alpha
+  // truncating, as pixels.zig's matrixOf and adl do, but where f64 gives 127.4999… and f32 127.5,
+  // a level apart: truncated straight from the float, a thin pixel's colour under an alpha offset
+  // may lose a level that the new alpha magnifies. Clamped as floats, as ivec4 of one out of an
+  // int's range or of NaN (a huge coefficient, or Infinity times 0) is undefined.
+  ivec4 v = ivec4(clamp(floor((uMatrix * straight + uOffset) * 255.0 + 0.5), 0.0, 255.0));
+  finalColor = vec4(ivec4(v.rgb * v.a / 255, v.a)) / 255.0;
 }`;
 
 /**
@@ -326,7 +390,8 @@ void main(void) {
  * object's pixels as adl filters them, in the input's pixels from its
  * frame's corner; past it the nearest edge's or uEdge; summed, divided,
  * biased, clamped and premultiplied as bitmap/filters' convolve does, the
- * fixed-point way too (uReciprocal not 0) where every tap lies in the box.
+ * fixed-point way too (uReciprocal not 0) where every tap lies in the box;
+ * drawn over the box grown by the reach.
  */
 export const CONVOLUTION = `in vec2 vTextureCoord;
 out vec4 finalColor;

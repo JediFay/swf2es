@@ -110,7 +110,8 @@ A SWF's `Stage.displayState` reaches the element as the player's
 `FullScreenHost` (see [Full screen](services.md#full-screen)): the
 Fullscreen API on the element, allowed by `allowfullscreen` and
 `allowfullscreeninteractive` as Flash's plug-in read them, an AIR
-application needing neither, and asked only while the browser counts a
+application opened with `loadAir` needing neither (a standalone SWF promoted to
+AIR still honours those attributes), and asked only while the browser counts a
 user's gesture (`navigator.userActivation`), since a request it would turn
 down must throw in the setter. `fullscreenchange` tells the player what it
 did not ask for, the user's Esc or the page's own `requestFullscreen()` on
@@ -170,7 +171,8 @@ follows; `sockets`, a SocketHost of the embedder's own that takes the
 relays' place, as the desktop app's, which reaches TCP itself;
 `webSockets`, a WebSocketHost of the embedder's own for
 `air.net.WebSocket` in place of the page's WebSocket, as the desktop
-app's, whose page has no network; `fetch`,
+app's, whose page has no network (`autoAirWebSockets` opts standalone SWFs
+promoted to AIR into the page's WebSocket, off by default); `fetch`,
 an embedder's fetch in place of the browser's for what the SWFs load and
 for the SWF the element plays (purpose `movie`; `fetching.ts`), with
 `loadPolicyFile`
@@ -420,7 +422,8 @@ until its stack ran out.
 
 `allowscriptaccess` is `always`, `never`, or by
 default `sameDomain`, the calling SWF's origin the page's, an opaque
-origin no one's; a SWF it denies finds ExternalInterface unavailable and
+origin (including `blob:`, `data:` and `load(bytes)` without an explicit
+`base`) no one's; a SWF it denies finds ExternalInterface unavailable and
 its fscommand dropped, `available` false and a call throwing #2067, as
 Ruffle has it, where Flash's plug-in threw a SecurityError.
 `allownetworking` is `all`, `internal`, which takes ExternalInterface,

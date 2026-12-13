@@ -41,7 +41,13 @@ packages.
 git submodule update --init
 ```
 
-## Later
+## Flash
 
-The Flash Player debug projector, for playerglobal behaviour (display list,
-events, ByteArray).
+`flash.ts` runs SWFs in AIR's adl and gives what they trace and draw, the
+reference for the player; `air-tools.ts` says which adl and amxmlc it
+runs: `SWF2ES_ADL` and `SWF2ES_AMXMLC`, else, on Linux with podman or docker, the AIR
+SDK under Wine in a container built from `containers/` on first use
+(`containers.ts`; licences and the rest in
+[containers/README.md](containers/README.md)), else an AIR SDK on PATH.
+The same images hold Flash Player 32's and 11's projectors, which
+`projector.ts` runs on a SWF.

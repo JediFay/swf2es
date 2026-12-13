@@ -42,9 +42,9 @@ pub fn classes(self: *ModuleEmitter) Error!void {
         try o.uint(abc.instanceProtectedNs[i]);
         try o.text(",\n      instance: ");
         const instance = domain.classTraits.get(classStart + i).index();
-        try self.traits(instance);
+        try self.traits(instance, if (flags.interface) .none else if (flags.sealed) .sealed else .dynamic);
         try o.text(",\n      static: ");
-        try self.traits(domain.classStatic.get(classStart + i).index());
+        try self.traits(domain.classStatic.get(classStart + i).index(), .none);
         try o.text(",\n      init: F[");
         try o.uint(abc.instanceInit[i]);
         try o.text("], cinit: F[");
@@ -174,7 +174,7 @@ pub fn scripts(self: *ModuleEmitter) Error!void {
     const list = domain.scriptTraits.get(self.index);
     for (0..abc.scriptCount()) |s| {
         try o.text(if (s != 0) ",\n    { traits: " else "\n    { traits: ");
-        try self.traits(list[s]);
+        try self.traits(list[s], .none);
         try o.text(", init: F[");
         try o.uint(abc.scriptInit[s]);
         try o.text("] }");
@@ -190,7 +190,7 @@ pub fn activations(self: *ModuleEmitter) Error!void {
         if (t == .none) {
             try o.text("null");
         } else {
-            try self.traits(t.index());
+            try self.traits(t.index(), .none);
         }
     }
 }

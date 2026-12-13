@@ -32,7 +32,6 @@ import {
   readRemove,
   readScalingGrid,
   readSceneData,
-  readShape,
   readSound,
   readSoundStreamBlock,
   readSoundStreamHead,
@@ -47,6 +46,7 @@ import {
   type StartSound,
   type StaticText,
   type Swf,
+  scanShape,
   type Tag,
   tags,
 } from "@swf2es/format";
@@ -56,7 +56,7 @@ import { FontSet } from "../text/fonts.js";
 import type { DisplayObject, MovieClip } from "./display.js";
 import type { Rect } from "./geometry.js";
 import { ACTIONS, PLACE, type Places, REMOVE, TimelineStore } from "./places.js";
-import { boundsOf, type ShapeBounds, type ShapeLayer } from "./shapes.js";
+import type { ShapeBounds, ShapeLayer } from "./shapes.js";
 import { TagShape } from "./tag-shapes.js";
 
 /** A frame's name, or a scene's, and its frame, 1 the first. */
@@ -596,27 +596,14 @@ function shapeOf(
     }
   }
 
-  const shape = readShape(bytes, t.code, t.offset, t.length, version);
+  const shape = scanShape(bytes, t.code, t.offset, t.length);
   // Its bitmap fills' bitmaps, its lines' too, as the SWF has them now, which defines them before
   // the shapes that use them; a shape with any is the SWF's own, not shared.
-  // The parse is not kept: no function made here refers to it, so its records go.
   let bitmaps: Map<number, BitmapCharacter | null> | undefined;
-  const styles = [shape.fills, shape.lines.map((l) => l.fill)];
-  for (const r of shape.records) {
-    if (r.type === "style" && r.styles) {
-      styles.push(
-        r.styles.fills,
-        r.styles.lines.map((l) => l.fill),
-      );
-    }
-  }
-
-  for (const fills of styles) {
-    for (const fill of fills) {
-      if (fill?.type === "bitmap" && !bitmaps?.has(fill.bitmap)) {
-        bitmaps ??= new Map();
-        bitmaps.set(fill.bitmap, bitmap(fill.bitmap));
-      }
+  if (shape.bitmaps.length > 0) {
+    bitmaps = new Map();
+    for (const id of shape.bitmaps) {
+      bitmaps.set(id, bitmap(id));
     }
   }
 
@@ -624,7 +611,7 @@ function shapeOf(
   const source = bitmaps ? bytes : new Uint8Array(tag);
   const character = new TagShape(
     shape.id,
-    boundsOf(shape),
+    { bounds: shape.bounds, edgeBounds: shape.edgeBounds },
     source,
     t.code,
     bitmaps ? t.offset : 0,

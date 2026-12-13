@@ -2,12 +2,32 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   apiVersion,
+  cssLength,
   parseColor,
   parseFlashVars,
   relativeBase,
   relativeUrls,
   scriptAccess,
 } from "../../../packages/web/dist/attributes.js";
+
+test("cssLength accepts valid CSS values and rejects rule or declaration separators", () => {
+  assert.equal(cssLength("550"), "550px");
+  assert.equal(cssLength(" 12.5 "), "12.5px");
+  assert.equal(cssLength("100%"), "100%");
+  assert.equal(cssLength("auto"), "auto");
+  assert.equal(cssLength("calc(100% - 20px)"), "calc(100% - 20px)");
+  assert.equal(cssLength("min(100%, 800px)"), "min(100%, 800px)");
+  assert.equal(cssLength("max(200px, 50%)"), "max(200px, 50%)");
+  assert.equal(cssLength("clamp(200px, 50vw, 800px)"), "clamp(200px, 50vw, 800px)");
+  assert.equal(cssLength("var(--w, 400px)"), "var(--w, 400px)");
+  assert.equal(cssLength("50dvw"), "50dvw");
+  assert.equal(cssLength(""), null);
+  assert.equal(cssLength("   "), null);
+  assert.equal(cssLength(null), null);
+  assert.equal(cssLength("100px; background: red"), null);
+  assert.equal(cssLength("100px} :host { background: red"), null);
+  assert.equal(cssLength("100px\nbackground: red"), null);
+});
 
 test("bgcolor is #RRGGBB or RRGGBB, nothing else", () => {
   assert.equal(parseColor("#FF8000"), 0xff8000);
@@ -37,6 +57,12 @@ test("allowScriptAccess: always, never, and by default the page's own origin", (
   assert.equal(scriptAccess(null, "http://site.test/a.swf", page), false);
   // Opaque origins are "null" both, and are no one's domain.
   assert.equal(scriptAccess(null, "blob:null/1", "blob:null/2"), false);
+  // blob: URLs created on the page are still opaque under sameDomain; only always allows them.
+  assert.equal(scriptAccess(null, "blob:https://site.test/abc", page), false);
+  assert.equal(scriptAccess("sameDomain", "blob:https://site.test/abc", page), false);
+  assert.equal(scriptAccess("always", "blob:https://site.test/abc", page), true);
+  assert.equal(scriptAccess(null, "about:blank", page), false);
+  assert.equal(scriptAccess("always", "about:blank", page), true);
 });
 
 test("relativeurls is page or movie, the page's choice otherwise, else page", () => {

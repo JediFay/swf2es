@@ -18,6 +18,7 @@ import { type CharFormat, TextModel } from "../text/text.js";
 import { CONTENT, DisplayObject } from "./displayobject.js";
 import { halfEven } from "./geometry.js";
 import type { Character, Library, StaticTextCharacter, TextCharacter } from "./timeline.js";
+import { same } from "./value-lists.js";
 
 /** A StaticText: DefineText's glyphs, which only a timeline places; its bounds the tag's. */
 export class StaticTextObject extends DisplayObject {
@@ -108,7 +109,18 @@ export class TextObject extends DisplayObject {
   readonly model: TextModel;
   /** The embedded fonts its text may be in: its SWF's. */
   fonts: FontSet | null = null;
-  private laid: { key: string; layout: TextLayout } | null = null;
+  /**
+   * Its text as last laid out, and what that layout was made from, compared
+   * one by one as the layout is asked for, many times a frame.
+   */
+  private laid: TextLayout | null = null;
+  private laidRevision = 0;
+  private laidWidth = 0;
+  private laidWordWrap = false;
+  private laidEmbedFonts = false;
+  private laidPassword = false;
+  private laidType = "";
+  private laidAntiAlias = "";
   /** The field's rectangle, in its own pixels: from (left, top), width by height. */
   left = 0;
   top = 0;
@@ -259,29 +271,43 @@ export class TextObject extends DisplayObject {
 
   /** Its text laid out, as of now: made again only when the text, its formats or the field changed. */
   get layout(): TextLayout {
-    const key = `${this.model.revision}|${this.width}|${this.wordWrap}|${this.embedFonts}|${this.displayAsPassword}|${this.type}|${this.antiAliasType}`;
-    if (this.laid?.key !== key) {
+    if (
+      this.laid === null ||
+      this.laidRevision !== this.model.revision ||
+      // NaN the same as NaN, so that a field that NaN made no width is not laid out each time.
+      !same(this.laidWidth, this.width) ||
+      this.laidWordWrap !== this.wordWrap ||
+      this.laidEmbedFonts !== this.embedFonts ||
+      this.laidPassword !== this.displayAsPassword ||
+      this.laidType !== this.type ||
+      this.laidAntiAlias !== this.antiAliasType
+    ) {
       const text = this.model.text;
-      this.laid = {
-        key,
-        layout: layoutText({
-          // A password's characters are laid out, and drawn, as asterisks; its lines stay.
-          text: this.displayAsPassword ? text.replace(/[^\r]/g, "*") : text,
-          swfVersion: this.swfVersion,
-          formats: this.model.formats,
-          defaultFormat: this.model.defaultFormat,
-          width: this.width,
-          wordWrap: this.wordWrap,
-          embedFonts: this.embedFonts,
-          fonts: this.fonts,
-          input: this.type === "input",
-          antiAliasType: this.antiAliasType,
-        }),
-      };
+      this.laid = layoutText({
+        // A password's characters are laid out, and drawn, as asterisks; its lines stay.
+        text: this.displayAsPassword ? text.replace(/[^\r]/g, "*") : text,
+        swfVersion: this.swfVersion,
+        formats: this.model.formats,
+        defaultFormat: this.model.defaultFormat,
+        width: this.width,
+        wordWrap: this.wordWrap,
+        embedFonts: this.embedFonts,
+        fonts: this.fonts,
+        input: this.type === "input",
+        antiAliasType: this.antiAliasType,
+      });
+      // Marked current only once laid out: a layout that throws is tried again when next asked for.
+      this.laidRevision = this.model.revision;
+      this.laidWidth = this.width;
+      this.laidWordWrap = this.wordWrap;
+      this.laidEmbedFonts = this.embedFonts;
+      this.laidPassword = this.displayAsPassword;
+      this.laidType = this.type;
+      this.laidAntiAlias = this.antiAliasType;
     }
 
     this.keepScroll();
-    return this.laid.layout;
+    return this.laid;
   }
 
   /**

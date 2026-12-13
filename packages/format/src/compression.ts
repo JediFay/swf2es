@@ -41,11 +41,16 @@ export function deflateCompress(data: Uint8Array): Uint8Array<ArrayBuffer> {
   return deflate(data, 9, true);
 }
 
-/** The most an inflate may write: as much as a wasm32 memory holds. */
-const NO_LIMIT = 2 ** 32 - 1;
+/**
+ * Ceiling on uncompressed output for ByteArray zlib, SWF bodies, ZIP entries
+ * and lossless bitmaps: 1 GiB. Deliberately below Flash's machine-dependent
+ * limit (adl uncompresses 1.1 GiB and aborts without a catchable error past
+ * ~2.5 GiB) so oversized streams fail with a catchable error instead.
+ */
+export const MAX_INFLATE = 1 << 30;
 
 /** A failed decode's status as a CompressedDataError. */
-function failure(result: Decoded): CompressedDataError {
+export function compressionFailure(result: Decoded): CompressedDataError {
   switch (result.status) {
     case TRUNCATED:
       return new CompressedDataError("truncated");
@@ -63,7 +68,11 @@ function failure(result: Decoded): CompressedDataError {
  * end: anything after is left, as zlib's inflate leaves it. The header is
  * checked here, so that every way it can be wrong reads as avmplus' does.
  */
-export function zlibUncompress(data: Uint8Array, raw = false): Uint8Array<ArrayBuffer> {
+export function zlibUncompress(
+  data: Uint8Array,
+  raw = false,
+  limit = MAX_INFLATE,
+): Uint8Array<ArrayBuffer> {
   if (!raw) {
     if (data.length < 2) {
       throw new CompressedDataError("truncated");
@@ -80,9 +89,9 @@ export function zlibUncompress(data: Uint8Array, raw = false): Uint8Array<ArrayB
     }
   }
 
-  const result = inflate(data, raw, NO_LIMIT);
+  const result = inflate(data, raw, Math.min(limit, MAX_INFLATE));
   if (result.status !== DONE) {
-    throw failure(result);
+    throw compressionFailure(result);
   }
 
   return result.bytes;
@@ -109,7 +118,7 @@ export function lzmaByteArrayUncompress(data: Uint8Array): Uint8Array<ArrayBuffe
 
   const result = lzmaDecode(data, 0, LZMA_HEADER, length);
   if (result.status !== DONE) {
-    throw failure(result);
+    throw compressionFailure(result);
   }
 
   if (result.bytes.length !== length) {
@@ -192,6 +201,10 @@ export function decompressSwf(swf: Uint8Array): Uint8Array {
     throw new CompressedDataError(`a file length of ${fileLength}, shorter than its header`);
   }
 
+  if (fileLength > MAX_INFLATE && (signature === "CWS" || signature === "ZWS")) {
+    throw new CompressedDataTooLargeError(`a file length of ${fileLength} exceeds the limit`);
+  }
+
   let result: Decoded;
   if (signature === "CWS") {
     // A byte past the header's length tells a longer body from one that
@@ -228,7 +241,7 @@ export function decompressSwf(swf: Uint8Array): Uint8Array {
   }
 
   if (result.status !== DONE) {
-    throw failure(result);
+    throw compressionFailure(result);
   }
 
   const file = result.bytes;

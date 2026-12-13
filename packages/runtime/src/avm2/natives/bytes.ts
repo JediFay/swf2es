@@ -94,6 +94,9 @@ function inherited(proto: object, key: string): unknown {
   return undefined;
 }
 
+const EMPTY_BYTES = new Uint8Array(0);
+const EMPTY_VIEW = new DataView(EMPTY_BYTES.buffer);
+
 /** By prototype, whether its objects have every fixed-size native a class above them has. */
 const unshadowed = new WeakMap<object, boolean>();
 
@@ -146,8 +149,8 @@ function hasFixedSize(owner: AsObject): boolean {
  */
 export class Bytes {
   /** Replaced by setBuffer, wrap and adopt alone, which keep `room` with it. */
-  buffer: Uint8Array = new Uint8Array(0);
-  view = new DataView(this.buffer.buffer);
+  buffer: Uint8Array = EMPTY_BYTES;
+  view: DataView = EMPTY_VIEW;
   length = 0;
   position = 0;
   littleEndian = false;
@@ -189,8 +192,8 @@ export class Bytes {
   /** The shared memory's words, the length first, and its bytes as words for the atomics. */
   private sharedWords: Int32Array | null = null;
   private sharedInts: Int32Array | null = null;
-  /** Its runtime's capacity count, and its own part of it. */
-  private readonly capacity: { runtime: Count; own: Count };
+  /** Its runtime's capacity count, and its own part of it; registered lazily once non-empty. */
+  private capacity: { runtime: Count; own: Count } | null = null;
 
   constructor(
     readonly rt: Runtime,
@@ -198,15 +201,6 @@ export class Bytes {
   ) {
     this.objectEncoding = rt.defaultObjectEncoding;
     this.direct = hasFixedSize(owner);
-    this.settle();
-    let runtime = runtimeCapacity.get(rt);
-    if (!runtime) {
-      runtime = { bytes: 0 };
-      runtimeCapacity.set(rt, runtime);
-    }
-
-    this.capacity = { runtime, own: { bytes: 0 } };
-    collected.register(this, this.capacity);
   }
 
   /** Whether more than its buffer bounds its length, so that a write past the end has to ask. */
@@ -228,7 +222,7 @@ export class Bytes {
 
   /** Its buffer replaced by `next`, its runtime's capacity count with it. */
   setBuffer(next: Uint8Array<ArrayBuffer>): void {
-    this.use(next, new DataView(next.buffer));
+    this.use(next, new DataView(next.buffer, next.byteOffset, next.byteLength));
   }
 
   /**
@@ -240,11 +234,34 @@ export class Bytes {
     this.length = data.length;
   }
 
+  /** Updates this runtime's tracked ByteArray capacity, registering in FinalizationRegistry lazily. */
+  private trackCapacity(bytes: number): void {
+    let cap = this.capacity;
+    if (cap === null) {
+      if (bytes === 0) {
+        return;
+      }
+
+      let runtime = runtimeCapacity.get(this.rt);
+      if (!runtime) {
+        runtime = { bytes: 0 };
+        runtimeCapacity.set(this.rt, runtime);
+      }
+
+      cap = { runtime, own: { bytes } };
+      this.capacity = cap;
+      runtime.bytes += bytes;
+      collected.register(this, cap);
+      return;
+    }
+
+    cap.runtime.bytes += bytes - cap.own.bytes;
+    cap.own.bytes = bytes;
+  }
+
   /** `next`, read through `view`, as its buffer: its runtime's capacity count and `room` with it. */
   private use(next: Uint8Array, view: DataView): void {
-    const { runtime, own } = this.capacity;
-    runtime.bytes += next.length - own.bytes;
-    own.bytes = next.length;
+    this.trackCapacity(next.length);
     this.buffer = next;
     this.view = view;
     this.settle();
@@ -287,7 +304,10 @@ export class Bytes {
       throw this.rt.error("flash.errors::MemoryError", 1000);
     }
 
-    next.set(this.buffer.subarray(0, Math.min(capacity, this.length)));
+    if (this.length > 0) {
+      next.set(this.buffer.subarray(0, Math.min(capacity, this.length)));
+    }
+
     this.setBuffer(next);
   }
 
@@ -364,9 +384,11 @@ export class Bytes {
     const rt = this.rt;
     if (
       this.subscribed &&
-      (rt.memory.buffer !== this.buffer.buffer || rt.memoryLength !== this.length)
+      (rt.memory.buffer !== this.buffer.buffer ||
+        rt.memory.byteOffset !== this.buffer.byteOffset ||
+        rt.memoryLength !== this.length)
     ) {
-      rt.memory = new DataView(this.buffer.buffer, 0, this.length);
+      rt.memory = new DataView(this.buffer.buffer, this.buffer.byteOffset, this.length);
     }
   }
 
@@ -452,9 +474,7 @@ export class Bytes {
     this.buffer = new Uint8Array(memory.data);
     this.view = new DataView(memory.data);
     this.sharedInts = new Int32Array(memory.data);
-    const { runtime, own } = this.capacity;
-    runtime.bytes += memory.data.byteLength - own.bytes;
-    own.bytes = memory.data.byteLength;
+    this.trackCapacity(memory.data.byteLength);
     if (this.subscribed) {
       this.rt.refreshMemory = () => this.notify();
     }
@@ -489,9 +509,7 @@ export class Bytes {
       }
     }
 
-    const { runtime, own } = this.capacity;
-    runtime.bytes += data.byteLength - own.bytes;
-    own.bytes = data.byteLength;
+    this.trackCapacity(data.byteLength);
   }
 
   /** As ByteArray::CAS, once the index is checked: atomic where the memory is shared. */
@@ -599,21 +617,25 @@ export class Bytes {
 
   /**
    * As ByteArray::Write: `count` bytes of `source` from `offset`, all of
-   * it by default, at the position; the length grows to the position after.
+   * it by default, at the position. A caller with a DataView of the
+   * same bytes can give it for a short copy.
    */
-  write(source: Uint8Array, offset = 0, count = source.length): void {
+  write(source: Uint8Array, offset = 0, count = source.length, view?: DataView): void {
     // Overwriting existing unshared bytes keeps the domain memory's view valid.
     const position = this.position;
     const end = position + count;
-    if (offset === 0 && this.shared === null && end <= this.length && count === source.length) {
+    if (this.shared === null && end <= this.length) {
       this.position = end >>> 0;
-      this.buffer.set(source, position);
-      return;
+      if (offset === 0 && count === source.length) {
+        this.buffer.set(source, position);
+        return;
+      }
+    } else {
+      // Make room before reading the destination buffer, which may change.
+      this.claim(count);
     }
 
-    // Before the buffer is read: making room may replace it.
-    const at = this.claim(count);
-    copyBytes(this.buffer, at, source, offset, count);
+    copyBytes(this, position, source, offset, count, view);
   }
 
   /**
@@ -659,34 +681,72 @@ export class Bytes {
   }
 }
 
-/** Below this many bytes, copyBytes copies one at a time. */
+/** Shorter ranges cost less to copy in a loop than to make a subarray for set(). */
 const COPY_LOOP_LENGTH = 32;
+const COPY_WORD_LIMIT = 80;
 
 /**
- * `count` bytes of `source` from `offset` copied into `target` at `at`,
- * as memmove copies them where the two are one array. Part of `source`,
- * fewer than COPY_LOOP_LENGTH bytes, is copied one at a time: the
- * subarray set() would take costs more than they do, in JavaScriptCore up
- * to about 64 bytes and in V8 up to about 32. All of it set() copies
- * faster than a loop in V8, and as fast in JavaScriptCore.
+ * `count` bytes of `source` from `offset` copied into `to` at `at`.
+ * Whole buffers go straight to set(). Where both ByteArrays already
+ * have views, keep copying by hand past the byte loop's break-even
+ * point, a few words at a time even at unaligned offsets.
  */
 export function copyBytes(
-  target: Uint8Array,
+  to: Bytes,
   at: number,
   source: Uint8Array,
   offset: number,
   count: number,
+  view?: DataView,
 ): void {
+  const target = to.buffer;
   if (source === target) {
     target.copyWithin(at, offset, offset + count);
   } else if (offset === 0 && count === source.length) {
     target.set(source, at);
   } else if (count < COPY_LOOP_LENGTH) {
+    // Two views can overlap even when their SharedArrayBuffer objects
+    // differ. Copy away from the unread bytes using absolute offsets.
+    if (target.byteOffset + at > source.byteOffset + offset) {
+      for (let i = count - 1; i >= 0; i--) {
+        target[at + i] = source[offset + i];
+      }
+
+      return;
+    }
+
     for (let i = 0; i < count; i++) {
       target[at + i] = source[offset + i];
     }
+  } else if (
+    count <= COPY_WORD_LIMIT &&
+    view &&
+    // Distinct SharedArrayBuffer objects can still name the same bytes.
+    to.view.buffer instanceof ArrayBuffer &&
+    view.buffer !== to.view.buffer
+  ) {
+    copyWords(to.view, at, view, offset, count);
   } else {
     target.set(source.subarray(offset, offset + count), at);
+  }
+}
+
+/** Copy bytes unchanged regardless of the ByteArrays' endianness. */
+function copyWords(to: DataView, at: number, from: DataView, offset: number, count: number): void {
+  let i = 0;
+  for (; i + 16 <= count; i += 16) {
+    to.setInt32(at + i, from.getInt32(offset + i, true), true);
+    to.setInt32(at + i + 4, from.getInt32(offset + i + 4, true), true);
+    to.setInt32(at + i + 8, from.getInt32(offset + i + 8, true), true);
+    to.setInt32(at + i + 12, from.getInt32(offset + i + 12, true), true);
+  }
+
+  for (; i + 4 <= count; i += 4) {
+    to.setInt32(at + i, from.getInt32(offset + i, true), true);
+  }
+
+  for (; i < count; i++) {
+    to.setUint8(at + i, from.getUint8(offset + i));
   }
 }
 

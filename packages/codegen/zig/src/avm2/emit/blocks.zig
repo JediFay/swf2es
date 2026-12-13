@@ -133,7 +133,13 @@ pub fn block(em: *MethodEmitter, k: u32) Error!void {
 
 /// Block k's instructions, following register types from its entry state.
 pub fn blockBody(em: *MethodEmitter, k: u32) Error!void {
-    const out = &em.out;
+    _ = try blockUntil(em, k, std.math.maxInt(u32));
+}
+
+/// Block k's instructions from its entry state, stopping before
+/// instruction `split`: false if it did, the state then as blockRest goes
+/// on from.
+pub fn blockUntil(em: *MethodEmitter, k: u32, split: u32) Error!bool {
     const ir = em.ir;
     const entry = k * ir.frameSize;
     em.loadedSlots = 0;
@@ -147,10 +153,7 @@ pub fn blockBody(em: *MethodEmitter, k: u32) Error!void {
     }
 
     // A block may be entered from any region, so it sets its own first.
-    const handled = ir.handlerCount > 0;
     em.region = -1;
-    const last = if (k + 1 < ir.blockCount) ir.blockFirst[k + 1] else ir.count;
-    const stack: i32 = @intCast(ir.localCount + ir.maxScope);
     // Every way in wrote the copies the block does not know; one written in
     // place keeps what the code before it checked (blocks.ts tells why).
     const base = ir.localCount;
@@ -170,8 +173,23 @@ pub fn blockBody(em: *MethodEmitter, k: u32) Error!void {
     em.file = em.blockFile[k];
     em.line = em.blockLine[k];
     try em.mark();
-    var i = ir.blockFirst[k];
+    return blockRest(em, k, ir.blockFirst[k], split);
+}
+
+/// Block k's instructions from `from`, and what its fall-through needs,
+/// stopping before instruction `split`: false if it did.
+pub fn blockRest(em: *MethodEmitter, k: u32, from: u32, split: u32) Error!bool {
+    const out = &em.out;
+    const ir = em.ir;
+    const handled = ir.handlerCount > 0;
+    const last = if (k + 1 < ir.blockCount) ir.blockFirst[k + 1] else ir.count;
+    const stack: i32 = @intCast(ir.localCount + ir.maxScope);
+    var i = from;
     while (i < last) : (i += 1) {
+        if (i == split) {
+            return false;
+        }
+
         const op = ir.op[i];
         const dst = ir.dst[i];
         // A branch's code written in place is another block's: this one's end, for each instruction.
@@ -440,6 +458,7 @@ pub fn blockBody(em: *MethodEmitter, k: u32) Error!void {
 
     // What is held after a return or throw, nothing reads.
     em.drop(0);
+    return true;
 }
 
 /// Whether register r stands for a value not written to it: a copy, or a held text.

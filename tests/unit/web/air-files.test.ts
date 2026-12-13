@@ -5,7 +5,11 @@
 // checks in Chrome.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readSwf } from "@swf2es/format";
+import { AirApp, airAppForSwf, namesAir } from "../../../packages/web/dist/air.js";
 import { AirFiles } from "../../../packages/web/dist/air-files.js";
+import { airItems } from "../../../packages/web/dist/air-items.js";
+import * as w from "../../swf-writer.ts";
 
 test("an application's files: written, made, removed and moved", () => {
   const files = new AirFiles("test", ["app-storage", "user/Documents"], null);
@@ -51,4 +55,82 @@ test("an application's files: written, made, removed and moved", () => {
   assert.deepEqual(files.list("user/Documents"), []);
   assert.equal(files.remove("user/Documents/x"), false);
   assert.equal(files.remove(""), false);
+});
+
+test("airAppForSwf keys fetched SWFs by url:<origin><pathname> apart from AIR ids", () => {
+  const bytes = new Uint8Array([0]);
+  const a = airAppForSwf(bytes, "https://one.test/games/Main.swf?v=1#top");
+  const b = airAppForSwf(bytes, "https://one.test/games/Main.swf?v=2#other");
+  const c = airAppForSwf(bytes, "https://one.test/other/Main.swf");
+  const d = airAppForSwf(bytes, "https://two.test/games/Main.swf");
+  assert.equal(a.descriptor.id, "swf2es.Main");
+  assert.equal(a.storageId, "url:https://one.test/games/Main.swf");
+  assert.equal(a.storageId, b.storageId);
+  assert.notEqual(a.storageId, c.storageId);
+  assert.notEqual(a.storageId, d.storageId);
+
+  // Valid AIR ids keep their storage key; a descriptor <id> that mimics url: gets prefixed.
+  const entries = new Map([["Main.swf", { size: bytes.length, modified: 0, bytes: () => bytes }]]);
+  const xml = (id: string) =>
+    `<application xmlns="http://ns.adobe.com/air/application/51.3">` +
+    `<id>${id}</id><initialWindow><content>Main.swf</content></initialWindow></application>`;
+  const valid = new AirApp(xml("org.example.App-1"), entries);
+  assert.equal(valid.storageId, "org.example.App-1");
+  const spoof = new AirApp(xml("url:https://one.test/games/Main.swf"), entries);
+  assert.equal(spoof.storageId, "air:url:https://one.test/games/Main.swf");
+  assert.notEqual(spoof.storageId, a.storageId);
+
+  const bare = airAppForSwf(bytes, "");
+  assert.equal(bare.descriptor.id, "swf2es.Main");
+  assert.equal(bare.descriptor.content, "Main.swf");
+  assert.equal(bare.descriptor.title, "Main");
+  assert.equal(bare.base, null);
+
+  const first = airItems("swf2es.Main", false);
+  const second = airItems("swf2es.Main", false);
+  first.items.setItem("token", Uint8Array.of(1, 2, 3));
+  assert.equal(second.items.getItem("token"), null);
+  first.release();
+  second.release();
+});
+
+test("namesAir detects SWFs that reference VsyncStateChangeAvailabilityEvent", () => {
+  const str = (s: string) => [s.length, ...new TextEncoder().encode(s)];
+  const swfNaming = (pkg: string, name: string) =>
+    readSwf(
+      w.swf({
+        width: 10,
+        height: 10,
+        frameCount: 1,
+        tags: [
+          w.doAbc(
+            Uint8Array.from([
+              16,
+              0,
+              46,
+              0,
+              0, // ints
+              0, // uints
+              0, // doubles
+              3, // strings
+              ...str(pkg),
+              ...str(name),
+              2, // namespaces
+              0x16,
+              1,
+              0, // ns_sets
+              2, // multinames
+              0x07,
+              1,
+              2,
+            ]),
+          ),
+          w.showFrame(),
+          w.end(),
+        ],
+      }),
+    );
+
+  assert.equal(namesAir(swfNaming("flash.events", "VsyncStateChangeAvailabilityEvent")), true);
+  assert.equal(namesAir(swfNaming("flash.events", "Event")), false);
 });

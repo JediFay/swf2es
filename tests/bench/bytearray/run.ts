@@ -1,11 +1,10 @@
-// Times ByteArray's reads and writes of a fixed size, Bytes.as, compiled by
-// swf2es and run in node, on values typed ByteArray: each method over a
-// buffer long enough already, vertices set and read at a position, varints
-// a byte at a time, writes that grow an empty ByteArray, writes past the
-// length of one used again, and a subclass
-// that overrides two of them. Its sections trace their times ("time:
-// readFloat 120"), and its other lines must match avmshell's, which the
-// oracle prints.
+// Times reads and writes on values typed ByteArray in Bytes.as, compiled
+// by swf2es and run in node. It times each fixed-size method by itself,
+// vertices set and read at a position, copies of one, two or four vertices,
+// varints a byte at a time, writes that grow or reuse a buffer, and a
+// subclass that overrides two methods. Each section traces its time
+// ("time: readFloat 120"). All other lines, including checksums of the
+// copied bytes, must match avmshell's.
 //
 //   node tests/bench/bytearray/run.ts [runs, 5]                   the builds now
 //   node tests/bench/bytearray/run.ts <dir A> <dir B> [runs, 7]   two snapshots

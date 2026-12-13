@@ -2,7 +2,8 @@
 // compressed pixels, which decodeLossless inflates when they are wanted; the
 // JPEG tags hold an image (a JPEG, PNG or GIF) for the player to decode,
 // with what Flash does to its bytes first already done.
-import { zlibUncompress } from "./compression.js";
+import { DONE, FULL, inflate } from "@swf2es/native/compress";
+import { MAX_INFLATE, zlibUncompress } from "./compression.js";
 import type { Tag } from "./swf.js";
 import {
   DefineBits,
@@ -94,8 +95,9 @@ export function readBitmap(bytes: Uint8Array, tag: Tag, tables: Uint8Array | nul
           return invalid(id);
         }
 
-        const alpha = zlibUncompress(body.subarray(start + size));
-        return image(id, body.subarray(start, start + size), alpha, tag.code === DefineBitsJPEG4);
+        const payload = body.subarray(start, start + size);
+        const jpeg4 = tag.code === DefineBitsJPEG4;
+        return image(id, payload, body.subarray(start + size), jpeg4);
       }
     }
   } catch {
@@ -123,7 +125,12 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   return out;
 }
 
-function image(id: number, data: Uint8Array, alpha: Uint8Array | null, jpeg4: boolean): Bitmap {
+function image(
+  id: number,
+  data: Uint8Array,
+  alphaBytes: Uint8Array | null,
+  jpeg4: boolean,
+): Bitmap {
   if (data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47) {
     // A PNG or GIF keeps its own alpha; the tag's is ignored.
     return { id, type: "image", format: "png", data, alpha: null, opaque: false };
@@ -143,7 +150,7 @@ function image(id: number, data: Uint8Array, alpha: Uint8Array | null, jpeg4: bo
     type: "image",
     format: "jpeg",
     data: jpeg,
-    alpha: jpeg4 ? null : alpha,
+    alpha: !jpeg4 && alphaBytes ? zlibUncompress(alphaBytes) : null,
     opaque: jpeg4,
   };
 }
@@ -236,10 +243,44 @@ export function decodeLossless(
 
 function inflateLossless(bitmap: Extract<Bitmap, { type: "lossless" }>): BitmapPixelData | null {
   const { format, width, height, colors, transparent: alpha } = bitmap;
-  const data = zlibUncompress(bitmap.data);
-  const pixels = new Uint32Array(width * height);
+  const count = width * height;
+  const entry = alpha ? 4 : 3;
+  let stride = 0;
+  let start = 0;
+  let needed: number;
+  let maxBytes: number;
   if (format === 3) {
-    const entry = alpha ? 4 : 3;
+    stride = (width + 3) & ~3;
+    start = colors * entry;
+    needed = start + stride * (height - 1) + width;
+    maxBytes = start + stride * height;
+  } else if (format === 4) {
+    stride = (width * 2 + 3) & ~3;
+    needed = stride * (height - 1) + width * 2;
+    maxBytes = stride * height;
+  } else {
+    needed = count * 4;
+    maxBytes = needed;
+  }
+
+  if (maxBytes > MAX_INFLATE) {
+    return null;
+  }
+
+  // Decode at most maxBytes and accept FULL so valid lossless bitmaps with
+  // trailing zlib data (e.g. 50x50 RGB15 inflating to 10,000 bytes) still decode.
+  const result = inflate(bitmap.data, false, maxBytes);
+  if (result.status !== DONE && result.status !== FULL) {
+    return null;
+  }
+
+  const data = result.bytes;
+  if (needed > data.length) {
+    return null;
+  }
+
+  const pixels = new Uint32Array(count);
+  if (format === 3) {
     const palette = new Uint32Array(256);
     for (let i = 0; i < colors; i++) {
       const p = i * entry;
@@ -249,12 +290,6 @@ function inflateLossless(bitmap: Extract<Bitmap, { type: "lossless" }>): BitmapP
         : (0xff000000 | (data[p] << 16) | (data[p + 1] << 8) | data[p + 2]) >>> 0;
     }
 
-    const stride = (width + 3) & ~3;
-    const start = colors * entry;
-    if (start + stride * (height - 1) + width > data.length) {
-      return null;
-    }
-
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         pixels[y * width + x] = palette[data[start + y * stride + x]];
@@ -262,11 +297,6 @@ function inflateLossless(bitmap: Extract<Bitmap, { type: "lossless" }>): BitmapP
     }
   } else if (format === 4) {
     // 15-bit RGB, rows padded to 4 bytes; a channel v is v * 8 + 7, 0 kept at 0.
-    const stride = (width * 2 + 3) & ~3;
-    if (stride * (height - 1) + width * 2 > data.length) {
-      return null;
-    }
-
     const widen = (v: number) => (v === 0 ? 0 : v * 8 + 7);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
@@ -281,11 +311,7 @@ function inflateLossless(bitmap: Extract<Bitmap, { type: "lossless" }>): BitmapP
       }
     }
   } else {
-    if (width * height * 4 > data.length) {
-      return null;
-    }
-
-    for (let i = 0; i < width * height; i++) {
+    for (let i = 0; i < count; i++) {
       const p = i * 4;
       const rgb = (data[p + 1] << 16) | (data[p + 2] << 8) | data[p + 3];
       pixels[i] = alpha ? ((data[p] << 24) | rgb) >>> 0 : (0xff000000 | rgb) >>> 0;

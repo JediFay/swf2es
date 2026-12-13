@@ -45,6 +45,7 @@ package
 	import flash.text.engine.TextLine;
 	import flash.text.engine.TextLineMirrorRegion;
 	import flash.ui.GameInputControl;
+	import flash.ui.GameInputDevice;
 	import flash.ui.Keyboard;
 	import flash.ui.Mouse;
 	import flash.ui.Multitouch;
@@ -58,7 +59,7 @@ package
 		{
 			const classes:Array = [Accessibility, AVM1Movie, Capabilities, Context3D, CubeTexture,
 				DisplayObject, DisplayObjectContainer, DRMManager, DRMPlaybackTimeWindow, DRMVoucher,
-				ExternalInterface, GameInputControl, Graphics, IME, IndexBuffer3D, InteractiveObject,
+				ExternalInterface, GameInputControl, GameInputDevice, Graphics, IME, IndexBuffer3D, InteractiveObject,
 				JSON, Keyboard, LoaderInfo, MessageChannel, MorphShape, Mouse, Multitouch,
 				ObjectEncoding, Program3D, RectangleTexture, Security, SecurityDomain, SharedObject,
 				Stage, Stage3D, StageVideo, StaticText, System, TextLine, TextLineMirrorRegion,

@@ -1,0 +1,55 @@
+# Flash Player 11's Windows projectors (11.9.900.170, the last 11), release and
+# debug, run by Wine on a virtual X display.
+#
+# Built from oracle/containers/ (the build context) on the wine image,
+# which oracle/containers.ts builds first:
+#   podman build -f oracle/containers/fp11/Containerfile --build-arg BASE=<wine image> \
+#     --build-arg ACCEPT_LICENSE=yes oracle/containers
+#
+# Nothing of Adobe's is in swf2es: the projectors are downloaded
+# here, from the Internet Archive's copy of Adobe's URL (which now leads to
+# Flash's end-of-life page), and checked against their sha256.
+
+ARG BASE=localhost/swf2es-flash-wine
+FROM ${BASE}
+
+# Adobe's Flash Player licence.
+ARG ACCEPT_LICENSE=no
+RUN if [ "$ACCEPT_LICENSE" != yes ]; then \
+      echo "Flash Player is Adobe's, under its own licence."; \
+      echo "Build with --build-arg ACCEPT_LICENSE=yes to accept it."; \
+      exit 1; \
+    fi
+
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends x11vnc; \
+    rm -rf /var/lib/apt/lists/*
+
+ARG RELEASE_URL=https://web.archive.org/web/20171213064641id_/http://fpdownload.macromedia.com/pub/flashplayer/updaters/11/flashplayer_11_sa.exe
+ARG RELEASE_ARCHIVE=
+ARG RELEASE_SHA256=74f4fd6cea56e7358b806f802d3c288cb4e57699055b75385b7a6ed30630a42a
+ARG DEBUG_URL=https://web.archive.org/web/20180101131158id_/http://fpdownload.macromedia.com/pub/flashplayer/updaters/11/flashplayer_11_sa_debug.exe
+ARG DEBUG_ARCHIVE=
+ARG DEBUG_SHA256=87b8d9dcb33a0601f46c854511c0ab74f0ffc4456563150b6a1234c3ebef1b28
+COPY common/fetch.sh /usr/local/lib/swf2es-flash/fetch.sh
+RUN set -eux; \
+    mkdir -p /opt/flashplayer; \
+    sh /usr/local/lib/swf2es-flash/fetch.sh /opt/flashplayer/flashplayer.exe "$RELEASE_SHA256" \
+      "$RELEASE_URL" "$RELEASE_ARCHIVE"; \
+    sh /usr/local/lib/swf2es-flash/fetch.sh /opt/flashplayer/flashplayer_debug.exe "$DEBUG_SHA256" \
+      "$DEBUG_URL" "$DEBUG_ARCHIVE"
+
+COPY common/projector.sh /usr/local/bin/flash-entrypoint
+
+# What Wine writes as it runs, writable by any user, for rootful Docker's
+# (the entrypoint): the prefix's registry and its users' and temporary
+# directories.
+RUN set -eux; \
+    chmod +x /usr/local/bin/flash-entrypoint; \
+    chmod a+rwx "$WINEPREFIX"; \
+    chmod a+rw "$WINEPREFIX"/*.reg; \
+    chmod -R a+rwX "$WINEPREFIX"/drive_c/users "$WINEPREFIX"/drive_c/windows/temp
+
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/flash-entrypoint"]
+CMD ["shell"]

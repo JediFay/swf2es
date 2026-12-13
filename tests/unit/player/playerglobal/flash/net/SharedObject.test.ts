@@ -578,3 +578,235 @@ test("destroy leaves a save it could not read, and one the SWF did not change, a
   assert.equal(stored.get("example.test/main.swf/broken"), broken);
   assert.equal(stored.get("example.test/main.swf/kept#amf3"), kept);
 });
+
+test("AS3 localWithNetwork saves live under #localWithNet, skip http URLs, and migrate only own-path keys", {
+  skip,
+}, async () => {
+  const abcs = compileScripts(
+    [
+      script(
+        "LocalFileSeed",
+        `var own:SharedObject = SharedObject.getLocal("save");
+        own.data.secret = "own";
+        own.flush();
+        var root:SharedObject = SharedObject.getLocal("shared", "/");
+        root.data.secret = "root";
+        root.flush();
+        var dir:SharedObject = SharedObject.getLocal("dirsave", "/tok");
+        dir.data.secret = "dir";
+        dir.flush();`,
+        "LocalFileSeed",
+      ),
+      script(
+        "LocalNetRead",
+        `var own:SharedObject = SharedObject.getLocal("save");
+        var root:SharedObject = SharedObject.getLocal("shared", "/");
+        var dir:SharedObject = SharedObject.getLocal("dirsave", "/tok");
+        trace(own.data.secret + " " + root.data.secret + " " + dir.data.secret);
+        own.data.updated = true;
+        own.flush();
+        root.data.net = 1;
+        root.flush();`,
+        "LocalNetRead",
+      ),
+      script(
+        "LocalNetClear",
+        `var own:SharedObject = SharedObject.getLocal("save");
+        own.clear();`,
+        "LocalNetClear",
+      ),
+      script(
+        "LocalNetEmptyFlush",
+        `var own:SharedObject = SharedObject.getLocal("save");
+        delete own.data.secret;
+        delete own.data.updated;
+        own.flush();`,
+        "LocalNetEmptyFlush",
+      ),
+      script(
+        "LocalNetReopen",
+        `var own:SharedObject = SharedObject.getLocal("save");
+        trace("reopen=" + own.data.secret);`,
+        "LocalNetReopen",
+      ),
+      script(
+        "HttpLocalNet",
+        `var so:SharedObject = SharedObject.getLocal("httpSave");
+        so.data.v = 1;
+        so.flush();`,
+        "HttpLocalNet",
+      ),
+    ],
+    out,
+  );
+  const { stored, storage } = mapStorage();
+  const libs = libraryAbcs(`${out}libraries/`);
+
+  const runSandbox = async (name: string, url: string, sandboxType: string) => {
+    const lines: string[] = [];
+    const scripting = new Scripting(await createCodegen(wasm), {
+      print: (line) => lines.push(line),
+      storage,
+      url,
+      sandboxType,
+    });
+    await scripting.loadLibraries(libs);
+    await new Player(bare(abcs.get(name) as Uint8Array, 1, name), scripting).start();
+    return lines;
+  };
+
+  await runSandbox("LocalFileSeed", "file://file/tok/game.swf", "localWithFile");
+  assert.ok(stored.has("file/tok/game.swf/save#amf3"));
+  assert.ok(stored.has("file//shared#amf3"));
+
+  const netLines = await runSandbox("LocalNetRead", "file://file/tok/game.swf", "localWithNetwork");
+  assert.deepEqual(netLines, ["own undefined undefined"]);
+  assert.ok(stored.has("#localWithNet/tok/game.swf/save#amf3"));
+  assert.equal(stored.has("file/tok/game.swf/save#amf3"), false);
+  assert.ok(stored.has("#localWithNet//shared#amf3"));
+
+  // Clearing a migrated desktop localWithNetwork save stays empty on reopen.
+  await runSandbox("LocalNetClear", "file://file/tok/game.swf", "localWithNetwork");
+  assert.deepEqual(
+    await runSandbox("LocalNetReopen", "file://file/tok/game.swf", "localWithNetwork"),
+    ["reopen=undefined"],
+  );
+
+  // Flushing empty data on a freshly migrated save also stays empty on reopen.
+  await runSandbox("LocalFileSeed", "file://file/tok/empty.swf", "localWithFile");
+  await runSandbox("LocalNetEmptyFlush", "file://file/tok/empty.swf", "localWithNetwork");
+  assert.deepEqual(
+    await runSandbox("LocalNetReopen", "file://file/tok/empty.swf", "localWithNetwork"),
+    ["reopen=undefined"],
+  );
+
+  await runSandbox("HttpLocalNet", "https://example.test/app/game.swf", "localWithNetwork");
+  assert.ok(stored.has("example.test/app/game.swf/httpSave#amf3"));
+});
+
+test("setTimeout(SharedObject.getLocal, ...) attributes the call to the SWF that scheduled it", {
+  skip,
+}, async () => {
+  const abcs = compileScripts(
+    [
+      {
+        name: "TimerSoChild",
+        source: `package {
+  import flash.display.Sprite;
+  import flash.net.SharedObject;
+  import flash.utils.setTimeout;
+  public class TimerSoChild extends Sprite {
+    public function TimerSoChild() {
+      setTimeout(SharedObject.getLocal, 0, "own");
+      setTimeout(SharedObject.getLocal, 0, "root", "/");
+      setTimeout(SharedObject.getLocal, 0, "home", "/home/");
+      setTimeout(SharedObject.getLocal, 0, "outside", "/app/");
+    }
+  }
+}`,
+      },
+      {
+        name: "TimerSoHost",
+        source: `package {
+  import flash.display.Loader;
+  import flash.display.Sprite;
+  import flash.net.SharedObject;
+  import flash.net.URLRequest;
+  import flash.utils.setTimeout;
+  public class TimerSoHost extends Sprite {
+    public function TimerSoHost() {
+      setTimeout(SharedObject.getLocal, 0, "rootOutside", "/home/");
+      var loader:Loader = new Loader();
+      addChild(loader);
+      loader.load(new URLRequest("https://child.test/home/child.swf"));
+    }
+  }
+}`,
+      },
+    ],
+    out,
+  );
+  const childSwf = bare(abcs.get("TimerSoChild") as Uint8Array, 1, "TimerSoChild");
+  const hostSwf = bare(abcs.get("TimerSoHost") as Uint8Array, 1, "TimerSoHost");
+  const requestedKeys: string[] = [];
+  const uncaught: string[] = [];
+  const { storage } = mapStorage();
+  const observedStorage = {
+    ...storage,
+    get: (key: string) => {
+      requestedKeys.push(key);
+      return storage.get(key);
+    },
+  };
+  const scripting = new Scripting(await createCodegen(wasm), {
+    url: "https://host.test/app/main.swf",
+    storage: observedStorage,
+    realTime: null,
+    onUncaught: (error) => uncaught.push(scripting.rt.toString(error as never)),
+    fetch: async ({ url }) => {
+      if (url === "https://child.test/home/child.swf") {
+        return { bytes: childSwf, status: 200, headers: [], url };
+      }
+
+      throw new Error(`unexpected fetch ${url}`);
+    },
+  });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(hostSwf, scripting);
+  await player.start();
+  await scripting.settled();
+  for (let i = 0; i < 4; i++) {
+    player.tick();
+    await scripting.settled();
+  }
+
+  // Child's own, "/" and "/home/" timer calls all succeed under child.test.
+  assert.ok(requestedKeys.includes("child.test/home/child.swf/own#amf3"), requestedKeys.join("\n"));
+  assert.ok(requestedKeys.includes("child.test//root#amf3"), requestedKeys.join("\n"));
+  assert.ok(requestedKeys.includes("child.test/home//home#amf3"), requestedKeys.join("\n"));
+  // Neither root's "/home/" nor child's "/app/" was opened; both threw Error #2134.
+  assert.ok(!requestedKeys.some((k) => k.includes("rootOutside") || k.includes("outside")));
+  assert.equal(uncaught.length, 2, uncaught.join("\n"));
+  assert.ok(
+    uncaught.every((e) => e.includes("#2134")),
+    uncaught.join("\n"),
+  );
+});
+
+test("SharedObject.getLocal still works when Error.stackTraceLimit is non-writable (SES)", {
+  skip,
+}, async () => {
+  const abcs = compileScripts(
+    [
+      script(
+        "SesSo",
+        `var so:SharedObject = SharedObject.getLocal("ses");
+        so.data.ok = true;
+        trace(so.flush());`,
+      ),
+    ],
+    out,
+  );
+  const { stored, storage } = mapStorage();
+  const descriptor = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
+  Object.defineProperty(Error, "stackTraceLimit", {
+    get: () => descriptor?.value ?? 10,
+    set: () => {
+      throw new TypeError("Cannot assign to read only property 'stackTraceLimit'");
+    },
+    configurable: true,
+  });
+  try {
+    const lines = await run(
+      abcs.get("SesSo") as Uint8Array,
+      "https://example.test/app/ses.swf",
+      storage,
+    );
+    assert.deepEqual(lines, ["flushed"]);
+    assert.ok(stored.has("example.test/app/ses.swf/ses#amf3"));
+  } finally {
+    if (descriptor) {
+      Object.defineProperty(Error, "stackTraceLimit", descriptor);
+    }
+  }
+});

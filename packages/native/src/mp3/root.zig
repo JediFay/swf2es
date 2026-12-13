@@ -42,3 +42,9 @@ export fn channels() i32 {
 export fn rate() i32 {
     return info.hz;
 }
+
+/// Zero the decoder and frame info so the instance can start a fresh stream.
+export fn reset() void {
+    decoder = std.mem.zeroes(c.mp3dec_t);
+    info = std.mem.zeroes(c.mp3dec_frame_info_t);
+}

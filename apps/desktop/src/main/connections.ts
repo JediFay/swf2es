@@ -409,10 +409,17 @@ export class Connections {
   }
 
   /**
-   * Close every connection without a word: the page that held them is gone, and the next numbers
-   * its own from 1.
+   * Close every connection without a word to its peer: return the ids dropped
+   * (open, secure, or waiting on permission, a proxy tunnel or a certificate
+   * answer) so a reset on a live page can tell it each one closed.
    */
-  closeAll(): void {
+  closeAll(): number[] {
+    const ids = new Set<number>([
+      ...this.secure.keys(),
+      ...this.sockets.keys(),
+      ...this.opening.keys(),
+      ...this.decisions.keys(),
+    ]);
     for (const secure of this.secure.values()) {
       secure.close();
     }
@@ -432,5 +439,6 @@ export class Connections {
     this.decisions.clear();
     this.opening.clear();
     this.generation++;
+    return [...ids];
   }
 }

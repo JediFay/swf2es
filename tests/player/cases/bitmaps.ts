@@ -539,6 +539,15 @@ export const bitmapCases: PlayerCase[] = [
       "Flash's at high quality, not once a pixel at its centre; its unsmoothed edges are antialiased",
   },
   {
+    name: "bitmap-lock",
+    swf: (abc) => bare(abc, 6, "BitmapLock", 200, 70),
+    script: "BitmapLock",
+    frames: 6,
+    capture: [1, 2, 3, 4, 5, 6],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "bitmap-ops",
     swf: bare,
     script: "BitmapOps",
@@ -604,7 +613,7 @@ export const bitmapCases: PlayerCase[] = [
     // BitmapData.encode as JPEG XR (scripts/BitmapEncodeJpegXr.as): the files, which are
     // Flash's byte for byte, and the refusals. 64-bit adl crashes encoding a transparent
     // bitmap as JPEG XR, at least under Wine: draw the reference with the 32-bit adl.exe
-    // (ADL names it).
+    // (SWF2ES_ADL names it).
     name: "bitmap-encode-jpegxr",
     swf: (abc) => bare(abc, 1, "BitmapEncodeJpegXr"),
     script: "BitmapEncodeJpegXr",
@@ -661,6 +670,17 @@ export const bitmapCases: PlayerCase[] = [
     script: "DrawScroll",
     frames: 6,
     capture: [2, 4, 6],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    // Parents' bounds with scrolled children, and draws of them that take the children
+    // whole (scripts/ScrollBounds.as).
+    name: "scroll-bounds",
+    swf: (abc) => bare(abc, 1, "ScrollBounds", 200, 150),
+    script: "ScrollBounds",
+    frames: 8,
+    capture: [],
     tolerance: 0,
     maxOutliers: 0,
   },

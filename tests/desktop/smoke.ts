@@ -352,148 +352,213 @@ async function remote(through: TestProxy | null = null, credentials = ""): Promi
   });
   const url = new URL(`${home.origin}/remote.swf?${query}`).href;
   const again = `${url}&again=1`;
-  // The user's word given for both sockets, from both URLs: the socket policy decides.
+  // Both sockets allowed, the command line's SWF by --allow-socket and the dialog's by the
+  // user's word in the settings: the socket policy decides.
   const endpoints = [`127.0.0.1:${good.port}`, `127.0.0.1:${bad.port}`];
-  const settings = { ...both, sockets: { [url]: endpoints, [again]: endpoints } };
+  const settings = { ...both, sockets: { [again]: endpoints } };
 
   try {
     const args = [
       ...(through ? [`--proxy=${through.url(credentials)}`] : []),
       "--log-sockets",
+      `--allow-socket=${endpoints.join(",")}`,
+      // The inspector, to answer the socket prompt and use the menus as the main process has them.
+      ...(through ? [] : ["--inspect=0"]),
       url,
     ];
-    await withApp(settings, args, async ({ stdout, stderr, until, evaluate, page, userData }) => {
-      const traced = (line: string) => stdout.filter((l) => l === line).length;
-      const settled = (n: number) => () =>
-        ["same", "gone", "allowed", "denied", "file", "local", "socket-ok", "socket-no"].every(
-          (what) => stdout.filter((l) => l.startsWith(`remote: ${what} `)).length >= n,
-        );
-      await until("the remote SWF", settled(1));
-      assert.equal(traced(`remote: url ${url}`), 1);
-      assert.equal(traced("remote: sandbox remote"), 1);
-      assert.equal(traced("remote: same same"), 1);
-      assert.equal(traced("remote: gone refused"), 1);
-      assert.equal(traced("remote: allowed allowed"), 1);
-      assert.equal(traced("remote: denied refused"), 1);
-      assert.equal(traced("remote: file refused"), 1);
-      assert.equal(traced("remote: local refused"), 1);
-      assert.equal(traced("remote: socket-ok pong"), 1);
-      assert.equal(traced("remote: socket-no refused"), 1);
-      assert.match(
-        stderr(),
-        new RegExp(
-          `not loading ${denied.origin.replaceAll(".", "\\.")}/data\\.txt: ` +
-            "no policy file on .* grants 127\\.0\\.0\\.1",
-        ),
-      );
-      assert.match(
-        stderr(),
-        new RegExp(`no socket to 127\\.0\\.0\\.1:${bad.port}: no socket policy`),
-      );
-      // --log-network: the SWF's own load, a request it made, and its sockets, as the
-      // page's DevTools show none of them.
-      const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      assert.match(stderr(), new RegExp(`swf2es: net GET ${escaped} 200 [\\d.]+ k?B \\d+ ms`));
-      assert.match(stderr(), /swf2es: net GET \S+\/data\.txt 200 \d+ B \d+ ms/);
-      assert.match(
-        stderr(),
-        new RegExp(`swf2es: socket #\\d+ connecting to 127\\.0\\.0\\.1:${good.port}`),
-      );
-      assert.match(stderr(), /swf2es: socket #\d+ open/);
-      // --log-sockets: what the socket sent and what came back.
-      assert.match(stderr(), /swf2es: socket #\d+ > 4 B {2}ping/);
-      assert.match(stderr(), /swf2es: socket #\d+ < 4 B {2}pong/);
-      if (through) {
-        // Every connection went through the proxy: the SWF, its loads, the policy files they
-        // needed, the socket policies and the sockets, each by the address it was judged by.
-        const port = (origin: string) => origin.slice(origin.lastIndexOf(":") + 1);
-        for (const target of [
-          port(home.origin),
-          port(allowed.origin),
-          port(denied.origin),
-          "843",
-          String(good.port),
-          String(bad.port),
-        ]) {
-          assert.ok(
-            through.targets.includes(`127.0.0.1:${target}`),
-            `${target} ${through.targets}`,
+    await withApp(
+      settings,
+      args,
+      async ({ stdout, stderr, until, evaluate, page, userData, main }) => {
+        const traced = (line: string) => stdout.filter((l) => l === line).length;
+        const settled = (n: number) => () =>
+          ["same", "gone", "allowed", "denied", "file", "local", "socket-ok", "socket-no"].every(
+            (what) => stdout.filter((l) => l.startsWith(`remote: ${what} `)).length >= n,
           );
-        }
-
-        // Said at its start, without its credentials; --log-network says what went through it.
+        await until("the remote SWF", settled(1));
+        assert.equal(traced(`remote: url ${url}`), 1);
+        assert.equal(traced("remote: sandbox remote"), 1);
+        assert.equal(traced("remote: same same"), 1);
+        assert.equal(traced("remote: gone refused"), 1);
+        assert.equal(traced("remote: allowed allowed"), 1);
+        assert.equal(traced("remote: denied refused"), 1);
+        assert.equal(traced("remote: file refused"), 1);
+        assert.equal(traced("remote: local refused"), 1);
+        assert.equal(traced("remote: socket-ok pong"), 1);
+        assert.equal(traced("remote: socket-no refused"), 1);
         assert.match(
           stderr(),
           new RegExp(
-            `swf2es: --proxy: .* go through ${through.kind}://127\\.0\\.0\\.1:${through.port}\n`,
+            `not loading ${denied.origin.replaceAll(".", "\\.")}/data\\.txt: ` +
+              "no policy file on .* grants 127\\.0\\.0\\.1",
           ),
         );
-        assert.match(stderr(), new RegExp(`swf2es: net GET ${escaped} 200 .* ms via proxy`));
-        assert.match(stderr(), /swf2es: socket #\d+ connecting to \S+ via proxy/);
-        assert.ok(!credentials || !stderr().includes(credentials.split(":")[1]), stderr());
-        return;
-      }
-
-      // air.net.WebSocket is an AIR application's: the shell opens none for a SWF, whatever
-      // its page asks.
-      await evaluate(
-        `(window.swf2esDesktop.webSockets.connect("ws://127.0.0.1:${good.port}/", []), 0)`,
-      );
-      await until("the WebSocket refused", () =>
-        stderr().includes(
-          `swf2es: no WebSocket to ws://127.0.0.1:${good.port}/: only an AIR application has one`,
-        ),
-      );
-      // Nor may the page read the local SWF's files while a remote one plays.
-      assert.equal(
-        await evaluate<number>(`fetch("swf2es://file/${token}/data.txt").then((r) => r.status)`),
-        404,
-      );
-
-      // The URL dialog, asked for by the page, answered by the user: the SWF plays again.
-      await evaluate("window.swf2esDesktop.openUrlDialog()");
-      const dialog = await page("swf2es://app/open-url.html");
-      const run = async (expression: string) => {
-        for (let tries = 0; ; tries++) {
-          const { result } = await dialog.send<{ result: { value: unknown } }>("Runtime.evaluate", {
-            expression,
-            awaitPromise: true,
-            returnByValue: true,
-          });
-          if (result.value === true || tries > 100) {
-            return result.value;
+        assert.match(
+          stderr(),
+          new RegExp(`no socket to 127\\.0\\.0\\.1:${bad.port}: no socket policy`),
+        );
+        assert.ok(
+          stderr().includes(
+            `swf2es: --allow-socket: the SWF the command line opens connects to ${endpoints.join(", ")} without asking`,
+          ),
+          stderr(),
+        );
+        // --log-network: the SWF's own load, a request it made, and its sockets, as the
+        // page's DevTools show none of them.
+        const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        assert.match(stderr(), new RegExp(`swf2es: net GET ${escaped} 200 [\\d.]+ k?B \\d+ ms`));
+        assert.match(stderr(), /swf2es: net GET \S+\/data\.txt 200 \d+ B \d+ ms/);
+        assert.match(
+          stderr(),
+          new RegExp(`swf2es: socket #\\d+ connecting to 127\\.0\\.0\\.1:${good.port}`),
+        );
+        assert.match(stderr(), /swf2es: socket #\d+ open/);
+        // --log-sockets: what the socket sent and what came back.
+        assert.match(stderr(), /swf2es: socket #\d+ > 4 B {2}ping/);
+        assert.match(stderr(), /swf2es: socket #\d+ < 4 B {2}pong/);
+        if (through) {
+          // Every connection went through the proxy: the SWF, its loads, the policy files they
+          // needed, the socket policies and the sockets, each by the address it was judged by.
+          const port = (origin: string) => origin.slice(origin.lastIndexOf(":") + 1);
+          for (const target of [
+            port(home.origin),
+            port(allowed.origin),
+            port(denied.origin),
+            "843",
+            String(good.port),
+            String(bad.port),
+          ]) {
+            assert.ok(
+              through.targets.includes(`127.0.0.1:${target}`),
+              `${target} ${through.targets}`,
+            );
           }
 
-          await sleep(100);
+          // Said at its start, without its credentials; --log-network says what went through it.
+          assert.match(
+            stderr(),
+            new RegExp(
+              `swf2es: --proxy: .* go through ${through.kind}://127\\.0\\.0\\.1:${through.port}\n`,
+            ),
+          );
+          assert.match(stderr(), new RegExp(`swf2es: net GET ${escaped} 200 .* ms via proxy`));
+          assert.match(stderr(), /swf2es: socket #\d+ connecting to \S+ via proxy/);
+          assert.ok(!credentials || !stderr().includes(credentials.split(":")[1]), stderr());
+          return;
         }
-      };
-      // Its field starts with the URL playing, for the user to change.
-      assert.equal(
-        await run(`document.getElementById("url")?.value === ${JSON.stringify(url)}`),
-        true,
-      );
-      await run(`(() => {
+
+        // air.net.WebSocket is an AIR application's: the shell opens none for a SWF, whatever
+        // its page asks.
+        await evaluate(
+          `(window.swf2esDesktop.webSockets.connect("ws://127.0.0.1:${good.port}/", []), 0)`,
+        );
+        await until("the WebSocket refused", () =>
+          stderr().includes(
+            `swf2es: no WebSocket to ws://127.0.0.1:${good.port}/: only an AIR application has one`,
+          ),
+        );
+        // Nor may the page read the local SWF's files while a remote one plays.
+        assert.equal(
+          await evaluate<number>(`fetch("swf2es://file/${token}/data.txt").then((r) => r.status)`),
+          404,
+        );
+
+        // From here on the socket prompt is answered Deny, each kept to be looked at.
+        const electron = `process.getBuiltinModule("module").createRequire(${JSON.stringify(desktopPackage)})("electron")`;
+        await main(`(() => {
+        globalThis.prompts = [];
+        ${electron}.dialog.showMessageBox = async (_window, options) => {
+          globalThis.prompts.push(options.message);
+          return { response: 2 };
+        };
+        return true;
+      })()`);
+        const prompts = async () => (await main<string[]>("globalThis.prompts")).sort();
+        const click = (matches: string) =>
+          main(`(() => {
+          const find = (items) => {
+            for (const item of items) {
+              const found = ${matches} ? item : item.submenu && find(item.submenu.items);
+              if (found) {
+                return found;
+              }
+            }
+
+            return null;
+          };
+          find(${electron}.Menu.getApplicationMenu().items).click();
+          return true;
+        })()`);
+
+        // Reloaded, the command line's SWF keeps its grant: asked nothing.
+        await click('item.id === "reload-movie"');
+        await until("the SWF reloaded", settled(2));
+        assert.equal(traced(`remote: url ${url}`), 2);
+        assert.equal(traced("remote: socket-ok pong"), 2);
+        assert.equal(traced("remote: socket-no refused"), 2);
+        assert.deepEqual(await prompts(), []);
+
+        // The URL dialog, asked for by the page, answered by the user: the SWF plays again.
+        await evaluate("window.swf2esDesktop.openUrlDialog()");
+        const dialog = await page("swf2es://app/open-url.html");
+        const run = async (expression: string) => {
+          for (let tries = 0; ; tries++) {
+            const { result } = await dialog.send<{ result: { value: unknown } }>(
+              "Runtime.evaluate",
+              {
+                expression,
+                awaitPromise: true,
+                returnByValue: true,
+              },
+            );
+            if (result.value === true || tries > 100) {
+              return result.value;
+            }
+
+            await sleep(100);
+          }
+        };
+        // Its field starts with the URL playing, for the user to change.
+        assert.equal(
+          await run(`document.getElementById("url")?.value === ${JSON.stringify(url)}`),
+          true,
+        );
+        await run(`(() => {
         document.getElementById("url").value = ${JSON.stringify(again)};
         // After this answer: the window closes as it submits, and its DevTools with it.
         setTimeout(() => document.getElementById("form").requestSubmit(), 100);
         return true;
       })()`);
-      await until("the SWF from the dialog", settled(2));
-      assert.equal(traced(`remote: url ${again}`), 1);
-      assert.equal(traced("remote: allowed allowed"), 2);
-      assert.equal(traced("remote: denied refused"), 2);
-      assert.equal(traced("remote: socket-ok pong"), 2);
-      assert.equal(traced("remote: socket-no refused"), 2);
-      // The second time from the HTTP cache, which node:sqlite keeps in the user data the
-      // test gives, with no warning on stderr.
-      assert.match(stderr(), /swf2es: net GET \S+\/data\.txt 200 4 B \d+ ms from cache/);
-      assert.ok(existsSync(join(userData, "HTTP Cache", "index.sqlite")));
-      assert.ok(!/ExperimentalWarning|no HTTP cache/.test(stderr()), stderr());
+        await until("the SWF from the dialog", settled(3));
+        assert.equal(traced(`remote: url ${again}`), 1);
+        assert.equal(traced("remote: allowed allowed"), 3);
+        assert.equal(traced("remote: denied refused"), 3);
+        assert.equal(traced("remote: socket-ok pong"), 3);
+        assert.equal(traced("remote: socket-no refused"), 3);
+        assert.deepEqual(await prompts(), []);
+        // The second time from the HTTP cache, which node:sqlite keeps in the user data the
+        // test gives, with no warning on stderr.
+        assert.match(stderr(), /swf2es: net GET \S+\/data\.txt 200 4 B \d+ ms from cache/);
+        assert.ok(existsSync(join(userData, "HTTP Cache", "index.sqlite")));
+        assert.ok(!/ExperimentalWarning|no HTTP cache/.test(stderr()), stderr());
 
-      // Both URLs are in the recent list.
-      const recent = JSON.parse(readFileSync(join(userData, "settings.json"), "utf8")).recent;
-      assert.deepEqual(recent.slice(0, 2), [again, url]);
-    });
+        // The command line's SWF opened again from the recent list has no grant of its own: the
+        // user is asked for each server, and denies it.
+        await click(`item.label === ${JSON.stringify(url)}`);
+        await until("the SWF from the recent list", settled(4));
+        assert.equal(traced(`remote: url ${url}`), 3);
+        assert.equal(traced("remote: socket-ok refused"), 1);
+        assert.deepEqual(
+          await prompts(),
+          endpoints.map((endpoint) => `remote.swf asks to connect to ${endpoint}.`).sort(),
+        );
+
+        // Both URLs are in the recent list; --allow-socket's grant is not kept.
+        const saved = JSON.parse(readFileSync(join(userData, "settings.json"), "utf8"));
+        assert.deepEqual(saved.recent.slice(0, 2), [url, again]);
+        assert.deepEqual(saved.sockets, { [again]: endpoints });
+      },
+    );
   } finally {
     for (const server of [home.server, allowed.server, denied.server, good.server, bad.server]) {
       server.close();

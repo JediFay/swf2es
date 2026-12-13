@@ -22,22 +22,26 @@ export const BEVEL = 3;
 /**
  * A gradient glow or bevel, its texture the gradient's 256 colours: blurX,
  * blurY, quality, units, strength; the offset x and y; type, knockout,
- * bevel (1, else a glow); how far in the object's pixels start; how far
- * its rect grows past them in stage pixels, left, top, right and bottom.
+ * bevel (1, else a glow); how far in from the layer's left, top, right and
+ * bottom its input lies (as COLOR_MATRIX's box, but a Shape's pixel right
+ * and down, which its pass adds); how far its rect grows past that in
+ * stage pixels, left, top, right and bottom.
  */
 export const GRADIENT = 4;
 /**
  * A colour matrix: its 4 by 4 part by columns, then its offsets over 255;
- * how far in from the layer's left, top, right and bottom its input lies,
- * which it maps, clear pixels too, and past which it leaves clear (a record
- * without them maps the whole layer).
+ * its box, how far in from the layer's left, top, right and bottom its
+ * input lies, the object's bitmap grown by the filters before it (a
+ * Shape's a pixel past the object right and down), which it maps,
+ * clear pixels too, and past which it leaves clear (a record without it
+ * maps the whole layer).
  */
 export const COLOR_MATRIX = 5;
 /**
  * A convolution: its columns and rows; the edge colour's red, green, blue
  * and alpha in 255ths; divisor, the fixed-point reciprocal over 65536 (0
- * for none), bias, clamp, preserve alpha; how far in the object's pixels
- * start; then the matrix by rows.
+ * for none), bias, clamp, preserve alpha; its input's box, left, top,
+ * right and bottom (as COLOR_MATRIX's); then the matrix by rows.
  */
 export const CONVOLUTION = 6;
 /**
@@ -45,8 +49,9 @@ export const CONVOLUTION = 6;
  * moves x, picked by four weights for red, green, blue and alpha, and the
  * one that moves y; scale x and y; its mode (0 wrap, 1 clamp, 2 ignore, 3
  * colour), the colour's red, green, blue and alpha, premultiplied, and how
- * far round the object it fills, x and y; how far in the object's pixels
- * start; the map's point, and its width and height.
+ * far round the object it fills, x and y; its input's box, left, top,
+ * right and bottom (as GRADIENT's), which it reads a pixel more right and
+ * down of; the map's point, and its width and height.
  */
 export const DISPLACEMENT = 7;
 /**
@@ -56,8 +61,10 @@ export const DISPLACEMENT = 7;
  * units; its extensions left, top, right and bottom in stage pixels; how
  * many images it samples, then each one's texture number, the texture of
  * the frame's it reads (-1 for the layer) and whether its texels are
- * floats; how many floats its parameters take, then them. Its parameters'
- * ints are the filter's ints (Filters.ints).
+ * floats; how many floats its parameters take, then them; then its
+ * input's box, left, top, right and bottom (as GRADIENT's), where a
+ * record without it reads its input as far in as its inset on every side.
+ * Its parameters' ints are the filter's ints (Filters.ints).
  */
 export const SHADER = 8;
 /**

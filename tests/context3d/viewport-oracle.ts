@@ -5,9 +5,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { describeAdl, readyAirTool } from "../../oracle/air-tools.ts";
 import { decodePng } from "../player/image.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
+// It captures adl's window from the host's X display: a container's is refused.
+const adl = readyAirTool("adl", { hostDisplay: true });
+const amxmlc = readyAirTool("amxmlc");
+console.error(`context3d viewport-oracle: ${describeAdl(adl)}`);
 const width = 192;
 const height = 144;
 const points = [
@@ -66,8 +71,9 @@ for (const salign of ["TL", ""]) {
 }`,
     );
     const compiled = spawnSync(
-      process.env.AMXMLC ?? "amxmlc",
+      amxmlc.command,
       [
+        ...amxmlc.args,
         "-compiler.float=false",
         "-omit-trace-statements=false",
         "-default-size=96,96",
@@ -78,7 +84,7 @@ for (const salign of ["TL", ""]) {
       ],
       { encoding: "utf8", timeout: 60000 },
     );
-    assert.equal(compiled.status, 0, compiled.stdout + compiled.stderr);
+    assert.equal(compiled.status, 0, compiled.error?.message ?? compiled.stdout + compiled.stderr);
     writeFileSync(
       `${out}app.xml`,
       `<application xmlns="http://ns.adobe.com/air/application/51.3">
@@ -90,7 +96,7 @@ for (const salign of ["TL", ""]) {
   <diagnostics><traceToConsole>true</traceToConsole></diagnostics>
 </application>`,
     );
-    const run = spawn(process.env.ADL ?? "adl", ["app.xml", "."], { cwd: out });
+    const run = spawn(adl.command, [...adl.args, "app.xml", "."], { cwd: out });
     let log = "";
     let stopped = false;
     let status: number | null = null;

@@ -326,12 +326,12 @@ function gradient(
     return out;
   }
 
-  // The region, in whole pixels, whose centres the GPU's pass draws.
-  const inset = v[at + 10];
-  const x0 = Math.max(0, Math.ceil(inset - v[at + 11] - 0.5));
-  const y0 = Math.max(0, Math.ceil(inset - v[at + 12] - 0.5));
-  const x1 = Math.min(width, Math.ceil(width - inset + 1 + v[at + 13] - 0.5));
-  const y1 = Math.min(height, Math.ceil(height - inset + 1 + v[at + 14] - 0.5));
+  // The region, in whole pixels, whose centres the GPU's pass draws (uRegion): the record's box,
+  // a pixel more right and down, grown by the filter's rect.
+  const x0 = Math.max(0, Math.ceil(v[at + 10] - v[at + 14] - 0.5));
+  const y0 = Math.max(0, Math.ceil(v[at + 11] - v[at + 15] - 0.5));
+  const x1 = Math.min(width, Math.ceil(width - v[at + 12] + 1 + v[at + 16] - 0.5));
+  const y1 = Math.min(height, Math.ceil(height - v[at + 13] + 1 + v[at + 17] - 0.5));
   if (!(x1 > x0 && y1 > y0)) {
     return out;
   }
@@ -431,10 +431,9 @@ function colorMatrix(
 
 /**
  * A convolution (CONVOLUTION) as applyFilter convolves a bitmap: of the
- * object's pixels, `inset` in from the layer's corner and a pixel more right
- * and down, as the GPU's pass reads them (uBox), past them the nearest
- * edge's or the filter's colour; over them and as far round as the matrix
- * reaches, nothing further.
+ * object's pixels, the record's box, each side's inset its own, as the GPU's
+ * pass reads them (uBox), past them the nearest edge's or the filter's
+ * colour; over them and as far round as the matrix reaches, nothing further.
  */
 function convolution(
   kernel: BitmapKernel,
@@ -445,8 +444,7 @@ function convolution(
   const { width, height, pixels } = source;
   const cols = v[at];
   const rows = v[at + 1];
-  const inset = v[at + 11];
-  const box = boxOf(inset, width, height);
+  const box = boxOf(v, at + 11, width, height, 0);
   const out = new Uint32Array(width * height);
   if (!box) {
     return out;
@@ -464,7 +462,7 @@ function convolution(
   }
 
   const area = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-  const matrix = Array.from(v.subarray(at + 12, at + 12 + cols * rows));
+  const matrix = Array.from(v.subarray(at + 15, at + 15 + cols * rows));
   const convolved = kernel.convolve(
     { width: box.width, height: box.height, transparent: true, pixels: cut(pixels, width, box) },
     area,
@@ -498,8 +496,8 @@ function convolution(
 
 /**
  * A displacement map (DISPLACEMENT), its map texture `filters.texture[i]`,
- * as applyFilter displaces a bitmap's rect: the object's pixels, `inset` in
- * and a pixel more right and down (uBox), each reading the layer where the
+ * as applyFilter displaces a bitmap's rect: the object's pixels, the
+ * record's box and a pixel more right and down (uBox), each reading the layer where the
  * map moves it, past them as the mode says; and round them in colour mode
  * as far as the filter grows, in its colour, as adl's drawing of it does
  * and the GPU's pass draws it. Where the map's texture is gone, nothing.
@@ -519,7 +517,7 @@ function displacement(
   }
 
   const { width, height } = source;
-  const box = boxOf(v[at + 17], width, height);
+  const box = boxOf(v, at + 17, width, height, 1);
   const out = new Uint32Array(width * height);
   if (!box) {
     return out;
@@ -534,7 +532,7 @@ function displacement(
     box,
     box,
     {
-      mapPoint: [v[at + 18], v[at + 19]],
+      mapPoint: [v[at + 21], v[at + 22]],
       componentX: channelOf(v, at),
       componentY: channelOf(v, at + 4),
       scaleX: v[at + 8],
@@ -597,24 +595,35 @@ function fillRing(
 }
 
 /**
- * The object's pixels in a layer `width` by `height` whose filter starts
- * them `inset` in, and a pixel more right and down, as adl's bitmap of the
- * object has; null where none are left.
+ * The object's pixels in a layer `width` by `height`: the box the record
+ * keeps from `from` on, its left, top, right and bottom insets, and `extra`
+ * pixels more right and down, as a displacement's pass reads a pixel past
+ * it; null where none are left, or where an inset is no whole pixel, which
+ * only a target of several pixels a stage pixel gives, where the CPU does
+ * not run.
  */
 function boxOf(
-  inset: number,
+  v: Float32Array,
+  from: number,
   width: number,
   height: number,
+  extra: number,
 ): { x: number; y: number; width: number; height: number } | null {
-  const w = width - 2 * inset + 1;
-  const h = height - 2 * inset + 1;
-  return Number.isInteger(inset) &&
-    inset >= 0 &&
+  const left = v[from];
+  const top = v[from + 1];
+  const w = width - left - v[from + 2] + extra;
+  const h = height - top - v[from + 3] + extra;
+  return Number.isInteger(left) &&
+    Number.isInteger(top) &&
+    Number.isInteger(w) &&
+    Number.isInteger(h) &&
+    left >= 0 &&
+    top >= 0 &&
     w > 0 &&
     h > 0 &&
-    inset + w <= width &&
-    inset + h <= height
-    ? { x: inset, y: inset, width: w, height: h }
+    left + w <= width &&
+    top + h <= height
+    ? { x: left, y: top, width: w, height: h }
     : null;
 }
 

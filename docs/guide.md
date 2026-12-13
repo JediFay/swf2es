@@ -61,7 +61,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.52"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.56"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -79,7 +79,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.52";
+import { configure } from "https://unpkg.com/swf2es@0.1.56";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -108,7 +108,7 @@ For a page with Flash `<object>` or `<embed>` tags, use this in
 `player.js` instead of creating a player yourself:
 
 ```js title="player.js"
-import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.52";
+import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.56";
 
 configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
 
@@ -126,7 +126,7 @@ plug-in detection and other options.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.52`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.56`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -360,6 +360,10 @@ for eligibility, replay and lifetime limits.
 
 `load(url | bytes)` starts or replaces a movie. `ready` waits for the
 current load, and `destroy()` releases its graphics, audio and sockets.
+Bytes passed to `load()` without an explicit `base`, and `blob:` URLs, are
+treated as opaque under `allowscriptaccess="sameDomain"`, so
+`ExternalInterface` is denied. Set `allowscriptaccess="always"` (or a
+same-origin `base` for bytes) if trusted content needs page access.
 
 ```js
 const movie = document.querySelector("swf2es-player");
@@ -394,7 +398,8 @@ The desktop app allows sound immediately.
 ```
 
 These attributes let a SWF request fullscreen from a click or key handler;
-Esc exits. AIR applications need the gesture but not these attributes.
+Esc exits. AIR applications loaded with `loadAir()` need the gesture but not
+these attributes; standalone SWFs promoted to AIR still honour them.
 The SWF receives `FullScreenEvent` on entry and exit.
 
 A page can also call `movie.requestFullscreen()` from a user gesture.
@@ -507,7 +512,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.52/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.54/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -581,10 +586,12 @@ interface Configuration {
   sockets?: SocketHost;
   capture?: CaptureHost | null;
   allowCapture?: boolean;
-  webSockets?: WebSocketHost;
+  webSockets?: WebSocketHost | null;
+  autoAirWebSockets?: boolean;
   fileHost?: FileHost | null;
   fetch?: FetchHost;
   loadPolicyFile?: (url: string) => void;
+  memory?: (() => MemoryUsage) | null;
   sandboxType?: string;
   relativeUrls?: RelativeUrls;
   cache?: boolean | { maxBytes?: number };
@@ -675,10 +682,10 @@ the page's scripts (`crossorigin` lets it load on a cross-origin isolated
 page whose policy is `require-corp`, too):
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.52/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.56/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.52";
+  import { watchFlash } from "https://unpkg.com/swf2es@0.1.56";
 
   watchFlash();
 </script>
@@ -782,6 +789,123 @@ To draw the player, see `RenderView` (`@swf2es/player/scene`,
 (`packages/web/src/playback.ts`).
 
 ## Run a SWF headless in node
+
+### Play in node
+
+`playInNode` (`@swf2es/player-hosts/node-play`) plays a SWF in node as a
+standalone player would: its scripts, timeline, timers, loads, sockets
+and Workers, frames played in real time at the SWF's frame rate, and
+nothing drawn.
+
+```ts
+import { playInNode } from "@swf2es/player-hosts/node-play";
+
+const play = playInNode("movie.swf", {
+  // or bytes, or an http(s) or file: URL
+  parameters: { server: "game.example" }, // flashvars, or "server=game.example"
+});
+play.on("trace", (line) => {}); // trace() also goes to stdout unless `trace: null`
+await play.ready; // loaded, its document class constructed
+const code = await play.exited; // fscommand("quit"), System.exit(code), or play.stop()
+```
+
+The handle has `player` and `scripting` once ready, `frames` played,
+`stop(code)`, and the events `trace`, `fscommand`, `uncaught` and
+`exit`. Its options:
+
+- `fps` holds the frame rate at a number, against what the SWF's scripts
+  set; `frames` ends it once that many have played.
+- `manual: true` plays a frame only as `await play.step(n)` asks, each
+  after the loads asked for before it have arrived, and with `getTimer()`
+  and the timers following the frames, so that a test runs the same each
+  time. A load whose server never answers holds the step until `stop()`.
+- `frames` ends it at exactly that many stepped by hand; in real time it
+  may play a few more, as each call plays every frame due to catch up.
+- `trace`, `onUncaught` and `onRefused` take a line, an error no script
+  caught, and why a request or socket was refused: stdout, and stderr for
+  the other two, by default; null for nowhere.
+- `externalInterface` takes an `ExternalInterfaceHost`; without one,
+  `ExternalInterface.available` is false.
+- `drawer` takes a renderer for `BitmapData.draw` of display objects;
+  without one, that draw is not supported, and nothing else needs one.
+- `fetch`, `socket`, `storage` (memory by default), `platform`,
+  `quality`, `apiVersion`, `base` and `url` (the SWF's, where it is
+  given as bytes) are as for `Scripting`.
+
+`flash.system.System.totalMemory` and `totalMemoryNumber` report V8's
+heap in use and its array buffers, `freeMemory` the heap V8 holds and
+does not use, and `privateMemory` the process's resident set: Flash
+counted its own allocator's pages, which these stand in for, and they
+come out alike (in adl, a 50 MB ByteArray adds 50 MB to `totalMemory`,
+and the process's memory is in the hundred megabytes). In a browser
+they are 0 unless the host opts in, with `configure({ memory:
+browserMemory() })` or `Scripting`'s `memory` option: Chrome's
+`performance.memory` counts the whole page's heap, the player's caches
+and compiler among it, so a SWF that acts once `totalMemory` passes a
+mark may act sooner than in Flash.
+
+### Sandboxes and policy files
+
+The SWF plays in Flash's sandbox for it, and its requests and sockets
+are judged as Flash Player judged them (`NodeNetwork`,
+`@swf2es/player-hosts/node`), by the same policy code and the same
+places for addresses as the desktop app's:
+
+- From an http(s) URL it is `remote`: no local file, and its own
+  origin's data. A local one is `localWithNetwork` where its
+  FileAttributes' UseNetwork bit is set, reaching the network and no
+  file but itself, else `localWithFile`, reading the files beside it and
+  below, by their real paths, and no network. `sandboxType:
+  "localTrusted"` reaches both, unjudged.
+- Reading data from another origin, or sending it headers of its own,
+  needs that origin's `/crossdomain.xml` (and those
+  `Security.loadPolicyFile` named, as its meta-policy allows) to grant
+  the SWF's domain, or `domain="*"` for a local SWF.
+- A place more private than the SWF's own (this machine, a private
+  network, link-local addresses such as a cloud's metadata service at
+  169.254.169.254) needs its policy file to grant the SWF whatever the
+  request is for: an image or a SWF to show, a send, as well as data.
+  A remote SWF ranks where its address is, once `playInNode` has fetched
+  it, and no redirect may take that fetch somewhere more private; a local
+  SWF, and one given as bytes with an http(s) `url`, rank as the
+  internet.
+- Every socket, its own server's included, needs the server's socket
+  policy: the master one on port 843 (`socketPolicyPort`), then those
+  `Security.loadPolicyFile` named, then the one on the port itself.
+  Refused, the socket fails with an IOErrorEvent.
+- Each host is resolved once a request or socket; its policy file is
+  read from that address and the request or socket goes to it, the name
+  in the Host header and TLS's SNI. A name that resolves elsewhere the
+  next time (DNS rebinding) reaches only what a policy there spoke for.
+  Addresses no request reaches (0.0.0.0, multicast, broadcast) and the
+  ports browsers block are refused.
+- `ignorePolicyFiles: true` takes the policy files of every host on the
+  internet to grant whatever one could, and `ignorePolicyFiles: ["host",
+  ...]` those of the hosts named, wherever they are, as the desktop
+  app's `--ignore-policy-files`. `nodeSocketHost()` asks the same of its
+  sockets, as a local SWF's by default; `nodeSocketHost({ sandboxType:
+  "localTrusted" })` connects anywhere unasked, as it did before it
+  asked.
+
+A response, the SWF's own and each it loads, is held up to
+`maxResponseBytes`, counted after decompressing (128 MB by default, as
+the desktop app's), so a small compressed bomb stops there, and a local
+file read is a regular file of that size at most; a larger one fails as
+a load that failed, with an IOErrorEvent.
+
+That is all it enforces. It does not stand in for a sandbox around the
+process: a SWF reaches whatever an address's policy file grants, makes
+as many loads as it likes and holds what its scripts build, takes as
+much time as it likes, and `localTrusted`, `ignorePolicyFiles` or a
+`fetch` or `socket` of your own turn the checks above off as far as
+they say. A host's resolver is trusted, and its first address is the
+one used. An untrusted SWF belongs in a process or container whose own
+network and file system are what it may reach.
+
+### Set up the player yourself
+
+`playInNode` is the player's own pieces put together; a host that wants
+them otherwise sets them up itself:
 
 ```ts
 import { readFile } from "node:fs/promises";
@@ -989,6 +1113,7 @@ without extra options.
 | `--ignore-certificate-errors=dev.test,localhost` | The same for the hosts named alone, on any port. |
 | `--ignore-policy-files` | Lets the SWF read every public host's data, send it headers and open sockets to it as if its cross-domain policy files allowed it, for this run. This machine and private networks still need their own policy file. |
 | `--ignore-policy-files=data.example,localhost` | The same for the hosts named alone, exactly (not their subdomains), this machine's and private networks' too. |
+| `--allow-socket=game.example:9000,127.0.0.1:*` | Lets the SWF the command line opens connect sockets to those servers without asking, for this run (`*`: every port of that host). Repeatable. A remote SWF still needs the server's socket policy. |
 | `--no-http-cache` | Neither reads nor keeps the HTTP cache, for this run. |
 | `--api-version=root` | Plays the SWF and what it loads at its own SWF version's API version (its workers at the latest), as Flash did, which hides the classes and members of later players; an AIR application stays at the latest. `latest`, the default, shows them all; a number plays them at a root of that SWF version's. |
 | `--theme=dark` | The app's look for this run: `system`, `light` or `dark`, over View › Theme's, which stays as it was unless one is chosen from that menu during the run. |
@@ -1041,6 +1166,27 @@ The desktop player applies Flash's file and network rules to ordinary
 SWFs and asks before their first socket connection to a host and port.
 AIR applications have application-sandbox file and network access without
 that socket prompt.
+
+Where no one is there to answer the prompt, on a server or in a test,
+`--allow-socket` answers it for the SWF the command line opens, for the
+servers it names alone:
+
+```sh
+npx @swf2es/desktop --allow-socket=game.example:9000,game.example:9001 https://game.example/client.swf
+npx @swf2es/desktop --allow-socket=127.0.0.1:* local-client.swf   # every port of that host
+```
+
+Each entry is a host and a port, or `*` for every port of that host; an
+IPv6 address goes in brackets (`[::1]:843`). There is no wildcard host:
+`*:843` stops the app, as does any entry it cannot read, rather than
+leaving it at a prompt. It is for this run, saved nowhere, and does not
+cover a SWF opened later from the menus, the recent list or a drop, even
+the same one; it stays as the SWF is reloaded. Like Allow Once and Always
+Allow, it belongs to the SWF the window plays, so the SWFs that one loads
+share it. It
+answers only the prompt: a SWF without network access still gets no
+socket, and a remote SWF still needs the server's socket policy, unless
+`--ignore-policy-files` stands in for it.
 Camera and microphone access has its own permission dialog. These
 settings are separate from the browser's CORS and device-permission controls.
 
@@ -1097,8 +1243,17 @@ WebSockets. TLS is the app's own, over the tunnel, so certificates are
 checked as without a proxy. The app still resolves a host itself, to tell
 whether it is on this machine or your network, which a SWF from the
 internet may not reach without a policy file there, and then asks the
-proxy for the address it judged; so a host this machine cannot resolve is
-not reached through the proxy either. A proxy that fails or refuses is a
+proxy for the address it judged. A host this machine cannot resolve, such
+as a `.onion` or a host on the network behind the proxy, is sent to the
+proxy by name instead. The proxy looks the name up again for each
+connection, and whoever controls the name can point it at a machine
+inside the proxy's network between one connection and the next. So a
+policy file there does not count, and a SWF reaches such a host, even
+its own, only if you name it: `--ignore-policy-files=intranet.example`.
+A `.onion` or `.i2p` name cannot be pointed elsewhere, so a SWF from one
+reads its own host without the switch; any other host still needs it.
+A SWF from such a host otherwise counts as one from the internet. A
+proxy that fails or refuses is a
 failed load or socket to the SWF, and a line on stderr saying why. An HTTP
 proxy that allows `CONNECT` only to port 443, as Squid does by default,
 refuses plain http and sockets on other ports.
@@ -1217,7 +1372,12 @@ A SWF played on its own that names a class only AIR has, such as
 `NativeApplication` or `File`, plays as an AIR application too: the
 browser's Flash Player would refuse it (VerifyError #1014). Its directory
 holds it alone, and its `app:` URLs load any other file from beside it on
-the server.
+the server. Storage for a fetched SWF is keyed by its origin and pathname
+under a `url:` prefix (ignoring query strings and fragments); bytes and
+`blob:` loads keep files and `EncryptedLocalStore` items in memory only.
+Fullscreen still honours `allowfullscreen` and `allowfullscreeninteractive`,
+and `air.net.WebSocket` is disabled unless the page sets
+`configure({ autoAirWebSockets: true })` or supplies `webSockets`.
 
 ### Run on the desktop
 
@@ -1255,8 +1415,10 @@ configure({
 
 A player you set up yourself takes `socket:` from
 `webSocketSocketHost(urlFor)` (`@swf2es/player-hosts/websocket`). In node,
-`nodeSocketHost()` (`@swf2es/player-hosts/node`) connects directly, and
-so does the desktop app, through its main process; both send each write
+`nodeSocketHost()` (`@swf2es/player-hosts/node`) connects directly, once
+the server's socket policy allows it, as Flash Player asked (see [Play in
+node](#play-in-node)), and so does the desktop app, through its main
+process; both send each write
 at once, without Nagle's algorithm, unless an AIR SWF set `tcpNoDelay`
 to false before it connected. An embedder with a transport of its own
 gives it as `configure({ sockets })`; its `connect(host, port, events,
@@ -1319,7 +1481,9 @@ capability itself.
 
 ### AIR WebSockets
 
-An AIR application's `air.net.WebSocket` uses the page's own `WebSocket`.
+An AIR application opened with `loadAir()` uses the page's own `WebSocket`
+for `air.net.WebSocket`. Standalone SWFs promoted to AIR require
+`configure({ autoAirWebSockets: true })` or an explicit `webSockets` host.
 An embedder whose page may not connect, as the desktop app's, whose main
 process holds the connections, gives a `WebSocketHost` of its own as
 `configure({ webSockets })`: its `connect(url, protocols, events)` opens

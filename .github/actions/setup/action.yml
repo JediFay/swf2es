@@ -4,6 +4,11 @@ inputs:
   oracle:
     description: Pull the oracle's image.
     default: "false"
+  chromium:
+    description: >-
+      Install the Chrome for Testing build playwright-core pins, which the tests in Chrome
+      launch (tests/player/chrome.ts).
+    default: "false"
   store:
     description: >-
       The name this job keeps the oracle's store (oracle/store.ts) under, so parallel jobs
@@ -12,17 +17,31 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: pnpm/action-setup@v4
-    - uses: actions/setup-node@v4
+    - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
       with:
         node-version: 24
         cache: pnpm
     - shell: bash
       run: pnpm install --frozen-lockfile
+    # The Chrome for Testing build playwright-core's version pins, in ~/.cache/ms-playwright,
+    # kept by that version; the runner has its system libraries.
+    - if: inputs.chromium == 'true'
+      id: playwright
+      shell: bash
+      run: echo "version=$(jq -r '.devDependencies["playwright-core"]' package.json)" >> "$GITHUB_OUTPUT"
+    - if: inputs.chromium == 'true'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+    - if: inputs.chromium == 'true'
+      shell: bash
+      run: pnpm exec playwright-core install --no-shell chromium
     # The pinned Zig, which ziglang.org asks CI to cache rather than fetch each run, and the
     # caches of the compiler in Zig's build (packages/codegen/zig/build.ts), whose build
     # runner pnpm build would otherwise compile for a minute.
-    - uses: actions/cache@v4
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ~/.cache/swf2es/zig-*
         key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/zig.ts', 'packages/codegen/zig/build.zig') }}
@@ -37,7 +56,7 @@ runs:
     # or written in the tests' own: keyed by those, a job whose sources are unchanged
     # restores its store whole and saves none. A new oracle.ts starts over.
     - if: inputs.store != ''
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         # Not abcdump's dumps, nine tenths of the store: abcdump runs again instead.
         path: |

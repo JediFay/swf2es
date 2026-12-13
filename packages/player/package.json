@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/player",
-  "version": "0.1.52",
+  "version": "0.1.56",
   "description": "Browser SWF player: display list, timeline, playerglobal and renderer adapters",
   "keywords": [
     "swf",

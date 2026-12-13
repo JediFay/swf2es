@@ -41,7 +41,7 @@ import {
   TextObject,
   VideoObject,
 } from "../display/display.js";
-import type { Library, SoundCharacter } from "../display/timeline.js";
+import type { Library, SoundCharacter, Timeline } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
   browserNavigate,
@@ -148,6 +148,40 @@ function windows1252Decoder(): TextDecoder {
 }
 
 type Value = avm1.Value;
+
+/**
+ * Each timeline's goto labels by their ASCII lower case, the frame of the
+ * first of each, and by their names as written, the frame of their lower
+ * case's: a name that has capitals is never a lower case.
+ */
+const labelFrames = new WeakMap<Timeline, Map<string, number>>();
+
+/**
+ * The frame a goto to `label` finds on `timeline`: the first of its goto
+ * labels of that name without ASCII case, as Flash's AVM1 finds one. Made
+ * once a timeline, as a goto by label otherwise lowers each label's name;
+ * a label as the SWF writes it is found without lowering it.
+ */
+export function avm1LabelFrame(timeline: Timeline, label: string): number | undefined {
+  let frames = labelFrames.get(timeline);
+  if (frames === undefined) {
+    frames = new Map();
+    for (const l of timeline.gotoLabels) {
+      const key = asciiLower(l.name);
+      if (!frames.has(key)) {
+        frames.set(key, l.frame);
+      }
+    }
+
+    for (const l of timeline.gotoLabels) {
+      frames.set(l.name, frames.get(asciiLower(l.name)) as number);
+    }
+
+    labelFrames.set(timeline, frames);
+  }
+
+  return frames.get(label) ?? frames.get(asciiLower(label));
+}
 
 /** Whether `sound` is of `library`'s SWF: its own, or one it imported, or one of a SWF it imported from. */
 function ownsSound(library: Library, sound: SoundCharacter): boolean {
@@ -429,7 +463,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private readonly platform: PlatformCapabilities;
   private readonly screen: ScreenCapabilities;
   private readonly debugger: boolean;
-  private readonly sandboxType: string;
+  /** System.security.sandboxType, as the host placed the SWF. */
+  readonly sandboxType: string;
   /** The page's flashvars for the main SWF's root. */
   private readonly parameters: Readonly<Record<string, string>>;
   readonly storage: SharedObjectStorage;
@@ -1213,10 +1248,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
             clip.gotoFrame(frame);
           }
         },
-        labelFrame: (label) => {
-          const key = asciiLower(label);
-          return clip.timeline.gotoLabels.find((l) => asciiLower(l.name) === key)?.frame;
-        },
+        labelFrame: (label) => avm1LabelFrame(clip.timeline, label),
         call: (frame) => this.queue.callFrame(clip, frame),
       };
       this.timelines.set(clip, timeline);

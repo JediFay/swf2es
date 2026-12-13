@@ -135,6 +135,20 @@ test("a key of unknown type is an index, a Dictionary's key or a name by what it
   const hidden = new Multiname(CONSTANT_MultinameL, [rt.privateNs("hidden")], [255], null, false);
   assert.throws(() => rt.getKeyed(array, hidden, 1));
   assert.equal(dictionary.$keys.get(key), "second");
+
+  // A delete drops an object off a Dictionary by itself, held or not, and anything else by name.
+  dictionary.$d.set("[object Object]", "by string");
+  assert.equal(rt.deleteKeyed(dictionary, base, twin), true);
+  assert.equal(dictionary.$keys.size, 1);
+  assert.equal(rt.deleteKeyed(dictionary, base, key), true);
+  assert.equal(dictionary.$keys.size, 0);
+  assert.equal(dictionary.$d.get("[object Object]"), "by string");
+  assert.equal(rt.deleteKeyed(dictionary, base, "[object Object]"), true);
+  assert.equal(dictionary.$d.size, 0);
+  assert.equal(rt.deleteKeyed(array, base, 1), true);
+  assert.equal(1 in array.$a, false);
+  assert.equal(rt.deleteKeyed(array, base, "1.5"), true);
+  assert.equal(array.$d.has("1.5"), false);
 });
 
 test("a name made at run time records whether a number or another value made it", () => {

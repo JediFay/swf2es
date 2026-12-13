@@ -162,11 +162,16 @@ export class DynamicProperties extends Map<string, Value> {
    * and not looked at, for any other object's.
    */
   indexed: boolean | null = null;
+  /** Incremented when a prototype's properties change (where `indexed !== null`). */
+  version = 0;
 
   override set(name: string, value: Value): this {
     this.allHidden = false;
-    if (this.indexed === false && arrayIndex(name) >= 0) {
-      this.indexed = true;
+    if (this.indexed !== null) {
+      this.version++;
+      if (this.indexed === false && arrayIndex(name) >= 0) {
+        this.indexed = true;
+      }
     }
 
     // Undefined while the Map's constructor runs, before the field is set.
@@ -183,11 +188,19 @@ export class DynamicProperties extends Map<string, Value> {
       return false;
     }
 
+    if (this.indexed !== null) {
+      this.version++;
+    }
+
     this.walk?.noteDeleted(name);
     return true;
   }
 
   override clear(): void {
+    if (this.indexed !== null && super.size > 0) {
+      this.version++;
+    }
+
     const walk = this.walk;
     if (walk) {
       for (const name of super.keys()) {

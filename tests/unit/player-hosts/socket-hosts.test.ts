@@ -46,17 +46,21 @@ test("the Node host exchanges bytes with a TCP socket and reports its close", as
   });
   const messages: number[] = [];
   const errors: string[] = [];
-  const transport = nodeSocketHost().connect("127.0.0.1", address.port, {
-    open: (endpoints) => connected(endpoints),
-    data: (bytes) => {
-      messages.push(...bytes);
-      if (messages.length >= 2) {
-        received();
-      }
+  const transport = nodeSocketHost({ sandboxType: "localTrusted" }).connect(
+    "127.0.0.1",
+    address.port,
+    {
+      open: (endpoints) => connected(endpoints),
+      data: (bytes) => {
+        messages.push(...bytes);
+        if (messages.length >= 2) {
+          received();
+        }
+      },
+      close: () => closed(),
+      error: (message) => errors.push(message),
     },
-    close: () => closed(),
-    error: (message) => errors.push(message),
-  });
+  );
 
   try {
     const endpoints = await opened;
@@ -87,7 +91,12 @@ test("the Node host sends at once unless the script set tcpNoDelay to false", ()
     let transport: { close(): void } | undefined;
     const opened = socketsOpenedBy(() => {
       // Port 9 on loopback: nothing need answer, only the socket is looked at.
-      transport = nodeSocketHost().connect("127.0.0.1", 9, events, options);
+      transport = nodeSocketHost({ sandboxType: "localTrusted" }).connect(
+        "127.0.0.1",
+        9,
+        events,
+        options,
+      );
     });
     assert.equal(opened.length, 1);
     assert.equal(noDelayOf(opened[0]), expected);

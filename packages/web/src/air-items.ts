@@ -134,12 +134,16 @@ const shared = new Map<string, { items: AirItems; users: number }>();
 const closing = new Map<string, Promise<void>>();
 
 /**
- * The items of the application `id` for an element to play it with,
- * shared with other elements playing it, kept in IndexedDB where the page
- * has it; `release` when the element is done with them. One that plays it
- * next waits for the last to save.
+ * The items of the application `id` for an element to play it with: kept in
+ * IndexedDB and shared with other elements playing it where `keep`, or in
+ * memory alone, unshared, where not; `release` when the element is done with
+ * them. One that plays it next waits for the last to save.
  */
-export function airItems(id: string): { items: AirItems; release(): void } {
+export function airItems(id: string, keep = true): { items: AirItems; release(): void } {
+  if (!keep) {
+    return { items: new AirItems(id, null), release() {} };
+  }
+
   let entry = shared.get(id);
   if (!entry) {
     entry = { items: new AirItems(id, globalThis.indexedDB ?? null, closing.get(id)), users: 0 };

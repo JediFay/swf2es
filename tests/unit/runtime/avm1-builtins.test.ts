@@ -14,6 +14,7 @@ import {
   type Avm1Object,
   type Host,
   Runtime,
+  TimedOut,
   type Value,
 } from "../../../packages/runtime/dist/avm1/index.js";
 
@@ -91,4 +92,18 @@ test("Extends gives a prototype without its own constructor, and ImplementsOp co
   assert.deepEqual(lines, [
     "Parameters of primitive types are no longer coerced into the required type - Object.",
   ]);
+});
+
+test("AVM1 array natives charge realm.budget and time out on huge sparse arrays", () => {
+  const timed = new Runtime();
+  const cx = timed.activation([], [], {}, timed.newObject(), host);
+  timed.realm.current = cx;
+  timed.realm.clock = () => 100;
+  timed.realm.deadline = 50;
+  timed.realm.budget = 5;
+  const sparse = timed.realm.newArray([], 7);
+  sparse.add("length", 1_000_000, 0);
+  const V = timed.version(7);
+  cx.st.push(",", 1, sparse, "join");
+  assert.throws(() => V.callMethod(cx), TimedOut);
 });

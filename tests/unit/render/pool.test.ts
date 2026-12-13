@@ -68,6 +68,20 @@ test("a fitting target keeps its sample count, dimensions and area budget", () =
   assert.equal(pool.bytes, 64 * 96 + 128 * 32);
 });
 
+test("a fitting target may be bounded by its sides as well", () => {
+  const pool = new SizedPool<Item>((i) => i.width * i.height);
+  pool.give(item("wide", 128, 48), 0, 4);
+  pool.give(item("tall", 80, 96), 0, 4);
+  pool.give(item("within", 96, 64), 0, 4);
+
+  // The smallest, "within", is too wide for 80 and too tall for 48; of the others, the one
+  // within both bounds.
+  assert.equal(pool.takeFitting(80, 48, 4, Infinity, 80, 96)?.name, "tall");
+  assert.equal(pool.takeFitting(80, 48, 4, Infinity, 128, 48)?.name, "wide");
+  assert.equal(pool.takeFitting(80, 48, 4, Infinity, 80, 48), null);
+  assert.equal(pool.takeFitting(80, 48, 4, Infinity, 96, 64)?.name, "within");
+});
+
 test("pools trimmed together let go of the least lately freed of all, of one frame the largest", () => {
   const layers = new SizedPool<Item>((i) => i.width * i.height);
   const msaa = new SizedPool<Item>((i) => i.width * i.height * 4);

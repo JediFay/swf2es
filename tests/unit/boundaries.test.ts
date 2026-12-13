@@ -17,7 +17,7 @@ const allowed: Record<string, string[]> = {
   // native for its CPU backend alone (render/cpu), below.
   render: ["context3d", "native"],
   player: ["codegen", "context3d", "format", "native", "render", "runtime"],
-  "player-hosts": ["player"],
+  "player-hosts": ["codegen", "player"],
   web: ["codegen", "format", "player", "player-hosts"],
   cli: ["codegen", "format", "player", "runtime"],
   // The browser build: it bundles them, so at build time alone.

@@ -199,11 +199,71 @@ function sameFilters(a: readonly Filter[], b: readonly Filter[]): boolean {
     return true;
   }
 
-  if (a.length !== b.length || a.some((f) => f.kind === "displacementMap")) {
+  if (a.length !== b.length) {
     return false;
   }
 
-  return JSON.stringify(a) === JSON.stringify(b);
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].kind === "displacementMap" || !sameFilter(a[i], b[i])) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Whether two records hold the same values, key by key. As when their JSON
+ * was compared, a key whose value is undefined counts as none, a NaN is
+ * the same as a NaN and -0 as 0; but a NaN is no Infinity, which JSON
+ * wrote alike, the keys' order is no difference, and an object (a shader,
+ * the snapshot of its kernel) is the same only as itself, where JSON wrote
+ * the snapshot's Maps as empty. Not filters.ts's sameFilterRecords, which
+ * tells -0 from 0 and an undefined key from none: a stale cache keeps the
+ * JSON's answers there.
+ */
+export function sameFilter(x: Filter, y: Filter): boolean {
+  if (x === y) {
+    return true;
+  }
+
+  const xs = x as unknown as Record<string, unknown>;
+  const ys = y as unknown as Record<string, unknown>;
+  for (const key in xs) {
+    if (!sameValue(xs[key], ys[key])) {
+      return false;
+    }
+  }
+
+  for (const key in ys) {
+    if (!(key in xs) && ys[key] !== undefined) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function sameValue(x: unknown, y: unknown): boolean {
+  if (x === y) {
+    return true;
+  }
+
+  if (typeof x === "number") {
+    return typeof y === "number" && Number.isNaN(x) && Number.isNaN(y);
+  }
+
+  if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) {
+    return false;
+  }
+
+  for (let i = 0; i < x.length; i++) {
+    if (!sameValue(x[i], y[i])) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /** Whether Flash draws `o` from a bitmap it keeps: cacheAsBitmap set, or filters. */

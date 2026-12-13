@@ -1,7 +1,7 @@
 // Compressed texture uploads, one whole level at a time in dxt.zig. The
 // input is kept between levels and grown only as needed; the result is a
 // view to consume before the next call, as context3d's TS encoder gives.
-import { renderInstance } from "./module.js";
+import { measureInstance, renderInstance } from "./module.js";
 
 interface DxtExports {
   memory: WebAssembly.Memory;
@@ -34,6 +34,7 @@ export class DxtEncoder {
 
   /** Release the instance and its memory; the next level makes another. */
   release(): void {
+    measureInstance(this.wasm);
     this.wasm = null;
     this.input = 0;
     this.inputBytes = 0;
@@ -81,6 +82,8 @@ export class DxtEncoder {
       // A trapped instance is never resumed, and a refused module leaves the TS path available.
       this.release();
       return null;
+    } finally {
+      measureInstance(this.wasm);
     }
   };
 

@@ -4,10 +4,32 @@
 // next phase there.
 import { avm2 } from "@swf2es/runtime";
 import type { MovieClip } from "../../../display/display.js";
-import type { FrameName } from "../../../display/timeline.js";
+import type { FrameName, Timeline } from "../../../display/timeline.js";
 import type { Scripting } from "../../../scripting.js";
 
 type Value = avm2.Value;
+
+/** Each timeline's goto labels by name, in their order: a goto by label looks in these alone. */
+const labelsByName = new WeakMap<Timeline, Map<string, FrameName[]>>();
+
+function gotoLabelsNamed(timeline: Timeline, name: string): FrameName[] | undefined {
+  let named = labelsByName.get(timeline);
+  if (named === undefined) {
+    named = new Map();
+    for (const l of timeline.gotoLabels) {
+      const same = named.get(l.name);
+      if (same === undefined) {
+        named.set(l.name, [l]);
+      } else {
+        same.push(l);
+      }
+    }
+
+    labelsByName.set(timeline, named);
+  }
+
+  return named.get(name);
+}
 
 export function movieClipNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
@@ -33,6 +55,17 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
     const [first, after] = sceneFrames(clip, i);
     const last = i + 1 === clip.timeline.scenes.length;
     return labels.filter((l) => l.frame >= first && (last || l.frame < after));
+  };
+  /** The first goto label named `name` in a scene, the one inScene's labels would give. */
+  const gotoLabelInScene = (clip: MovieClip, i: number, name: string): FrameName | undefined => {
+    const named = gotoLabelsNamed(clip.timeline, name);
+    if (named === undefined) {
+      return undefined;
+    }
+
+    const [first, after] = sceneFrames(clip, i);
+    const last = i + 1 === clip.timeline.scenes.length;
+    return named.find((l) => l.frame >= first && (last || l.frame < after));
   };
   /** A flash.display.Scene, made anew on each read as Flash does: its labels' frames count from its first. */
   const sceneObject = (clip: MovieClip, i: number): Value => {
@@ -69,7 +102,7 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
 
     const first = sceneFrames(clip, i)[0];
     if (typeof frame === "string" && !/^\d+$/.test(frame)) {
-      const label = inScene(clip, i, clip.timeline.gotoLabels).find((l) => l.name === frame);
+      const label = gotoLabelInScene(clip, i, frame);
       if (label) {
         return label.frame;
       }

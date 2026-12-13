@@ -9,6 +9,7 @@ import { fileAttributes } from "@swf2es/format";
 import { app, dialog, safeStorage } from "electron";
 import type { OpenedMovie } from "../shared/api.js";
 import { type AirCommand, airLaunch, EncryptedItems } from "./air.ts";
+import type { AllowedSocket } from "./allowed-sockets.ts";
 import { resetCapture } from "./capture.ts";
 import { refuse } from "./dialogs.ts";
 import { type Embedding, embeddingArguments, embeddingFor } from "./embedding.ts";
@@ -20,8 +21,16 @@ import { network } from "./switches.ts";
 
 /** What the network judges the movie playing as; null for none, or one without networking. */
 export let networkMovie: Movie | null = null;
-/** What plays: what the user opened, how the page plays it, and the embedding it was opened with. */
-export let current: { path: string; movie: OpenedMovie; embedding: Embedding } | null = null;
+/**
+ * What plays: what the user opened, how the page plays it, the embedding it was opened with, and
+ * the servers it connects a socket to unasked (--allow-socket, for what the command line opens).
+ */
+export let current: {
+  path: string;
+  movie: OpenedMovie;
+  embedding: Embedding;
+  sockets: readonly AllowedSocket[];
+} | null = null;
 /** The servers the SWF playing was allowed, or denied, a socket to until it closes: "host:port". */
 export let allowedOnce = new Set<string>();
 export let deniedOnce = new Set<string>();
@@ -32,6 +41,24 @@ const MAX_URL = 8192;
 export let air: AirCommand | null = null;
 /** The EncryptedLocalStore of the AIR application playing, if one is. */
 export let encryptedItems: EncryptedItems | null = null;
+/**
+ * Reset hooks for bridges whose state would otherwise outlive a movie switch or
+ * close: the window reuses the same page without navigating, so onPageEnd never
+ * runs between movies.
+ */
+const bridgeResets: (() => void)[] = [];
+
+/** Register a bridge reset hook to run when a movie switches or closes on the reused page. */
+export function onMovieReset(reset: () => void): void {
+  bridgeResets.push(reset);
+}
+
+function resetBridges(): void {
+  resetCapture();
+  for (const reset of bridgeResets) {
+    reset();
+  }
+}
 
 /**
  * `text` as the URL of a remote SWF: http or https, with a host and no
@@ -112,12 +139,16 @@ export async function readStart(
 
 /**
  * Open what the recent list, the command line or a reload names: a URL, a
- * SWF's path or a descriptor's; a SWF given `embedding`, which the command
- * line names.
+ * SWF's path or a descriptor's; a SWF given `embedding` and allowed
+ * `sockets` unasked, which the command line names.
  */
-export function openEntry(entry: string, embedding: Embedding = {}): Promise<void> {
+export function openEntry(
+  entry: string,
+  embedding: Embedding = {},
+  sockets: readonly AllowedSocket[] = [],
+): Promise<void> {
   if (remoteUrl(entry)) {
-    return openUrl(entry, embedding);
+    return openUrl(entry, embedding, sockets);
   }
 
   // A descriptor reopened from the recent list or a reload, with the arguments it was run with.
@@ -128,7 +159,7 @@ export function openEntry(entry: string, embedding: Embedding = {}): Promise<voi
     );
   }
 
-  return open(entry, embedding);
+  return open(entry, embedding, sockets);
 }
 
 /**
@@ -138,7 +169,7 @@ export function openEntry(entry: string, embedding: Embedding = {}): Promise<voi
  */
 export async function reloadMovie(): Promise<void> {
   if (current) {
-    await openEntry(current.path, current.embedding);
+    await openEntry(current.path, current.embedding, current.sockets);
   }
 
   // Still gone where nothing played, or it would not open again: the page comes back all the same.
@@ -219,21 +250,22 @@ export async function openAir(command: AirCommand, cwd: string): Promise<void> {
 
 /**
  * Play `movie` in the window, in place of what plays: what the user opened,
- * as `entry`, given `embedding`.
+ * as `entry`, given `embedding` and allowed `sockets` unasked.
  */
 function show(
   entry: string,
   movie: OpenedMovie,
   onNetwork: Movie | null,
   embedding: Embedding,
+  sockets: readonly AllowedSocket[] = [],
 ): void {
   const params = embeddingFor(embedding, movie.url);
   if (Object.keys(params).length > 0) {
     movie.params = params;
   }
 
-  resetCapture();
-  current = { path: entry, movie, embedding };
+  resetBridges();
+  current = { path: entry, movie, embedding, sockets };
   playOnNetwork(onNetwork);
   allowedOnce = new Set();
   deniedOnce = new Set();
@@ -256,7 +288,11 @@ function show(
  * fetches it through the main process like anything it loads. Its query is
  * its loaderInfo.parameters, as Flash had it, `embedding`'s FlashVars over it.
  */
-export async function openUrl(text: string, embedding: Embedding = {}): Promise<void> {
+export async function openUrl(
+  text: string,
+  embedding: Embedding = {},
+  sockets: readonly AllowedSocket[] = [],
+): Promise<void> {
   const url = remoteUrl(text);
   if (!url) {
     refuse("Only an http or https URL opens.", text.slice(0, 200));
@@ -278,6 +314,7 @@ export async function openUrl(text: string, embedding: Embedding = {}): Promise<
     { url: url.href, name, sandbox: "remote" },
     { kind: "remote", url: url.href },
     embedding,
+    sockets,
   );
 }
 
@@ -312,8 +349,15 @@ export async function openChosen(path: string): Promise<void> {
   return openAir({ descriptor: path, root: null, arguments: [] }, dirname(path));
 }
 
-/** Play the SWF at `path` in the window, in place of what plays, in its sandbox, given `embedding`. */
-async function open(path: string, embedding: Embedding = {}): Promise<void> {
+/**
+ * Play the SWF at `path` in the window, in place of what plays, in its sandbox, given `embedding`
+ * and allowed `sockets` unasked.
+ */
+async function open(
+  path: string,
+  embedding: Embedding = {},
+  sockets: readonly AllowedSocket[] = [],
+): Promise<void> {
   const name = basename(path);
   // Its start alone: the main process never decompresses a SWF whole, whose
   // header may name 4 GB. FileAttributes, the first tag, lies in it.
@@ -342,6 +386,7 @@ async function open(path: string, embedding: Embedding = {}): Promise<void> {
     { url, name, sandbox: useNetwork ? "localWithNetwork" : "localWithFile" },
     useNetwork ? { kind: "local" } : null,
     embedding,
+    sockets,
   );
 }
 
@@ -352,7 +397,7 @@ function playOnNetwork(movie: Movie | null): void {
 }
 
 export function closeMovie(): void {
-  resetCapture();
+  resetBridges();
   current = null;
   air = null;
   sandbox.stop();

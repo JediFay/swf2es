@@ -29,6 +29,59 @@ const COERCED = new Set<TypeRef>(["String", "Number", "int", "uint", "Boolean", 
 /** Factories nativeFactory made, whose methods coercedNative coerces. */
 const natives = new WeakSet<Factory>();
 
+// Flash includes native instance methods in Error.getStackTrace(). Give each
+// the same encoding as a compiled method, prefixed with $N (errors.ts). A native function
+// can serve more than one binding, so the name belongs to the entry here.
+function debugNative(name: string, method: Method): Method {
+  // The declaring class's private namespace is absent from Flash's frame.
+  const match = /^([\w.]+(?:::\w+)?)#(?:([\w.]+:\w+)::)?(?:(set|get):)?(\w+)$/.exec(name);
+  if (!match || (match[2] && match[2] !== match[1].replace("::", ":"))) {
+    return method;
+  }
+
+  const owner = match[1].replaceAll(".", "$d").replaceAll(":", "$c");
+  const kind = match[3] ? `${match[3]}$w` : "";
+  const id = `$N${owner}$s${kind}${match[4]}`;
+
+  // Check for undefined after calls that return a value. Otherwise the
+  // browser build folds the return into a tail call and WebKit loses the frame.
+  let wrapper: CountedMethod & { displayName?: string };
+  switch (match[3]) {
+    case "set":
+      wrapper = {
+        [id](this: Value, value: Value) {
+          method.call(this, value);
+        },
+      }[id];
+      break;
+    case "get":
+      wrapper = {
+        [id](this: Value) {
+          const result = method.call(this);
+
+          return result === undefined ? undefined : result;
+        },
+      }[id];
+      break;
+    default:
+      wrapper = {
+        [id](this: Value, ...args: Value[]) {
+          const result = Reflect.apply(method, this, args);
+
+          return result === undefined ? undefined : result;
+        },
+      }[id];
+
+      // Variadic methods have no fixed parameter count to install below.
+      wrapper.$length = (method as CountedMethod).$length ?? method.length;
+  }
+
+  // JavaScriptCore omits a computed method name from Error.stack without this.
+  wrapper.displayName = id;
+
+  return wrapper;
+}
+
 /** A native method, bound by its name; one the runtime lacks throws when called. */
 export function nativeFactory(rt: Runtime, name: string, required: number, max: number): Factory {
   const make = rt.natives[name];
@@ -42,6 +95,10 @@ export function nativeFactory(rt: Runtime, name: string, required: number, max: 
   const factory: Factory = () => {
     if (!f) {
       f = make(rt);
+      if (rt.debugger && name.includes("#")) {
+        f = debugNative(name, f);
+      }
+
       // Checked where a call was not bound (callBound, methodClosure): the
       // verifier binds only a call its argument count fits.
       if (required > 0 || max >= 0) {

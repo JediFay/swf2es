@@ -22,7 +22,7 @@ export function bridgeFiles(
   window: () => BrowserWindow | null,
   gesture: () => boolean,
   { ipcMain, dialog }: FileBridgeHost,
-): void {
+): () => void {
   const grants = new Map<number, { path: string; write: boolean }>();
   let next = 1;
   let dialogOpen = false;
@@ -140,4 +140,6 @@ export function bridgeFiles(
       dialogOpen = false;
     }
   });
+
+  return revoke;
 }

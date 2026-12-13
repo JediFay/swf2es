@@ -37,12 +37,17 @@ export class SizedPool<T extends Pooled> {
     return this.takeAt((width * SIZE_KEY + height) * SAMPLES_KEY + samples);
   }
 
-  /** The smallest target that fits, at these samples and within `maxArea`; none for none. */
+  /**
+   * The smallest target that fits, at these samples, within `maxArea` and no wider than
+   * `maxWidth` nor taller than `maxHeight`; none for none.
+   */
   takeFitting(
     width: number,
     height: number,
     samples = 0,
     maxArea = Number.POSITIVE_INFINITY,
+    maxWidth = Number.POSITIVE_INFINITY,
+    maxHeight = Number.POSITIVE_INFINITY,
   ): T | null {
     let best = -1;
     let least = Number.POSITIVE_INFINITY;
@@ -54,6 +59,8 @@ export class SizedPool<T extends Pooled> {
         key % SAMPLES_KEY === samples &&
         w >= width &&
         h >= height &&
+        w <= maxWidth &&
+        h <= maxHeight &&
         w * h <= maxArea &&
         w * h < least
       ) {

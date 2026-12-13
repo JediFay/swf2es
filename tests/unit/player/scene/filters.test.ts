@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { type PbjKernel, PbjOp } from "@swf2es/format";
 import {
   type Filter,
   type FilterKind,
   filterDefaults,
   paddingCap,
 } from "../../../../packages/player/dist/display/filters.js";
-import { planFilters } from "../../../../packages/player/dist/scene/filters.js";
+import { needsBitmapEdges, planFilters } from "../../../../packages/player/dist/scene/filters.js";
 import { BLUR, COLOR_MATRIX, CONVOLUTION, GLOW } from "../../../../packages/render/dist/index.js";
 
 test("filters pad by their reach at the units a stage pixel, each inset by those after it", () => {
@@ -23,8 +24,13 @@ test("filters pad by their reach at the units a stage pixel, each inset by those
     plan.passes.map((p) => p.kind),
     [BLUR, GLOW, CONVOLUTION],
   );
-  // How far in the object's pixels start for the convolution: its padding alone.
-  assert.equal(plan.passes[2].values[11], 3);
+  // The convolution's box: the object grown by the blur's rect (9 by 4 stage pixels) and the
+  // shadow's, cast down and right, 10 on the stage and 9 in a draw, at 2 units a pixel.
+  assert.deepEqual(Array.from(plan.passes[2].values.slice(11, 15)), [27, 37, 7, 17]);
+  const drawn = planFilters([blur, shadow, convolution], 2, Number.POSITIVE_INFINITY, null, {
+    drawing: true,
+  });
+  assert.deepEqual(Array.from(drawn?.passes[2].values.slice(11, 15) ?? []), [27, 37, 9, 19]);
 });
 
 test("blurs drawn outside the object pad as far as adl's bitmap of them on the stage reaches", () => {
@@ -59,8 +65,8 @@ test("blurs drawn outside the object pad as far as adl's bitmap of them on the s
 test("a colour matrix maps the object grown by the filters before it, as far in from the layer's sides", () => {
   const matrix = { ...filterDefaults("colorMatrix") };
   const blur = { ...filterDefaults("blur"), blurX: 8, blurY: 8, quality: 2 };
-  const box = (filters: Filter[], units = 1) => {
-    const plan = planFilters(filters, units);
+  const box = (filters: Filter[], units = 1, planFor = {}) => {
+    const plan = planFilters(filters, units, Number.POSITIVE_INFINITY, null, planFor);
     assert.ok(plan);
     const pass = plan.passes.find((p) => p.kind === COLOR_MATRIX);
     assert.ok(pass);
@@ -72,12 +78,62 @@ test("a colour matrix maps the object grown by the filters before it, as far in 
   assert.deepEqual(box([blur, matrix]), [9, 0, 0, 0, 0]);
   assert.deepEqual(box([blur, matrix], 2), [18, 0, 0, 0, 0]);
   assert.deepEqual(box([blur, matrix, blur]), [18, 9, 9, 9, 9]);
-  // An inner glow grows nothing; a shadow to its side alone, right and down at 45°.
+  // An inner glow grows nothing; a shadow mostly to its side, right and down at 45°, by its
+  // bitmap's rect on the stage and by applyFilter's in a draw.
   const inner = { ...filterDefaults("glow"), blurX: 4, blurY: 4, inner: true };
   assert.deepEqual(box([inner, matrix]), [2, 2, 2, 2, 2]);
-  assert.deepEqual(
-    box([{ ...filterDefaults("dropShadow"), distance: 4 }, matrix]),
-    [6, 6, 6, 2, 2],
+  const shadow = { ...filterDefaults("dropShadow"), distance: 4 };
+  assert.deepEqual(box([shadow, matrix]), [6, 5, 5, 1, 1]);
+  assert.deepEqual(box([shadow, matrix], 1, { drawing: true }), [6, 6, 6, 2, 2]);
+  // A glow's bitmap reaches a pixel further on the stage.
+  const glow = { ...filterDefaults("glow"), blurX: 4, blurY: 4 };
+  assert.deepEqual(box([glow, matrix]), [3, 0, 0, 0, 0]);
+  assert.deepEqual(box([glow, matrix], 1, { drawing: true }), [3, 1, 1, 1, 1]);
+  // A convolution grows it by its taps' reach, not its padding's pixel more.
+  const convolution = { ...filterDefaults("convolution"), matrixX: 3, matrixY: 3 };
+  assert.deepEqual(box([convolution, matrix]), [2, 1, 1, 1, 1]);
+  // A Shape's bitmap has a pixel more right and down, which a matrix alone pads for: what
+  // bitmapEdges gives one at whole pixels, past the solid layer's rectangle and the other one's.
+  const shape = { solid: [1, 1], edge: [1, 1], whole: [0, 0] };
+  assert.deepEqual(box([matrix], 1, { edges: shape }), [1, 1, 1, 0, 0]);
+  assert.deepEqual(box([blur, matrix], 1, { edges: shape }), [10, 1, 1, 0, 0]);
+  assert.deepEqual(box([matrix], 2, { edges: shape }), [2, 2, 2, 0, 0]);
+  // One at (0.5, 0.5) in a container: past the solid layer's width rounded up, as far as the pixel
+  // its right edge lies on, which the other layer's rectangle reaches already.
+  const half = { solid: [1, 1], edge: [0, 0], whole: [0, 0] };
+  assert.deepEqual(box([matrix], 1, { edges: half }), [1, 1, 1, 0, 0]);
+  assert.deepEqual(box([shadow, matrix], 1, { edges: half }), [7, 6, 6, 2, 2]);
+  // On a target of several pixels a stage pixel, where the other rectangle ends within one.
+  const quarter = { solid: [0, 0], edge: [0.5, 0.25], whole: [0, 0] };
+  assert.deepEqual(box([shadow, matrix], 1, { edges: quarter }), [7, 6, 6, 1.5, 1.75]);
+});
+
+test("only filters that fill or read a clear pixel past the object need adl's bitmap's edges", () => {
+  const matrix = (offset: number) => {
+    const m = { ...filterDefaults("colorMatrix") };
+    m.matrix = [...m.matrix];
+    m.matrix[19] = offset;
+    return m;
+  };
+  // A tint or greyscale leaves a clear pixel clear; an alpha offset turns it opaque.
+  assert.equal(needsBitmapEdges([matrix(0)]), false);
+  assert.equal(needsBitmapEdges([matrix(-20)]), false);
+  assert.equal(needsBitmapEdges([matrix(128)]), true);
+  assert.equal(needsBitmapEdges([filterDefaults("blur"), matrix(0)]), false);
+  assert.equal(needsBitmapEdges([filterDefaults("convolution")]), true);
+  assert.equal(needsBitmapEdges([filterDefaults("shader")]), true);
+});
+
+test("a plan says whether a draw's would box its filters otherwise than the stage's", () => {
+  const matrix = filterDefaults("colorMatrix");
+  const glow = { ...filterDefaults("glow"), blurX: 4, blurY: 4 };
+  const differs = (filters: Filter[]) => planFilters(filters, 1)?.differsInDraws;
+  assert.equal(differs([glow, matrix]), true);
+  assert.equal(differs([matrix, glow]), false);
+  assert.equal(differs([glow]), false);
+  assert.equal(
+    planFilters([glow], 1, Number.POSITIVE_INFINITY, null, { drawing: true })?.drawing,
+    true,
   );
 });
 
@@ -111,4 +167,22 @@ test("a gradient filter planned again keeps its texture where its colours are th
 
 test("a displacement map with no map leaves the object be", () => {
   assert.equal(planFilters([filterDefaults("displacementMap")], 1), null);
+});
+
+test("a ShaderFilter whose kernel is past the GLSL caps is planned without one", () => {
+  const dst = { int: false, index: 0, channels: [0, 1, 2, 3], size: 4, matrix: 0 };
+  const huge: PbjKernel = {
+    name: "huge",
+    metadata: [],
+    inputs: [],
+    parameters: [],
+    operations: Array.from({ length: 6000 }, () => ({ op: PbjOp.load, dst, value: 1 })),
+  };
+  const shaderFilter = {
+    ...filterDefaults("shader"),
+    shaderUse: { kernel: huge, values: new Map(), images: new Map() },
+  };
+  const plan = planFilters([shaderFilter], 1);
+  assert.ok(plan);
+  assert.equal(plan.passes[0].kernel, null);
 });

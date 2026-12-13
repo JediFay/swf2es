@@ -3,6 +3,7 @@
 // (docs/architecture/compiler.md, "Modules and the bootstrap").
 
 import type { Domain, Script } from "./domain.js";
+import type { DynamicProperties } from "./dynamic-properties.js";
 import type { Multiname, Namespace, TypeName } from "./names.js";
 import type { ScopeFinds } from "./property-cache.js";
 import type { ClassRef, VectorRef } from "./traits.js";
@@ -23,8 +24,12 @@ export const NOT_FOUND = Symbol("not found");
  */
 export type Scope = Value[] & { w: number; found?: ScopeFinds | null };
 
-/** A method factory: the method's function, once its scope chain is known. */
-export type Factory = (scope: Scope, sup: AsObject | null) => Method;
+/**
+ * A method factory: the method's function, once its scope chain is known.
+ * `$dx`, for a method that can see the default XML namespace, is the one of
+ * the scope it is made in: the current one where it is left out.
+ */
+export type Factory = (scope: Scope, sup: AsObject | null, $dx?: Namespace) => Method;
 
 /** A reference to a type: null for *, a builtin's name, or a class by name. */
 export type TypeRef = null | string | ClassRef | VectorRef;
@@ -55,10 +60,23 @@ export interface TraitsDesc {
    * value from `values`, by slot.
    */
   fill?: SlotFill;
+  /**
+   * A class's instance traits': what makes the constructor of its objects,
+   * when it keeps every slot in a property of their own. The constructor
+   * sets `$d`, a dynamic class's to its argument or a new `D`, and every
+   * slot as `fill` does.
+   */
+  make?: SlotMake;
 }
 
 /** Sets the slots of a new object `o`; `values` holds their initial values by slot. */
 export type SlotFill = (o: AsObject, values: Value[]) => void;
+
+/** A constructor of a class's objects: `new K()`, or a dynamic class's `new K(properties)`. */
+export type InstanceConstructor = new (properties?: DynamicProperties) => AsObject;
+
+/** Makes a class's InstanceConstructor; `values` as SlotFill's, `D` the dynamic properties' class. */
+export type SlotMake = (values: Value[], D: typeof DynamicProperties) => InstanceConstructor;
 
 export interface ClassDesc {
   name: number;

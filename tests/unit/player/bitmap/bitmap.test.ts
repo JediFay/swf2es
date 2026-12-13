@@ -9,11 +9,19 @@ import { runInNewContext } from "node:vm";
 import {
   argbOf,
   BitmapStore,
+  noticesRead,
   premultiply,
   unmultiply,
 } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawBitmap } from "../../../../packages/player/dist/bitmap/composite.js";
-import { colorBounds, merge, scroll } from "../../../../packages/player/dist/bitmap/ops.js";
+import {
+  colorBounds,
+  colorTransform,
+  floodFill,
+  merge,
+  scroll,
+  threshold,
+} from "../../../../packages/player/dist/bitmap/ops.js";
 import { BitmapObject } from "../../../../packages/player/dist/display/display.js";
 import { type Affine, referenceDraw, storeOf } from "./draw-reference.ts";
 
@@ -57,12 +65,42 @@ test("a store tells the Bitmaps showing it of a change, and lets go of one dropp
   assert.equal(store.views.size, 2);
   await new Promise((resolve) => setImmediate(resolve));
   gc();
+  // A change after a render, which tells the views again.
+  noticesRead();
   store.setPixel32(1, 1, 0xffffffff);
   assert.equal(store.views.size, 1);
 
   // Shown no more: it leaves the store's views.
   kept.store = null;
   assert.equal(store.views.size, 0);
+});
+
+test("a store tells its Bitmaps of its first change till a render or a draw reads them, and of its disposal always", () => {
+  const store = new BitmapStore(2, 2, true, 0);
+  const shown = new BitmapObject(store);
+  let told = 0;
+  const pixelsChanged = shown.pixelsChanged.bind(shown);
+  shown.pixelsChanged = (disposed: boolean) => {
+    told++;
+    pixelsChanged(disposed);
+  };
+
+  noticesRead();
+  store.setPixel32(0, 0, 0xffffffff);
+  store.setPixel(1, 0, 0xff0000);
+  store.fillRect({ x: 0, y: 1, width: 2, height: 1 }, 0xff00ff00);
+  assert.equal(told, 1);
+  assert.equal(store.version, 3);
+
+  // A render clears the marks: the next change marks the Bitmap again.
+  noticesRead();
+  shown.dirty = 0;
+  store.setPixel32(1, 1, 0xff0000ff);
+  assert.equal(told, 2);
+  assert.notEqual(shown.dirty, 0);
+
+  store.dispose();
+  assert.equal(told, 3);
 });
 
 test("pixelDissolve visits pixels in Flash's order and returns its seeds", async () => {
@@ -985,5 +1023,291 @@ test("words read into bytes at any offset are each pixel's value in the order gi
         }
       }
     }
+  }
+});
+
+// The operations as they were written before, a pixel or a closure at a time, which the faster ones
+// must equal pixel for pixel.
+
+/** A generator of numbers from 0 to 2^32 - 1, the same every run. */
+function generator(seed: number): () => number {
+  let x = seed;
+  return () => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return x >>> 0;
+  };
+}
+
+/** A store of random pixels, of few colours where `few`, transparent or opaque, holding alpha or not. */
+function shuffledStore(next: () => number, few: boolean): BitmapStore {
+  const width = 1 + (next() % 24);
+  const height = 1 + (next() % 24);
+  const transparent = next() % 2 === 0;
+  const store = new BitmapStore(width, height, transparent, 0);
+  const colours = [next(), next(), next()];
+  const pixels = store.pixels;
+  for (let i = 0; i < pixels.length; i++) {
+    const argb = few ? colours[next() % 3] : next();
+    pixels[i] = store.premultiplied(argb);
+  }
+
+  // An opaque store an erase left alpha in.
+  if (!transparent && next() % 3 === 0) {
+    store.holdsAlpha = true;
+    for (let i = 0; i < pixels.length; i += 3) {
+      pixels[i] = premultiply((next() & 0xff000000) | (pixels[i] & 0xffffff));
+    }
+  }
+
+  return store;
+}
+
+test("scroll moves the pixels as a pixel at a time does, leaving what nothing moved onto", () => {
+  const next = generator(7);
+  for (let k = 0; k < 400; k++) {
+    const store = shuffledStore(next, false);
+    const { width, height } = store;
+    const x = (next() % (width * 2 + 5)) - width - 2;
+    const y = (next() % (height * 2 + 5)) - height - 2;
+    const old = store.pixels.slice();
+    const expected = old.slice();
+    for (let row = 0; row < height; row++) {
+      for (let col = 0; col < width; col++) {
+        const sx = col - x;
+        const sy = row - y;
+        if (sx >= 0 && sx < width && sy >= 0 && sy < height) {
+          expected[row * width + col] = old[sy * width + sx];
+        }
+      }
+    }
+
+    scroll(store, x, y);
+    assert.deepEqual(store.pixels, expected, `${width}x${height} by ${x}, ${y}`);
+  }
+});
+
+test("floodFill fills the 4-connected region of the start's value, as a pixel at a time does", () => {
+  const next = generator(11);
+  for (let k = 0; k < 400; k++) {
+    const store = shuffledStore(next, true);
+    const { width, height } = store;
+    const x = (next() % (width + 2)) - 1;
+    const y = (next() % (height + 2)) - 1;
+    const color = k % 4 === 0 ? store.getPixel32(0, 0) : next();
+    const expected = store.pixels.slice();
+    if (x >= 0 && y >= 0 && x < width && y < height) {
+      const from = expected[y * width + x];
+      const to = store.premultiplied(color >>> 0);
+      const stack = from === to ? [] : [y * width + x];
+      while (stack.length) {
+        const i = stack.pop() as number;
+        if (expected[i] !== from) {
+          continue;
+        }
+
+        expected[i] = to;
+        const px = i % width;
+        if (px > 0) {
+          stack.push(i - 1);
+        }
+
+        if (px < width - 1) {
+          stack.push(i + 1);
+        }
+
+        if (i >= width) {
+          stack.push(i - width);
+        }
+
+        if (i + width < width * height) {
+          stack.push(i + width);
+        }
+      }
+    }
+
+    floodFill(store, x, y, color);
+    assert.deepEqual(store.pixels, expected, `${width}x${height} from ${x}, ${y}`);
+  }
+});
+
+test("threshold tests and writes each pixel as the operations a pixel at a time do", () => {
+  const next = generator(13);
+  const ops: Record<string, (a: number, b: number) => boolean> = {
+    "<": (a, b) => a < b,
+    "<=": (a, b) => a <= b,
+    ">": (a, b) => a > b,
+    ">=": (a, b) => a >= b,
+    "==": (a, b) => a === b,
+    "!=": (a, b) => a !== b,
+  };
+  const names = Object.keys(ops);
+  const masks = [0xffffffff, 0xff000000, 0x00ff00ff, 0x0000ff00, 0, 0x80808080];
+  for (let k = 0; k < 600; k++) {
+    const store = shuffledStore(next, true);
+    const source = k % 3 === 0 ? store : shuffledStore(next, true);
+    const rect = {
+      x: (next() % (source.width + 4)) - 2,
+      y: (next() % (source.height + 4)) - 2,
+      width: next() % (source.width + 3),
+      height: next() % (source.height + 3),
+    };
+    const dx = (next() % (store.width + 4)) - 2;
+    const dy = (next() % (store.height + 4)) - 2;
+    const op = names[next() % names.length];
+    const mask = k % 2 ? masks[next() % masks.length] : next();
+    // A pixel's own value now and then, so that == and != hold for some.
+    const value = k % 5 === 0 ? source.getPixel32(0, 0) : next();
+    const color = next();
+    const copySource = next() % 2 === 0;
+    const premultiplied = k % 7 === 0;
+
+    // As the operation was written, on a copy of both.
+    const into = new BitmapStore(store.width, store.height, store.transparent, 0);
+    into.pixels.set(store.pixels);
+    into.holdsAlpha = store.holdsAlpha;
+    const from = source === store ? into : source;
+    let count = 0;
+    const s = from.clip(rect);
+    const d =
+      s &&
+      into.clip({
+        x: dx + s.x - rect.x,
+        y: dy + s.y - rect.y,
+        width: s.width,
+        height: s.height,
+      });
+    if (s && d) {
+      const sx = s.x + (d.x - (dx + s.x - rect.x));
+      const sy = s.y + (d.y - (dy + s.y - rect.y));
+      const target = (value & mask) >>> 0;
+      const opaque = into.transparent ? 0 : 0xff000000;
+      const fill = premultiplied
+        ? (premultiply(color >>> 0) | opaque) >>> 0
+        : into.premultiplied(color >>> 0);
+      for (let row = 0; row < d.height; row++) {
+        for (let i = 0; i < d.width; i++) {
+          const to = (d.y + row) * into.width + d.x + i;
+          const raw = from.pixels[(sy + row) * from.width + sx + i];
+          if (ops[op](((premultiplied ? raw : unmultiply(raw)) & mask) >>> 0, target)) {
+            into.pixels[to] = fill;
+            count++;
+          } else if (copySource) {
+            into.pixels[to] = (raw | opaque) >>> 0;
+          }
+        }
+      }
+    }
+
+    const got = threshold(
+      store,
+      source,
+      rect,
+      dx,
+      dy,
+      op,
+      value,
+      color,
+      mask,
+      copySource,
+      premultiplied,
+    );
+    const label = `${op} ${mask.toString(16)} ${premultiplied}`;
+    assert.equal(got, count, label);
+    assert.deepEqual(store.pixels, into.pixels, label);
+  }
+});
+
+test("threshold compares an opaque source's stored pixel, its alpha lowered by colorTransform, as adl does", () => {
+  const source = new BitmapStore(4, 1, false, 0x808080);
+  colorTransform(
+    source,
+    { x: 0, y: 0, width: 4, height: 1 },
+    {
+      rMul: 1,
+      gMul: 1,
+      bMul: 1,
+      aMul: 0.5,
+      rAdd: 0,
+      gAdd: 0,
+      bAdd: 0,
+      aAdd: 0,
+    },
+  );
+  assert.equal(source.pixels[0], 0x7f404040);
+
+  // The counts adl gives for dst.threshold(bd, bd.rect, new Point(), "==", value, 0xFFFF0000, mask).
+  const cases: [value: number, mask: number, count: number][] = [
+    [0x808080, 0xffffff, 0],
+    [0x404040, 0xffffff, 4],
+    [0x7f404040, 0xffffffff, 4],
+    [0x7f808080, 0xffffffff, 0],
+  ];
+  for (const [value, mask, count] of cases) {
+    const store = new BitmapStore(4, 1, true, 0);
+    const got = threshold(
+      store,
+      source,
+      { x: 0, y: 0, width: 4, height: 1 },
+      0,
+      0,
+      "==",
+      value,
+      0xffff0000,
+      mask,
+      false,
+    );
+    assert.equal(got, count, `value ${value.toString(16)}, mask ${mask.toString(16)}`);
+  }
+});
+
+test("fillRect sets each pixel of its rect, clipped, as a pixel at a time does", () => {
+  const next = generator(17);
+  for (let k = 0; k < 300; k++) {
+    const store = shuffledStore(next, false);
+    const { width, height } = store;
+    const expected = store.pixels.slice();
+    const rect = {
+      x: (next() % (width + 4)) - 2,
+      y: (next() % (height + 4)) - 2,
+      width: k % 3 === 0 ? width + 4 : next() % (width + 3),
+      height: next() % (height + 3),
+    };
+    const argb = next();
+    for (let y = Math.max(0, rect.y); y < Math.min(height, rect.y + rect.height); y++) {
+      for (let x = Math.max(0, rect.x); x < Math.min(width, rect.x + rect.width); x++) {
+        expected[y * width + x] = store.premultiplied(argb);
+      }
+    }
+
+    store.fillRect(rect, argb);
+    assert.deepEqual(store.pixels, expected, `${width}x${height}`);
+  }
+});
+
+test("setPixel keeps each pixel's alpha and sets its colour, and setPixel32 sets both, as premultiplying does", () => {
+  const next = generator(19);
+  for (let k = 0; k < 300; k++) {
+    const store = shuffledStore(next, false);
+    const { width, height } = store;
+    const expected = store.pixels.slice();
+    for (let n = 0; n < 40; n++) {
+      const x = (next() % (width + 2)) - 1;
+      const y = (next() % (height + 2)) - 1;
+      const rgb = next();
+      if (x >= 0 && y >= 0 && x < width && y < height) {
+        const alpha = unmultiply(expected[y * width + x]) & 0xff000000;
+        expected[y * width + x] = store.premultiplied((alpha | (rgb & 0xffffff)) >>> 0);
+      }
+
+      store.setPixel(x, y, rgb);
+      if (n % 4 === 0 && x >= 0 && y >= 0 && x < width && y < height) {
+        expected[y * width + x] = store.premultiplied(rgb);
+        store.setPixel32(x, y, rgb);
+      }
+    }
+
+    assert.deepEqual(store.pixels, expected, `${width}x${height}`);
   }
 });

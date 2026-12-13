@@ -11,30 +11,36 @@ type Value = avm2.Value;
 
 export type Prop = [get: (f: Filter) => Value, set: (f: Filter, v: Value) => void];
 
-const CLASSES: [string, FilterKind][] = [
-  ["BlurFilter", "blur"],
-  ["GlowFilter", "glow"],
-  ["DropShadowFilter", "dropShadow"],
-  ["BevelFilter", "bevel"],
-  ["GradientGlowFilter", "gradientGlow"],
-  ["GradientBevelFilter", "gradientBevel"],
-  ["ColorMatrixFilter", "colorMatrix"],
-  ["ConvolutionFilter", "convolution"],
-  ["DisplacementMapFilter", "displacementMap"],
-  ["ShaderFilter", "shader"],
-];
+/** Each kind's class. */
+const CLASS_NAMES: Record<FilterKind, string> = {
+  blur: "flash.filters::BlurFilter",
+  glow: "flash.filters::GlowFilter",
+  dropShadow: "flash.filters::DropShadowFilter",
+  bevel: "flash.filters::BevelFilter",
+  gradientGlow: "flash.filters::GradientGlowFilter",
+  gradientBevel: "flash.filters::GradientBevelFilter",
+  colorMatrix: "flash.filters::ColorMatrixFilter",
+  convolution: "flash.filters::ConvolutionFilter",
+  displacementMap: "flash.filters::DisplacementMapFilter",
+  shader: "flash.filters::ShaderFilter",
+};
+
+/** The kinds by their classes' names, which each level of a filter object's traits is looked up in. */
+const KINDS = new Map<string, FilterKind>(
+  (Object.keys(CLASS_NAMES) as FilterKind[]).map((kind) => [CLASS_NAMES[kind], kind]),
+);
 
 /** A filter object's class by kind, for the objects a display object's filters are read back as. */
 export function filterClassName(kind: FilterKind): string {
-  return `flash.filters::${CLASSES.find(([, k]) => k === kind)?.[0]}`;
+  return CLASS_NAMES[kind];
 }
 
 /** The kind of a filter object, by its class or a base of it: null for one that is no filter swf2es knows. */
 export function filterKindOf(rt: avm2.Runtime, o: AsObject): FilterKind | null {
   for (let t: ReturnType<avm2.Runtime["traitsOf"]> | null = rt.traitsOf(o); t; t = t.base) {
-    const found = CLASSES.find(([name]) => t.name === `flash.filters::${name}`);
-    if (found) {
-      return found[1];
+    const kind = KINDS.get(t.name);
+    if (kind !== undefined) {
+      return kind;
     }
   }
 

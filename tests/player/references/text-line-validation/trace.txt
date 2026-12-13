@@ -1,0 +1,15 @@
+_SANS true true
+_SeRiF true true
+_TYPEWRITER true true
+false true 20.80078125 6.474609375
+20.80078125 21.8408203125 6.3134765625
+ArgumentError 2004
+12 valid success true true true true true
+ArgumentError 2004
+12 valid success true true true true true
+ArgumentError 2004
+12 valid success true true true true true
+ArgumentError 2004
+12 valid success true true true true true
+ArgumentError 2004
+12 valid success true true true true true

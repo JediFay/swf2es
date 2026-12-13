@@ -124,7 +124,10 @@ export function loadingChecks(page: Page): [string, () => Promise<void>][] {
               await until("typeof globalThis.finishLoadingTest === 'function'");
               await submit(origin + path);
               if (path === "/missing.swf") {
-                await until("document.getElementById('status').textContent.includes('404')");
+                // The loading URL itself can contain 404 in the server's port.
+                await until(
+                  "document.getElementById('status').textContent.endsWith(': the server answered 404.')",
+                );
               } else {
                 await until("document.getElementById('loading-label').textContent.includes('KB')");
               }

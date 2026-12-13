@@ -13,7 +13,7 @@ import {
   type ExtractSource,
   embeddedSource,
   extractSamples,
-  mp3Source,
+  mp3StreamSource,
   toExtractRate,
 } from "../../../media/extract.js";
 import { mp3Frames } from "../../../media/mp3.js";
@@ -220,7 +220,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
     const bytes = definition ? definition.data : sound.bytes;
     let source = mp3Decodes.get(key);
     if (source === undefined && bytes?.length) {
-      source = mp3Source(bytes);
+      source = mp3StreamSource(bytes, definition ? null : sound.frames);
       if (source && definition) {
         source.skip = Math.max(0, definition.seekSamples);
       }
@@ -252,7 +252,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
         const at = start >= 2 ** 31 ? 0 : Math.floor(start);
         sound.extracted = source?.seek ? source.seek(at) : at;
         if (source && sound.extracted >= (source.starts ?? Number.POSITIVE_INFINITY)) {
-          sound.extracted = source.channels[0].length;
+          sound.extracted = source.stream ? source.stream.samples : source.channels[0].length;
           return 0;
         }
       }

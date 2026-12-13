@@ -14,7 +14,7 @@ import { concurrentNatives } from "./concurrent.js";
 import { dateHook, dateNatives } from "./date.js";
 import type { Natives } from "./define.js";
 import { describeNatives } from "./describe.js";
-import { dictionaryNatives } from "./dictionary.js";
+import { dictionaryHooks, dictionaryNatives } from "./dictionary.js";
 import { floatHooks, floatNatives } from "./float.js";
 import { jsonNatives } from "./json.js";
 import { numberHooks, numberNatives } from "./number.js";
@@ -58,6 +58,7 @@ export function builtinHooks(): Record<string, ClassHook> {
     ...floatHooks,
     ...stringHooks,
     ...arrayHooks,
+    ...dictionaryHooks,
     ...regexpHooks,
     "flash.utils::ByteArray": byteArrayHook,
     Date: dateHook,

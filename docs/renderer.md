@@ -336,6 +336,11 @@ whose entries go once unused for their idle frames:
   sample count, up to twice the requested area: only the layer's rectangle
   is resolved. This avoids allocating and synchronously validating a new
   framebuffer for each small size change, without keeping larger pools.
+  They are never larger than the texture they resolve into, nor is the
+  copy a blend reads what is behind it from: ANGLE resolves a blit that
+  covers what its open render pass drew in that pass, and SwiftShader
+  (Chrome 159) then resolves the buffers' whole extent, past the end of a
+  smaller texture.
   A filter's layer and its passes' targets are used as just their rounded
   size, which filters read them as, but may take a texture up to four
   times that area: a filtered object whose size changes as it animates

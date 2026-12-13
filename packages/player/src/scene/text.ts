@@ -6,8 +6,9 @@
 import type { Glyph } from "@swf2es/format";
 import type { StaticTextObject, TextObject } from "../display/display.js";
 import type { shapeLayers } from "../display/shapes.js";
-import { deviceMetrics } from "../text/fonts.js";
-import { GUTTER, type LaidChar, shownLines } from "../text/layout.js";
+import { same } from "../display/value-lists.js";
+import { type DeviceItem, deviceMetrics } from "../text/fonts.js";
+import { GUTTER, type LaidChar, shownLines, type TextLayout } from "../text/layout.js";
 
 /**
  * Steps of a canvas pixel a text pixel that device text is placed at: a
@@ -103,28 +104,6 @@ export interface RectItem {
   color: number;
 }
 
-/**
- * A run of a device font's characters in one format, for a canvas to draw
- * white and its row to colour, as a glyph is: its top at `x`, `top`.
- */
-export interface DeviceItem {
-  kind: "device";
-  text: string;
-  /** The device font's name, size, weight and style, as deviceMetrics measures it. */
-  family: string;
-  size: number;
-  bold: boolean;
-  italic: boolean;
-  color: number;
-  letterSpacing: number;
-  ascent: number;
-  descent: number;
-  x: number;
-  top: number;
-  /** Where the layout put each character's pen, in pixels from x. */
-  pens: number[];
-}
-
 interface HighlightItem {
   kind: "highlight";
   m: Affine;
@@ -213,16 +192,14 @@ export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
 
   for (let l = first; l <= last; l++) {
     const line = layout.lines[l];
+    const chars = line.chars;
     const baseline = (dy + line.y + line.ascent) / 20;
-    let run: LaidChar[] = [];
-    const flush = () => {
-      if (run.length > 0) {
-        items.push(deviceRun(o, run, dx, baseline));
-        run = [];
-      }
-    };
+    // The run of a device font's characters in one format gathered so far, from chars[from]; -1
+    // for none.
+    let from = -1;
     let underline: RectItem | null = null;
-    for (const c of line.chars) {
+    for (let i = 0; i < chars.length; i++) {
+      const c = chars[i];
       if (!c.shown) {
         continue;
       }
@@ -242,29 +219,33 @@ export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
         underline = null;
       }
 
-      if (c.font) {
-        flush();
-        if (c.glyph) {
-          const s = (Math.max(0, c.format.size) * 20) / c.font.em;
-          items.push({
-            kind: "glyph",
-            glyph: c.glyph,
-            em: c.font.em,
-            m: { a: s, b: 0, c: 0, d: s, tx: (dx + c.x + c.kern) / 20, ty: baseline },
-            color: 0xff000000 | c.format.color,
-          });
+      // A device font's character joins the run; a tab ends it, unless a password shows it as *.
+      const device = !c.font && (o.displayAsPassword || o.model.text.charCodeAt(c.index) !== 9);
+      if (from >= 0 && (!device || chars[from].format !== c.format)) {
+        items.push(deviceRun(o, layout, l, chars, from, i, dx, baseline));
+        from = -1;
+      }
+
+      if (device) {
+        if (from < 0) {
+          from = i;
         }
-      } else if (o.model.text.charCodeAt(c.index) === 9 && !o.displayAsPassword) {
-        flush();
-      } else if (run.length > 0 && run[0].format !== c.format) {
-        flush();
-        run.push(c);
-      } else {
-        run.push(c);
+      } else if (c.font && c.glyph) {
+        const s = (Math.max(0, c.format.size) * 20) / c.font.em;
+        items.push({
+          kind: "glyph",
+          glyph: c.glyph,
+          em: c.font.em,
+          m: { a: s, b: 0, c: 0, d: s, tx: (dx + c.x + c.kern) / 20, ty: baseline },
+          color: 0xff000000 | c.format.color,
+        });
       }
     }
 
-    flush();
+    if (from >= 0) {
+      items.push(deviceRun(o, layout, l, chars, from, chars.length, dx, baseline));
+    }
+
     bottom = Math.max(bottom, dy + line.y + line.ascent + line.descent);
     right = Math.max(right, dx + line.x + line.width);
     left = Math.min(left, dx + line.x);
@@ -427,14 +408,85 @@ function caret(o: TextObject, items: TextItem[]): void {
   }
 }
 
-/** A run of a device font's characters in one format, from where the layout put its first, its top at its ascent above the baseline. */
-function deviceRun(o: TextObject, run: LaidChar[], dx: number, baseline: number): DeviceItem {
-  const f = run[0].format;
-  const text = run.map((c) => (o.displayAsPassword ? "*" : o.model.text[c.index])).join("");
+/**
+ * A field's device runs as last made, of its layout then, by line, then by
+ * the index of the run's first character on it: an unchanged field's runs
+ * are those of the frame before, their text and pens made once, not joined
+ * again each frame. Kept by field, not by layout, so that a field that
+ * takes new text each frame adds no entry each frame.
+ */
+const deviceRuns = new WeakMap<
+  TextObject,
+  { layout: TextLayout; lines: (DeviceItem | undefined)[][] }
+>();
+
+/** The runs kept of `o`'s lines, forgotten where they were of another layout. */
+function runsOf(o: TextObject, layout: TextLayout): (DeviceItem | undefined)[][] {
+  const kept = deviceRuns.get(o);
+  if (!kept) {
+    const lines: (DeviceItem | undefined)[][] = [];
+    deviceRuns.set(o, { layout, lines });
+    return lines;
+  }
+
+  if (kept.layout !== layout) {
+    kept.layout = layout;
+    kept.lines.length = 0;
+  }
+
+  return kept.lines;
+}
+
+/**
+ * The run of a device font's characters in one format, the shown ones of
+ * chars[from, to) on the layout's line `l`, from where the layout put its
+ * first, its top at its ascent above the baseline; the one made before
+ * where it lies there still.
+ */
+function deviceRun(
+  o: TextObject,
+  layout: TextLayout,
+  l: number,
+  chars: LaidChar[],
+  from: number,
+  to: number,
+  dx: number,
+  baseline: number,
+): DeviceItem {
+  const first = chars[from];
+  const x = (dx + first.x) / 20;
+  const runs = runsOf(o, layout);
+  let line = runs[l];
+  if (!line) {
+    line = [];
+    runs[l] = line;
+  }
+
+  const made = line[from];
+  if (made && same(made.x, x) && same(made.top, baseline - made.ascent)) {
+    return made;
+  }
+
+  const f = first.format;
   // As layout sizes it: a size below nothing is none.
   const size = Math.max(0, f.size);
   const metrics = deviceMetrics(f.font, size, f.bold, f.italic);
-  return {
+  let text = made?.text;
+  let pens = made?.pens;
+  if (text === undefined || pens === undefined) {
+    const model = o.model.text;
+    text = "";
+    pens = [];
+    for (let i = from; i < to; i++) {
+      const c = chars[i];
+      if (c.shown) {
+        text += o.displayAsPassword ? "*" : model[c.index];
+        pens.push((c.x - first.x) / 20);
+      }
+    }
+  }
+
+  const item: DeviceItem = {
     kind: "device",
     text,
     family: f.font,
@@ -445,8 +497,10 @@ function deviceRun(o: TextObject, run: LaidChar[], dx: number, baseline: number)
     letterSpacing: Number.isFinite(f.letterSpacing) ? f.letterSpacing : 0,
     ascent: metrics.ascent,
     descent: metrics.descent,
-    x: (dx + run[0].x) / 20,
+    x,
     top: baseline - metrics.ascent,
-    pens: run.map((c) => (c.x - run[0].x) / 20),
+    pens,
   };
+  line[from] = item;
+  return item;
 }

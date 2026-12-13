@@ -1,0 +1,55 @@
+# Flash Player 32's Windows projectors (32.0.0.465, the last), release and
+# debug, run by Wine on a virtual X display.
+#
+# Built from oracle/containers/ (the build context) on the wine image,
+# which oracle/containers.ts builds first:
+#   podman build -f oracle/containers/fp32/Containerfile --build-arg BASE=<wine image> \
+#     --build-arg ACCEPT_LICENSE=yes oracle/containers
+#
+# Nothing of Adobe's is in swf2es: the projectors are downloaded
+# here, from Adobe's URL (or the Internet Archive's copy of it), and checked
+# against their sha256.
+
+ARG BASE=localhost/swf2es-flash-wine
+FROM ${BASE}
+
+# Adobe's Flash Player licence.
+ARG ACCEPT_LICENSE=no
+RUN if [ "$ACCEPT_LICENSE" != yes ]; then \
+      echo "Flash Player is Adobe's, under its own licence."; \
+      echo "Build with --build-arg ACCEPT_LICENSE=yes to accept it."; \
+      exit 1; \
+    fi
+
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends x11vnc; \
+    rm -rf /var/lib/apt/lists/*
+
+ARG RELEASE_URL=https://fpdownload.macromedia.com/pub/flashplayer/updaters/32/flashplayer_32_sa.exe
+ARG RELEASE_ARCHIVE=https://web.archive.org/web/20210118100036id_/https://fpdownload.macromedia.com/pub/flashplayer/updaters/32/flashplayer_32_sa.exe
+ARG RELEASE_SHA256=a4b333ac1da12026989549015303d82231982838bccfb544ba5fd188746066f0
+ARG DEBUG_URL=https://fpdownload.macromedia.com/pub/flashplayer/updaters/32/flashplayer_32_sa_debug.exe
+ARG DEBUG_ARCHIVE=https://web.archive.org/web/20201215214945id_/https://fpdownload.macromedia.com/pub/flashplayer/updaters/32/flashplayer_32_sa_debug.exe
+ARG DEBUG_SHA256=9d51df0c26e9ec4717a3da2e184cde831ca139d49e4a7c2f9e26028f8c4dfa52
+COPY common/fetch.sh /usr/local/lib/swf2es-flash/fetch.sh
+RUN set -eux; \
+    mkdir -p /opt/flashplayer; \
+    sh /usr/local/lib/swf2es-flash/fetch.sh /opt/flashplayer/flashplayer.exe "$RELEASE_SHA256" \
+      "$RELEASE_URL" "$RELEASE_ARCHIVE"; \
+    sh /usr/local/lib/swf2es-flash/fetch.sh /opt/flashplayer/flashplayer_debug.exe "$DEBUG_SHA256" \
+      "$DEBUG_URL" "$DEBUG_ARCHIVE"
+
+COPY common/projector.sh /usr/local/bin/flash-entrypoint
+
+# What Wine writes as it runs, writable by any user, for rootful Docker's
+# (the entrypoint): the prefix's registry and its users' and temporary
+# directories.
+RUN set -eux; \
+    chmod +x /usr/local/bin/flash-entrypoint; \
+    chmod a+rwx "$WINEPREFIX"; \
+    chmod a+rw "$WINEPREFIX"/*.reg; \
+    chmod -R a+rwX "$WINEPREFIX"/drive_c/users "$WINEPREFIX"/drive_c/windows/temp
+
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/flash-entrypoint"]
+CMD ["shell"]

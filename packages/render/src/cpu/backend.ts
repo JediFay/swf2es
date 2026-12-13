@@ -1157,9 +1157,8 @@ export class CpuBackend implements Backend {
    * How a layer, of its filters' bitmap or not (`solid`) and reading what is
    * below as `below` says, is composited onto `under` in blend mode `mode`,
    * as Compositor.compositeLayer sets it: through GL's blending where that
-   * computes the mode (readsBelow), else the program's formula; and the
-   * formula's uMode taken apart as BLEND_FRONT takes it, whatever it adds up
-   * to, as an alpha mask's number does with a below.
+   * computes the mode, maskedCompositeFragment for an alpha mask, and
+   * BLEND_FRONT for other modes that read the destination.
    */
   private blendOf(
     mode: number,
@@ -1169,7 +1168,7 @@ export class CpuBackend implements Backend {
     rows: Rows,
     row: number,
   ): RasterBlend {
-    const reads = readsBelow(mode, under.opaque, below);
+    const reads = mode !== ALPHA_MASK && readsBelow(mode, under.opaque, below);
     const uMode =
       (reads ? mode : NORMAL) +
       (under.fresh ? FRESH : 0) +
@@ -1697,7 +1696,7 @@ function byteOf(channel: number): number {
   return Math.round(Math.min(1, Math.max(0, channel)) * 255);
 }
 
-/** GL's blending for blend mode `mode` where it computes it (setModeBlend). */
+/** The WebGL backend's fixed blending and its separate alpha mask program. */
 function glBlendOf(mode: number): number {
   switch (mode) {
     case ADD:

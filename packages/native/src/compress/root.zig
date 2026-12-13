@@ -218,10 +218,16 @@ export fn pngEncode(input: usize, width: usize, height: usize, channels: usize, 
         return CORRUPT;
     }
 
-    const length = width * channels;
-    const stride = length + 1;
+    const length = std.math.mul(usize, width, channels) catch return CORRUPT;
+    const stride = std.math.add(usize, length, 1) catch return CORRUPT;
+    const two_length = std.math.mul(usize, 2, length) catch return NO_MEMORY;
+    const five_stride = std.math.mul(usize, 5, stride) catch return NO_MEMORY;
+    const scratch_size = std.math.add(usize, two_length, five_stride) catch return NO_MEMORY;
+    const raw_bytes = std.math.mul(usize, stride, height) catch return NO_MEMORY;
+    const pixel_count = std.math.mul(usize, width, height) catch return CORRUPT;
+    const pixel_bytes = std.math.mul(usize, pixel_count, 4) catch return NO_MEMORY;
     // The row and the one above it, unfiltered, and the five filtered lines.
-    const scratch = alloc(2 * length + 5 * stride);
+    const scratch = alloc(scratch_size);
     if (scratch == 0) {
         return NO_MEMORY;
     }
@@ -233,7 +239,7 @@ export fn pngEncode(input: usize, width: usize, height: usize, channels: usize, 
         return NO_MEMORY;
     }
 
-    const bound: usize = c.deflateBound(&s, @intCast(stride * height));
+    const bound: usize = c.deflateBound(&s, @intCast(raw_bytes));
     const out = alloc(bound);
     if (out == 0) {
         return NO_MEMORY;
@@ -273,7 +279,7 @@ export fn pngEncode(input: usize, width: usize, height: usize, channels: usize, 
         return NO_MEMORY;
     }
 
-    return finish(out, @intFromPtr(s.next_out) - out, width * height * 4, DONE);
+    return finish(out, @intFromPtr(s.next_out) - out, pixel_bytes, DONE);
 }
 
 /// A JPEG file of the `width` by `height` pixels at `input`, ARGB, their alpha left out, at

@@ -37,6 +37,15 @@ package {
                 (a / b) is float, (a % b) is float, (-a) is float, (+a) is float, a is float, b is float);
             trace("mixed", a + Number(1), a - Number(1), a * Number(1), a / Number(1), a + "x");
             trace("mixed-types", (a + Number(1)) is float, (a - Number(1)) is float);
+            var one:* = float(1), two:* = float(2), nanFloat:* = float(NaN), num:* = 1, str:String = "1";
+            var fone:float = 1f;
+            trace("untyped-compare", one < two, one <= num, two > num, one >= num, nanFloat < one,
+                nanFloat >= nanFloat, one < "2", num > one, one == num, one == null, nanFloat == undefined);
+            trace("untyped-strict", one === num, num === one, one === one, one === float(1), one === str,
+                str === one, one === null, undefined === one, fone === str, fone === null, fone == null);
+            var asNumber:Number = one, asBoolean:Boolean = one, zeroBoolean:Boolean = float(0) as Object;
+            trace("untyped-conversions", asNumber, asBoolean, zeroBoolean, num + one, (num + one) is float,
+                one + num, (one + num) is float, one + two, (one + two) is float);
             var boxed:* = {valueOf: function():* { return float(2); }};
             trace("primitive", boxed + float(1), boxed - float(1), (+boxed) is float);
             var typedBox:FloatPrimitive = new FloatPrimitive();

@@ -1,0 +1,17 @@
+success valid 200 9 8 7 9
+16.640625 5.1796875 21.8203125 21.8203125 true
+true true true true true
+9 3 1 10 12
+null complete
+red letters true 0
+edit true invalid invalid
+2004
+null insufficientWidth
+1 emergency
+22 30 true (x=0, y=-30, w=22, h=30)
+graphic 1 true
+omitted 4 3 3
+trim valid
+remove invalid
+wrap success 3 true
+3

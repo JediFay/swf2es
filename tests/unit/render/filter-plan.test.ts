@@ -19,6 +19,7 @@ import * as filterShaders from "../../../packages/render/dist/filter-shaders.js"
 import {
   BLUR,
   COLOR_MATRIX,
+  CONVOLUTION,
   DISPLACEMENT,
   Filters,
   GLOW,
@@ -98,7 +99,7 @@ test("filters in a chain read each other's output, and one whose texture is gone
   const plan = planned(
     (f) => {
       f.add(COLOR_MATRIX, matrix);
-      f.add(DISPLACEMENT, new Array(22).fill(0), 7);
+      f.add(DISPLACEMENT, new Array(25).fill(0), 7);
       f.add(BLUR, [4, 1, 1, 1]);
     },
     () => false,
@@ -123,6 +124,20 @@ test("a colour matrix keeps to its record's box, the whole layer where it has no
   // From its left, top, right and bottom insets to the corners of a layer of 40 by 30.
   assert.deepEqual(box([...matrix, 3, 4, 5, 6]), [3, 4, 35, 24]);
   assert.deepEqual(box(matrix), [0, 0, 40, 30]);
+});
+
+test("a convolution reads its record's box, each side its own", () => {
+  // 3 by 3, the edge colour, divisor, reciprocal, bias, clamp, preserve; the box; the taps.
+  const plan = planned((f) =>
+    f.add(CONVOLUTION, [3, 3, 0, 0, 0, 0, 1, 0, 0, 1, 1, 7, 7, 3, 3, 0, 0, 0, 0, 1, 0, 0, 0, 0]),
+  );
+  const pass = plan.passes[0];
+  const at = plan.uniformName.indexOf("uBox", pass.first);
+  assert.ok(at >= 0 && at < pass.end);
+  assert.deepEqual(
+    Array.from(plan.values.slice(plan.uniformAt[at], plan.uniformAt[at] + 4)),
+    [7, 7, 37, 27],
+  );
 });
 
 test("a blur close enough coarser is drawn back between its texels", () => {

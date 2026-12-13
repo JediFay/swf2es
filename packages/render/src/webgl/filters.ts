@@ -81,7 +81,10 @@ void main(void) {
 }
 `;
 
-const HEADER = "#version 300 es\nprecision highp float;\n";
+// High ints and samplers: the filters' sums in 255ths reach some 16.6 million, past a mediump
+// int's 16 bits where a driver keeps them, and a mediump sampler may read 16-bit floats.
+const HEADER =
+  "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n";
 
 /**
  * The input and the blur read within their rectangles (FilterTarget), as a

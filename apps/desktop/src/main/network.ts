@@ -13,8 +13,21 @@ import { lookup } from "node:dns/promises";
 import { type ClientRequest, request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { connect, isIP, type Socket } from "node:net";
-import { type AddressClass, addressClass, RANK } from "./addresses.ts";
-import { DECODED, Decompressor } from "./decompress.ts";
+import { type AddressClass, addressClass, RANK } from "@swf2es/player-hosts/addresses";
+import { DECODED, Decompressor } from "@swf2es/player-hosts/decompress";
+import { readSocketPolicy } from "@swf2es/player-hosts/node";
+import {
+  allowsAccess,
+  allowsHeaders,
+  forbiddenHeader,
+  namedPolicyFile,
+  type Requester,
+  type SocketPolicy,
+  sitePolicies,
+  socketPoliciesAllow,
+  type UrlPolicy,
+  urlPolicyOf,
+} from "@swf2es/player-hosts/policy";
 import { type CacheEntry, type CacheRequest, type HttpCache, servedHeaders } from "./http-cache.ts";
 import { ConnectionPool } from "./http-pool.ts";
 import {
@@ -45,23 +58,7 @@ import {
   Refused,
   type Session,
 } from "./network-types.ts";
-import {
-  allowsAccess,
-  allowsHeaders,
-  allowsSocket,
-  forbiddenHeader,
-  parsePolicy,
-  policyContentType,
-  type Requester,
-  type SocketPolicy,
-  socketMetaPolicy,
-  type UrlPolicy,
-  urlMetaPolicy,
-  usablePolicies,
-} from "./policy.ts";
 import { connectThrough, type ProxyConfig, type ProxyError } from "./proxy.ts";
-
-const textDecoder = new TextDecoder();
 
 /** What Flash Player 32 reported, sent as it sent it. */
 const FLASH_VERSION = "32,0,0,465";
@@ -123,6 +120,45 @@ function outgoingHeaders(
   }
 
   return outgoing;
+}
+
+/** A host name as two are compared: lower case, without its brackets or its root's dot. */
+function plainName(host: string): string {
+  return bare(host).toLowerCase().replace(/\.$/, "");
+}
+
+/**
+ * A name this machine does not resolve, pinned to itself for the proxy to
+ * resolve: where it is, nothing here can tell, so as a target it is taken
+ * for a private network's, as the network behind a proxy may be, and a
+ * name under localhost for this machine's.
+ */
+function proxyName(host: string): Pinned {
+  const name = plainName(host);
+  const place = name === "localhost" || name.endsWith(".localhost") ? "loopback" : "private";
+  return { address: name, place, rank: RANK[place] };
+}
+
+/** Whether `target` was pinned to its name, for the proxy to resolve, not to an address. */
+function byName(target: Pinned): boolean {
+  return isIP(target.address) === 0;
+}
+
+/**
+ * Whether a name the proxy resolves names one machine however often it is resolved: an onion
+ * service's is its key, and an I2P destination's its own, which no one rebinds. Any other the
+ * proxy may answer differently for each connection, a policy file's and the request's.
+ */
+function unrebindable(name: string): boolean {
+  return /\.(onion|i2p)$/.test(name);
+}
+
+/** Why a SWF does not reach `name`, which the proxy resolves anew for each connection. */
+function proxyNameRefusal(shown: string, name: string): string {
+  return (
+    `${shown} is the proxy's to resolve, anew for each connection, so no policy file vouches ` +
+    `for it; only --ignore-policy-files=${name} reaches it`
+  );
 }
 
 export class Network {
@@ -205,27 +241,11 @@ export class Network {
       return;
     }
 
-    let url: URL;
-    try {
-      url = new URL(text);
-    } catch {
-      return;
-    }
-
-    if (url.protocol === "xmlsocket:") {
-      const port = Number(url.port);
-      if (url.hostname && Number.isInteger(port) && port > 0) {
-        // Lower case by hand: the URL standard keeps an unknown scheme's host as written.
-        session.socketPolicyFiles.push({ host: bare(url.hostname).toLowerCase(), port });
-      }
-    } else if (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      !url.username &&
-      !url.password &&
-      !session.urlPolicyFiles.some((u) => u.href === url.href)
-    ) {
-      url.hash = "";
-      session.urlPolicyFiles.push(url);
+    const named = namedPolicyFile(text);
+    if (named?.kind === "socket") {
+      session.socketPolicyFiles.push({ host: named.host, port: named.port });
+    } else if (named && !session.urlPolicyFiles.some((u) => u.href === named.url.href)) {
+      session.urlPolicyFiles.push(named.url);
     }
   }
 
@@ -321,6 +341,17 @@ export class Network {
       return { address: target.address, policyIgnored: true };
     }
 
+    // As for a request (fetchFor): a socket policy fetched by a name the proxy resolves grants
+    // only the SWF's own host, and only where the name cannot be rebound between them.
+    if (
+      byName(target) &&
+      (!unrebindable(target.address) ||
+        origin.requester.host === null ||
+        target.address !== plainName(origin.requester.host))
+    ) {
+      throw new Refused(proxyNameRefusal(host, target.address));
+    }
+
     const policy = (at: number, timeout: number) =>
       abortable(
         cached(session.socketPolicies, `${target.address}|${at}`, () =>
@@ -328,28 +359,19 @@ export class Network {
         ),
         deadline,
       );
-    const master = await policy(this.socketPolicyPort, this.limits.masterSocketTimeout);
-    if (allowsSocket(master, [], origin.requester, port)) {
+    const named = session.socketPolicyFiles
+      .filter((f) => f.host === bare(host).toLowerCase())
+      .map((f) => f.port);
+    const allowed = await socketPoliciesAllow(
+      origin.requester,
+      port,
+      [...named, port],
+      this.socketPolicyPort,
+      (at, master) =>
+        policy(at, master ? this.limits.masterSocketTimeout : this.limits.policyTimeout),
+    );
+    if (allowed) {
       return { address: target.address, policyIgnored: false };
-    }
-
-    if (socketMetaPolicy(master) === "all") {
-      const ports = [
-        ...session.socketPolicyFiles
-          .filter((f) => f.host === bare(host).toLowerCase())
-          .map((f) => f.port),
-        port,
-      ];
-      for (const at of new Set(ports)) {
-        if (at === this.socketPolicyPort) {
-          continue;
-        }
-
-        const other = await policy(at, this.limits.policyTimeout);
-        if (other && allowsSocket(master, [other], origin.requester, port)) {
-          return { address: target.address, policyIgnored: false };
-        }
-      }
     }
 
     throw new Refused(`no socket policy on ${host} grants ${describe(origin.requester)}`);
@@ -483,23 +505,33 @@ export class Network {
     this.waiting.shift()?.();
   }
 
-  /** `host`'s address, its resolver's first, and how private; refused where none is reached. */
+  /**
+   * `host`'s address, its resolver's first, and how private; refused where none is reached.
+   * Through a proxy, a name this machine does not resolve is pinned to itself instead.
+   */
   private async pin(host: string, signal?: AbortSignal): Promise<Pinned> {
     const name = bare(host);
     let address: string;
     if (isIP(name)) {
       address = name;
     } else {
-      let addresses: string[];
+      let addresses: string[] = [];
       try {
         addresses = await (signal
           ? abortable(this.resolveHost(name), signal)
           : this.resolveHost(name));
       } catch {
-        throw new Refused(signal?.aborted ? "aborted" : `${name} has no address`);
+        if (signal?.aborted) {
+          throw new Refused("aborted");
+        }
       }
 
       if (addresses.length === 0) {
+        // A .onion, or a host of the network behind the proxy: the proxy's to find.
+        if (this.proxy) {
+          return proxyName(name);
+        }
+
         throw new Refused(`${name} has no address`);
       }
 
@@ -527,12 +559,16 @@ export class Network {
     }
 
     let url = request.target;
+    const opened = plainName(url.hostname);
     let first: number | null = null;
     for (let hop = 0; hop <= this.limits.redirects; hop++) {
       const target = await this.pin(url.hostname, signal);
       checkPort(url);
-      first ??= target.rank;
-      if (target.rank > first) {
+      // A name the proxy resolves was placed by nothing: the host the user opened is reached as
+      // asked, and stands for the internet; any other the proxy resolves is more private.
+      const rank = byName(target) && plainName(url.hostname) === opened ? RANK.public : target.rank;
+      first ??= rank;
+      if (rank > first) {
         throw new Refused(`a redirect to ${url.href}, somewhere more private`);
       }
 
@@ -553,7 +589,8 @@ export class Network {
         session.origin = {
           url,
           requester: { host: bare(url.hostname).toLowerCase(), scheme: url.protocol.slice(0, -1) },
-          rank: target.rank,
+          // A SWF from a name the proxy resolves stands for the internet: its place was not judged.
+          rank: byName(target) ? RANK.public : target.rank,
         };
       }
 
@@ -600,13 +637,25 @@ export class Network {
       checkPort(url);
       const target = await this.pin(url.hostname, signal);
       const same = origin === url.origin;
-      const morePrivate = target.rank > rank;
+      // A name the proxy resolves is the SWF's own host's place where it is that host, and
+      // the name cannot be bound elsewhere between one connection and the next.
+      const ownName =
+        byName(target) &&
+        unrebindable(target.address) &&
+        requester.host !== null &&
+        target.address === plainName(requester.host);
+      const morePrivate = target.rank > rank && !ownName;
       const custom = headers.map(([n]) => n).filter((n) => n.toLowerCase() !== "content-type");
       const needsAccess = !application && (morePrivate || (!same && request.purpose === "data"));
       const needsHeaders = !application && !same && custom.length > 0;
       const needsPolicy = needsAccess || needsHeaders;
       if (needsPolicy && policyIgnored(this.ignorePolicy, url.hostname, target.place)) {
         ignored = true;
+      } else if (needsPolicy && morePrivate && byName(target)) {
+        // The proxy resolves the policy file and the request apart, and the SWF's own host's
+        // keep-alive and the next connection apart: a name that answers one way, then another,
+        // would reach what neither the policy nor the SWF's origin spoke for.
+        throw new Refused(proxyNameRefusal(url.host, target.address));
       } else if (needsPolicy) {
         const policies = await abortable(this.policiesFor(session, url, target.address), signal);
         if (needsAccess && !allowsAccess(policies, requester, url)) {
@@ -673,26 +722,7 @@ export class Network {
       cached(session.policies, `${policyUrl.href}|${address}`, () =>
         this.urlPolicy(policyUrl, address, session.abort.signal, partitionOf(session)),
       );
-    const master = await get(new URL("/crossdomain.xml", url.origin));
-    const meta = urlMetaPolicy(master);
-    const others: UrlPolicy[] = [];
-    if (meta === "all" || meta === "by-content-type") {
-      for (const named of session.urlPolicyFiles) {
-        const directory = named.pathname.slice(0, named.pathname.lastIndexOf("/") + 1);
-        if (
-          named.origin === url.origin &&
-          named.pathname !== "/crossdomain.xml" &&
-          url.pathname.startsWith(directory)
-        ) {
-          const other = await get(named);
-          if (other) {
-            others.push(other);
-          }
-        }
-      }
-    }
-
-    return usablePolicies(master, others);
+    return sitePolicies(url, session.urlPolicyFiles, get);
   }
 
   /** A URL policy file, or null: missing, redirected, mistyped, refusing to be one, or none. */
@@ -723,26 +753,7 @@ export class Network {
       return null;
     }
 
-    // Redirects are not followed: the specification ignores one to another
-    // domain, and one within a site would move the file's scope.
-    if (response.status !== 200 || !response.bytes) {
-      return null;
-    }
-
-    const header = (name: string) =>
-      response.headers
-        .filter(([n]) => n.toLowerCase() === name)
-        .flatMap(([, v]) => v.split(","))
-        .map((v) => v.trim().toLowerCase())
-        .filter((v) => v !== "");
-    const contentType = (header("content-type")[0] ?? "").split(";")[0].trim();
-    const permitted = header("x-permitted-cross-domain-policies");
-    if (!policyContentType(contentType) || permitted.includes("none-this-response")) {
-      return null;
-    }
-
-    const policy = parsePolicy(textDecoder.decode(response.bytes));
-    return policy && { policy, url, contentType, permitted };
+    return urlPolicyOf(url, response.status, response.headers, response.bytes);
   }
 
   /**
@@ -757,8 +768,6 @@ export class Network {
     signal: AbortSignal,
   ): Promise<SocketPolicy | null> {
     return new Promise((answer, fail) => {
-      const chunks: Buffer[] = [];
-      let length = 0;
       let socket: Socket | null = null;
       let finished = false;
       const opening = new AbortController();
@@ -778,36 +787,16 @@ export class Network {
           answer(policy);
         }
       };
-      const read = () => {
-        const text = Buffer.concat(chunks).toString("utf8");
-        const policy = parsePolicy(text.split("\0")[0]);
-        finish(policy && { policy, port });
-      };
       const abort = () => finish(null);
       const timer = setTimeout(abort, timeout);
       signal.addEventListener("abort", abort, { once: true });
       const talk = (connected: Socket) => {
         socket = connected;
-        connected.on("data", (chunk: Buffer) => {
-          length += chunk.length;
-          if (length > this.limits.policy) {
-            finish(null);
-            return;
-          }
-
-          chunks.push(chunk);
-          if (chunk.includes(0)) {
-            read();
-          }
-        });
-        connected.on("end", read);
-        connected.on("error", () => finish(null));
+        void readSocketPolicy(connected, port, this.limits.policy).then((policy) => finish(policy));
       };
 
       if (!this.proxy) {
-        const direct = connect({ host: address, port });
-        talk(direct);
-        direct.on("connect", () => direct.write("<policy-file-request/>\0"));
+        talk(connect({ host: address, port }));
         return;
       }
 
@@ -819,7 +808,6 @@ export class Network {
           }
 
           talk(tunnel);
-          tunnel.write("<policy-file-request/>\0");
         },
         (error: ProxyError) =>
           // A server the proxy did not reach has no policy; a proxy that failed is said.

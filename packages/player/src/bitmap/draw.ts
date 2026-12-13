@@ -9,8 +9,8 @@ import { transformRect } from "../display/geometry.js";
 import { drawnAsStage } from "../display/perspective.js";
 import { VideoObject } from "../display/videoobject.js";
 import type { Drawer } from "../hosts.js";
-import { filtersPadding } from "../scene/filters.js";
-import { BitmapStore } from "./bitmap.js";
+import { filtersPadding, needsBitmapEdges } from "../scene/filters.js";
+import { BitmapStore, noticesRead } from "./bitmap.js";
 import { type Affine, type ColorTransformValues, drawBitmap } from "./composite.js";
 import type { PixelRect } from "./pixel-rect.js";
 
@@ -121,7 +121,12 @@ function filtersReach(d: DisplayObject): number {
     }
   }
 
-  return d.filters.length > 0 ? within + filtersPadding(d.filters, 1) : within;
+  if (d.filters.length === 0) {
+    return within;
+  }
+
+  // As far as adl's bitmap may reach past the object, whatever the draw's matrix (bitmapEdges).
+  return within + filtersPadding(d.filters, 1, needsBitmapEdges(d.filters) ? 2 : 0);
 }
 
 /** Whether `c` leaves every colour as it is, as a layer's own colour transform often does. */
@@ -144,6 +149,25 @@ function unchanging(c: ColorTransformValues): boolean {
  * AS3 BitmapData's draw, and an AVM1 one's.
  */
 export function drawDisplayObject(
+  drawer: Drawer | null,
+  store: BitmapStore,
+  d: DisplayObject,
+  m: Affine,
+  c: ColorTransformValues | null,
+  blend: string,
+  r: PixelRect | null,
+  samples: number,
+): void {
+  // What a draw keeps by the Bitmaps' marks, the stores' changes after it mark again (noticesRead).
+  noticesRead();
+  try {
+    drawDisplayObjectNow(drawer, store, d, m, c, blend, r, samples);
+  } finally {
+    noticesRead();
+  }
+}
+
+function drawDisplayObjectNow(
   drawer: Drawer | null,
   store: BitmapStore,
   d: DisplayObject,

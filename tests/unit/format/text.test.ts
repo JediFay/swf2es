@@ -254,3 +254,91 @@ test("CSMTextSettings reads its flags and its little-endian floats", () => {
   assert.equal(readCsmTextSettings(bytes, tag).useFlashType, false);
   assert.equal(readCsmTextSettings(bytes, tag).gridFit, 1);
 });
+
+test("DefineFont3 caches shared glyph offsets and keeps malformed glyphs empty", () => {
+  // Four glyphs with offsets [10, 12, 12, 12]: distinct offsets parsed once and shared.
+  const emptyShape = new Uint8Array([0x00, 0x00]);
+  const lineShape = new BitWriter()
+    .ub(1, 4)
+    .ub(0, 4)
+    .ub(0, 1)
+    .ub(0, 1)
+    .ub(0, 1)
+    .ub(0, 1)
+    .ub(1, 1)
+    .ub(0, 1)
+    .ub(1, 1)
+    .ub(1, 1)
+    .ub(1, 1)
+    .ub(2, 4)
+    .ub(0, 1)
+    .ub(0, 1)
+    .sb(5, 4)
+    .ub(0, 6)
+    .done();
+  const shared = new BitWriter()
+    .u16(1)
+    .u8(0x04)
+    .u8(0)
+    .u8(1)
+    .raw(new Uint8Array([0x41]))
+    .u16(4)
+    .u16(10)
+    .u16(10 + emptyShape.length)
+    .u16(10 + emptyShape.length)
+    .u16(10 + emptyShape.length)
+    .u16(10 + emptyShape.length + lineShape.length)
+    .raw(emptyShape)
+    .raw(lineShape)
+    .u16(65)
+    .u16(66)
+    .u16(67)
+    .u16(68)
+    .done();
+  const font = readFont(shared, {
+    code: tags.DefineFont3,
+    offset: 0,
+    length: shared.length,
+    long: true,
+  });
+  assert.equal(font.glyphs.length, 4);
+  assert.equal(font.glyphs[0].records.length, 0);
+  assert.ok(font.glyphs[1].records.length > 0);
+  assert.strictEqual(font.glyphs[1].records, font.glyphs[2].records);
+  assert.strictEqual(font.glyphs[1].records, font.glyphs[3].records);
+
+  // Truncated table claiming 65,535 glyphs shares one cached parse across repeated 0 offsets.
+  const truncated = new BitWriter().u16(2).u8(0).u8(0).u8(0).u16(65535).done();
+  const repeated = readFont(truncated, {
+    code: tags.DefineFont3,
+    offset: 0,
+    length: truncated.length,
+    long: true,
+  });
+  assert.equal(repeated.glyphs.length, 65535);
+  assert.strictEqual(repeated.glyphs[0].records, repeated.glyphs[65534].records);
+
+  // One out-of-range glyph offset leaves only that glyph empty without dropping valid siblings.
+  const mixed = new BitWriter()
+    .u16(3)
+    .u8(0x04)
+    .u8(0)
+    .u8(0)
+    .u16(2)
+    .u16(6)
+    .u16(999)
+    .u16(6 + lineShape.length)
+    .raw(lineShape)
+    .u16(65)
+    .u16(66)
+    .done();
+  const partial = readFont(mixed, {
+    code: tags.DefineFont3,
+    offset: 0,
+    length: mixed.length,
+    long: true,
+  });
+  assert.equal(partial.glyphs.length, 2);
+  assert.ok(partial.glyphs[0].records.length > 0);
+  assert.equal(partial.glyphs[1].records.length, 0);
+});

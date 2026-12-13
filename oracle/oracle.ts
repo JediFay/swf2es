@@ -21,7 +21,10 @@ import { availableParallelism } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readDoAbc, readSwf, tags } from "../packages/format/dist/index.js";
+import { containerEngine } from "./engine.ts";
 import { put, stored, take } from "./store.ts";
+
+export { containerEngine };
 
 export const IMAGE =
   "ghcr.io/33tu/crossbridge@sha256:486ae832869e84cc25be62d3332ffffde64a8d42cd415f0a3346dddc5c98d84c";
@@ -108,22 +111,6 @@ function defaultParallelism(): number {
   }
 
   return Math.min(10, availableParallelism());
-}
-
-/** podman or docker, or $SWF2ES_CONTAINER if set. */
-export function containerEngine(): string {
-  const forced = process.env.SWF2ES_CONTAINER;
-  if (forced) {
-    return forced;
-  }
-
-  for (const engine of ["podman", "docker"]) {
-    if (spawnSync(engine, ["--version"], { stdio: "ignore" }).status === 0) {
-      return engine;
-    }
-  }
-
-  throw new Error("The avmshell oracle needs podman or docker");
 }
 
 /**

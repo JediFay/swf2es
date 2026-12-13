@@ -29,6 +29,7 @@ import {
 } from "@swf2es/context3d";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../as3/types.js";
+import { LITTLE_ENDIAN } from "../../bitmap/bitmap.js";
 import type { Scripting } from "../../scripting.js";
 import { storeOf } from "../flash/display/BitmapData.js";
 
@@ -59,6 +60,9 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
     dispose,
   } = bindings;
   const matrixConstants = new Float32Array(16);
+  // setProgramConstantsFromByteArray's floats, and the view of a ByteArray's buffer it reads.
+  let constantScratch = new Float32Array(16);
+  let constantFloats: Float32Array = new Float32Array(0);
   // Drawn at the screen's pixels as they change, between frames: cleared again before drawing.
   bindings.followScale((entry) => {
     const scale = s.contentsScaleFactor;
@@ -480,20 +484,40 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
         throw s.rt.error("RangeError", 2006);
       }
 
-      const bytes = bindings.bytes(data);
-      if (count < 0 || offset + count * 16 > bytes.length) {
+      const storage = avm2.bytesOf(s.rt, data);
+      if (count < 0 || offset + count * 16 > storage.length) {
         throw s.rt.error("RangeError", 3669);
       }
 
       const entry = state(this as unknown as AsObject);
       const registers = within(stage, first, count);
-      const values = new Float32Array(registers * 4);
-      const view = new DataView(bytes.buffer, bytes.byteOffset + offset, registers * 16);
-      for (let i = 0; i < values.length; i++) {
-        values[i] = view.getFloat32(i * 4, true);
+      const n = registers * 4;
+      if (constantScratch.length < n) {
+        constantScratch = new Float32Array(n);
       }
 
-      entry.backend.setConstants(stage, first, values, registers);
+      // Called for each draw: decoded into the scratch row with nothing made, through a view of
+      // the bytes' buffer as floats, kept while it is, where they lie at a multiple of four.
+      const bytes = storage.buffer;
+      const at = bytes.byteOffset + offset;
+      if (LITTLE_ENDIAN && (at & 3) === 0) {
+        const buffer = bytes.buffer;
+        if (constantFloats.buffer !== buffer || constantFloats.length * 4 < at + n * 4) {
+          constantFloats = new Float32Array(buffer, 0, buffer.byteLength >> 2);
+        }
+
+        const from = at >> 2;
+        for (let i = 0; i < n; i++) {
+          constantScratch[i] = constantFloats[from + i];
+        }
+      } else {
+        const view = new DataView(bytes.buffer, at, n * 4);
+        for (let i = 0; i < n; i++) {
+          constantScratch[i] = view.getFloat32(i * 4, true);
+        }
+      }
+
+      entry.backend.setConstants(stage, first, constantScratch, registers);
     }
 
     setProgramConstantsFromMatrix(

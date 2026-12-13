@@ -654,6 +654,20 @@ swf2es 0.1.16 or earlier wrote, each value with tables of its own, and is
 read so; its next write moves it. The header cannot tell the two apart:
 the old writer's was Flash's, byte for byte.
 
+Two kinds of save move to a key of their own. A desktop SWF in
+`localWithNetwork` once kept its default save under its own host, where
+it now keeps it under `#localWithNet`: its first `getLocal` moves it. A
+same-origin AVM1 child that `loadMovie` brought in once kept its default
+save under its loader's key, which the loader still uses: until the child
+writes or clears its own, `getLocal` reads the loader's in its place, and
+that first write or clear stores `#migrated` after the child's key, so
+that a cleared save stays cleared. Any loaded child's clear stores it,
+one loaded from another origin too, as a loader on the child's origin may
+load it later. Neither ever moves `"/"` or a
+directory's save. The marker is a zero-length value, so a storage host of
+one's own (`SharedObjectStorage`) must keep an empty value as present,
+`get` giving back an empty array rather than null.
+
 The legacy `flash.xml.XMLDocument` is playerglobal's own code over the
 runtime's XML tokenizer, avmplus' that E4X reads with too, exported for
 it: `XMLParser.getNext` fills an `XMLTag` with each tag, an element's

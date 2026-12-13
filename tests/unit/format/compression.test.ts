@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   CompressedDataError,
+  CompressedDataTooLargeError,
   decompressSwf,
   decompressSwfPrefix,
   deflateCompress,
@@ -9,9 +10,12 @@ import {
   lzmaByteArrayCompress,
   lzmaByteArrayUncompress,
   readSwfHeader,
+  readZip,
+  ZipError,
   zlibCompress,
   zlibUncompress,
 } from "@swf2es/format";
+import { zip } from "../../zip-writer.ts";
 
 /** An uncompressed SWF: its 8-byte header, then `body`. */
 function fws(body: Uint8Array, version = 10): Uint8Array {
@@ -283,4 +287,32 @@ test("ByteArray codecs give each result its own, exactly sized buffer", () => {
     assert.deepEqual(plain, input);
     assert.deepEqual(again, input);
   }
+});
+
+test("CWS lengths past 1 GiB and ZIP entries past declared size are refused", () => {
+  const oversized = cws(fws(body));
+  new DataView(oversized.buffer).setUint32(4, (1 << 30) + 16, true);
+  assert.throws(() => decompressSwf(oversized), CompressedDataTooLargeError);
+
+  const archive = zip([{ name: "bomb.txt", data: new Uint8Array(64 * 1024), deflated: true }]);
+  // Tamper the central directory's declared uncompressed size down to 4 bytes.
+  const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+  let cd = -1;
+  for (let i = 0; i <= archive.length - 4; i++) {
+    if (view.getUint32(i, true) === 0x02014b50) {
+      cd = i;
+      break;
+    }
+  }
+  assert.ok(cd >= 0);
+  view.setUint32(cd + 24, 4, true);
+  const [entry] = readZip(archive);
+  assert.throws(
+    () => entry.bytes(),
+    (err: unknown) => {
+      assert.ok(err instanceof ZipError);
+      assert.match(err.message, /expands past declared size 4/);
+      return true;
+    },
+  );
 });

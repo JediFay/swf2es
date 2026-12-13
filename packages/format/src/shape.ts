@@ -111,6 +111,16 @@ export interface Shape {
   truncated: boolean;
 }
 
+/** A shape's header, bounds and referenced bitmap ids, read without allocating records. */
+export interface ShapeSummary {
+  id: number;
+  bounds: Rect;
+  /** DefineShape4's bounds without the lines' widths. */
+  edgeBounds: Rect | null;
+  /** Distinct bitmap character ids referenced by fills or filled lines, in order of first use. */
+  bitmaps: readonly number[];
+}
+
 export function readMatrix(r: SwfReader): Matrix {
   r.align();
   const m = { ...IDENTITY };
@@ -188,6 +198,7 @@ function readGradient(r: SwfReader, alpha: boolean, focal: boolean): Gradient {
   return { matrix, spread, interpolation, stops, focal: f / 256 };
 }
 
+/** Walked without decoding by `scanFill`, which must keep to the same layout. */
 function readFill(r: SwfReader, version: number): Fill {
   const alpha = version >= 3;
   const type = r.u8();
@@ -207,6 +218,7 @@ function readFill(r: SwfReader, version: number): Fill {
   return { type: "bitmap", bitmap, matrix, repeat: (type & 1) === 0, smooth: (type & 2) === 0 };
 }
 
+/** Walked without decoding by `scanFills`. */
 function readFills(r: SwfReader, version: number): Fill[] {
   let count = r.u8();
   if (count === 0xff && version >= 2) {
@@ -266,6 +278,7 @@ function fillColor(fill: Fill): number {
       : (fill.gradient.stops[0]?.color ?? 0xff000000);
 }
 
+/** Walked without decoding by `scanLines`, which must keep to the same layout. */
 function readLines(r: SwfReader, version: number): Line[] {
   let count = r.u8();
   if (count === 0xff && version >= 2) {
@@ -293,6 +306,7 @@ function readLines(r: SwfReader, version: number): Line[] {
  * The records from the reader's position: fill and line bit counts first,
  * then records to the end record. A style change brings new styles of the
  * shape `version`, null where records bring none (glyphs, morph shapes).
+ * `scanRecords` walks the same layout without decoding it.
  */
 export function readRecords(
   r: SwfReader,
@@ -308,11 +322,11 @@ export function readRecords(
       return { records, truncated: true };
     }
 
-    if (r.ub(1)) {
+    const head = r.ub(6);
+    if (head & 32) {
       // An edge.
-      const straight = r.ub(1);
-      const n = r.ub(4) + 2;
-      if (straight) {
+      const n = (head & 15) + 2;
+      if (head & 16) {
         const general = r.ub(1);
         const vertical = general ? 0 : r.ub(1);
         const dx = general || !vertical ? r.sb(n) : 0;
@@ -325,25 +339,24 @@ export function readRecords(
       continue;
     }
 
-    const flags = r.ub(5);
-    if (flags === 0) {
+    if (head === 0) {
       return { records, truncated: false };
     }
 
     let moveTo: { x: number; y: number } | null = null;
-    if (flags & 1) {
+    if (head & 1) {
       const n = r.ub(5);
       moveTo = { x: r.sb(n), y: r.sb(n) };
     }
 
-    const fill0 = flags & 2 ? r.ub(fillBits) : null;
-    const fill1 = flags & 4 ? r.ub(fillBits) : null;
-    const line = flags & 8 ? r.ub(lineBits) : null;
+    const fill0 = head & 2 ? r.ub(fillBits) : null;
+    const fill1 = head & 4 ? r.ub(fillBits) : null;
+    const line = head & 8 ? r.ub(lineBits) : null;
     let styles: { fills: Fill[]; lines: Line[] } | null = null;
 
     // SWF 19 gives new styles to DefineShape2 and later only, but Flash
     // reads them in a DefineShape too, as some tools write its styles.
-    if (flags & 16 && version !== null) {
+    if (head & 16 && version !== null) {
       styles = { fills: readFills(r, version), lines: readLines(r, version) };
       r.align();
       fillBits = r.ub(4);
@@ -352,6 +365,197 @@ export function readRecords(
 
     records.push({ type: "style", moveTo, fill0, fill1, line, styles });
   }
+}
+
+const NO_BITMAPS: readonly number[] = [];
+
+function skipMatrix(r: SwfReader): void {
+  r.align();
+  if (r.ub(1)) {
+    r.skipBits(r.ub(5) * 2);
+  }
+
+  if (r.ub(1)) {
+    r.skipBits(r.ub(5) * 2);
+  }
+
+  r.skipBits(r.ub(5) * 2);
+  r.align();
+}
+
+/** `readFill`'s layout, skipped but for bitmap ids; keep the two in step. */
+function scanFill(r: SwfReader, version: number, onBitmap: (id: number) => void): void {
+  const alpha = version >= 3;
+  const type = r.u8();
+  if (type === 0x00) {
+    r.pos += alpha ? 4 : 3;
+    return;
+  }
+
+  if (type === 0x10 || type === 0x12 || type === 0x13) {
+    skipMatrix(r);
+    const count = r.u8() & 0x0f;
+    r.pos += count * (alpha ? 5 : 4) + (type === 0x13 ? 2 : 0);
+    return;
+  }
+
+  onBitmap(r.u16());
+  skipMatrix(r);
+}
+
+/** `readFills`' layout, skipped but for bitmap ids. */
+function scanFills(r: SwfReader, version: number, onBitmap: (id: number) => void): void {
+  let count = r.u8();
+  if (count === 0xff && version >= 2) {
+    count = r.u16();
+  }
+
+  for (let i = 0; i < count && !r.overrun; i++) {
+    scanFill(r, version, onBitmap);
+  }
+}
+
+/** `readLines`' layout, skipped but for bitmap ids; keep the two in step. */
+function scanLines(r: SwfReader, version: number, onBitmap: (id: number) => void): void {
+  let count = r.u8();
+  if (count === 0xff && version >= 2) {
+    count = r.u16();
+  }
+
+  for (let i = 0; i < count && !r.overrun; i++) {
+    if (version < 4) {
+      r.pos += version >= 3 ? 6 : 5;
+      continue;
+    }
+
+    // LINESTYLE2: width (u16), two flag bytes (join in bits 5..4, hasFill in bit 3 of byte 1).
+    r.pos += 2;
+    const flags = r.u8();
+    r.pos++;
+    if (((flags >> 4) & 3) === 2) {
+      r.pos += 2;
+    }
+
+    if ((flags & 8) !== 0) {
+      scanFill(r, version, onBitmap);
+    } else {
+      r.pos += 4;
+    }
+  }
+}
+
+/** `readRecords`' layout, skipped but for new styles' bitmap ids; keep the two in step. */
+function scanRecords(r: SwfReader, version: number, onBitmap: (id: number) => void): void {
+  const bits = r.u8();
+  let fillBits = bits >> 4;
+  let lineBits = bits & 0x0f;
+
+  for (;;) {
+    if (r.overrun) {
+      return;
+    }
+
+    const head = r.ub(6);
+    if (head & 32) {
+      const n = (head & 15) + 2;
+      if (head & 16) {
+        r.skipBits(r.ub(1) ? n * 2 : n + 1);
+      } else {
+        r.skipBits(n * 4);
+      }
+
+      continue;
+    }
+
+    if (head === 0) {
+      return;
+    }
+
+    if (head & 1) {
+      r.skipBits(r.ub(5) * 2);
+    }
+
+    const skip = (head & 2 ? fillBits : 0) + (head & 4 ? fillBits : 0) + (head & 8 ? lineBits : 0);
+    if (skip > 0) {
+      r.skipBits(skip);
+    }
+
+    if (head & 16) {
+      scanFills(r, version, onBitmap);
+      scanLines(r, version, onBitmap);
+      const nextBits = r.u8();
+      fillBits = nextBits >> 4;
+      lineBits = nextBits & 0x0f;
+    }
+  }
+}
+
+/**
+ * Light scan of a DefineShape tag: its id, bounds and referenced bitmap ids,
+ * skipping edges without allocating style or record objects. It must agree
+ * with `readShape`, which the unit tests check on mutated bodies.
+ */
+export function scanShape(
+  bytes: Uint8Array,
+  code: number,
+  offset: number,
+  length: number,
+): ShapeSummary {
+  const version =
+    code === DefineShape ? 1 : code === DefineShape2 ? 2 : code === DefineShape3 ? 3 : 4;
+  if (
+    code !== DefineShape &&
+    code !== DefineShape2 &&
+    code !== DefineShape3 &&
+    code !== DefineShape4
+  ) {
+    throw new Error(`tag ${code} is not a shape`);
+  }
+
+  const r = new SwfReader(bytes, offset, offset + length);
+  const id = r.u16();
+  const bounds = r.rect();
+
+  let edgeBounds: Rect | null = null;
+  if (version === 4) {
+    edgeBounds = r.rect();
+    r.u8();
+  }
+
+  let bitmaps: number[] | null = null;
+  let seen: Set<number> | null = null;
+  const onBitmap = (bitmapId: number): void => {
+    if (!bitmaps) {
+      bitmaps = [bitmapId];
+      return;
+    }
+
+    // A hostile shape may name tens of thousands of bitmaps, where includes()
+    // alone would take seconds at load; past a handful, a Set keeps it linear.
+    if (seen) {
+      if (!seen.has(bitmapId)) {
+        seen.add(bitmapId);
+        bitmaps.push(bitmapId);
+      }
+
+      return;
+    }
+
+    if (bitmaps.includes(bitmapId)) {
+      return;
+    }
+
+    bitmaps.push(bitmapId);
+    if (bitmaps.length === 8) {
+      seen = new Set(bitmaps);
+    }
+  };
+
+  scanFills(r, version, onBitmap);
+  scanLines(r, version, onBitmap);
+  scanRecords(r, version, onBitmap);
+
+  return { id, bounds, edgeBounds, bitmaps: bitmaps ?? NO_BITMAPS };
 }
 
 /**

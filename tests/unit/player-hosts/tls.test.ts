@@ -17,7 +17,7 @@ import { statusOf } from "../../../packages/player-hosts/dist/tls.js";
 import { tlsCertificates } from "../../tls-certificates.ts";
 
 const certificates = tlsCertificates();
-const host = nodeSocketHost().secure;
+const host = nodeSocketHost({ sandboxType: "localTrusted" }).secure;
 assert.ok(host);
 after(certificates.dispose);
 

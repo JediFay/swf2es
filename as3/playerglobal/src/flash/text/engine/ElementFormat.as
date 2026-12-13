@@ -1,4 +1,5 @@
-// Its API as Flash Player's playerglobal declares it (tools/abc-surface/as3.ts).
+// Its API as Flash Player's playerglobal declares it (tools/abc-surface/as3.ts);
+// natives in packages/player/src/playerglobal/flash/text/engine/ElementFormat.ts.
 
 package flash.text.engine
 {
@@ -7,6 +8,23 @@ package flash.text.engine
 	{
 		public function ElementFormat(fontDescription:FontDescription = null, fontSize:Number = 12, color:uint = 0, alpha:Number = 1, textRotation:String = "auto", dominantBaseline:String = "roman", alignmentBaseline:String = "useDominantBaseline", baselineShift:Number = 0, kerning:String = "on", trackingRight:Number = 0, trackingLeft:Number = 0, locale:String = "en", breakOpportunity:String = "auto", digitCase:String = "default", digitWidth:String = "default", ligatureLevel:String = "common", typographicCase:String = "default")
 		{
+			this.fontDescription = fontDescription || new FontDescription();
+			this.fontSize = fontSize;
+			this.color = color;
+			this.alpha = alpha;
+			this.textRotation = textRotation;
+			this.dominantBaseline = dominantBaseline;
+			this.alignmentBaseline = alignmentBaseline;
+			this.baselineShift = baselineShift;
+			this.kerning = kerning;
+			this.trackingRight = trackingRight;
+			this.trackingLeft = trackingLeft;
+			this.locale = locale;
+			this.breakOpportunity = breakOpportunity;
+			this.digitCase = digitCase;
+			this.digitWidth = digitWidth;
+			this.ligatureLevel = ligatureLevel;
+			this.typographicCase = typographicCase;
 		}
 
 		public native function get alignmentBaseline():String;
@@ -85,7 +103,9 @@ package flash.text.engine
 
 		public function clone():ElementFormat
 		{
-			return new ElementFormat(fontDescription, fontSize, color, alpha, textRotation, dominantBaseline, alignmentBaseline, baselineShift, kerning, trackingRight, trackingLeft, locale, breakOpportunity, digitCase, digitWidth, ligatureLevel, typographicCase);
+			return new ElementFormat(fontDescription.clone(), fontSize, color, alpha, textRotation,
+					dominantBaseline, alignmentBaseline, baselineShift, kerning, trackingRight, trackingLeft,
+					locale, breakOpportunity, digitCase, digitWidth, ligatureLevel, typographicCase);
 		}
 	}
 }

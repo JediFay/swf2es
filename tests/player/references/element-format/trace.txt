@@ -1,0 +1,14 @@
+defaults _serif true false true
+constructor true true false
+lock true true
+clone false false true 15 11259375 1 rotate90 ascent descent -2 off 3 4 fi any lining tabular none title
+independent 15 21
+fontSize Error 2184
+color Error 2184
+kerning Error 2184
+fontDescription Error 2184
+locked Error 2184
+setter true true
+zero -Infinity -Infinity -Infinity -Infinity -Infinity
+wrong type false TypeError 1034
+wrong type true TypeError 1034

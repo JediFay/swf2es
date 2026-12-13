@@ -572,4 +572,16 @@ test("a draw plans the filters an object has now, the stage's plan only where it
   // The stage's plan is left as it was, for the stage's next frame to find the change itself.
   o.filters = [{ ...filterDefaults("glow"), blurX: 4, blurY: 4, quality: 1 }];
   assert.equal(layers.filterPlan(o, 1, 4, true), stage);
+
+  // A matrix after the glow maps the glow's rect, which the stage grows otherwise than a draw:
+  // the draw plans its own.
+  o.filters = [
+    { ...filterDefaults("glow"), blurX: 4, blurY: 4, quality: 1 },
+    filterDefaults("colorMatrix"),
+  ];
+  const boxed = layers.filterPlan(o, null, 1, false);
+  assert.ok(boxed?.differsInDraws);
+  const boxedDraw = layers.filterPlan(o, 1, 4, true);
+  assert.ok(boxedDraw?.drawing);
+  assert.notEqual(boxedDraw, boxed);
 });

@@ -35,6 +35,8 @@ export class Timers {
   private starts = 0;
   /** Set by updateAfterEvent: a timer fired between frames has the stage render after it. */
   renderAsked = false;
+  /** The URL of the SWF that scheduled the currently firing timer callback, or null outside one. */
+  activeUrl: string | null = null;
   /**
    * The timers' time with a real clock: the host's, the sum of what it
    * passed to advance() since the first call, which started it at the
@@ -203,12 +205,15 @@ export class Timers {
 
         this.now = next.due;
         next.due += next.delay;
+        const previousUrl = this.activeUrl;
+        this.activeUrl = next.callerUrl;
         try {
           this.s.rt.call(next.closure, next.object);
         } catch (error) {
           // Reported, and the timers after it and the frame still run.
           this.s.reportUncaught(error, next.closure);
         } finally {
+          this.activeUrl = previousUrl;
           // Pushed back whatever the call did, unless it stopped the timer or
           // started it anew: one whose closure throws still has its next time.
           if (!next.stopped) {
@@ -319,11 +324,14 @@ export class Timers {
         // `due` holds the time it fired by, set above.
         record.due += record.delay;
         this.renderAsked = false;
+        const previousUrl = this.activeUrl;
+        this.activeUrl = record.callerUrl;
         try {
           this.s.rt.call(record.closure, record.object);
         } catch (error) {
           this.s.reportUncaught(error, record.closure);
         } finally {
+          this.activeUrl = previousUrl;
           if (!record.stopped) {
             this.timers.push(record);
           }
@@ -361,6 +369,9 @@ export class Timers {
       seq: 0,
       order: this.starts++,
       stopped: false,
+      callerUrl: this.s.code.hasMultipleUrls()
+        ? (this.s.code.runningUrl() ?? this.activeUrl)
+        : this.s.url,
     };
     this.running.set(object, record);
     this.timers.push(record);
@@ -401,6 +412,8 @@ interface TimerRecord {
   order: number;
   /** Stopped, and so to be dropped when it surfaces; a Timer started anew gets a record of its own. */
   stopped: boolean;
+  /** The SWF that started this timer, for attributing native callbacks run from it. */
+  callerUrl: string | null;
 }
 
 /**

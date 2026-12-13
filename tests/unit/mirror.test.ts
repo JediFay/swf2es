@@ -29,6 +29,8 @@ const crossCutting: Record<string, string> = {
     "AVM1 movies an AS3 Loader holds: loads.ts with sounds.ts, AVM1's Sound and Stage, and unloads",
   "bitmap/library-bitmaps.test.ts":
     "a SWF's lossless bitmaps inflated when wanted and let go of once uploaded: timeline.ts, bitmap.ts, paints.ts",
+  "class-constructors.test.ts":
+    "one hidden class for a class's objects from compiled new, rt.construct, allocate, Event.clone and AMF",
   "playerglobal/air-only.test.ts":
     "AIR's classes on the web and in AIR: playerglobal's marks, codegen's series, lookups by name",
 };

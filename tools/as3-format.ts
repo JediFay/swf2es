@@ -2,13 +2,13 @@
 // default style: the libraries under as3/ and the tests' scripts. CI has no
 // asformat, so this stays a local step.
 //
-//   node tools/as3-format.ts        (pnpm as3:format; ASFORMAT names asformat's script)
+//   node tools/as3-format.ts        (pnpm as3:format; SWF2ES_ASFORMAT names asformat's script)
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const asformat = process.env.ASFORMAT ?? "asformat";
+const asformat = process.env.SWF2ES_ASFORMAT ?? "asformat";
 
 const LIBRARIES = ["as3/builtin/src", "as3/playerglobal/src", "as3/air/src"];
 

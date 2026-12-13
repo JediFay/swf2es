@@ -242,6 +242,12 @@ reducible control-flow graph by its dominator tree:
   `L5: { ... }`, followed by its own code;
 - a branch to a loop header is `continue L3`, to a merge node `break L5`,
   and to a block it is the only way into, that block's code in place;
+- what a loop goes on to outside it (a block, or the rest of a block after
+  its last conditional branch) is written after the loop, which the branch
+  leaves by `break L3`, or, for each exit but the first, by a `break` out
+  of a labelled block around the loop: `L5: { L3: for (;;) { ... } ... }`.
+  V8's Turbolev keeps a Number a loop carries unboxed only where nothing in
+  the loop reads it as a value, as a `return` inside it does;
 - every path ends in a branch, return or throw, so nothing falls out of a
   loop or through a case.
 
@@ -416,7 +422,10 @@ cache as the module's own names have. A key of any other type, `*` among them, i
 `rt.setKeyed`, which look at the value: a number goes the number's way,
 an object that a Dictionary has as a key is read and replaced by itself,
 and anything else, a QName and a Dictionary's key not yet there among
-them, makes the name. A name without a public namespace is a name
+them, makes the name. `delete obj[k]` with such a key is
+`rt.deleteKeyed`: a Dictionary drops an object by itself, held or not,
+with no name made, and anything else is deleted by the name it makes. A
+name without a public namespace is a name
 whatever the key, so `d.ns::[object]` is no Dictionary key there. A
 script's and a class's initializer, which avmplus interprets, keep the
 name made of the key, by which a Dictionary is asked for an object under
@@ -441,6 +450,35 @@ follow yet; `int-multiply.as` keeps to the forms it does.
 An AS3 object is a JavaScript object made from its traits' prototype,
 which `newclass` builds from the module's layout:
 
+- **Each class has a constructor of its own**, a plain JavaScript function
+  the module makes (`make`, see below) and `newclass` gives the traits'
+  prototype, so that the prototype, and all that is read through it, is
+  as it was. It is named as a stack trace names the class
+  (`flash.geom::Point`), as a heap snapshot and the console show the
+  class's objects. It sets `$d` and every slot, and every allocation of
+  the class calls it: `new` in compiled code as `new $c.$K()`, and the
+  traits' `instance()` for rt.construct, allocate, the natives and AMF,
+  so the class's objects take one hidden class, made in one allocation.
+  V8 inlines a constructor called by name at the site and removes an
+  object that does not escape, which it could not do while every class
+  was made through `instance()`'s Object.create, one site for all of them:
+  `new` of a class of a few Number slots took about half the time, in
+  Chrome 159, of objects kept or dropped alike. A class whose objects a
+  hook allocates (display objects, Error, ByteArray, Array, Vector and the
+  rest) keeps that hook, and has no constructor (`$K` null), which `new`
+  takes as its cue to call `instance()`, as does one with a slot past
+  `SPILL_SLOTS`: a constructor that returned what the hook makes cost
+  `new` of a Sprite a tenth more, an object thrown away and a call
+  through each class's own function. Object, Class and Function have
+  none either: the runtime makes their objects everywhere (object
+  literals, closures, classes), and a constructor of their own slowed
+  every `for each` of the enumeration benchmark by a few per cent. An
+  allocation path left on another shape would undo it, as the sites that
+  read the objects would see two hidden classes; so `newclass` makes the
+  constructor before the class's prototype, which is an instance of the
+  class for Date and RegExp (`tests/unit/player/class-constructors.test.ts`
+  checks that every path gives one).
+
 - **Slots** are fields named by slot id (`$0`, `$1`, ...), set to their
   initial values when the object is made, so an early bound slot is one
   property access and cannot collide with any dynamic name. They are set by
@@ -464,9 +502,14 @@ which `newclass` builds from the module's layout:
 - **`new`** of a class found in a slot is done in place where the class
   only allocates and initializes (no construct hook, not an interface,
   not uninstantiable, which the runtime marks `$new` on the class): its
-  traits' `instance()`, then its `$init` called with the arguments as
-  they are (`$binit` with them coerced, see above), so each site's
-  constructor can be inlined. Anything else goes to `rt.construct`; a
+  constructor, `new $c.$K()` (its traits' `instance()` where `$K` is
+  null), then its `$init` called with the arguments
+  as they are (`$binit` with them coerced, see above), so each site's
+  allocation and constructor can be inlined. The slots are set before the
+  AS3 constructor runs, the bases' too, so code before `super()` reads a
+  base's slots at their initial values, where avmplus sets each class's
+  own as its constructor starts and a base's read 0 or null until
+  `super()`. Anything else goes to `rt.construct`; a
   slot still empty, where avmplus' JIT binds the constructor (it takes
   the count, outside static initializers, which avmplus interprets), is
   null checked first, TypeError 1009 as avmshell's, not 1007.
@@ -578,7 +621,12 @@ runtime, `rt`, that returns:
   module's own ABC; a namespace, or a base's constant from another ABC, it
   takes from `v`, the runtime's initial values by slot. Traits without one,
   a catch scope's or past 1000 slots where V8 keeps no object fast, are set
-  by key;
+  by key. A class's instance traits of up to `SPILL_SLOTS` (900) slots also
+  have `make: (v, D) => ({"pkg::Name": function () { this.$d = null;
+  this.$n = ...; ... }})["pkg::Name"]`, which makes the class's
+  constructor, named by its key, from the same values; a dynamic class's
+  takes `(d)` and sets `this.$d = d ?? new D()`, a new DynamicProperties
+  unless `instance()` passes one;
 - **scripts**: each script's traits and initializer, run the first time
   something asks for a name it defines, as avmplus runs them.
 - **hash** and **linked**: the hash of its ABC and of the ABCs loaded

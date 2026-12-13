@@ -94,7 +94,9 @@ export function browserNavigate(): Navigate | null {
  * AS3's, under that key and AMF3_KEY. An AMF3 file under the key alone is
  * one swf2es 0.1.16 or earlier wrote, each value with AMF3 tables of its
  * own where Flash shares one writer's: it is read so, and moved on its next
- * write.
+ * write. Some values are empty, as the `#migrated` marker an AVM1 child's
+ * save is given (docs/architecture/services.md): `get` gives one back as an
+ * empty array, never null.
  */
 export interface SharedObjectStorage {
   get(key: string): Uint8Array | null;
@@ -266,6 +268,43 @@ export function serverString(
 export function hostTouchPoints(): number {
   const navigator = (globalThis as { navigator?: { maxTouchPoints?: number } }).navigator;
   return navigator?.maxTouchPoints ?? 0;
+}
+
+/**
+ * The memory flash.system.System reports, in bytes: `total` in use by the
+ * player for the SWFs (totalMemory, totalMemoryNumber), `free` held and
+ * not in use (freeMemory), `private` the whole process's (privateMemory).
+ */
+export interface MemoryUsage {
+  total: number;
+  free: number;
+  private: number;
+}
+
+/**
+ * The page's memory as the browser tells it, where it does (Chrome's
+ * performance.memory): the JavaScript heap in use as `total`, the heap
+ * held and not in use as `free`, and the whole heap as `private`, as no
+ * page sees its process's. Null elsewhere, where System reports 0. Chrome
+ * rounds the values and updates them only now and then. A host's choice,
+ * not the default: the heap is the whole page's, the player's caches and
+ * compiler among it, more than the SWF's own that Flash counted.
+ */
+export function browserMemory(): (() => MemoryUsage) | null {
+  type Heap = { usedJSHeapSize: number; totalJSHeapSize: number };
+  const performance = (globalThis as { performance?: { memory?: Heap } }).performance;
+  if (typeof performance?.memory?.usedJSHeapSize !== "number") {
+    return null;
+  }
+
+  return () => {
+    const heap = performance.memory as Heap;
+    return {
+      total: heap.usedJSHeapSize,
+      free: Math.max(0, heap.totalJSHeapSize - heap.usedJSHeapSize),
+      private: heap.totalJSHeapSize,
+    };
+  };
 }
 
 /** The host side of playerglobal's synchronous ExternalInterface protocol. */

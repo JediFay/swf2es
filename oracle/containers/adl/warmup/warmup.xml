@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<application xmlns="http://ns.adobe.com/air/application/51.5">
+  <id>swf2es-flash-warmup</id>
+  <filename>swf2es-flash-warmup</filename>
+  <versionNumber>1.0.0</versionNumber>
+  <initialWindow>
+    <content>Warmup.swf</content>
+    <visible>false</visible>
+    <renderMode>cpu</renderMode>
+  </initialWindow>
+  <supportedProfiles>extendedDesktop desktop</supportedProfiles>
+  <diagnostics><traceToConsole>true</traceToConsole></diagnostics>
+</application>

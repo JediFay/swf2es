@@ -5,7 +5,7 @@
 // message a millisecond at most (relay.ts).
 
 import { validCertificate } from "@swf2es/player-hosts/node";
-import { type IpcMainEvent, ipcMain, type WebContents } from "electron";
+import type { IpcMain, IpcMainEvent, WebContents } from "electron";
 import type { SocketEvent } from "../shared/api.js";
 import {
   type ConnectionOptions,
@@ -33,16 +33,17 @@ export function bridgeSockets(
     host: string,
     port: number,
   ) => Promise<{ address?: string; policyIgnored?: boolean } | null>,
+  ipcMain: Pick<IpcMain, "on">,
   log: ((line: string) => void) | null = null,
   data = false,
   options: ConnectionOptions = {},
-): void {
-  const pages = new Map<WebContents, Connections>();
+): () => void {
+  const pages = new Map<WebContents, { connections: Connections; relay: Relay<SocketEvent> }>();
 
   const connectionsOf = (contents: WebContents): Connections => {
     const known = pages.get(contents);
     if (known) {
-      return known;
+      return known.connections;
     }
 
     const relay = new Relay<SocketEvent>((batch) => {
@@ -65,7 +66,7 @@ export function bridgeSockets(
         relay.push(id, event);
       }
     }, options);
-    pages.set(contents, connections);
+    pages.set(contents, { connections, relay });
     // A crashed page's too: its server would otherwise keep talking to no one, for hours.
     onPageEnd(contents, (how) => {
       connections.closeAll();
@@ -135,7 +136,7 @@ export function bridgeSockets(
 
   ipcMain.on("socket:certificate", (event, id: unknown, accepted: unknown) => {
     if (trusted(event) && typeof id === "number") {
-      pages.get(event.sender)?.certificate(id, accepted === true);
+      pages.get(event.sender)?.connections.certificate(id, accepted === true);
     }
   });
 
@@ -145,13 +146,23 @@ export function bridgeSockets(
         log(socketDataLine(id, true, bytes));
       }
 
-      pages.get(event.sender)?.send(id, bytes);
+      pages.get(event.sender)?.connections.send(id, bytes);
     }
   });
 
   ipcMain.on("socket:close", (event, id: unknown) => {
     if (trusted(event) && typeof id === "number") {
-      pages.get(event.sender)?.close(id);
+      pages.get(event.sender)?.connections.close(id);
     }
   });
+
+  return () => {
+    for (const { connections, relay } of pages.values()) {
+      const closed = connections.closeAll();
+      relay.drop();
+      for (const id of closed) {
+        relay.push(id, { type: "close" });
+      }
+    }
+  };
 }

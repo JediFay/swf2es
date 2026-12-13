@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# with-xvfb <command> [args...]: runs a command on a virtual X display of
+# its own (xvfb.sh), and ends the display after it.
+set -euo pipefail
+. "$(dirname "$(readlink -f "$0")")/xvfb.sh"
+start_xvfb
+status=0
+"$@" || status=$?
+kill "$XVFB_PID" 2>/dev/null || true
+exit "$status"

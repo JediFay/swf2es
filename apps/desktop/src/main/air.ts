@@ -82,12 +82,10 @@ export function airLaunch(
   const url = `app:${pathname.split("/").map(encodeURIComponent).join("/")}${suffix}`;
 
   // Each application's own, as AIR keeps one under the user's data by its id.
-  const applicationStorage = join(
-    userData,
-    "air",
-    descriptor.id.replace(/[^\w.-]/g, "_"),
-    "Local Store",
-  );
+  const sanitizedId = descriptor.id.replace(/[^\w.-]/g, "_");
+  const storageDir =
+    sanitizedId === "" || sanitizedId === "." || sanitizedId === ".." ? "_" : sanitizedId;
+  const applicationStorage = join(userData, "air", storageDir, "Local Store");
   mkdirSync(applicationStorage, { recursive: true });
   return {
     content: resolveCase(join(application, pathname)),

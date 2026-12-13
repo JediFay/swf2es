@@ -248,6 +248,12 @@ export class TargetPool {
   /**
    * `open`'s multisampled pixels resolved into its layer's texture, its
    * first `width` by `height`, once: what reads it after reads them.
+   *
+   * The buffers are no larger than the texture (layerMsaa): ANGLE resolves a
+   * blit that covers what the open render pass drew, as a layer's scissored
+   * clear and draws make it, in that pass, the texture its resolve
+   * attachment, and SwiftShader then resolves the buffers' whole extent into
+   * it, past the end of a smaller one (Chrome 159 crashed its GPU process).
    */
   resolve(open: Open, width: number, height: number): void {
     const msaa = open.msaa;
@@ -274,13 +280,15 @@ export class TargetPool {
 
   /**
    * Multisampled buffers to draw `layer` into at `wanted` samples, as many
-   * as fit, reusing its size or a slightly larger buffer; none where it
-   * takes none, its own stencil then made if it has none.
+   * as fit, reusing its size or a slightly larger buffer no larger than its
+   * texture; none where it takes none, its own stencil then made if it has
+   * none.
    */
   layerMsaa(layer: Layer, wanted: number): Multisampled | null {
     const samples = fittingSamples(layer.width, layer.height, wanted);
     // The resolve copies only the layer's rectangle. A larger MSAA buffer can serve it,
-    // but bounding its area avoids clearing a large page for a small layer.
+    // but bounding its area avoids clearing a large page for a small layer. It is no larger
+    // than the texture it resolves into (resolve).
     const kept =
       samples > 1
         ? (this.freeMsaa.take(layer.width, layer.height, samples) ??
@@ -289,6 +297,8 @@ export class TargetPool {
             layer.height,
             samples,
             layer.width * layer.height * 2,
+            layer.textureWidth,
+            layer.textureHeight,
           ))
         : null;
     if (kept) {

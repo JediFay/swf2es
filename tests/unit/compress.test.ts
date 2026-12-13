@@ -12,6 +12,7 @@ import {
   lzmaEncode,
   MEMORY_KEPT,
   memoryInUse,
+  NO_MEMORY,
   pngEncode,
   TRUNCATED,
 } from "../../packages/native/dist/compress/index.js";
@@ -441,4 +442,45 @@ test("an instance whose call threw is let go", () => {
   assert.ok(memoryInUse() > 0);
   assert.throws(() => inflate(null as unknown as Uint8Array, false, 100), TypeError);
   assert.equal(memoryInUse(), 0);
+});
+
+test("negative and NaN inflate/lzma limits clamp to zero rather than wrapping to 4 GiB", () => {
+  const z = deflate(sample(64), 6, false);
+  const l = lzmaEncode(sample(64));
+  for (const bad of [-1, -1000, Number.NaN]) {
+    const inflated = inflate(z, false, bad);
+    assert.equal(inflated.bytes.length, 0);
+    assert.equal(inflated.status, FULL);
+    const decoded = lzmaDecode(l, 0, 13, bad);
+    assert.equal(decoded.bytes.length, 0);
+  }
+});
+
+test("pngEncode rejects malformed dimensions, channels and 32-bit size overflows", async () => {
+  assert.throws(() => pngEncode(new Uint32Array(0), 0, 1, 4, 6, true), RangeError);
+  assert.throws(() => pngEncode(new Uint32Array(0), 1, 0, 4, 6, true), RangeError);
+  assert.throws(() => pngEncode(new Uint32Array(1), 2, 2, 4, 6, true), RangeError);
+  assert.throws(() => pngEncode(new Uint32Array(4), 2, 2, 2 as 3, 6, true), RangeError);
+  assert.throws(() => pngEncode(new Uint32Array(4), 2, 2, 4, 10, true), RangeError);
+
+  // Directly exercise the Wasm export with dimensions that would overflow 32-bit arithmetic.
+  const module = await WebAssembly.compile(Buffer.from(binary, "base64"));
+  const instance = await WebAssembly.instantiate(module);
+  const exports = instance.exports as {
+    reset(): void;
+    pngEncode(
+      input: number,
+      width: number,
+      height: number,
+      channels: number,
+      level: number,
+      filter: number,
+    ): number;
+  };
+  exports.reset();
+  assert.equal(exports.pngEncode(16, 0x40000000, 1, 4, 6, 1), CORRUPT);
+  exports.reset();
+  assert.equal(exports.pngEncode(16, 0x10000000, 1, 4, 6, 1), NO_MEMORY);
+  exports.reset();
+  assert.equal(exports.pngEncode(16, 0x10000, 0x10000, 4, 6, 1), NO_MEMORY);
 });

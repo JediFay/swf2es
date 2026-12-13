@@ -3,7 +3,7 @@
 // display.js and player.js leave the renderer out.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bounds, toStage } from "../../../../packages/player/dist/display/bounds.js";
+import { bitmapEdges, bounds, toStage } from "../../../../packages/player/dist/display/bounds.js";
 import {
   ButtonObject,
   Clips,
@@ -661,8 +661,75 @@ test("a scrolled object's bounds are its scroll's size at its origin, and its po
   assert.deepEqual(bounds(child, true), { xMin: 0, yMin: 0, xMax: 50, yMax: 40 });
   assert.deepEqual(toStage(child, null), { a: 2, b: 0, c: 0, d: 2, tx: 80, ty: 10 });
   // Its parent's bounds hold the rectangle where the object lies, not where its points shift to:
-  // it is drawn there, and Flash's getBounds of the parent answers so (the case draw-clips).
+  // it is drawn there, and Flash's getBounds of the parent answers so (the player case
+  // scroll-bounds).
   assert.deepEqual(bounds(parent, true), { xMin: 100, yMin: 50, xMax: 200, yMax: 130 });
+});
+
+test("adl's bitmap of a filtered object reaches a pixel past it where a Shape in it reaches its right or bottom edge", () => {
+  // What `d` draws of its own: a rectangle from (x, y).
+  const draws = (d: DisplayObject, w: number, h: number, x = 0, y = 0) => {
+    d.drawing = { bounds: () => ({ xMin: x, yMin: y, xMax: x + w, yMax: y + h }) } as never;
+    return d;
+  };
+  const shape = (w: number, h: number, x = 0, y = 0) => {
+    const s = draws(new Shape(), w, h);
+    s.setMatrix({ a: 1, b: 0, c: 0, d: 1, tx: x, ty: y });
+    return s;
+  };
+  const holding = (...children: DisplayObject[]) => {
+    const c = new Container();
+    for (let i = 0; i < children.length; i++) {
+      c.addChildAt(children[i], i);
+    }
+
+    return c;
+  };
+  // Past the solid layer's rectangle, the other one's and the ShaderFilter's, right and bottom.
+  const past = (d: DisplayObject) => {
+    const edges = bitmapEdges(d);
+    return [...edges.solid, ...edges.edge, ...edges.whole];
+  };
+
+  const shapePixel = [1, 1, 1, 1, 0, 0];
+  const none = [0, 0, 0, 0, 0, 0];
+  assert.deepEqual(past(shape(20, 20)), shapePixel);
+  assert.deepEqual(past(draws(new Container(), 20, 20)), none);
+  assert.deepEqual(past(holding(shape(20, 20))), shapePixel);
+  assert.deepEqual(past(holding(holding(shape(20, 20)))), shapePixel);
+  // Over a container's own drawing, only where the Shape reaches its edge.
+  assert.deepEqual(past(draws(holding(shape(10, 10, 10, 10)), 20, 20)), shapePixel);
+  assert.deepEqual(past(draws(holding(shape(10, 10)), 20, 20)), none);
+  assert.deepEqual(past(draws(holding(shape(10, 20, 10)), 20, 20)), [1, 1, 1, 1, 0, 0]);
+  assert.deepEqual(past(draws(holding(shape(20, 10, 0, 10)), 21, 20)), [0, 1, 0, 1, 0, 0]);
+  // Measured in the filtered object's space, a scaled container's Shape's pixel one of its own.
+  const scaled = holding(shape(10, 10));
+  scaled.setMatrix({ a: 2, b: 0, c: 0, d: 2, tx: 0, ty: 0 });
+  assert.deepEqual(past(holding(scaled)), shapePixel);
+  // Fractional edges: adl's bitmap from the pixel the left edge lies on to the one the right one
+  // does, past the solid layer's width rounded up; a Shape's pixel only from 5/8 of one on.
+  assert.deepEqual(past(holding(shape(20, 20, 0.5, 0.5))), [1, 1, 0, 0, 0, 0]);
+  assert.deepEqual(past(draws(new Container(), 20, 20, 0.5, 0.5)), [1, 1, 0, 0, 0, 0]);
+  assert.deepEqual(past(holding(shape(20, 20, 0.7, 0.7))), [2, 2, 1, 1, 1, 1]);
+  assert.deepEqual(past(holding(shape(19.5, 19.5))), none);
+  assert.deepEqual(past(draws(holding(shape(20, 20)), 20.6, 20.6)), none);
+  assert.deepEqual(past(new Container()), none);
+  // Where the edges land in the target: turned 30°, a square of 20 reaches 17.3 right of its
+  // origin and 27.3 below it, short of 5/8 of a pixel past both; scaled 1.04, 20.8, past it.
+  const turn = Math.PI / 6;
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+  const turned = (d: DisplayObject) => bitmapEdges(d, cos, sin, -sin, cos).solid;
+  assert.deepEqual(turned(shape(20, 20)), [0, 0]);
+  assert.deepEqual(turned(holding(shape(20, 20))), [0, 0]);
+  const square = shape(20, 20);
+  assert.equal(bitmapEdges(square, 1.04, 0, 0, 1.04).solid[0], 1);
+  assert.equal(bitmapEdges(square, 1.02, 0, 0, 1.02).solid[0], 0);
+  // Measured again for another transform, not taken from the last.
+  assert.equal(bitmapEdges(square).solid[0], 1);
+  // At 4 target pixels a stage pixel, the other rectangle ends at 20.5 for an edge at 20.4, half a
+  // pixel short of adl's bitmap of 21.
+  assert.deepEqual(bitmapEdges(square, 1.02, 0, 0, 1.02, 4).edge, [0.5, 0.5]);
+  assert.deepEqual(bitmapEdges(square, 1, 0, 0, 1, 4).edge, [1, 1]);
 });
 
 test("a container's frame children are its own children, a leaf's one empty list for all", () => {

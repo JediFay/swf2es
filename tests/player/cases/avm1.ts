@@ -1671,6 +1671,44 @@ function avm1LoadedBroadcasters(): PlayerCase {
   };
 }
 
+// A SWF 8 movie that loads another beside it, each opening SharedObjects
+// (avm1/shared-object-child-keys.as and its -child.as).
+function avm1SharedObjectChildKeys(): PlayerCase {
+  const movie = (name: string) =>
+    w.swf({
+      version: 8,
+      width: 40,
+      height: 40,
+      frameRate: 24,
+      frameCount: 1,
+      tags: [
+        w.fileAttributes(false),
+        w.backgroundColor(0xffffff),
+        w.doAction([
+          ...script(
+            readFileSync(new URL(`../avm1/${name}.as`, import.meta.url), "utf8"),
+            8,
+          )(flashAssembler())
+            .end()
+            .bytes(),
+        ]),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+
+  return {
+    name: "avm1-shared-object-child-keys",
+    swf: movie("shared-object-child-keys"),
+    files: { "shared-object-child-keys-child.swf": movie("shared-object-child-keys-child") },
+    traced: true,
+    frames: 8,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  };
+}
+
 function avm1Drawing(version: number): Uint8Array {
   return w.swf({
     version,
@@ -4382,6 +4420,7 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     ),
   ),
   avm1LoadedBroadcasters(),
+  avm1SharedObjectChildKeys(),
   // Alone: Flash keeps what a connected stream adds to NetStream's prototype.
   ...[5, 6, 7, 8].map(
     (version): PlayerCase => ({
@@ -4456,9 +4495,9 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     traced: true,
     frames: 2,
     capture: [2],
-    // As the AS3 filters case: the page blurs at four samples a pixel, adl whole pixels.
+    // As the AS3 filters case: within 1 a channel.
     tolerance: 8,
-    maxOutliers: 40,
+    maxOutliers: 0,
   },
   {
     name: "avm1-clip-properties",

@@ -21,6 +21,7 @@ import {
   nativeMemory,
   Player,
   Scripting,
+  type WebSocketHost,
   type WorkerHost,
 } from "@swf2es/player";
 import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
@@ -121,6 +122,8 @@ export interface Session {
   /** The AIR application it plays (`loadAir`), its hosts made for this element; null for a SWF. */
   air: {
     app: AirApp;
+    /** Whether AIR mode came from auto-promoting a standalone SWF rather than loadAir(). */
+    auto: boolean;
     application: AirApplication;
     fileSystem: FileSystemHost;
     /** What it writes, and its EncryptedLocalStore, each read back from IndexedDB once `ready`. */
@@ -231,6 +234,7 @@ export class Swf2esPlayerElement extends ElementBase {
       UNMUTE_STYLE +
       METER_STYLE;
     this.#sizing = document.createElement("style");
+    this.#sizing.textContent = ":host {}";
     this.#box = document.createElement("div");
     this.#box.className = "box";
     shadow.append(style, this.#sizing, this.#box);
@@ -492,6 +496,8 @@ export class Swf2esPlayerElement extends ElementBase {
       setAttribute(this, "tabindex", "0");
     }
 
+    this.#size();
+
     const src = attribute(this, "src");
     if (src && !this.#session) {
       void this.#load(src);
@@ -556,6 +562,10 @@ export class Swf2esPlayerElement extends ElementBase {
    * or the SWF's bytes. Resolves once it plays, and rejects with what kept
    * it from playing, as `ready` does; a load asked for before it played
    * settles it in its place.
+   *
+   * Bytes loads without an explicit `base` and `blob:` URLs are treated as
+   * opaque by `allowscriptaccess="sameDomain"`; only `always` (or an explicit
+   * same-origin `base` for bytes) allows `ExternalInterface` and `fscommand`.
    */
   load(source: SwfSource): Promise<void> {
     return this.#load(source);
@@ -598,7 +608,11 @@ export class Swf2esPlayerElement extends ElementBase {
       audioBlocked: false,
     };
     if (source instanceof AirApp) {
-      this.#playAsAir(session, source, args, keep);
+      this.#playAsAir(session, source, args, {
+        keepFiles: keep,
+        keepItems: true,
+        auto: false,
+      });
     }
 
     this.#session = session;
@@ -609,9 +623,15 @@ export class Swf2esPlayerElement extends ElementBase {
 
   /**
    * `session` playing `app`, with `args` its launch's arguments and this
-   * element its window, its files kept in IndexedDB where `keep`.
+   * element its window, its files kept in IndexedDB where `keepFiles` and
+   * its EncryptedLocalStore items kept where `keepItems`.
    */
-  #playAsAir(session: Session, app: AirApp, args: readonly string[], keep: boolean): void {
+  #playAsAir(
+    session: Session,
+    app: AirApp,
+    args: readonly string[],
+    options: { keepFiles: boolean; keepItems: boolean; auto: boolean },
+  ): void {
     const exit = (code: number) => {
       // After the script that called it, which a destroy would pull from under it.
       queueMicrotask(() => {
@@ -621,10 +641,11 @@ export class Swf2esPlayerElement extends ElementBase {
         }
       });
     };
-    const files = airFiles(app.descriptor.id, AIR_DIRECTORIES, keep);
-    const items = airItems(app.descriptor.id);
+    const files = airFiles(app.storageId, AIR_DIRECTORIES, options.keepFiles);
+    const items = airItems(app.storageId, options.keepItems);
     session.air = {
       app,
+      auto: options.auto,
       application: app.application(elementWindow(this, app.descriptor.title), args, exit),
       fileSystem: app.fileSystem(files.files),
       files: files.files,
@@ -641,10 +662,14 @@ export class Swf2esPlayerElement extends ElementBase {
     try {
       const pageUrl = document.baseURI;
       const base = attribute(this, "base");
+      const explicitBase = relativeBase(base, null, pageUrl, "movie");
       let bytes: Uint8Array;
       let url: string;
       // From the URL it came from, where it came from one.
       let fetched: string | null = null;
+      // Bytes loads without an explicit `base` keep `pageUrl` for SharedObject,
+      // loaderInfo and LocalConnection, while #access treats that URL as opaque.
+      let opaqueUrl: string | null = null;
       if (session.air) {
         // The content SWF, by the app: URL adl names it with.
         const content = session.air.app.descriptor.content;
@@ -658,7 +683,10 @@ export class Swf2esPlayerElement extends ElementBase {
       } else {
         // A copy: the page may reuse its buffer; its URL is `base`'s, else the page's.
         bytes = new Uint8Array(source instanceof Uint8Array ? source : new Uint8Array(source));
-        url = relativeBase(base, null, pageUrl, "movie") ?? pageUrl;
+        url = explicitBase ?? pageUrl;
+        if (explicitBase === null) {
+          opaqueUrl = url;
+        }
       }
 
       if (!current()) {
@@ -684,8 +712,16 @@ export class Swf2esPlayerElement extends ElementBase {
       // A SWF that names what only AIR has plays as an AIR application, as
       // adl would run it, rather than fail as Flash Player's plugin does.
       if (!session.air && !configuration().air && isAs3(swf) && namesAir(swf)) {
-        const app = airAppForSwf(bytes, url);
-        this.#playAsAir(session, app, [], true);
+        const fetchedHttp = isHttpUrl(fetched) ? fetched : null;
+        // Pass "" when no http/https URL or base was given so airAppForSwf uses its defaults.
+        const appUrl = fetchedHttp ?? (isHttpUrl(explicitBase) ? explicitBase : "");
+        const persistent = fetchedHttp !== null;
+        const app = airAppForSwf(bytes, appUrl);
+        this.#playAsAir(session, app, [], {
+          keepFiles: persistent,
+          keepItems: persistent,
+          auto: true,
+        });
         url = `app:/${encodeURIComponent(app.descriptor.content)}`;
       }
 
@@ -739,6 +775,7 @@ export class Swf2esPlayerElement extends ElementBase {
           url,
           baseUrl,
           pageUrl,
+          opaqueUrl,
           host,
           swf.header.version,
         );
@@ -777,7 +814,7 @@ export class Swf2esPlayerElement extends ElementBase {
         // fscommand, getURL and ExternalInterface reach the page as an AS3
         // SWF's do: "quit" goes to the page, as a plug-in's did, and stops
         // nothing.
-        const { internal, offline, allows, objectID } = this.#access(pageUrl);
+        const { internal, offline, allows, objectID } = this.#access(pageUrl, opaqueUrl);
         avm1 = new Avm1(codegen, {
           url,
           parameters: parseFlashVars(attribute(this, "flashvars")),
@@ -932,16 +969,18 @@ export class Swf2esPlayerElement extends ElementBase {
     url: string,
     base: string | null,
     pageUrl: string,
+    opaqueUrl: string | null,
     workerHost: WorkerHost | null,
     swfVersion: number,
   ): Scripting {
-    const { internal, offline, allows, objectID } = this.#access(pageUrl);
+    const { internal, offline, allows, objectID } = this.#access(pageUrl, opaqueUrl);
     const scripting = new Scripting(codegen, {
       url,
       base: base ?? undefined,
       parameters: parseFlashVars(attribute(this, "flashvars")),
       fetch: fetchFor(session, offline),
       loadPolicyFile: configuration().loadPolicyFile,
+      memory: configuration().memory ?? null,
       sandboxType: session.air ? "application" : configuration().sandboxType,
       // An AIR application's: AIR's API, its application and its file system.
       air: session.air !== null || !!configuration().air,
@@ -949,7 +988,7 @@ export class Swf2esPlayerElement extends ElementBase {
       fileSystem: session.air?.fileSystem ?? configuration().air?.fileSystem,
       encryptedStore: session.air?.items ?? configuration().air?.encryptedStore,
       socket: offline ? undefined : socketHost(),
-      webSocket: offline ? null : configuration().webSockets,
+      webSocket: this.#webSocket(session, offline),
       capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
       navigate: internal ? null : undefined,
       fileHost: configuration().fileHost,
@@ -976,6 +1015,24 @@ export class Swf2esPlayerElement extends ElementBase {
     }
 
     return scripting;
+  }
+
+  /** The WebSocketHost for `session`: null when offline or auto-promoted AIR without opt-in. */
+  #webSocket(session: Session, offline: boolean): WebSocketHost | null | undefined {
+    if (offline) {
+      return null;
+    }
+
+    const configured = configuration().webSockets;
+    if (configured !== undefined) {
+      return configured;
+    }
+
+    if (session.air?.auto && !configuration().autoAirWebSockets) {
+      return null;
+    }
+
+    return undefined;
   }
 
   /**
@@ -1077,7 +1134,7 @@ export class Swf2esPlayerElement extends ElementBase {
     leave(exit);
     return {
       allowed: (interactive) =>
-        session.air !== null ||
+        (session.air !== null && !session.air.auto) ||
         attribute(this, interactive ? "allowfullscreeninteractive" : "allowfullscreen")
           ?.trim()
           .toLowerCase() === "true",
@@ -1129,7 +1186,10 @@ export class Swf2esPlayerElement extends ElementBase {
   }
 
   /** What the element's attributes let a SWF reach of its page and the network. */
-  #access(pageUrl: string): {
+  #access(
+    pageUrl: string,
+    opaqueUrl: string | null,
+  ): {
     internal: boolean;
     offline: boolean;
     allows: (swfUrl: string) => boolean;
@@ -1144,7 +1204,13 @@ export class Swf2esPlayerElement extends ElementBase {
       internal,
       offline: networking === "none",
       // Asked of the calling SWF, as Flash asked: a child from another origin is not the main SWF.
-      allows: (swfUrl) => !internal && scriptAccess(access, swfUrl, pageUrl),
+      allows: (swfUrl) =>
+        !internal &&
+        scriptAccess(
+          access,
+          opaqueUrl !== null && swfUrl === opaqueUrl ? "about:blank" : swfUrl,
+          pageUrl,
+        ),
       objectID: idOf(this) || attribute(this, "name") || null,
     };
   }
@@ -1237,16 +1303,32 @@ export class Swf2esPlayerElement extends ElementBase {
   /** The element's size: its width and height attributes, else its SWF's stage, else Flash's default stage. */
   #size(): void {
     const [w, h] = this.#stageSize ?? [550, 400];
-    const width = cssLength(attribute(this, "width")) ?? `${w}px`;
-    const height = cssLength(attribute(this, "height")) ?? `${h}px`;
+    const width = cssLength(attribute(this, "width"));
+    const height = cssLength(attribute(this, "height"));
 
     // A host can fit the authored rectangle independently of its embedding dimensions.
     // With no positive rectangle, var() uses the host's fallback for both axes.
     const sized = !!this.#stageSize && w > 0 && h > 0;
-    this.#sizing.textContent =
-      `:host { width: ${width}; height: ${height};` +
-      ` --swf2es-stage-width: ${sized ? `${w}px` : "initial"};` +
-      ` --swf2es-stage-height: ${sized ? `${h}px` : "initial"} }`;
+    const rule = this.#sizing.sheet?.cssRules[0];
+    if (!rule || !("style" in rule)) {
+      return;
+    }
+
+    const style = (rule as CSSStyleRule).style;
+    // Apply the fallback first so CSSOM ignores invalid attribute values without
+    // leaving a previous width or height behind, and cannot break out of :host {}.
+    style.setProperty("width", `${w}px`);
+    if (width !== null) {
+      style.setProperty("width", width);
+    }
+
+    style.setProperty("height", `${h}px`);
+    if (height !== null) {
+      style.setProperty("height", height);
+    }
+
+    style.setProperty("--swf2es-stage-width", sized ? `${w}px` : "initial");
+    style.setProperty("--swf2es-stage-height", sized ? `${h}px` : "initial");
   }
 
   /**
@@ -1299,6 +1381,20 @@ export class Swf2esPlayerElement extends ElementBase {
       session.audioBlocked = false;
       dispatch(this, new Event("audiounblocked"));
     }
+  }
+}
+
+/** Whether `value` parses as an http: or https: URL. */
+function isHttpUrl(value: string | null): value is string {
+  if (value === null) {
+    return false;
+  }
+
+  try {
+    const protocol = new URL(value).protocol;
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
   }
 }
 

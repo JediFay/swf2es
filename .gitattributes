@@ -4,3 +4,6 @@
 packages/*/src/**/*-library.ts linguist-generated
 packages/*/src/**/*.generated.ts linguist-generated
 packages/native/src/*/binary.ts linguist-generated
+
+# Copied into the Flash runtimes' images and hashed into their tags: LF everywhere.
+oracle/containers/** text eol=lf

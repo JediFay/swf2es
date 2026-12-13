@@ -25,6 +25,7 @@
     "oracle:pull": "node oracle/oracle.ts --pull",
     "oracle:abcdump": "node oracle/oracle.ts --abcdump",
     "oracle:cases": "node oracle/cases.ts",
+    "flash:build": "node oracle/containers.ts --build",
     "as3": "pnpm as3:builtin && pnpm as3:playerglobal && pnpm as3:air",
     "as3:builtin": "node tests/libraries/float.ts --update",
     "as3:playerglobal": "node tools/playerglobal.ts --check --update && node tools/as3-types.ts --update",
@@ -34,6 +35,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.5.14",
     "@types/node": "^24.19.0",
+    "playwright-core": "1.65.2",
     "typescript": "^7.0.2"
   },
   "workspaces": [
