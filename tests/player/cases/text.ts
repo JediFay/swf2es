@@ -1306,6 +1306,15 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "text-line-validation",
+    swf: (abc) => bare(abc, 1, "TextLineValidation"),
+    script: "TextLineValidation",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "text-boundaries",
     swf: (abc) => bare(abc, 1, "TextBoundaries"),
     script: "TextBoundaries",
