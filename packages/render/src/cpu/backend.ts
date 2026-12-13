@@ -725,6 +725,11 @@ export class CpuBackend implements Backend {
         samples,
         over,
       );
+    } catch (error) {
+      // The walk or the destination allocation can fail after begin and
+      // before finish has a chance to release the geometry and textures.
+      this.kernel.cancel();
+      throw error;
     } finally {
       // There may never be another draw to replace a filtered layer or
       // drain the registry's removals. Drop these references even on refusal.

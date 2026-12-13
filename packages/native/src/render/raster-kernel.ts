@@ -780,6 +780,11 @@ export class RasterKernel {
     }
   }
 
+  /** Drop a draw that the caller could not finish, releasing its inputs immediately. */
+  cancel(): void {
+    this.forget();
+  }
+
   /**
    * The draw begun, drawn: its pixels into `into`, the target's width
    * times its height of premultiplied ARGB, row by row. False, and `into`

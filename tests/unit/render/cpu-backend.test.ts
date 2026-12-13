@@ -615,9 +615,9 @@ test("the filtered outputs must fit together before any is drawn or a source rea
   }
 });
 
-test("neither completed nor refused draws retain the output of a filter", () => {
+test("the output of a filter is let go even on refusal or exception", () => {
   for (const held of [true, false]) {
-    for (const fail of [false, true]) {
+    for (const result of ["success", "refusal", "exception"]) {
       const f = frame();
       const layer = f.scene.layerBegin(3);
       f.scene.layerRect(layer, 0, 0, 6, 6);
@@ -632,25 +632,47 @@ test("neither completed nor refused draws retain the output of a filter", () => 
 
       f.filters.add(BLUR, [2, 2, 1, 1]);
       f.scene.layerEnd(NORMAL, -1, f.filters.close());
-      if (fail) {
+      if (result === "refusal") {
         // A malformed fill refuses the outer draw after making the filtered texture.
         fill(f, { ...rectangle(1, 1, 2, 2), colors: new Uint32Array(2) });
       }
 
-      const pixels = draw(f, 6, 6);
+      if (result === "exception") {
+        // Fail the destination allocation after the layer has been named to the kernel.
+        const original = globalThis.Uint32Array;
+        try {
+          globalThis.Uint32Array = new Proxy(original, {
+            construct(target, args) {
+              if (args[0] === 17 * 19) {
+                throw new RangeError("test allocation");
+              }
+              return Reflect.construct(target, args);
+            },
+          });
+          assert.throws(() => draw(f, 17, 19), /test allocation/);
+        } finally {
+          globalThis.Uint32Array = original;
+        }
+      } else {
+        const pixels = draw(f, 6, 6);
+        assert.equal(pixels[3 * 6 + 3], result === "success" ? WHITE : 0);
+      }
+
       assert.equal(
         f.commands.ops.some((op, i) => i % 4 === 0 && i < f.commands.length * 4 && op === HELD),
         held,
       );
-      assert.equal(pixels[3 * 6 + 3], fail ? 0 : WHITE);
-      assert.equal(f.backend.refused, fail ? 1 : 0);
+      assert.equal(f.backend.refused, result === "refusal" ? 1 : 0);
       assert.equal(f.backend.textureBytes, 0);
       const backend = f.backend as unknown as {
         heldOutputs: unknown[];
         layerOutputs: Map<number, unknown>;
+        kernel: { named: Map<number, unknown>; textures: unknown[] };
       };
       assert.equal(backend.heldOutputs.length, 0);
       assert.equal(backend.layerOutputs.size, 0);
+      assert.equal(backend.kernel.named.size, 0);
+      assert.ok(backend.kernel.textures.every((texture) => !texture));
       f.backend.destroy();
     }
   }
