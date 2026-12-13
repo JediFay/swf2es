@@ -527,7 +527,8 @@ export function compose(
 
   // Only allocate runs for text that stayed on this line. A soft wrap
   // can discard a partial word spanning several formatted elements.
-  cursor?.rewind(root, true);
+  const mirrors = block.$hasMirrors !== false;
+  cursor?.rewind(root, mirrors);
   let atom = 0;
   while (atom < line.count) {
     const child = cursor ? cursor.seek(line.starts[atom]) : root;
@@ -538,7 +539,7 @@ export function compose(
     // AIR gives every mirrored group a separate region on each leaf,
     // from the outside in. Only the final pass knows which leaves fit.
     const groups = cursor?.mirrorGroups;
-    const mirrored = child.$eventMirror;
+    const mirrored = mirrors && child.$eventMirror;
     const first = atom;
     if (child.$traits.name === "flash.text.engine::GraphicElement") {
       if (cursor) {

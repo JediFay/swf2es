@@ -19,10 +19,13 @@ released true true true true true
 2160
 again false true true true
 blank null false false
-removed null invalid
+shared true
+removed null invalid emergency
 replaced [object TextLineMirrorRegion] true
-removed null invalid
+removed null invalid success
 removed all null
+late null
+refreshed [object TextLineMirrorRegion]
 listens true true
 first added true true 2 false true false
 last added true true 2 false true false

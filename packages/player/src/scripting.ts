@@ -220,6 +220,9 @@ export class Scripting {
   hostCalls = 0;
   /** Calls to an event's updateAfterEvent, and Stage.color set: a redraw asked for before the next frame. */
   updates = 0;
+  /** Mirrors can change while a TextLine removes its old children.
+   * Shared elements need one counter across all their text blocks. */
+  mirrorChanges = 0;
   /** The requests already prepared by a frame or an intermediate render. */
   private renderedUpdates = 0;
   /** How many goto cycles run inside one another now. */

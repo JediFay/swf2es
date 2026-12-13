@@ -90,11 +90,13 @@ package
 			var text:TextElement = new TextElement("hi", format, mirror);
 			var group:GroupElement = new GroupElement(new <ContentElement>[text]);
 			var block:TextBlock = new TextBlock(group);
-			var line:TextLine = block.createTextLine();
+			var shared:TextBlock = new TextBlock(group);
+			var line:TextLine = block.createTextLine(null, 1, 0, true);
+			trace("shared", text.textBlock === shared);
 			var child:Sprite = new Sprite();
 			child.addEventListener(Event.REMOVED, function(event:Event):void
 			{
-				trace("removed", line.mirrorRegions, line.validity);
+				trace("removed", line.mirrorRegions, line.validity, block.textLineCreationResult);
 				text.eventMirror = null;
 				group.eventMirror = group.eventMirror ? null : other;
 			});
@@ -104,6 +106,12 @@ package
 			line.addChild(child);
 			block.recreateTextLine(line);
 			trace("removed all", line.mirrorRegions);
+
+			shared.createTextLine();
+			text.eventMirror = mirror;
+			trace("late", shared.createTextLine().mirrorRegions);
+			shared.releaseLineCreationData();
+			trace("refreshed", shared.createTextLine().mirrorRegions);
 		}
 
 		private function broadcasts():void

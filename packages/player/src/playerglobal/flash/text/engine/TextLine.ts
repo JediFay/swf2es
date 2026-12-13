@@ -66,7 +66,7 @@ function resetLine(s: Scripting, line: Value, block: Value, data: ComposedLine):
   display.line = data;
   display.invalidate(CONTENT);
   if (display.children.length) {
-    const changes = block.$mirrorChanges;
+    const changes = s.mirrorChanges;
     s.rt.callProperty(line, s.rt.publicName("removeChildren"));
     // A REMOVED handler may have released earlier lines, putting this
     // one into an invalid suffix just before it becomes valid again.
@@ -76,7 +76,8 @@ function resetLine(s: Scripting, line: Value, block: Value, data: ComposedLine):
     }
 
     if (
-      changes !== block.$mirrorChanges &&
+      changes !== s.mirrorChanges &&
+      block.$hasMirrors !== false &&
       line.$lineList === block &&
       !refreshMirrors(block, data)
     ) {
