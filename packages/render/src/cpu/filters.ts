@@ -19,7 +19,6 @@ import {
   GRADIENT,
 } from "../filters.js";
 import type { TextureData, Textures } from "../textures.js";
-import { fits } from "./texture.js";
 
 /**
  * Where adl's offsets in 256ths run out, as the player's applyFilter has
@@ -121,7 +120,14 @@ function textureRuns(
     return true;
   }
 
-  if (!fits(data) || data.ramp || (width > 0 && (data.width !== width || data.height !== height))) {
+  // A map goes through displace.zig in tiles. Its sides can be as
+  // long as a BitmapData's, past the fill sampler's 32767.
+  if (
+    data.source ||
+    data.ramp ||
+    !(data.width >= 1 && data.height >= 1 && data.width <= 2 ** 27 && data.height <= 2 ** 27) ||
+    (width > 0 && (data.width !== width || data.height !== height))
+  ) {
     return false;
   }
 
@@ -130,13 +136,9 @@ function textureRuns(
     needed.push(id);
     return true;
   }
-  return (
-    data.width >= 1 &&
-    data.height >= 1 &&
-    (pixels
-      ? pixels instanceof Uint8Array && pixels.length >= data.width * data.height * 4
-      : data.fill !== null)
-  );
+  return pixels
+    ? pixels instanceof Uint8Array && pixels.length >= data.width * data.height * 4
+    : data.fill !== null;
 }
 
 /**

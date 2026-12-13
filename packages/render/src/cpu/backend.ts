@@ -62,7 +62,6 @@ import {
 } from "../scene.js";
 import { LINE_TEXELS, type TextureData, type Textures } from "../textures.js";
 import { chainRuns, runChain } from "./filters.js";
-import { fits } from "./texture.js";
 
 /**
  * The widest or tallest target the raster kernel draws, in samples
@@ -1749,6 +1748,22 @@ export class CpuBackend implements Backend {
 
     return true;
   }
+}
+
+/** The widest and tallest texture the kernel reads (raster.zig's max_texture). */
+const TEXTURE_SIDE = 32767;
+
+/** Check before recovering any pixels, since a source may require a GPU readback. */
+function fits(texture: TextureData): boolean {
+  const { width, height } = texture;
+  return (
+    !texture.source &&
+    width >= 1 &&
+    height >= 1 &&
+    width <= TEXTURE_SIDE &&
+    height <= TEXTURE_SIDE &&
+    (texture.line === undefined || (width === LINE_TEXELS && height === 1))
+  );
 }
 
 /**

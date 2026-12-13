@@ -381,3 +381,33 @@ test("a chain the CPU does not run, or at other units, is refused", () => {
     assert.equal(chainRuns(filters, chain, textures), false, `chain ${chain}`);
   }
 });
+
+test("the displacement kernel reads a thin map wider than a raster fill accepts", () => {
+  const kernel = new BitmapKernel();
+  const r = random(SEED);
+  const { f } = randomFilter(r, "displacementMap");
+  f.mapPoint = [0, 0];
+  f.scaleX = 8;
+  f.scaleY = 0;
+  f.componentX = 1;
+  f.mode = "wrap";
+  const layer = objectPixels(r, 48, 48);
+  const draw = (width: number) => {
+    const map = new BitmapStore(width, 1, true, 0xffcc0000);
+    f.mapBitmap = { $store: map };
+    const plan = planFilters([f], 1);
+    assert.ok(plan);
+    const [pass] = plan.passes;
+    const filters = new Filters();
+    const textures = new Textures();
+    const id = textures.add(width, 1, rgbaOf(map.texels)).id;
+    filters.add(pass.kind, pass.values, id);
+    const chain = filters.close();
+    assert.ok(chainRuns(filters, chain, textures));
+    const pixels = runChain(kernel, filters, chain, textures, layer.slice(), 48, 48);
+    assert.ok(pixels);
+    return pixels;
+  };
+  assert.deepEqual(draw(32768), draw(48));
+  kernel.dispose();
+});
