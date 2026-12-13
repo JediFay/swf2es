@@ -116,6 +116,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       assert(restored && source.releasedPixels, "the bitmap was not recovered and returned");
       assert(gs.added.length && gs.removed.length, "CPU took the GPU's geometry lists");
       const copies = cpu.textureCopies;
+      const reads = restored;
       for (let i = 0; i <= RELEASE_FRAMES * 2; i++) {
         view.render(root);
         same(stage(), firstStage, "stage after CPU " + i);
@@ -124,6 +125,10 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         assert(walks === 1, "a held geometry was rebuilt");
       }
       assert(cpu.textureCopies === copies, "unchanged pixels were recopied into Wasm");
+      assert(restored === reads, "unchanged bitmap was recovered again");
+      cpu.release();
+      same(snapshot(root, 2), expected, "after releasing the instance");
+      assert(restored === reads + 1 && source.releasedPixels, "missing or retained recovery");
       for (let i = 0; i <= RELEASE_FRAMES * 2; i++) view.render(root);
       assert(released() > 0, "CPU kept an idle geometry on a live stage");
       same(snapshot(root, 2), expected, "after a second release");

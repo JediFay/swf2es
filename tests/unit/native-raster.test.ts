@@ -480,6 +480,61 @@ test("the instance keeps a texture's copy by id, generation, version and size", 
   assert.equal(kernel.textureCopies, 6);
 });
 
+test("a held texture needs its owner only after eviction and a failed reload stays retryable", () => {
+  const kernel = new RasterKernel();
+  const texture = textureOf(7, 2, RED_BLUE);
+  const fill = textured(texture, 0, 0, 2, 1);
+  const image = target(2, 1);
+  assert.deepEqual(draw(kernel, image, [fill]), [RED, BLUE]);
+
+  let loads = 0;
+  let bytes: Uint8Array | null = null;
+  texture.pixels = null;
+  texture.load = (id) => {
+    assert.equal(id, 7);
+    loads++;
+    return bytes;
+  };
+  assert.deepEqual(draw(kernel, image, [fill]), [RED, BLUE]);
+  assert.equal(loads, 0);
+
+  const out = new Uint32Array(2).fill(42);
+  const attempt = () => {
+    kernel.begin(image);
+    kernel.fill(
+      fill.positions,
+      new Uint32Array(4).fill(WHITE),
+      fill.indices,
+      row(),
+      0,
+      0,
+      fill.texels,
+      texture,
+    );
+
+    return kernel.finish(out);
+  };
+
+  kernel.release();
+  assert.ok(!attempt());
+  assert.equal(loads, 1);
+  assert.deepEqual([...out], [42, 42]);
+  assert.ok(!kernel.holdsTexture(7, 1, 1));
+  bytes = Uint8Array.from(RED_BLUE);
+  assert.ok(attempt());
+  assert.deepEqual([...out], [RED, BLUE]);
+  assert.equal(loads, 2);
+
+  texture.version++;
+  bytes = bytes.subarray(0, 4);
+  assert.ok(!attempt());
+  assert.ok(!kernel.holdsTexture(7, 1, 2));
+  bytes = Uint8Array.from([...RED_BLUE.slice(4), ...RED_BLUE.slice(0, 4)]);
+  assert.deepEqual(draw(kernel, image, [fill]), [BLUE, RED]);
+  assert.deepEqual(draw(kernel, image, [fill]), [BLUE, RED]);
+  assert.equal(loads, 4);
+});
+
 test("a texture's pixels are read when the draw is finished", () => {
   const kernel = new RasterKernel();
   const texture = textureOf(1, 1, [255, 0, 0, 255]);

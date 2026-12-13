@@ -101,10 +101,12 @@ export interface RasterTexture {
   height: number;
   /**
    * Premultiplied RGBA bytes, red first, a row at a time from the top; or
-   * null for a texture every texel of which is `fill`.
+   * null for a texture of one colour or whose bytes are supplied by `load`.
    */
   pixels: Uint8Array | null;
-  /** The one colour of a texture of no pixels: premultiplied ARGB. */
+  /** Load bytes only if the instance has lost the copy since the fill was planned. */
+  load?: (id: number) => Uint8Array | null;
+  /** The one colour when there are neither pixels nor a loader: premultiplied ARGB. */
   fill: number;
 }
 
@@ -938,8 +940,9 @@ export class RasterKernel {
       return REFUSED;
     }
 
-    if (!this.hold()) {
-      return OUT_OF_MEMORY;
+    const status = this.hold();
+    if (status !== READY) {
+      return status;
     }
 
     const input = (this.wasm as RasterExports).resetArena(bytes);
@@ -1399,9 +1402,9 @@ export class RasterKernel {
    * draw names, as they are now, and of those held before: copies dropped
    * leave their room, the others moved together, and what is not held, or
    * is of another generation, version or size, copied in at the end.
-   * Whether they are; not where memory runs out.
+   * A lost source refuses the draw, distinct from a shortage of memory.
    */
-  private hold(): boolean {
+  private hold(): number {
     const wasm = this.wasm as RasterExports;
     const stale: RasterTexture[] = [];
     for (const texture of this.named.values()) {
@@ -1419,7 +1422,7 @@ export class RasterKernel {
     }
 
     if (stale.length === 0 && !this.gaps) {
-      return true;
+      return READY;
     }
 
     let needed = 0;
@@ -1455,7 +1458,7 @@ export class RasterKernel {
     if (needed !== this.kept || this.keptAt === 0) {
       const at = wasm.rasterKeep(needed);
       if (!at) {
-        return false;
+        return OUT_OF_MEMORY;
       }
 
       this.keptAt = at;
@@ -1471,6 +1474,16 @@ export class RasterKernel {
     }
 
     for (const texture of stale) {
+      // room() can discard a large instance between planning and
+      // drawing. Fetch before publishing the replacement's version.
+      let pixels = texture.pixels;
+      if (!pixels && texture.load) {
+        pixels = texture.load(texture.id);
+        if (!pixels || pixels.length < texture.width * texture.height * 4) {
+          return REFUSED;
+        }
+      }
+
       let held = this.byId.get(texture.id);
       if (!held) {
         const bytes = copyBytes(texture);
@@ -1480,7 +1493,7 @@ export class RasterKernel {
           version: texture.version,
           width: texture.width,
           height: texture.height,
-          solid: texture.pixels === null,
+          solid: pixels === null,
           fill: 0,
           offset: end,
           bytes,
@@ -1494,12 +1507,12 @@ export class RasterKernel {
       held.version = texture.version;
       held.width = texture.width;
       held.height = texture.height;
-      held.solid = texture.pixels === null;
+      held.solid = pixels === null;
       held.fill = held.solid ? texture.fill : 0;
       this.textureCopies++;
       const at = this.keptAt + held.offset;
-      if (texture.pixels) {
-        all.set(texture.pixels.subarray(0, held.bytes), at);
+      if (pixels) {
+        all.set(pixels.subarray(0, held.bytes), at);
       } else {
         // Premultiplied ARGB as a word of RGBA bytes, red lowest.
         const fill = texture.fill;
@@ -1507,7 +1520,7 @@ export class RasterKernel {
       }
     }
 
-    return true;
+    return READY;
   }
 
   /**
@@ -1603,20 +1616,24 @@ function validTexture(texture: RasterTexture): boolean {
  * it is read, the four texels a smoothed read mixes being that one.
  */
 function copyBytes(texture: RasterTexture): number {
-  return texture.pixels ? texture.width * texture.height * 4 : 4;
+  return solid(texture) ? 4 : texture.width * texture.height * 4;
+}
+
+function solid(texture: RasterTexture): boolean {
+  return texture.pixels === null && !texture.load;
 }
 
 /** Whether `held` is the copy of `texture` as it is now: what `same` asks of two textures. */
 function copied(held: Held, texture: RasterTexture): boolean {
-  const solid = texture.pixels === null;
+  const one = solid(texture);
 
   return (
     held.generation === texture.generation &&
     held.version === texture.version &&
     held.width === texture.width &&
     held.height === texture.height &&
-    held.solid === solid &&
-    (!solid || held.fill === texture.fill)
+    held.solid === one &&
+    (!one || held.fill === texture.fill)
   );
 }
 
@@ -1627,7 +1644,7 @@ function same(a: RasterTexture, b: RasterTexture): boolean {
     a.version === b.version &&
     a.width === b.width &&
     a.height === b.height &&
-    (a.pixels === null) === (b.pixels === null) &&
-    (a.pixels !== null || a.fill === b.fill)
+    solid(a) === solid(b) &&
+    (!solid(a) || a.fill === b.fill)
   );
 }
