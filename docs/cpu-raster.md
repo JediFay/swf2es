@@ -1,8 +1,9 @@
 # A CPU rasterizer for display objects
 
-Status: implemented through the opt-in choice and parallel bands. First read against `dev` at
-3ab080e4 (the merge of #1313) on 2026-12-05; first drafted against
-c97e4296 (#1012) in November. The open questions of the first draft were
+The CPU drawer now covers phases 0 to 5, including the opt-in choice
+and parallel bands. The first draft was against c97e4296 (#1012) in
+November and the first implementation plan against 3ab080e4 (#1313) on
+2026-12-05. The open questions of the first draft were
 decided on 2026-12-05 (section 7). Where this says "assumed", it is the
 GPU's behaviour, which no code of ours states, and the slice named beside
 it measures it on SwiftShader.
@@ -11,7 +12,7 @@ it measures it on SwiftShader.
 
 `BitmapData.draw` of a display object goes through the host's renderer
 (`packages/player/src/bitmap/draw.ts`, `drawObject`), which in the browser
-is WebGL. `RenderView.drawInto` leaves the result in the store's texture
+defaults to WebGL. `RenderView.drawInto` then leaves the result in the store's texture
 (`StoreCopy`, `packages/player/src/scene/paints.ts`), and the first CPU
 read pays `BitmapStore.readable` → `StoreCopy.read` →
 `WebGLBackend.readTexture`'s synchronous `gl.readPixels`
@@ -25,12 +26,12 @@ all of it the readback: SwiftShader rasterizing the draw. Turning off
 vsync and the frame-rate limit changed nothing. Servers that run SWFs
 like it under Xvfb have no GPU.
 
-In node there is no renderer at all: AS3's `draw` throws "BitmapData#draw
+In node without a drawer, AS3's `draw` throws "BitmapData#draw
 of a display object without a renderer"
 (`playerglobal/flash/display/BitmapData.ts`, about line 174), and AVM1's
 draws nothing (`avm1/globals/BitmapData.ts`, about line 350). Only a
 plain `Video` is drawn without one (`drawVideo`), from its host's CPU
-frame.
+frame. A host can now supply `cpuDrawer()` for both script engines.
 
 ## 1. Goal and non-goals
 
@@ -41,13 +42,14 @@ in wasm SIMD.
   decision 1). Filtered draws are the exception: they run on the native
   `applyFilter` kernels, and differ from the GPU's within a stated
   tolerance (section 5).
-- Always in node and Deno. In the browser and the desktop, where there is
-  no WebGL 2, or where the GPU's result would only be read back.
+- Available without a GPU or a canvas in node and Deno. A WebGL host
+  can also opt into using the CPU for draws whose pixels the script
+  reads back. The default browser and desktop path stays on WebGL.
 
-First: solid fills and lines, per-vertex colour, colour transforms, the
-normal blend, and the 1, 2 and 4 sample grids. Then gradients and bitmap
-fills, then masks and scroll rectangles, then blend layers, filters
-and advanced text.
+The kernel draws solid fills and lines, per-vertex colour, colour
+transforms, the normal blend, and the 1, 2 and 4 sample grids. It also
+draws gradients and bitmap fills, masks and scroll rectangles, blend
+layers, filters and advanced text.
 
 Left for phase 6 are `drawTriangles` meshes (`MESH`)
 and the CPU backend drawing whole stage frames: in node, and in the
@@ -65,7 +67,7 @@ spreads a large BitmapData draw's bands over threads already (section 4,
 
 Never, or only when asked for:
 
-- 3D planes (`PLANE`, `WebGLBackend.drawPlane`), Stage3D and video
+- 3D planes (`PLANE`, `WebGLBackend.drawPlane`), depth arrays, Stage3D and video
   textures (`Textures.addSource`, a host image no CPU code can read).
 - Pixel Bender fills, filters and blends (`SHADED`, `KERNEL`, the
   `SHADER` filter): the CPU interpreter in `bitmap/pixel-bender.ts` could
@@ -134,23 +136,32 @@ Changes:
    WebGL view. It is kept off `@swf2es/player/scene`, so that the scene
    chunk the browser loads does not carry it.
 
-**The Drawer's methods on the CPU.** `snapshot` returns premultiplied ARGB
-directly, with no RGBA swap (`argbOf`). `drawInto` returns false at
-first: `drawObject` then takes `snapshot` and composites it with
-`drawBitmap` (`bitmap/composite.ts`, the "drawing" kind), the path every
-draw with a colour transform or a blend mode takes already. That path
-writes the store through `pixels`, so `version`, the solid colour and the
-GPU copy stay right; and its source over is Flash's floored one, the same
-as `compositeOver` on the GPU (`s + ((d * (256 − sa)) >> 8)`). A
-`drawInto` that composites inside the raster kernel's instance, saving
-the copy out and the second pass, waits for a measurement that shows the
-copy matters (slice 5d). `drawn` is called by `drawObject` whichever way the
-draw went, so `DisplayBitmaps` follows CPU draws as it follows GPU ones.
+**The Drawer's methods on the CPU.** `snapshot` returns premultiplied
+ARGB directly. A colour transform or an outer blend mode other than
+normal takes this path. The player composites the snapshot with
+`drawBitmap` (`bitmap/composite.ts`, the "drawing" kind).
 
-In node nothing is ever newer on a GPU, and nothing a renderer holds is
-let go of: no backend copies a geometry, so `Geometries` keeps every
-geometry's arrays (`geometry.ts` says so), and the CPU backend takes a
-texture's pending pixels as the GPU would upload them.
+For plain source over, `drawInto` can composite the resolved bands over
+a copy of the destination in the raster instance. `rasterDestination`
+reserves up to 4 MiB after setup, enough for a 1024 × 1024 draw.
+`rasterOver` calls the same `overRow` as `drawBitmap`, using Flash's
+`s + ((d * (256 − sa)) >> 8)` per channel. All sources, even the store
+itself, are taken before writing the result. A clear pixel leaves the
+destination alone. Only a completed draw with ink asks for writable
+pixels, copies the rectangle back and calls `changed()` once. This
+keeps an untouched library bitmap shared and eligible for release. The limit keeps the extra buffer within
+a quarter of the size an idle instance retains.
+
+An overhanging or fractional placement needs the snapshot compositor
+for clipping. A draw past the limit, a failed reservation, a threaded
+drawer or a destination newer on the GPU takes the snapshot path too. So does a checked
+automatic draw, which compares the separate source to WebGL before
+composition. `drawObject` calls `drawn` whichever way the draw went, so
+`DisplayBitmaps` can follow CPU draws as it follows GPU ones.
+
+In node the CPU backend owns the registries. `Geometries` keeps the
+arrays until the geometry expires, and the backend takes a texture's
+pending pixels just as the GPU would upload them.
 
 **When a WebGL view uses it.** A host opts in with
 `new RenderView({ width, height, drawer: "auto" })` or the web element's
@@ -650,7 +661,7 @@ tolerance against the triangles.
 
 ## 4. Performance
 
-- One wasm call sets up a draw, one per band draws it. The arena keeps
+- One wasm call sets up a draw. A snapshot takes a call per band. The arena keeps
   textures by version and large immutable geometry between calls.
 - **Geometry reuse** (5d). A geometry's handle, unique on every
   addition even when its id or its arrays come back, keys a weak map
@@ -709,6 +720,31 @@ tolerance against the triangles.
   `--avatar 40 --filtered 6` 53.70 for 54.10. The binary grew
   863 bytes, 222 gzipped and 112 with Brotli. Chrome's median
   decode and compile time stayed at 0.88 ms.
+- **Source over in the instance** (5d). The entire clipped draw
+  takes one call to reserve its destination and one to draw all its
+  bands. This avoids making a snapshot in JS and copying it into
+  another wasm instance. For rows up to 32 pixels across, copy
+  without making a pair of views per row. `raster-bench.ts` times
+  complete draws with a half-transparent source over an opaque
+  bitmap. The first and last results agree between builds. Medians
+  in µs over nine and seven alternating runs in the same Chrome,
+  at one sample a pixel except where marked.
+
+  | Case | Draw | 9 runs, before → after | 7 runs, before → after |
+  | --- | --- | ---: | ---: |
+  | `intoSmall` | 16 × 16 | 3.93 → 2.61 | 3.99 → 2.59 |
+  | `into` | 512 × 512 | 638 → 442 | 652 → 437 |
+  | `intoInset` | 432 × 432 in 512 × 512 | 425 → 309 | 428 → 308 |
+  | `intoStrip` | 16 × 512 in 512 × 512 | 38 → 27 | 38 → 27 |
+  | `into4` | 512 × 512 at 4 samples a side | 3,695 → 3,590 | 3,715 → 3,565 |
+  | `intoLarge` | 1024 × 1024 | 2,144 → 1,593 | 2,156 → 1,586 |
+
+  The two 16 × 16 snapshot controls stayed within 0.1 µs. The
+  binary grew 764 bytes, 389 gzipped and 186 with Brotli. Chrome's
+  median decode and compile time was 0.86 ms before and 0.80 after.
+  The node bench now times the whole call for a direct draw and hashes
+  the resulting rectangle on any thread count. Its earlier snapshot
+  timings end before composition. The tick includes both in every run.
 - Threads, where the host gives them (slice 5e): see below.
 - SIMD where the profile says, not along spans. The plan was 4-lane
   kernels along a span (constant spans as 128-bit stores, source-over four
@@ -1387,8 +1423,8 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
 - **5d. Speed.** The texture cache now avoids repeated recovery in
   the shared view and the instance keeps large immutable geometry
   (section 4). Empty bands and uniform pixels have shortcuts.
-  Measure a `drawInto` inside the instance in a bench mode of its
-  own. Keep it only for a gain that repeats.
+  `drawInto` composites in the instance within the 4 MiB limit.
+  See section 4 for the alternating measurements and the controls.
 - **5e. Parallel bands.** A large draw's bands on threads besides the
   caller's, one instance of the `render` module on each (section 4,
   "Threads"); `rasterBands` and `rasterBandAt` exported; the hosts'
