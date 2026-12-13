@@ -443,10 +443,6 @@ function atomEnd(text: string, start: number, code: number): number {
   return end;
 }
 
-function hardBreak(code: number): boolean {
-  return code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
-}
-
 // Keep the field measured from its stop until a break or the next tab
 // fixes its extent. During fitting, account for the shift without moving
 // all the edges again for every atom.
@@ -569,6 +565,7 @@ export function compose(
   let wrap = 0;
   let wrapWidth = 0;
   let wrapAnywhere = false;
+  let mandatory = false;
   let previousCode = -1;
   let possibleRtl = false;
   let continuations: Map<number, string> | undefined;
@@ -641,7 +638,7 @@ export function compose(
         continue;
       }
 
-      const hard = hardBreak(code);
+      const hard = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
       const tab = code === 9;
       const space = code === 32 || code === 0x3000 || hard;
       const end = atomEnd(text, i, code);
@@ -742,6 +739,7 @@ export function compose(
       }
 
       if (hard || ((line.emergency || line.count >= limit) && (!cursor || at < until))) {
+        mandatory = hard;
         break scan;
       }
 
@@ -758,7 +756,7 @@ export function compose(
   }
 
   field?.align(line, line.width);
-  spaces?.apply(line, line.end === length, hardBreak(previousCode));
+  spaces?.apply(line, line.end === length, mandatory);
 
   // Word punctuation can bridge two letters even when a forced
   // break separates them. Keep only the neighbours, never the block.
@@ -832,7 +830,7 @@ export function compose(
     while (atom < line.count && line.starts[atom] < until) {
       const i = line.starts[atom] - base;
       const code = text.charCodeAt(i);
-      if (code === 9 || hardBreak(code)) {
+      if (code === 9 || code === 10 || code === 13 || code === 0x2028 || code === 0x2029) {
         control = true;
         line.hasTabs ||= code === 9;
         if (run) {
@@ -840,20 +838,24 @@ export function compose(
           run = undefined;
         }
       } else {
-        // Canvas fallback draws a whole run, ignoring its individual pens.
-        // Start a new run at each adjusted word, also isolating the spaces
-        // in bidi text where a trailing space can precede the ink.
-        if (splitWords) {
-          const blank = code === 32 || code === 160;
-          if (run && blank !== whitespace && (whitespace || possibleRtl || block.$bidi === 1)) {
-            run.text = text.slice(start, i);
-            run = undefined;
+        let pen = line.edges[atom];
+        if (spaces) {
+          // Canvas fallback draws a whole run, ignoring its individual pens.
+          // Start a new run at each adjusted word, also isolating the spaces
+          // in bidi text where a trailing space can precede the ink.
+          if (splitWords) {
+            const blank = code === 32 || code === 160;
+            if (run && blank !== whitespace && (whitespace || possibleRtl || block.$bidi === 1)) {
+              run.text = text.slice(start, i);
+              run = undefined;
+            }
+
+            whitespace = blank;
           }
 
-          whitespace = blank;
+          pen += line.inset(atom);
         }
 
-        const pen = line.edges[atom] + line.inset(atom);
         if (!run) {
           const spacing = line.spacing;
           const gap = spacing && atom >= spacing.first && atom < spacing.end ? 2 * spacing.half : 0;
@@ -878,7 +880,8 @@ export function compose(
         }
 
         const x = pen - run.x + format.trackingLeft;
-        for (let j = line.starts[atom]; j < Math.min(until, line.starts[atom + 1]); j++) {
+        run.pens.push(x);
+        for (let j = line.starts[atom] + 1; j < Math.min(until, line.starts[atom + 1]); j++) {
           run.pens.push(x);
         }
       }
