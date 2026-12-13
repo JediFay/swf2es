@@ -650,9 +650,28 @@ tolerance against the triangles.
 
 ## 4. Performance
 
-- One draw is one wasm call. In slice 1 the geometries are copied in for
-  each draw; later the instance keeps geometries by id and generation, and
-  textures by version, beside the per-call arena: an atlas on the CPU.
+- One wasm call sets up a draw, one per band draws it. The arena keeps
+  textures by version and large immutable geometry between calls.
+- **Geometry reuse** (5d). A geometry's handle, unique on every
+  addition even when its id or its arrays come back, keys a weak map
+  of copies in the instance. Positions, colours, indices and texels
+  stay together after the textures. Each fill still supplies its own
+  transform and colour row. Repartitioning for textures, or running
+  out of room for more geometry, drops these copies. The cache
+  takes up to 4 MiB, a quarter of the size an idle instance keeps,
+  and gives it back on the last try for memory. Count the geometry
+  toward the 48 MiB input limit even when cached. Mutable vertices,
+  masks, glyphs and blocks under 16 KiB travel with the input, as
+  does all geometry for draws on a thread host.
+  `raster-bench.ts --before DIR geometry` moves 16,384 quads
+  (1,152 KiB) over a 32 × 32 bitmap. Alternating builds gave
+  458.5 → 428.5 µs a draw in seven runs, 465 → 451.5 over nine.
+  At 4,096, 1,024 and 256 quads (288, 72 and 18 KiB) the gains
+  were 0.1 to 2.4 µs. At 18 KiB the saving was already only 0.1 to
+  0.2 µs. Draws with no textures also skip preparing and clearing
+  their lists. The 16 × 16 controls stayed within 0.1 µs. The same
+  pixels in every run. The render binary grew 125 bytes, 118
+  gzipped and 136 with Brotli.
 - **Texture reuse in a shared view** (5d). The instance already keeps
   a texture by id, generation, version and dimensions. Rebuilding the
   upload bytes still cost a pass over the whole bitmap on every small
@@ -1349,8 +1368,9 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   draw. Section 2 gives the limits and the results. At 546 pixels wide
   a draw on one thread in node took 4.77 ms, the whole tick 5.88 ms.
 - **5d. Speed.** The texture cache now avoids repeated recovery in
-  the shared view (section 4). Measure the geometry cache, uniform
-  pixels and a `drawInto` inside the instance, each in a bench mode of
+  the shared view and the instance keeps large immutable geometry
+  (section 4). Measure uniform pixels and a `drawInto` inside the
+  instance, each in a bench mode of
   its own. Keep each only for a gain that repeats.
 - **5e. Parallel bands.** A large draw's bands on threads besides the
   caller's, one instance of the `render` module on each (section 4,
