@@ -80,7 +80,7 @@ if (!Number.isInteger(threads) || threads < 0) {
   throw new Error(`--threads takes a count of threads, not ${args[threadsAt + 1]}`);
 }
 
-const names = args.filter((_, i) => i !== threadsAt && i !== threadsAt + 1);
+const names = threadsAt < 0 ? args : args.filter((_, i) => i !== threadsAt && i !== threadsAt + 1);
 
 for (const name of [...Object.keys(NOT_IN_NODE), ...names]) {
   const c = cases.find((c) => c.name === name);
