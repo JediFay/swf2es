@@ -2184,10 +2184,49 @@ fn compositeLayer(lower: []u32, counts: []const u8, upper: []const u32, width: u
     }
 }
 
+const W8 = @Vector(8, u16);
+
+/// Four samples of each of two rows, halved to two pixels, a half up.
+inline fn halvePair(upper: U4, lower: U4) W8 {
+    const a: @Vector(16, u8) = @bitCast(upper);
+    const b: @Vector(16, u8) = @bitCast(lower);
+    const sums = @as(@Vector(16, u16), a) + @as(@Vector(16, u16), b);
+    const even: W8 = @shuffle(u16, sums, undefined, [8]i32{ 0, 1, 2, 3, 8, 9, 10, 11 });
+    const odd: W8 = @shuffle(u16, sums, undefined, [8]i32{ 4, 5, 6, 7, 12, 13, 14, 15 });
+    return (even + odd + @as(W8, @splat(2))) >> @as(@Vector(8, u4), @splat(2));
+}
+
+/// Resolve 4 by 4 samples straight into each output pixel. A uniform
+/// pixel needs no arithmetic. For any other pixel round at both halvings,
+/// as halve does with a row of intermediate pixels. Each write lies
+/// behind the next block of samples, even on the first row.
+fn resolve4(samples: []u32, stride: usize, width: usize, rows: usize) void {
+    for (0..rows) |y| {
+        const first = 4 * y * stride;
+        const out = samples[y * width ..][0..width];
+        for (0..width) |x| {
+            const p = first + 4 * x;
+            const a: U4 = samples[p..][0..4].*;
+            const b: U4 = samples[p + stride ..][0..4].*;
+            const c: U4 = samples[p + 2 * stride ..][0..4].*;
+            const d: U4 = samples[p + 3 * stride ..][0..4].*;
+            const different = (a ^ @as(U4, @splat(a[0]))) | (a ^ b) | (c ^ d) | (a ^ c);
+            if (@reduce(.And, different == @as(U4, @splat(0)))) {
+                out[x] = a[0];
+            } else {
+                const sums = halvePair(a, b) + halvePair(c, d);
+                const left: @Vector(4, u16) = @shuffle(u16, sums, undefined, [4]i32{ 0, 1, 2, 3 });
+                const right: @Vector(4, u16) = @shuffle(u16, sums, undefined, [4]i32{ 4, 5, 6, 7 });
+                const mean: B4 = @intCast((left + right + @as(@Vector(4, u16), @splat(2))) >> @as(@Vector(4, u4), @splat(2)));
+                out[x] = @bitCast(mean);
+            }
+        }
+    }
+}
+
 /// `rows` rows of `width` samples halved in place: each 2 by 2 the mean of
 /// its four, a channel at a time, a half up; the rows keep their stride.
 fn halve(samples: []u32, stride: usize, width: usize, rows: usize) void {
-    const W8 = @Vector(8, u16);
     const half = width / 2;
     for (0..rows / 2) |y| {
         const upper = samples[2 * y * stride ..][0..width];
@@ -2196,12 +2235,7 @@ fn halve(samples: []u32, stride: usize, width: usize, rows: usize) void {
         var x: usize = 0;
         // Four samples of each row, two pixels, at a time.
         while (x + 2 <= half) : (x += 2) {
-            const a: @Vector(16, u8) = @bitCast(@as(@Vector(4, u32), upper[2 * x ..][0..4].*));
-            const b: @Vector(16, u8) = @bitCast(@as(@Vector(4, u32), lower[2 * x ..][0..4].*));
-            const sums = @as(@Vector(16, u16), a) + @as(@Vector(16, u16), b);
-            const even: W8 = @shuffle(u16, sums, undefined, [8]i32{ 0, 1, 2, 3, 8, 9, 10, 11 });
-            const odd: W8 = @shuffle(u16, sums, undefined, [8]i32{ 4, 5, 6, 7, 12, 13, 14, 15 });
-            const mean: @Vector(8, u8) = @intCast((even + odd + @as(W8, @splat(2))) >> @as(@Vector(8, u4), @splat(2)));
+            const mean: @Vector(8, u8) = @intCast(halvePair(upper[2 * x ..][0..4].*, lower[2 * x ..][0..4].*));
             out[x..][0..2].* = @bitCast(mean);
         }
 
@@ -2566,12 +2600,22 @@ const Drawing = struct {
         band.top = @intCast(first * n);
         band.bottom = @intCast((first + count) * n);
         const samples = band.samples[0 .. count * n * width];
+        const exact_only = t.flags & EXACT != 0;
+        const refs = d.refs[d.starts[d.next]..d.starts[d.next + 1]];
+        // Nothing reaches this band. Every halving of the clear colour
+        // is the colour itself, so write just one sample a pixel.
+        if (refs.len == 0 and !exact_only) {
+            const pixels = samples[0 .. count * t.width];
+            @memset(pixels, t.clear);
+            d.next += 1;
+            return .{ .first = first, .pixels = pixels };
+        }
+
         @memset(samples, t.clear);
         // No mask covers a sample yet: a band's counts are its own, as each sample's are.
         if (band.stencil.len != 0) @memset(band.stencil[0..samples.len], 0);
         const polys = scene.polys[0..scene.count];
-        const exact_only = t.flags & EXACT != 0;
-        for (d.refs[d.starts[d.next]..d.starts[d.next + 1]]) |index| {
+        for (refs) |index| {
             const poly = &polys[index];
             const fill = &d.fills[poly.fill];
             const level = &d.levels[levelOf(d.level_of, poly.fill)];
@@ -2610,12 +2654,16 @@ const Drawing = struct {
         }
         d.next += 1;
 
-        // Halved till a sample a pixel, then the rows brought together, a pixel's width each: a
-        // row is at least twice that from the one before, so none lies over where it goes.
-        var side = n;
-        while (side > 1) : (side /= 2) halve(samples, width, width * side / n, count * side);
-        if (width != t.width) {
-            for (1..count) |y| @memcpy(samples[y * t.width ..][0..t.width], samples[y * width ..][0..t.width]);
+        // The exact path keeps both passes as a check on the packed resolve.
+        // On that path bring the rows together after all the halvings.
+        if (n == 4 and !exact_only) {
+            @call(.never_inline, resolve4, .{ samples, width, t.width, count });
+        } else {
+            var side = n;
+            while (side > 1) : (side /= 2) halve(samples, width, width * side / n, count * side);
+            if (width != t.width) {
+                for (1..count) |y| @memcpy(samples[y * t.width ..][0..t.width], samples[y * width ..][0..t.width]);
+            }
         }
 
         return .{ .first = first, .pixels = samples[0 .. count * t.width] };
@@ -3280,6 +3328,38 @@ test "the halving rounds each channel's mean to nearest, a half up" {
     halve(&two, 2, 2, 2);
     // 3.5: 4.
     try testing.expectEqual(@as(u32, 4), two[0]);
+}
+
+test "the packed 4 by 4 resolve rounds twice and only skips uniform pixels" {
+    // All possible positions of a lone different sample, a uniform
+    // pixel and two half-way means that round up twice. Odd row width.
+    const width = 19;
+    const stride = 4 * width;
+    var samples: [stride * 12]u32 = @splat(0x10203040);
+    for (0..16) |i| samples[(i / 4) * stride + i * 4 + i % 4] = 0xffffffff;
+    samples[17 * 4] += 2;
+    samples[17 * 4 + 2] += 2;
+    var prng: std.Random.DefaultPrng = .init(752);
+    prng.random().bytes(std.mem.sliceAsBytes(samples[4 * stride ..]));
+    var halves = samples;
+    halve(&halves, stride, stride, 12);
+    halve(&halves, stride, stride / 2, 6);
+    resolve4(&samples, stride, width, 3);
+    try testing.expectEqual(@as(u32, 0x10203041), samples[17]);
+    for (0..3) |y| try testing.expectEqualSlices(u32, halves[y * stride ..][0..width], samples[y * width ..][0..width]);
+}
+
+test "empty bands before and after a fill keep the target's clear colour" {
+    const positions = rectangle(0, 3, 5, 6);
+    const colors: [4]u32 = @splat(0xffffffff);
+    const fill: Fill = .{ .positions = &positions, .colors = &colors, .indices = &quad, .row = &identity, .flags = 0 };
+    for ([_]u32{ 1, 2, 4 }) |n| {
+        var t = target(5, 11, n);
+        t.clear = 0x88776655;
+        var out: [55]u32 = undefined;
+        try draw(testing.allocator, &t, &.{fill}, &out, 2 * t.width * n * n);
+        for (out, 0..) |pixel, i| try testing.expectEqual(if (i / 5 >= 3 and i / 5 < 6) @as(u32, 0xffffffff) else t.clear, pixel);
+    }
 }
 
 /// One textured fill drawn, as drawOne draws an untextured one.
