@@ -617,8 +617,9 @@ The CPU checks the size of every filtered layer before reading back any
 pixels. A distant shadow can make a layer much larger than the bitmap.
 The drawer refuses the draw if a layer exceeds 32,768 samples on a
 side, an output exceeds 32,767 pixels on a side, or the outputs held
-together reach 128 MiB, the size of the render arena. It converts each output to RGBA in its own buffer and
-drops it at the end of the draw, even if a later layer fails.
+together reach 128 MiB, the size of the render arena. The drawer
+converts each output to RGBA in its own buffer and drops it at the end
+of the draw, even if a later layer fails.
 
 In a CPU-only view, the registry keeps a texture's pixels after use.
 Where the CPU shares a view with WebGL, only WebGL takes the registry
@@ -636,7 +637,9 @@ saves making the upload bytes again. The owner supplies them only on
 a cache miss. The instance can also keep up to 4 MiB of immutable
 geometry, keyed by handles that change even when a geometry id is
 reused. The per-draw transform and colour rows always travel with the
-draw. Both caches can give up space when a draw needs it.
+draw. Both caches can give up space when a draw needs it. Texture
+copies and gradient ramps belong to one registry. Changing registries
+invalidates both, even if the ids and version numbers match.
 
 A snapshot that needs geometry released after upload removes all those
 ids, drops stage spans and walks and plans once more. A successful CPU
@@ -693,13 +696,16 @@ frame (`RenderView.endFrame`), so that what no draw used lately is let go
 of, and after 120 frames with no draw (its own `IDLE_FRAMES`, about 5
 seconds at 24 frames a second) its kernel's instance goes. The draw
 kernel's idle count (`bitmap/kernel.ts`) is the same number, but counts a
-host's `advance` calls, which may play several frames each.
+host's `advance` calls, which may play several frames each. Calling
+`destroy()` on the CPU drawer stops the workers and releases the view,
+including its registries. A later draw starts a fresh view.
 
 ### Automatic choice in WebGL views
 
 `drawer: "gpu"` is the default. With `drawer: "auto"`, the view
-loads a second backend for bitmap draws. The `drawerReady` promise reports whether it loaded. WebGL draws until then and handles any draw the
-CPU declines. It always draws the stage, including display-resolution
+loads a second backend for bitmap draws. The `drawerReady` promise
+reports whether it loaded. WebGL draws until then and handles any
+draw the CPU declines. It always draws the stage, including display-resolution
 copies of bitmaps.
 
 A snapshot already needs the pixels on the CPU. A plain source-over
