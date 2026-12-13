@@ -386,6 +386,12 @@ for (const [kind, convert, fill, elementsOf, store] of VECTORS) {
       // the source: past a Vector's end, a RangeError.
       const o = cls.$it.instance();
       const length = lengthOf(rt, source);
+      // For short Arrays the fill costs more than growing the result.
+      if (length >= 256 && kind === "Vector$double" && source.$traits === rt.arrayTraits) {
+        o.$a = numberElements(rt, source, length);
+        return o;
+      }
+
       const a: Value[] | FloatVector = cls.$param === "float" ? new FloatVector() : elementsOf(0);
       for (let i = 0; i < length; i++) {
         // The storage read here too, where only this loop's sources are
@@ -400,6 +406,24 @@ for (const [kind, convert, fill, elementsOf, store] of VECTORS) {
       return o;
     },
   };
+}
+
+/**
+ * Fill once for packed doubles in V8, even from integers or a source
+ * with holes. Limit the reservation to 2 MiB as a sparse Array can have
+ * any length and a conversion can throw before we reach its end.
+ */
+function numberElements(rt: Runtime, source: AsObject, length: number): number[] {
+  const first = rt.toNumber(getElement(rt, source, 0));
+  const a = new Array<number>(Math.min(length, 1 << 18)).fill(0.5);
+  a[0] = first;
+  for (let i = 1; i < length; i++) {
+    const elements: Value[] = source.$a;
+    const value = i in elements ? elements[i] : getElement(rt, source, i);
+    a[i] = typeof value === "number" ? value : rt.toNumber(value);
+  }
+
+  return a;
 }
 
 /**
