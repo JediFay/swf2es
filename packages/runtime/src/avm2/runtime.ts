@@ -34,7 +34,7 @@ import {
   type Value,
 } from "./descriptors.js";
 import { type DictionaryKeys, NAMED } from "./dictionary-keys.js";
-import { compileUnit, Domain, definitionNames, findScript, type Script } from "./domain.js";
+import { compileUnit, Domain, definitionNames, findDefinition, type Script } from "./domain.js";
 import { isViewRangeError, SharedMemoryView } from "./domain-memory.js";
 import { ArgumentsProperties, type DynamicProperties } from "./dynamic-properties.js";
 import {
@@ -99,6 +99,7 @@ import {
   publicNs,
   publicQname,
   qname,
+  type TestType,
   TypeName,
 } from "./names.js";
 import { FloatVector, setFloatElement } from "./natives/float-vector.js";
@@ -784,9 +785,9 @@ export class Runtime {
     return script;
   }
 
-  /** The script that defines `mn` in its domain, or null (see findScript in domain.ts). */
+  /** The script that defines `mn` in its domain, or null (see findDefinition in domain.ts). */
   findScript(mn: Multiname, asType = false): Script | null {
-    return findScript(mn.domain ?? this.root, mn, asType);
+    return findDefinition(mn.domain ?? this.root, mn, asType)?.script ?? null;
   }
 
   /** What an ABC loaded into `domain` now compiles in. */
@@ -1518,6 +1519,31 @@ export class Runtime {
     }
 
     this.setProperty(o, this.runtimeName(mn, k), v);
+  }
+
+  /**
+   * delete obj[k] for a key whose type the compiler does not know: a
+   * Dictionary drops an object of traits (no QName, Namespace, float or
+   * XMLList) by itself, held or not, and says true, as deleteProperty does
+   * by the name runtimeName would make of it, whatever the name's
+   * namespaces; anything else is deleted by that name.
+   */
+  deleteKeyed(o: Value, mn: Multiname, k: Value): boolean {
+    if (
+      typeof k === "object" &&
+      k !== null &&
+      k.$traits !== undefined &&
+      k.$local === undefined &&
+      k.$nodes === undefined
+    ) {
+      const keys: DictionaryKeys | undefined = o?.$keys;
+      if (keys !== undefined) {
+        keys.delete(k);
+        return true;
+      }
+    }
+
+    return this.deleteProperty(o, this.runtimeName(mn, k));
   }
 
   /**
@@ -3172,12 +3198,63 @@ export class Runtime {
     return v;
   }
 
+  // The verifier checks these names before the method runs. Bind the type
+  // in its domain even for null, but leave the defining script uninitialized
+  // until a value needs the class object.
+  private bindTestType(mn: Multiname | TypeName): TestType {
+    if (mn instanceof TypeName) {
+      const base = this.bindTestType(mn.baseName);
+      const param = mn.param(0);
+      const type = param ? this.bindTestType(param) : null;
+
+      // Like checkTypeName, only Vector specializes. Other bases give *.
+      return base instanceof ClassRef &&
+        base.name === "Vector" &&
+        base.ns === namespace(NS_Public, "__AS3__.vec")
+        ? new VectorRef(type)
+        : null;
+    }
+
+    if (mn.elementName && mn.name === "void") {
+      return "void";
+    }
+
+    const domain = mn.domain ?? this.root;
+    // The verifier can also see a class of the ABC's own that no script exports.
+    const ns = findDefinition(domain, mn, true)?.ns ?? mn.namespaces[0];
+    if (!ns || mn.name === null) {
+      throw this.error("ReferenceError", 1065, mn.toString());
+    }
+
+    return new ClassRef(ns, mn.name, domain);
+  }
+
   isType(v: Value, mn: Multiname | TypeName): boolean {
-    return this.isInstance(v, this.resolveName(mn));
+    if (mn.testType === undefined) {
+      mn.testType = this.bindTestType(mn);
+    }
+
+    const type = mn.testType;
+    if (type === null) {
+      return true;
+    }
+
+    if (typeof type === "string") {
+      return v === undefined;
+    }
+
+    return (
+      v !== null && v !== undefined && this.isInstanceOf(v, (type.cls ?? this.resolve(type)).$it)
+    );
   }
 
   asType(v: Value, mn: Multiname | TypeName): Value {
-    return this.isInstance(v, this.resolveName(mn)) ? v : null;
+    // Haxe initializes class-typed locals with pushnull, astype.
+    if (v === null && mn.testType !== undefined) {
+      return null;
+    }
+
+    return this.isType(v, mn) ? v : null;
   }
 
   isTypeLate(v: Value, cls: Value): boolean {

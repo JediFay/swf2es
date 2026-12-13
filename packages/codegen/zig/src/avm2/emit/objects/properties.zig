@@ -207,6 +207,29 @@ pub fn setProperty(em: *MethodEmitter, i: u32, a: u32, src: i32) Error!void {
     try out.text(")");
 }
 
+pub fn deleteProperty(em: *MethodEmitter, i: u32, a: u32, src: i32) Error!void {
+    const out = &em.out;
+    try em.assign(i, false);
+    // A key of a type that tells nothing: a Dictionary's object is dropped
+    // by itself, with no name made for it (runtime.ts tells why).
+    if (keyed(em, a, src + 1)) {
+        try out.text("rt.deleteKeyed(");
+        try em.reg(src);
+        try out.text(", M[");
+        try out.uint(a);
+        try out.text("], ");
+        try em.reg(src + 1);
+        try out.text(")");
+        return;
+    }
+
+    try out.text("rt.deleteProperty(");
+    try em.reg(src);
+    try out.text(", ");
+    try name(em, a, src + 1);
+    try out.text(")");
+}
+
 /// Multiname `a`: M[a], or with its runtime namespace and name taken from
 /// the registers from `from`.
 pub fn name(em: *MethodEmitter, a: u32, from: i32) Error!void {

@@ -422,7 +422,10 @@ cache as the module's own names have. A key of any other type, `*` among them, i
 `rt.setKeyed`, which look at the value: a number goes the number's way,
 an object that a Dictionary has as a key is read and replaced by itself,
 and anything else, a QName and a Dictionary's key not yet there among
-them, makes the name. A name without a public namespace is a name
+them, makes the name. `delete obj[k]` with such a key is
+`rt.deleteKeyed`: a Dictionary drops an object by itself, held or not,
+with no name made, and anything else is deleted by the name it makes. A
+name without a public namespace is a name
 whatever the key, so `d.ns::[object]` is no Dictionary key there. A
 script's and a class's initializer, which avmplus interprets, keep the
 name made of the key, by which a Dictionary is asked for an object under

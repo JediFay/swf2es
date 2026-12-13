@@ -8,6 +8,7 @@ package flash.text.engine
 		public function EastAsianJustifier(locale:String = "ja", lineJustification:String = "allButLast", justificationStyle:String = "pushInKinsoku")
 		{
 			super(locale, lineJustification);
+			this.justificationStyle = justificationStyle;
 		}
 
 		public native function get justificationStyle():String;
@@ -22,7 +23,9 @@ package flash.text.engine
 
 		override public function clone():TextJustifier
 		{
-			return new EastAsianJustifier(locale, lineJustification, justificationStyle);
+			var copy:EastAsianJustifier = new EastAsianJustifier(locale, lineJustification, justificationStyle);
+			copy.composeTrailingIdeographicSpaces = composeTrailingIdeographicSpaces;
+			return copy;
 		}
 	}
 }

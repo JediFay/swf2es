@@ -3,12 +3,21 @@
 package flash.text.engine
 {
 	import flash.events.EventDispatcher;
+	import flash.utils.getQualifiedClassName;
 
 	[API("662")]
 	public class ContentElement
 	{
 		public function ContentElement(elementFormat:ElementFormat = null, eventMirror:EventDispatcher = null, textRotation:String = "rotate0")
 		{
+			if (getQualifiedClassName(this) == "flash.text.engine::ContentElement")
+			{
+				Error.throwError(ArgumentError, 2012, "ContentElement");
+			}
+
+			this.elementFormat = elementFormat;
+			this.eventMirror = eventMirror;
+			this.textRotation = textRotation;
 		}
 
 		public static const GRAPHIC_ELEMENT:uint = 65007;

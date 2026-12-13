@@ -221,3 +221,40 @@ text object's current transform.
 Selection belongs to the placed static text. Snapshots share it until a
 fresh snapshot clears it. Selected glyphs get a highlight behind their
 outlines, including glyphs without a visible fill.
+
+## Flash Text Engine
+
+A `TextBlock` composes its content one `TextLine` at a time. The natives
+in `playerglobal/flash/text/engine` walk the leaves of a `GroupElement`
+without flattening the whole block. A composed line keeps its character
+offsets, atom edges, formatted runs and inline graphics. Editing the
+content invalidates lines. Their measurements still describe the text
+that was composed until the script recreates them.
+
+For an aligned tab the composer measures the following field from the
+stop, including its shift when deciding which atoms fit. A decimal token
+can span formatted leaves. A `SpaceJustifier` can shrink spaces to fit
+more text. After wrapping, it distributes the remaining width across
+spaces or between atoms and keeps the original width for
+`unjustifiedTextWidth`. Spaces hanging past the line keep their advances.
+Ordinary lines need neither a field nor a spacing table.
+
+Character offsets count UTF-16 code units in logical order. Atom indices
+follow the visual order. A line with right-to-left text or a right-to-left
+base direction builds maps between the two orders. Drawing, hit testing
+and mirror bounds use the visual positions. The line can have several
+mirror regions for one leaf if its atoms are separated visually. A line
+with more than 65,536 regions raises `MemoryError` #1000. Recreating a
+line can run a child's removal listeners, so the player checks for mirror
+changes again before attaching the new regions.
+
+Device text uses the same canvas measurements as the player's other text.
+For baselines and `getFontMetrics`, the player uses ratios measured in AIR
+for common faces. A font description caches its resolved face until a
+setter changes it. Metrics returned to a script are separate objects.
+
+The engine handles horizontal layout. Font substitution, embedded CFF,
+complex shaping, explicit bidirectional controls and rotated text can
+differ from AIR. The XML dumps describe the player's own layout. Canvas
+doesn't expose glyph IDs, so the dumps approximate printable ASCII IDs
+and use zero for other characters.

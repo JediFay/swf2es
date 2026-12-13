@@ -49,6 +49,7 @@ import { type Slice, sliceDrawn, sliceLayers } from "../display/scale9.js";
 import { cached, framePassed, ShapeObject } from "../display/shapeobject.js";
 import { facing, type GradientFill } from "../display/shapes.js";
 import { type Linear, settledStretch, stretchOf } from "../display/stretch.js";
+import { TextLineObject } from "../display/textline.js";
 import { StaticTextObject, settleFits, TextObject } from "../display/textobjects.js";
 import { VideoObject } from "../display/videoobject.js";
 import { Clips } from "../display/walk.js";
@@ -1342,6 +1343,25 @@ export class RenderView implements Drawer {
       }
     }
 
+    // A TextLine draws at its baseline, before any inline graphics or
+    // children the SWF added. The same device runs survive between frames.
+    if (!hidden && isContainer && o instanceof TextLineObject) {
+      const resolution = deviceTextResolution(this.places, this.scale * this.resolution, at + 6);
+      for (const item of o.line.runs) {
+        this.textItems.drawTextItem(
+          this.scene,
+          this.rows,
+          item,
+          this.places,
+          at + 6,
+          color,
+          resolution,
+          this.target.scale,
+          this.target.pixel,
+        );
+      }
+    }
+
     if (!hidden && isOther && (o instanceof TextObject || o instanceof StaticTextObject)) {
       // Read before any other text is walked.
       const omitted = this.omitted;
@@ -2572,6 +2592,7 @@ function soleChild(o: Container): DisplayObject | null {
   while (
     c instanceof Container &&
     c.children.length === 1 &&
+    !(c instanceof TextLineObject) &&
     (c === o || !c.drawing?.layers.length)
   ) {
     c = c.children[0];
@@ -2624,7 +2645,8 @@ function plain(o: DisplayObject, isContainer: boolean, isShape: boolean): boolea
     o.scale9Grid === null &&
     o.space === null &&
     o.clipDepth === 0 &&
-    !o.cachedAsBitmap
+    !o.cachedAsBitmap &&
+    !(o instanceof TextLineObject)
   );
 }
 

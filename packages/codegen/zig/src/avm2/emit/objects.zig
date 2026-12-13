@@ -20,6 +20,7 @@ const properties = @import("objects/properties.zig");
 const calls = @import("objects/calls.zig");
 const getProperty = properties.getProperty;
 const setProperty = properties.setProperty;
+const deleteProperty = properties.deleteProperty;
 const name = properties.name;
 const vectorLength = properties.vectorLength;
 const stringLength = properties.stringLength;
@@ -324,14 +325,7 @@ pub fn object(em: *MethodEmitter, i: u32, op: IrOp) Error!bool {
             try em.reg(src + @as(i32, @intCast(ir.srcCount[i])) - 1);
             try out.text(")");
         },
-        .deleteproperty => {
-            try em.assign(i, false);
-            try out.text("rt.deleteProperty(");
-            try em.reg(src);
-            try out.text(", ");
-            try name(em, a, src + 1);
-            try out.text(")");
-        },
+        .deleteproperty => try deleteProperty(em, i, a, src),
         .in => {
             try em.assign(i, false);
             // `name in object`.

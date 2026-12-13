@@ -17,13 +17,25 @@ package flash.text.engine
 
 		public static const MAX_LINE_WIDTH:int = 1000000;
 
-		override public native function set focusRect(value:Object):void;
+		override public function set focusRect(value:Object):void
+		{
+			Error.throwError(Error, 2181);
+		}
 
-		override public native function set tabChildren(value:Boolean):void;
+		override public function set tabChildren(value:Boolean):void
+		{
+			Error.throwError(Error, 2181);
+		}
 
-		override public native function set tabEnabled(value:Boolean):void;
+		override public function set tabEnabled(value:Boolean):void
+		{
+			Error.throwError(Error, 2181);
+		}
 
-		override public native function set tabIndex(index:int):void;
+		override public function set tabIndex(index:int):void
+		{
+			Error.throwError(Error, 2181);
+		}
 
 		public var userData:*;
 
@@ -99,6 +111,9 @@ package flash.text.engine
 
 		public native function dump():String;
 
-		override public native function set contextMenu(cm:NativeMenu):void;
+		override public function set contextMenu(cm:NativeMenu):void
+		{
+			Error.throwError(Error, 2181);
+		}
 	}
 }

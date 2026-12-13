@@ -1,0 +1,25 @@
+block true rotate90 ascent 5 false true false 18
+tabs true false false
+copy 1 5
+justifier false false fi allIncludingLast
+edits true allIncludingLast
+indices true true true true 0 0 2 3
+offset 6 7
+remove null -1 0 1
+lines null null null null
+line -1 RangeError 2006
+line 0 null
+line 2 null
+line 3 RangeError 2006
+default en unjustified
+ArgumentError 2004 	at flash.text.engine::TextBlock/set content()
+ArgumentError 2004 	at flash.text.engine::GroupElement/setElements()
+ArgumentError 2004 	at flash.text.engine::TextBlock/setTabStops()
+TypeError 1009 	at flash.text.engine::TextBlock/set tabStops()
+TypeError 2007 	at flash.text.engine::TextBlock/setTextJustifier()
+share true true true
+clear null null -1
+reattach 0 1
+old link true 5 6
+no font roman 12
+regroup ArgumentError 2004 true

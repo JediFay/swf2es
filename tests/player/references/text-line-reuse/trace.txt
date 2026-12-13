@@ -1,0 +1,14 @@
+true true null
+removed invalid 30 null 1 true true 5
+reused true true kept 0 true false false 0 null true null
+true true 7 1 invalid
+release null invalid 4 null true true
+2004
+1034
+true true true
+blue letters true
+null insufficientWidth null null null 30 3
+null insufficientWidth null [object TextBlock] 0 0
+event added
+graphics false false true true
+again true true 2

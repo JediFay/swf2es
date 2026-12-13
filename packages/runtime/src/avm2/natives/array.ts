@@ -4,6 +4,7 @@ import type { AsObject, Value } from "../descriptors.js";
 import type { DynamicProperties } from "../dynamic-properties.js";
 import { FloatValue } from "../float.js";
 import type { ClassHook } from "../hooks.js";
+import type { CountedMethod } from "../method-factories.js";
 import { type Runtime, SEALED_ELEMENTS } from "../runtime.js";
 import {
   AS3,
@@ -322,10 +323,42 @@ export const arrayNatives: Natives = {
         }
       }
     },
-  [`Array#${AS3}::push`]: (rt) =>
-    function (this: AsObject, ...args: Value[]) {
-      return sealed(rt, this, args.length) ? 0 : this.$a.push(...args);
-    },
+  [`Array#${AS3}::push`]: (rt) => {
+    const push: CountedMethod = function (this: AsObject, first?: Value) {
+      // biome-ignore lint/complexity/noArguments: avoid allocating a rest array on push
+      const argc = arguments.length;
+      const a: Value[] = this.$a;
+      if (argc === 1 && a !== SEALED_ELEMENTS) {
+        return a.push(first);
+      }
+
+      if (a === SEALED_ELEMENTS) {
+        if (argc > 0) {
+          throw rt.error("ReferenceError", 1056, "0", this.$traits.errorName);
+        }
+
+        return 0;
+      }
+
+      if (argc === 0) {
+        return a.length;
+      }
+
+      if (argc === 2) {
+        // biome-ignore lint/complexity/noArguments: read second argument without a rest array
+        return a.push(first, arguments[1]);
+      }
+
+      for (let i = 0; i < argc; i++) {
+        // biome-ignore lint/complexity/noArguments: read remaining arguments without a rest array
+        a.push(arguments[i]);
+      }
+
+      return a.length;
+    };
+    push.$length = 0;
+    return push;
+  },
   [`Array#${AS3}::pop`]: (rt) =>
     function (this: AsObject) {
       return sealed(rt, this, 0) ? undefined : this.$a.pop();

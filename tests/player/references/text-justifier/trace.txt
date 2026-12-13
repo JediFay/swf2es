@@ -1,0 +1,74 @@
+override unjustified allIncludingLast fi
+subclass fi unjustified null
+base ArgumentError 2012
+factory null ArgumentError 2004
+locale TypeError 2007
+	at flash.text.engine::TextJustifier/setLocale()
+factory  ArgumentError 2004
+locale ArgumentError 2004
+	at flash.text.engine::TextJustifier/setLocale()
+factory e ArgumentError 2004
+locale ArgumentError 2004
+	at flash.text.engine::TextJustifier/setLocale()
+factory en-US [object SpaceJustifier] en-US unjustified
+locale en-US
+factory ja-JP [object EastAsianJustifier] ja-JP allButLast
+locale ja-JP
+factory JA [object SpaceJustifier] JA unjustified
+locale JA
+factory zh-Hant [object EastAsianJustifier] zh-Hant allButLast
+locale zh-Hant
+factory ko [object EastAsianJustifier] ko allButLast
+locale ko
+factory th [object SpaceJustifier] th unjustified
+locale th
+factory xx [object SpaceJustifier] xx unjustified
+locale xx
+en unjustified false 0.5 1 1.5
+true fr allIncludingLast true 0.25 1.25 3
+above default 1.6 2 3
+ja allButLast pushInKinsoku false
+true zh allButMandatoryBreak pushOutOnly true
+error TypeError 2007
+lineJustification null allIncludingLast
+error ArgumentError 2008
+lineJustification other allIncludingLast
+lineJustification allButMandatoryBreak allButMandatoryBreak
+error TypeError 2007
+justificationStyle null pushOutOnly
+error ArgumentError 2008
+justificationStyle other pushOutOnly
+justificationStyle prioritizeLeastAdjustment prioritizeLeastAdjustment
+maximumSpacing -1 -1
+error ArgumentError 2004
+minimumSpacing -1 0.5
+minimumSpacing 0 0
+minimumSpacing 0.1 0.1
+minimumSpacing 1 1
+error ArgumentError 2004
+minimumSpacing 3 1
+error ArgumentError 2004
+minimumSpacing Infinity 1
+minimumSpacing NaN NaN
+error ArgumentError 2004
+optimumSpacing -1 1
+error ArgumentError 2004
+optimumSpacing 0 1
+error ArgumentError 2004
+optimumSpacing 0.1 1
+optimumSpacing 1 1
+error ArgumentError 2004
+optimumSpacing 3 1
+error ArgumentError 2004
+optimumSpacing Infinity 1
+optimumSpacing NaN NaN
+error ArgumentError 2004
+maximumSpacing -1 1.5
+error ArgumentError 2004
+maximumSpacing 0 1.5
+error ArgumentError 2004
+maximumSpacing 0.1 1.5
+maximumSpacing 1 1
+maximumSpacing 3 3
+maximumSpacing Infinity Infinity
+maximumSpacing NaN NaN

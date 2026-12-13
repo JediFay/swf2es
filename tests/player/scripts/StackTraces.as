@@ -1,6 +1,9 @@
 package
 {
 	import flash.display.Sprite;
+	import flash.net.LocalConnection;
+	import flash.net.NetConnection;
+	import flash.text.engine.ElementFormat;
 
 	// Error.getStackTrace in the debugger player: the error as a string,
 	// then each method running when it was made, named as Flash names it.
@@ -13,6 +16,16 @@ package
 		public function StackTraces()
 		{
 			trace(_made);
+			trace("native lengths", new LocalConnection().send.length, new NetConnection().connect.length);
+			var target:* = new ElementFormat();
+			try
+			{
+				target.fontDescription = {};
+			}
+			catch (error:Error)
+			{
+				trace("coercion", error.errorID, error.getStackTrace().split("\n").slice(1).join("\n"));
+			}
 			trace(new Error("constructor").getStackTrace());
 			method();
 			this.value;

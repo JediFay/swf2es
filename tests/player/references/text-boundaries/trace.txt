@@ -1,0 +1,71 @@
+findNextAtomBoundary  RangeError2006 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 RangeError2006
+findPreviousAtomBoundary  RangeError2006 ArgumentError2006 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 RangeError2006
+findNextWordBoundary  RangeError2006 5 5 5 5 5 6 7 10 10 10 11 16 16 16 16 16 17 18 19 20 RangeError2006
+findPreviousWordBoundary  RangeError2006 ArgumentError2006 0 0 0 0 0 5 6 7 7 7 10 11 11 11 11 11 16 17 18 RangeError2006
+before true null
+words +----+++--++----++++
+old invalid +----+++--++----++++
+findNextAtomBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findPreviousAtomBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findNextWordBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findPreviousWordBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+before false null
+words +-++
+findNextAtomBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findPreviousAtomBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findNextWordBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findPreviousWordBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+before false null
+words +++++----
+findNextAtomBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findPreviousAtomBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findNextWordBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findPreviousWordBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+before false null
+words +---
+findNextAtomBoundary  RangeError2006 1 3 3 4 5 RangeError2006
+findPreviousAtomBoundary  RangeError2006 ArgumentError2006 0 1 1 3 RangeError2006
+findNextWordBoundary  RangeError2006 5 5 5 5 5 RangeError2006
+findPreviousWordBoundary  RangeError2006 ArgumentError2006 0 0 0 0 RangeError2006
+before false success
+words +---
+findNextAtomBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findPreviousAtomBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findNextWordBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+findPreviousWordBoundary  RangeError2006 Error2160 Error2160 Error2160 Error2160 Error2160 RangeError2006
+before false null
+words ++++-
+rebuilt 1
+wrap 1 -----
+released invalid -----
+RangeError 2006
+findNextAtomBoundary  RangeError2006 RangeError2006
+findPreviousAtomBoundary  RangeError2006 RangeError2006
+findNextWordBoundary  RangeError2006 RangeError2006
+findPreviousWordBoundary  RangeError2006 RangeError2006
+before true null
+findNextAtomBoundary  RangeError2006 2 2 4 4 6 6 7 RangeError2006
+findPreviousAtomBoundary  RangeError2006 ArgumentError2006 0 0 2 2 4 4 RangeError2006
+findNextWordBoundary  RangeError2006 2 2 4 4 6 6 7 RangeError2006
+findPreviousWordBoundary  RangeError2006 ArgumentError2006 0 0 2 2 4 4 RangeError2006
+before true null
+words +++
+findNextAtomBoundary  RangeError2006 2 2 3 ArgumentError2006 RangeError2006
+findPreviousAtomBoundary  RangeError2006 ArgumentError2006 0 0 2 RangeError2006
+findNextWordBoundary  RangeError2006 3 3 3 ArgumentError2006 RangeError2006
+findPreviousWordBoundary  RangeError2006 ArgumentError2006 0 0 0 RangeError2006
+before true null
+words +-
+findNextAtomBoundary  RangeError2006 1 3 3 4 RangeError2006
+findPreviousAtomBoundary  RangeError2006 ArgumentError2006 0 1 1 RangeError2006
+findNextWordBoundary  RangeError2006 1 3 3 4 RangeError2006
+findPreviousWordBoundary  RangeError2006 ArgumentError2006 0 1 1 RangeError2006
+before true null
+words ++
+split 0 +
+split 1 -
+split 2 -
+accent 3 -
+soft false
+space +-++- 3 3
+released 2 2

@@ -261,3 +261,53 @@ for (var q:int = 0; q < kids.length; q++)
 	var kc:* = kids[q];
 	trace(kc, kid1 is kc, base1 is kc, (kid1 as kc) === kid1, (base1 as kc) === base1, null is kc, a is kc);
 }
+
+// ASC emits astypelate and istypelate. This ABC uses astype and istype
+// with a type operand. Each row traces null as T, null is T, undefined
+// as T and undefined is T. Only the final getlex should run Lazy's script.
+var tests:String =
+	"10002e000000001100057472616365034b696404494b696403696e74064e756d6265720653747269" +
+	"6e67064f626a65637406566563746f72036b69640b5f5f4153335f5f2e76656304766f6964044c61" +
+	"7a7911696e697469616c697a696e67204c617a7905656e747279056166746572041601160a160b02" +
+	"0201020f07010207020307020407010507010607010707010807030907010c07010d1d0801041d08" +
+	"01020903011d070104040000000000000000000000000000000000010a070000010002000203010a04010000" +
+	"00040008010001f301d0306001642c0f410129";
+// Lazy, Kid, IKid, Kid by namespace set, Vector.<int>, Vector.<Kid>,
+// Object, int, Number, String, void and Object.<int> (treated as *).
+for each (var t:String in ["0a", "02", "03", "0d", "0b", "0c", "07", "04", "05", "06", "09", "0e"])
+{
+	tests += "6001642086" + t + "20b2" + t + "2186" + t + "21b2" + t + "410429";
+}
+tests += "6001642c10410129600164600a410129470000010101000106d030d04900470000020101000101" +
+	"470000030401000216d0306001642c0e410129650060072a3058001d680a470000";
+one.loadBytes(bytes(tests));
+
+// A sibling domain cannot see kid.Kid. Verification must fail before
+// the script's first trace ("entered"), even for null or undefined.
+var sibling:Domain = new Domain(Domain.currentDomain);
+for each (var op:String in ["86", "b2"])
+{
+	for each (var value:String in ["20", "21"])
+	{
+		var missing:String =
+			"10002e000000000600057472616365036b6964034b696407656e7465726564031601160300030701" +
+			"020702040100000000000001000001000301000114d0306001642c05410129600164" +
+			value + op + "02410129470000";
+		try
+		{
+			sibling.loadBytes(bytes(missing));
+		}
+		catch (e:Error)
+		{
+			trace("missing", op, value, e.name, e.errorID);
+		}
+	}
+}
+
+// A class in the ABC's pool that no script exports.
+const LOCAL:String =
+	"10002e000000000500057472616365054c6f63616c064f626a656374021601000407010207010307" +
+	"0104030000000000000000000000000001020300000100020001000003000601000115d030600164" +
+	"20860220b20221860221b202410429470000010101000106d030d049004700000201010001014700" +
+	"00";
+one.loadBytes(bytes(LOCAL));

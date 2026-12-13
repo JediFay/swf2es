@@ -1,0 +1,36 @@
+graphic null 15 15 true true
+size true -2.5 NaN
+group abcde 6 65007 3 true
+index 1 -1 -1
+char true true true
+split true a bc true null rotate0 undefined 7 abcde
+nested 2 abc true true -1 true
+set aNEWde aNEW 7
+edit axyde axy true
+ungroup 4 null 2 axy true
+shared abde ab
+merged true ab true null b 3 abde
+replace false 2 true true null true b
+unchanged 2 b
+noop null null
+insert 0 deb
+empty vector 3 deb
+clear 0 true true true
+RangeError 2006
+RangeError 2006
+ArgumentError 2004
+RangeError 2006
+ArgumentError 2004
+ArgumentError 2004
+ArgumentError 2004
+ArgumentError 2004
+ArgumentError 2004
+RangeError 2006
+after errors ab 2 true null
+removed all true true null null
+before aabb aabb aabb
+split view abb abb aabb
+removed from view null abb abb
+after Abb abb
+subtype 1 A
+coercion 1034 	at GroupElementTest()

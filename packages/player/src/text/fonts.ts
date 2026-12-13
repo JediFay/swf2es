@@ -189,7 +189,11 @@ export function deviceMetrics(
         if (w === undefined) {
           c.font = css;
           w = c.measureText(char).width;
-          widths.set(char, w);
+          // A combining sequence in a TextLine can be an arbitrary
+          // string. Keep only the single-character advances across SWFs.
+          if (char.length === 1) {
+            widths.set(char, w);
+          }
         }
 
         return w;
@@ -228,4 +232,28 @@ function remember(font: string, size: number, style: number, metrics: DeviceMetr
   last.size = size;
   last.style = style;
   last.metrics = metrics;
+}
+
+/**
+ * A run of a device font's characters in one format, for a canvas to draw
+ * white and its row to colour, as a glyph is: its top at `x`, `top`.
+ */
+export interface DeviceItem {
+  kind: "device";
+  /** Resolved by the Text Engine for mixed-direction lines. */
+  rtl?: boolean;
+  text: string;
+  /** The device font's name, size, weight and style, as deviceMetrics measures it. */
+  family: string;
+  size: number;
+  bold: boolean;
+  italic: boolean;
+  color: number;
+  letterSpacing: number;
+  ascent: number;
+  descent: number;
+  x: number;
+  top: number;
+  /** Where the layout put each character's pen, in pixels from x. */
+  pens: number[];
 }

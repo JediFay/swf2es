@@ -2,14 +2,41 @@
 
 package flash.text.engine
 {
+	import flash.utils.getQualifiedClassName;
+
 	[API("662")]
 	public class TextJustifier
 	{
 		public function TextJustifier(locale:String, lineJustification:String)
 		{
+			if (getQualifiedClassName(this) == "flash.text.engine::TextJustifier")
+			{
+				Error.throwError(ArgumentError, 2012, "TextJustifier");
+			}
+
+			setLocale(locale);
+			this.lineJustification = lineJustification;
 		}
 
-		public static native function getJustifierForLocale(arg0:String):TextJustifier;
+		public static function getJustifierForLocale(locale:String):TextJustifier
+		{
+			if (locale == null || locale.length < 2)
+			{
+				Error.throwError(ArgumentError, 2004);
+			}
+
+			switch (locale.substr(0, 2))
+			{
+				case "ja":
+				case "ko":
+				case "zh":
+					return new EastAsianJustifier(locale);
+				default:
+					return new SpaceJustifier(locale);
+			}
+		}
+
+		private native function setLocale(value:String):void;
 
 		public native function get locale():String;
 
@@ -19,7 +46,7 @@ package flash.text.engine
 
 		public function clone():TextJustifier
 		{
-			return new TextJustifier(locale, lineJustification);
+			return null;
 		}
 	}
 }
