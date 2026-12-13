@@ -53,3 +53,39 @@ typeTest("asHit", GETLOCAL2, ASTYPE, GETLOCAL2, new Vec(1, 2));
 typeTest("isHit", GETLOCAL2, ISTYPE, PUSHTRUE, new Vec(1, 2));
 typeTest("asMiss", GETLOCAL2, ASTYPE, PUSHNULL, {});
 typeTest("isMiss", GETLOCAL2, ISTYPE, PUSHFALSE, {});
+
+// Keep the cast's operands in locals so the loop doesn't read a closure's
+// captured variables on every iteration.
+function countCasts(values:Vector.<Object>, target:Class):int
+{
+	var hits:int = 0;
+	for (var i:int = 0; i < N * 3; i++)
+	{
+		if ((values[i & 1023] as target) !== null)
+		{
+			hits++;
+		}
+	}
+	return hits;
+}
+
+function lateCast(name:String, value:Object, target:Class):void
+{
+	var values:Vector.<Object> = new Vector.<Object>(1024);
+	for (var i:int = 0; i < values.length; i++)
+	{
+		values[i] = value;
+	}
+
+	time(name, function():*
+		{
+			return countCasts(values, target);
+		});
+}
+
+lateCast("asLateExact", new Base(1), Base);
+lateCast("asLateDirect", new Middle(1, "x"), Base);
+lateCast("asLateDeep", new Leaf(1, "x", 3), Base);
+lateCast("asLateMiss", new Middle(1, "x"), Vec);
+lateCast("asLateIface", new Leaf(1, "x", 3), Shape);
+lateCast("asLateNull", null, Base);
