@@ -51,6 +51,7 @@ function isDisplayCharacter(c: unknown): c is DisplayCharacter {
     type === "button" ||
     type === "text" ||
     type === "static" ||
+    type === "video" ||
     type === "bitmap"
   );
 }

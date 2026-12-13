@@ -1,0 +1,215 @@
+import { avm1 } from "@swf2es/runtime";
+import { type DisplayObject, MovieClip, VideoObject } from "../display/display.js";
+import type { CaptureHost } from "../hosts.js";
+import { attachSource, type CameraState, removePreview } from "../media/camera.js";
+import type { CaptureClient } from "../media/capture-client.js";
+import { CaptureSession } from "../media/capture-session.js";
+import type { MicrophoneState } from "../media/microphone.js";
+import { timelineMix } from "../media/sounds.js";
+import type { Avm1 } from "./avm1.js";
+import type { Avm1Swf } from "./swf.js";
+
+/** Each AVM1 has its own devices. A Loader's child shares enumeration and Stop with its parent. */
+export class Avm1Capture {
+  readonly session: CaptureSession;
+  private readonly lifetime: AbortController;
+  readonly cameras = new Map<avm1.Avm1Object, CameraState>();
+  readonly microphones = new Map<avm1.Avm1Object, MicrophoneState>();
+  private readonly clips = new Map<MovieClip, MicrophoneState>();
+  private readonly owners = new Map<MicrophoneState, MovieClip>();
+  private readonly attachedBy = new WeakMap<CameraState | MicrophoneState, Avm1Swf>();
+  private readonly unloaded = new WeakSet<Avm1Swf>();
+  destroyed = false;
+
+  constructor(
+    readonly movie: Avm1,
+    host: CaptureHost | null,
+    private readonly parent?: CaptureSession,
+  ) {
+    this.session = parent ?? new CaptureSession(host);
+    this.lifetime = parent ? new AbortController() : this.session.lifetime;
+    if (parent) {
+      const signal = parent.lifetime.signal;
+      if (signal.aborted) {
+        this.stop();
+      } else {
+        signal.addEventListener("abort", () => this.stop(), { signal: this.lifetime.signal });
+      }
+    }
+  }
+
+  get signal(): AbortSignal {
+    return this.lifetime.signal;
+  }
+
+  stop(): void {
+    this.lifetime.abort();
+  }
+
+  destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.destroyed = true;
+    if (this.parent) {
+      this.stop();
+    } else {
+      this.session.destroy();
+    }
+
+    this.clips.clear();
+    this.owners.clear();
+  }
+
+  /** loadMovie shares devices. A child can attach one to a clip outside its own subtree. */
+  unload(swf: Avm1Swf): void {
+    if (!this.session.host) {
+      return;
+    }
+
+    this.unloaded.add(swf);
+    const forget = (self: avm1.Avm1Object) => {
+      for (const name of ["onStatus", "onActivity"]) {
+        const field = self.own(name, swf.version);
+        const fn = field?.value;
+        if (
+          field &&
+          fn instanceof avm1.ScriptFunction &&
+          this.movie.external.owner(fn.code) === swf
+        ) {
+          self.remove(field);
+        }
+      }
+    };
+    for (const [self, camera] of this.cameras) {
+      forget(self);
+      if (this.attachedBy.get(camera) === swf) {
+        this.attachedBy.delete(camera);
+        camera.detach(false);
+      }
+    }
+
+    for (const [self, mic] of this.microphones) {
+      forget(self);
+      const clip = this.owners.get(mic);
+      if (clip && this.attachedBy.get(mic) === swf) {
+        this.attachAudio(clip, false);
+      }
+    }
+  }
+
+  private claim(device: CameraState | MicrophoneState): boolean {
+    const swf =
+      this.movie.external.owner(this.movie.realm.current?.code) ?? this.movie.currentSwf();
+    if (this.signal.aborted || this.unloaded.has(swf)) {
+      return false;
+    }
+
+    this.attachedBy.set(device, swf);
+    return true;
+  }
+
+  attachVideo(display: VideoObject, value: avm1.Value): void {
+    const camera = value instanceof avm1.Avm1Object ? this.cameras.get(value) : undefined;
+    if (!this.movie.removed(display) && (!camera || this.claim(camera))) {
+      attachSource(display, camera);
+    }
+  }
+
+  attachAudio(clip: MovieClip, value: avm1.Value): void {
+    const mic = value instanceof avm1.Avm1Object ? this.microphones.get(value) : undefined;
+    const previous = this.clips.get(clip);
+    if (previous && previous !== mic) {
+      this.clips.delete(clip);
+      this.owners.delete(previous);
+      this.attachedBy.delete(previous);
+      previous.setLoopback(false);
+    }
+
+    if (mic && !this.movie.removed(clip) && this.claim(mic)) {
+      const old = this.owners.get(mic);
+      if (old && old !== clip) {
+        this.clips.delete(old);
+      }
+
+      this.owners.set(mic, clip);
+      this.clips.set(clip, mic);
+      mic.setLoopback(true);
+      mic.updateMix();
+    }
+  }
+
+  removed(display: DisplayObject): void {
+    if (display instanceof VideoObject) {
+      removePreview(display);
+    } else if (this.clips.size && display instanceof MovieClip) {
+      this.attachAudio(display, false);
+    }
+  }
+
+  updateMixes(): void {
+    for (const mic of this.clips.values()) {
+      mic.updateMix();
+    }
+  }
+
+  mix(self: avm1.Avm1Object) {
+    const mic = this.microphones.get(self);
+    return timelineMix(this.movie.sounds, (mic && this.owners.get(mic)) ?? null);
+  }
+}
+
+/** Host callbacks queue script work for the same turn as a network callback. */
+export class Avm1Device implements CaptureClient {
+  constructor(
+    private readonly devices: Avm1Capture,
+    private readonly self: avm1.Avm1Object,
+  ) {}
+
+  get capture() {
+    return this.devices.session.host;
+  }
+
+  get signal() {
+    return this.devices.signal;
+  }
+
+  get destroyed() {
+    return this.devices.destroyed;
+  }
+
+  get audio() {
+    return this.devices.movie.audio;
+  }
+
+  get realTime() {
+    return this.devices.movie.timers.realTime;
+  }
+
+  defer(fn: () => void): void {
+    this.devices.movie.net.defer(fn);
+  }
+
+  status(code: string): void {
+    const movie = this.devices.movie;
+    const info = movie.realm.newObject(movie.version);
+    avm1.set(info, "code", code, movie.version);
+    avm1.set(info, "level", "Status", movie.version);
+    movie.callback(this.self, "onStatus", [info]);
+  }
+
+  observesActivity(): boolean {
+    // Don't run a getter on the host's frame or audio callback.
+    const handler = avm1.find(this.self, "onActivity", this.devices.movie.version);
+    return !!handler && (handler.get !== null || handler.value instanceof avm1.Avm1Function);
+  }
+
+  activity(active: boolean): void {
+    this.devices.movie.callback(this.self, "onActivity", [active]);
+  }
+
+  output() {
+    return this.devices.mix(this.self);
+  }
+}

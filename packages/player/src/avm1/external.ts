@@ -52,10 +52,13 @@ export class ExternalCalls implements ExternalHost {
    * calls a native straight, every URL of a SWF that has had code.
    */
   callerUrls(): string[] {
-    // A unit's code is its SWF's blocks'.
-    const code = this.movie.realm.current?.code ?? [];
-    const caller = this.codeSwfs.get(this.movie.realm.units.get(code)?.blocks[0] ?? code);
+    const caller = this.owner(this.movie.realm.current?.code);
     return caller !== undefined ? [caller.url] : [...this.codeUrls];
+  }
+
+  /** A unit's code belongs to its SWF, even after another movie fills the same clip. */
+  owner(code: avm1.Region[] | undefined): Avm1Swf | undefined {
+    return code && this.codeSwfs.get(this.movie.realm.units.get(code)?.blocks[0] ?? code);
   }
 
   /** `swf`'s code compiled: its blocks known as its own, and its URL among those that ran code. */

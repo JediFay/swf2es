@@ -573,7 +573,8 @@ export class Loads {
     };
     this.avm1Loads.push(pending);
     const imports = definesImports(swf);
-    if (!hasUndecoded(library) && !imports) {
+    const capture = this.s.captureSession.prepareActions(swf, library.actions);
+    if (!hasUndecoded(library) && !imports && !capture) {
       pending.ready = true;
       return;
     }
@@ -586,7 +587,7 @@ export class Loads {
         )
       : null;
     this.trackRequest(
-      Promise.all([decodeImages(library, this.s.decodeImage), gathered]).then(
+      Promise.all([decodeImages(library, this.s.decodeImage), gathered, capture]).then(
         () => {
           pending.ready = true;
         },
@@ -608,7 +609,11 @@ export class Loads {
       return Promise.resolve([]);
     }
 
-    return new Avm1Imports((at) => this.s.imports.read(at), this.s.decodeImage).gather(swf, url);
+    return new Avm1Imports(
+      (at) => this.s.imports.read(at),
+      this.s.decodeImage,
+      this.s.captureSession,
+    ).gather(swf, url);
   }
 
   /** An AVM1 SWF's library: its timelines play by themselves, with no AS3 objects but the root's. */
@@ -1205,6 +1210,7 @@ export class Loads {
       const [, imports] = await Promise.all([
         decodeImages(library, this.s.decodeImage),
         this.avm1Imports(swf, load.url ?? this.ownerUrl(load.loader)),
+        this.s.captureSession.prepareActions(swf, library.actions),
       ]);
       return () => this.complete(load, swf, library, null, null, imports);
     }
@@ -1229,6 +1235,11 @@ export class Loads {
     }
 
     return () => this.complete(load, swf, library, run);
+  }
+
+  /** A nested AVM1 movie can outlive the Loader subtree that unloadAndStop stops. */
+  stopAvm1Capture(root: MovieClip): void {
+    this.avm1Movies.get(root)?.vm.capture.destroy();
   }
 
   /** A Loader's unload: a pending load dropped, its content out of the display list, its LoaderInfo empty, the Loader kept; stopped for good if `stop`, as unloadAndStop has it, else playing on as an orphan. */
@@ -1278,6 +1289,8 @@ export class Loads {
       const movie = this.avm1Movies.get(content.$display);
       if (movie) {
         this.avm1Movies.delete(content.$display);
+        // A final script turn may still run, even if the player never advances again.
+        movie.vm.capture.destroy();
         // One with an interval or a timeout to come plays no more frames.
         const timers = movie.vm.realm.timers;
         this.unloadedAvm1.push({
@@ -1474,6 +1487,7 @@ export class Loads {
         socket: s.socket ?? undefined,
         audio: s.audio,
         mixer: sharedMixerOf(s),
+        captureSession: s.captureSession,
         quality: s,
         storage: s.storage,
         fileHost: s.fileHost,

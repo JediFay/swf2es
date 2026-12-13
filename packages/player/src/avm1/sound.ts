@@ -70,6 +70,7 @@ export class Avm1Sounds implements SoundClassHost {
           ? mixOfTransform(media.globalSoundTransform)
           : media.shared.mix;
       },
+      updateMicrophones: () => movie.capture.updateMixes(),
       scriptSounds: () => (this.shared === null ? 0 : this.shared.otherSounds(this.sounds)),
     };
   }

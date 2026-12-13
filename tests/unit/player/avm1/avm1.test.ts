@@ -636,6 +636,68 @@ test("a clip is a movieclip, which converts to its path, and the root is _level0
   ]);
 });
 
+test("a placed Video gives its prototype the source properties and keeps its own display box", async () => {
+  // adl: the first placement installs the accessors, which new Video alone does not.
+  const swf = movie(8, [
+    [
+      w.videoStream(1, 320, 180, 7),
+      w.exportAssets([[1, "preview"]]),
+      as1(`var p = Video.prototype; var plain = new Video(); trace(p.hasOwnProperty("width"));`, 8),
+    ],
+    [
+      w.place({ depth: 1, character: 1, name: "v", matrix: { a: 2 } }),
+      w.place({ depth: 2, character: 1, name: "other" }),
+      as1(
+        `trace(typeof v + " " + (v instanceof Video) + " " + (v.__proto__ == p) + " " + typeof v.attachVideo);
+trace(p.hasOwnProperty("width") + " " + typeof plain.width + " " + v.hasOwnProperty("width"));
+var keys = []; for (var k in v) { keys.push(k); } trace(keys.join(" "));
+v.width = 12; v.height = 9;
+trace(v._width + " " + v._height + " " + v.width + " " + v.height);
+trace(v.smoothing + " " + v.deblocking);
+v.smoothing = 0; v.deblocking = 8;
+var added = this.attachMovie("preview", "added", 3);
+trace(other.smoothing + " " + other.deblocking + " " + added._width + " " + added.deblocking);
+v.deblocking = -1; trace(v.deblocking); v.deblocking = 2.9; trace(v.deblocking);`,
+        8,
+      ),
+    ],
+  ]);
+  const { lines, errors } = await play(swf, 2);
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(lines, [
+    "false",
+    "object true true function",
+    "true undefined false",
+    "deblocking smoothing height width",
+    "640 180 0 0",
+    "true 3",
+    "false 7 320 7",
+    "0",
+    "2",
+  ]);
+});
+
+test("a placed Video's source properties appear in SWF 6", async () => {
+  for (const version of [5, 6, 7]) {
+    const swf = movie(version, [
+      [
+        w.videoStream(1, 120, 100),
+        w.place({ depth: 1, character: 1, name: "v" }),
+        as1(
+          `trace(v._width + " " + typeof v.width); v.smoothing = "0"; trace(v.smoothing);`,
+          version,
+        ),
+      ],
+    ]);
+
+    assert.deepEqual((await play(swf, 1)).lines, [
+      version === 5 ? "120 undefined" : "120 number",
+      version === 5 ? "0" : String(version >= 7),
+    ]);
+  }
+});
+
 test("instance names are found whatever their case up to SWF 6, a shape's not at all", async () => {
   const shape = w.shape({
     id: 3,

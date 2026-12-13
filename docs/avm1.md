@@ -1803,19 +1803,21 @@ Long jobs reduce the resolution to fit the same pixel budget as AS3.
 Both print paths use raster images. The bitmap option uses one sample
 per pixel instead of supersampling.
 
-### Devices and streams it plays nothing of
+### Devices and streams
 
 `Camera`, `Microphone`, `NetStream`, `Video`, `Accessibility`,
-`System.IME` and, from SWF 8, `flash.text.TextRenderer` are there with
-Flash's names and nothing behind them (`globals/media.ts`,
+`System.IME` and, from SWF 8, `flash.text.TextRenderer` use Flash's
+names and version flags (`globals/media.ts`,
 `Accessibility.ts`, `TextRenderer.ts`, `System.ts`). They are all there
 from SWF 5, but their members come later. Most are SWF 6's: the device
 setters, `NetStream`'s publishing side, `Accessibility`'s functions and
 `IME`'s broadcaster. `IME`'s functions are SWF 8's, and `getInfo` and
-the microphone's codec settings SWF 10's (adl). What adl gives without a
-device, a screen reader or an IME is what they give: no camera or
-microphone to `get` and no `names`, `isActive` false, the IME disabled in
-the `UNKNOWN` mode with each function failing. A stream plays nothing,
+the microphone's codec settings SWF 10's (adl). Without a capture host, both
+device classes return null from `get()` and list no names, as in adl
+without devices. `isActive` is false, and the IME is disabled in
+the `UNKNOWN` mode with each function failing.
+
+A stream plays nothing,
 and its buffer properties read undefined. The first made on a connection
 that `connect` took and that has not failed (local, remoting, RTMP before
 its failure, or any other) gives `NetStream.prototype` enumerable getters
@@ -1831,8 +1833,10 @@ nothing, where Flash tells a missing file's `NetStream.Play.StreamNotFound`.
 `Accessibility`'s functions are read-only. `TextRenderer` keeps
 `displayMode` and `maxLevel` as Flash checks them, though text is drawn
 the same whatever they are. `tests/player/avm1/devices.as` holds them to
-adl. AVM1's camera is not wired to the capture host
-(docs/camera-microphone.md) yet. A SWF 5 also sees `LocalConnection`,
+adl. With a [capture host](camera-microphone.md#avm1-capture), a placed
+`Video` shows a camera attached by `attachVideo` and `MovieClip.attachAudio`
+plays a microphone through the clip. Both devices report permission changes
+and activity through AS2 callbacks. A SWF 5 also sees `LocalConnection`,
 without its functions, and no `TextField.prototype`.
 
 ## Testing against Flash
@@ -1922,9 +1926,8 @@ AVM1, so nothing is expected from it.
   `System.useCodepage`'s guess of a file's encoding.
 - **Classes and natives.** `System` has no `setClipboard`,
   `showSettings`, `privateBytes` or `Product`, and `useCodepage` changes
-  nothing; `Video`, `NetStream`, `Camera`, `Microphone` and
-  `Accessibility` are there with nothing behind them, and a `NetStream`
-  plays nothing and tells nothing of it; ASnative's display,
+  nothing. `Accessibility` is a stub. Embedded video, `NetStream` playback
+  and publishing to a media server are missing. ASnative's display,
   text, sound and I/O tables give functions that do nothing, and
   `ASconstructor` is left out. Button's prototype has only `enabled`,
   `useHandCursor`, `getDepth` and, from SWF 8, `filters`, `blendMode`

@@ -3,8 +3,10 @@
 // The devices are read before a SWF that names the class runs (Code.link);
 // one that reached it unseen starts the reading at its first call, and
 // finds the devices at a later one.
+
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
+import { As3Capture } from "../../../media/capture-client.js";
 import { captureDeviceName, captureDeviceNames } from "../../../media/capture-devices.js";
 import { capturePermission, requestCapturePermission } from "../../../media/capture-permission.js";
 import { microphoneRates } from "../../../media/capture-resampler.js";
@@ -31,7 +33,7 @@ export function microphoneNatives(s: Scripting): avm2.Natives {
     let microphone = microphones.get(index);
     if (!microphone) {
       microphone = s.rt.construct(s.rt.classNamed("flash.media::Microphone"));
-      const live = new MicrophoneState(s, microphone, device, index);
+      const live = new MicrophoneState(new As3Capture(s, microphone), device, index);
       live.disabled = enhancedDevice !== null;
       microphoneStates.set(microphone, live);
       microphones.set(index, microphone);

@@ -586,7 +586,8 @@ Flash without a GPU gives, so content can fall back to the display list.
 an argument is 0, RangeError 2006 for a negative one) and can show a host-owned
 `VideoSource`. Camera pictures upload directly to WebGL; plain bitmap copies read
 CPU pixels, while copies with masks, filters or scrollRect use the display renderer.
-A timeline's DefineVideoStream and NetStream playback are not implemented.
+AVM1 timelines can place DefineVideoStream symbols for live previews. Embedded
+video frames and NetStream playback are still missing.
 
 An optional `CaptureHost` provides Camera and Microphone devices, frames, mono PCM,
 and permission state. The browser host in `@swf2es/player-hosts` uses getUserMedia,
@@ -601,7 +602,9 @@ Without a capture host, Camera and Microphone retain Flash's no-device behavior
 (the `camera-microphone` case): supported, empty names and null device getters.
 Direct construction keeps the no-device defaults, and AIR permission getters are
 `granted` as measured in device-free adl. Enhanced options are shared as before.
-AVM1 Camera.get and Video.attachVideo are unsupported.
+AVM1 uses the same capture host. Its onStatus and onActivity callbacks run
+between frames. A Loader child shares the device list and has its own
+capture lifetime so unloading it closes just its devices.
 
 NetConnection has its local mode, `connect(null)`, with Flash's status
 events and its properties, ArgumentError 2126 for those of a connection
