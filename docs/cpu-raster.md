@@ -653,6 +653,23 @@ tolerance against the triangles.
 - One draw is one wasm call. In slice 1 the geometries are copied in for
   each draw; later the instance keeps geometries by id and generation, and
   textures by version, beside the per-call arena: an atlas on the CPU.
+- **Texture reuse in a shared view** (5d). The instance already keeps
+  a texture by id, generation, version and dimensions. Rebuilding the
+  upload bytes still cost a pass over the whole bitmap on every small
+  draw that sampled it. A matching fill now hands the kernel its
+  description and a loader. Only a missing copy needs those bytes.
+  A filtered layer can replace the instance between the probe and the
+  fill. If the owner has gone, the kernel refuses the draw, reclaiming
+  any space it reserved for the copy on the next draw. A fresh draw
+  after a missing 1 MiB texture used 1,638,400 bytes against 2,686,976
+  before that fix. Filter maps and draws shared among threads still
+  get their JS bytes.
+  `node tests/player/raster-bench.ts --before DIR --runs 7 tile` in
+  the same Chrome as section 2 takes a moving 32 × 32 tile of a
+  512 × 512 bitmap after WebGL let its upload go. Alternating builds
+  gave 192.55 → 15.20 µs a draw, then 198.95 → 14.60 over nine runs,
+  with the same pixels. The controls, a 16 × 16 rectangle at two
+  and four samples a side, took 2.58 → 2.59 and 4.31 → 4.32 µs.
 - Threads, where the host gives them (slice 5e): see below.
 - SIMD where the profile says, not along spans. The plan was 4-lane
   kernels along a span (constant spans as 128-bit stores, source-over four
@@ -1331,9 +1348,10 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   varying sizes, repeated read and display cycles and a fresh key per
   draw. Section 2 gives the limits and the results. At 546 pixels wide
   a draw on one thread in node took 4.77 ms, the whole tick 5.88 ms.
-- **5d. Speed.** The persistent geometry and texture cache, uniform
-  pixels, a `drawInto` inside the instance; each kept only for a gain that
-  repeats, measured in a bench mode of its own.
+- **5d. Speed.** The texture cache now avoids repeated recovery in
+  the shared view (section 4). Measure the geometry cache, uniform
+  pixels and a `drawInto` inside the instance, each in a bench mode of
+  its own. Keep each only for a gain that repeats.
 - **5e. Parallel bands.** A large draw's bands on threads besides the
   caller's, one instance of the `render` module on each (section 4,
   "Threads"); `rasterBands` and `rasterBandAt` exported; the hosts'
