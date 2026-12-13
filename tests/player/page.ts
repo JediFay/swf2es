@@ -25,6 +25,7 @@ import {
   airLibrary,
   Container,
   type DisplayObject,
+  type Drawer,
   type FetchHost,
   type FetchProgress,
   type FetchRequest,
@@ -948,7 +949,7 @@ function morphMetrics(player: Player) {
  * texture uploads and their bytes, and readbacks. `read` gives the counts
  * since the last read.
  */
-function meter(gl: WebGL2RenderingContext): { read(): Record<string, number> } {
+function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<string, number> } {
   let counts: Record<string, number> = {};
   const add = (key: string, by = 1) => {
     counts[key] = (counts[key] ?? 0) + by;
@@ -956,7 +957,8 @@ function meter(gl: WebGL2RenderingContext): { read(): Record<string, number> } {
   const wrap = <T extends object>(
     target: T | null | undefined,
     method: string,
-    count: (args: unknown[]) => void,
+    count: (args: unknown[], ms: number) => void,
+    timed = false,
   ) => {
     const object = target as Record<string, unknown> | null | undefined;
     const original = object?.[method] as ((...args: unknown[]) => unknown) | undefined;
@@ -965,8 +967,9 @@ function meter(gl: WebGL2RenderingContext): { read(): Record<string, number> } {
     }
 
     object[method] = function (this: T, ...args: unknown[]) {
+      const start = timed ? performance.now() : 0;
       const out = original.apply(this, args);
-      count(args);
+      count(args, timed ? performance.now() - start : 0);
       return out;
     };
   };
@@ -991,15 +994,46 @@ function meter(gl: WebGL2RenderingContext): { read(): Record<string, number> } {
       add("texUploads");
     }
   });
-  // Pixels brought back from the GPU, each a wait for it to finish; the
-  // bench's own wait, a single pixel, is not the player's.
-  wrap(gl, "readPixels", (args) => {
-    const pixels = (args[2] as number) * (args[3] as number);
-    if (pixels > 1) {
+  wrap(
+    gl,
+    "readPixels",
+    (args, ms) => {
       add("readbacks");
-      add("readbackPixels", pixels);
+      add("readbackPixels", (args[2] as number) * (args[3] as number));
+      add("readbackMs", ms);
+    },
+    true,
+  );
+
+  // Count each bitmap draw once, at the samples drawAlone can fit.
+  // A declined drawInto is counted when the player takes its snapshot.
+  const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+  const samples = (width: number, height: number, n: number) => {
+    const side = Math.max(width, height);
+    if (side > limit) {
+      return;
     }
-  });
+
+    while (n > 1 && side * n > limit) {
+      n /= 2;
+    }
+
+    add("bitmapSamples", width * height * n * n);
+  };
+  const into = drawer.drawInto.bind(drawer);
+  drawer.drawInto = (...args) => {
+    const drawn = into(...args);
+    if (drawn) {
+      samples(args[5], args[6], args[7]);
+    }
+
+    return drawn;
+  };
+  const snapshot = drawer.snapshot.bind(drawer);
+  drawer.snapshot = (...args) => {
+    samples(args[2], args[3], args[4]);
+    return snapshot(...args);
+  };
   for (const method of ["bufferData", "bufferSubData"]) {
     wrap(gl, method, (args) => {
       add("uploads");
@@ -1586,8 +1620,11 @@ async function benchSwf(
 
     const gl = view.gl;
     name = rendererName(gl);
-    // Chrome's finish returns before the GPU process has drawn; a read waits for it.
-    const finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    // Chrome's finish returns early. Wait on a pixel, keeping this read
+    // outside the meter so the player's own one-pixel reads count too.
+    const read = gl.readPixels.bind(gl);
+    const pixel = new Uint8Array(4);
+    const finish = () => read(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     const heapNow = () =>
       (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ??
       0;
@@ -1598,7 +1635,9 @@ async function benchSwf(
     const heapBefore = heapNow();
     const meters: Record<string, number>[] = [];
     // Only when asked for: each call wrapped and timed would slow the frames timed.
-    const counter = metered ? meter(gl) : { read: () => ({}) as Record<string, number> };
+    const counter = metered
+      ? meter(gl, cpu ?? view)
+      : { read: () => ({}) as Record<string, number> };
     // Only when asked for, as the meter: the census wraps the renderer's own methods.
     const censused = census ? installCensus(view) : null;
     const lineCounts = view.counts;

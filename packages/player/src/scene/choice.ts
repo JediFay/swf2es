@@ -5,14 +5,22 @@ import { BitmapStore } from "../bitmap/bitmap.js";
 import { drawBitmap } from "../bitmap/composite.js";
 import type { DisplayObject } from "../display/displayobject.js";
 
-const READS = 2;
-const UPLOADS = 8;
+// See docs/benchmarks.md. A pair of reads then a run of uploads kept
+// choosing the wrong backend for both halves at 2 and 8.
+const READS = 3;
+const UPLOADS = 4;
 const PRIOR = 12;
-// Provisional cap in samples of the whole draw. Calibrate with bench.ts --readback.
-const SAMPLE_BUDGET = 1024 * 1024;
+const SAMPLE_BUDGET = 6 * 1024 * 1024;
+
+// Small draws can pay off even for a fast read. Above that, allow more
+// samples only where readPixels has actually stalled the caller.
+function readBudget(ms: number): number {
+  return Math.min(SAMPLE_BUDGET, Math.max(64 * 1024, (ms - 0.4) * 384 * 1024));
+}
 
 interface Mode {
   cpu: boolean;
+  budget: number;
   last: number;
   consecutive: number;
   scored: boolean;
@@ -22,7 +30,7 @@ interface Write {
   mode: Mode;
   version: number;
   serial: number;
-  /** Which GPU draw wrote the store, or 0 for a CPU draw. */
+  /** Position in the history of the GPU write, or 0 for a CPU draw. */
   gpu: number;
 }
 
@@ -30,10 +38,11 @@ export class DrawChoice {
   private readonly modes = new WeakMap<DisplayObject, Mode>();
   private readonly writes = new WeakMap<BitmapStore, Write>();
   private serial = 0;
-  /** The last 16 GPU writes, a bit set for each read back, newest first. */
-  private history = 0;
-  private recent = 0;
-  private gpuWrites = 0;
+  // The budget each of the last sixteen GPU results earned. An
+  // unread upload also ages out a result, so even a stream of entirely
+  // new objects can return to WebGL when the reads stop.
+  private readonly history = new Float64Array(16);
+  private events = 0;
   /** Which stores the walk took as sources, until the plan picks a backend. */
   private readonly sources: BitmapStore[] = [];
   private walking = false;
@@ -55,8 +64,10 @@ export class DrawChoice {
 
     let mode = this.modes.get(o);
     if (!mode) {
+      const budget = store.newerOnGpu ? 0 : this.prior(samples);
       mode = {
-        cpu: !store.newerOnGpu && this.recent >= PRIOR,
+        cpu: budget > 0,
+        budget,
         last: 0,
         consecutive: 0,
         scored: false,
@@ -64,7 +75,26 @@ export class DrawChoice {
       this.modes.set(o, mode);
     }
 
-    return mode.cpu && samples <= SAMPLE_BUDGET;
+    return mode.cpu && samples <= mode.budget;
+  }
+
+  private prior(samples: number): number {
+    let count = 0;
+    let budget = SAMPLE_BUDGET;
+    for (const limit of this.history) {
+      if (limit >= samples) {
+        count++;
+        budget = Math.min(budget, limit);
+      }
+    }
+
+    return count >= PRIOR ? budget : 0;
+  }
+
+  private advance(): number {
+    this.events++;
+    this.history[this.events % this.history.length] = 0;
+    return this.events;
   }
 
   /** A successful plain draw, after the store has its new version. */
@@ -78,13 +108,10 @@ export class DrawChoice {
       mode.consecutive = 0;
     }
 
+    // A fallback or a draw above the budget starts a fresh GPU streak.
     mode.scored = false;
+    mode.cpu = cpu;
     mode.last = ++this.serial;
-    if (!cpu) {
-      this.recent -= this.history >>> 15;
-      this.history = (this.history << 1) & 0xffff;
-      this.gpuWrites++;
-    }
 
     let write = this.writes.get(store);
     if (!write) {
@@ -95,11 +122,11 @@ export class DrawChoice {
     write.mode = mode;
     write.serial = mode.last;
     write.version = store.version;
-    write.gpu = cpu ? 0 : this.gpuWrites;
+    write.gpu = cpu ? 0 : this.advance();
   }
 
   /** R: a successful readPixels before the result was shown or changed. */
-  read(store: BitmapStore): void {
+  read(store: BitmapStore, ms: number): void {
     const write = this.writes.get(store);
     if (!write?.gpu || write.version !== store.version) {
       return;
@@ -107,25 +134,32 @@ export class DrawChoice {
 
     write.version = -1;
     this.readbacks++;
-    const age = this.gpuWrites - write.gpu;
-    if (age < 16) {
-      this.history |= 1 << age;
-      this.recent++;
+    const budget = readBudget(ms);
+    if (this.events - write.gpu < this.history.length) {
+      this.history[write.gpu % this.history.length] = budget;
     }
 
-    this.score(write, false, READS);
+    this.score(write, budget);
   }
 
-  private score(write: Write, cpu: boolean, threshold: number): void {
+  private score(write: Write, budget: number): void {
     const mode = write.mode;
     // A delayed read of an older store may count for the prior, but it
     // cannot complete a streak interrupted by a newer draw of this object.
-    if (write.serial === mode.last && mode.cpu === cpu) {
-      mode.scored = true;
-      if (++mode.consecutive >= threshold) {
-        mode.cpu = !cpu;
-        mode.consecutive = 0;
-      }
+    if (write.serial !== mode.last) {
+      return;
+    }
+
+    // Take the fastest read of the streak. A slow first shader compile
+    // alone must not move large draws to the CPU.
+    if (write.gpu) {
+      mode.budget = mode.consecutive ? Math.min(mode.budget, budget) : budget;
+    }
+
+    mode.scored = true;
+    if (++mode.consecutive >= (write.gpu ? READS : UPLOADS)) {
+      mode.cpu = !!write.gpu;
+      mode.consecutive = 0;
     }
   }
 
@@ -146,7 +180,8 @@ export class DrawChoice {
     // U: a CPU result uploaded with no intervening read of its pixels.
     if (!write.gpu && store.lastRead !== store.version) {
       this.uploads++;
-      this.score(write, true, UPLOADS);
+      this.advance();
+      this.score(write, 0);
     }
   }
 

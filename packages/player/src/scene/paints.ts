@@ -85,13 +85,15 @@ class StoreCopy implements GpuCopy {
   ) {}
 
   read(): Uint32Array {
+    const choice = this.paints.choice;
+    const start = choice ? performance.now() : 0;
     const bytes = this.paints.readStore(this.handle, this.store.width, this.store.height);
     // Gone with a lost context: what the CPU held before the draws.
     if (!bytes) {
       return this.store.lostOnGpu(this);
     }
 
-    this.paints.choice?.read(this.store);
+    choice?.read(this.store, performance.now() - start);
     this.unpin();
     return argbOf(bytes);
   }
