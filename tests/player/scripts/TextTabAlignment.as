@@ -72,6 +72,15 @@ package
 			line = block.createTextLine(null, 73, 7);
 			trace("tight", whole.rawTextLength, line.rawTextLength, whole.textWidth <= 73, line.textWidth <= 73);
 
+			stops[0].decimalAlignmentToken = "zz";
+			var suffix:String = "\u0301xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+			block = new TextBlock(new TextElement("A\t123 " + suffix, format), stops);
+			whole = block.createTextLine(null, 73, 7);
+			block = new TextBlock(new GroupElement(new <ContentElement>[
+							new TextElement("A\t123 ", format), new TextElement(suffix, format)]), stops);
+			line = block.createTextLine(null, 73, 7);
+			trace("marked space", whole.rawTextLength, line.rawTextLength, whole.textWidth, line.textWidth);
+
 			for each (var part:String in ["123-", "1 23-", "a-bc-", "123 ", "123\u3000", "123/"])
 			{
 				wrap(part, "auto", 73);

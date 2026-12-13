@@ -582,6 +582,7 @@ export function compose(
       : undefined;
   let stop = 0;
   let field: AlignedTab | undefined;
+  let peeked: Element | undefined;
   let at = begin;
   let pen = 0;
   let wrap = 0;
@@ -596,7 +597,8 @@ export function compose(
   // characters. No one line can ask for more than MAX_LINE_WIDTH pixels.
   const limit = 1000000;
   scan: while (at < length) {
-    const child = cursor ? cursor.seek(at) : root;
+    const child = cursor ? (peeked ?? cursor.seek(at)) : root;
+    peeked = undefined;
     if (!child || (cursor && cursor.position >= length)) {
       break;
     }
@@ -653,9 +655,6 @@ export function compose(
         continuations.set(atom, (continuations.get(atom) ?? "") + text.slice(0, count));
         if (field && field.token.length > 1) {
           field.findDecimal(line, text, 0, count);
-          if (previousCode === 32 || previousCode === 0x3000) {
-            line.width = pen;
-          }
 
           // Finishing a token can move the field right. Recheck even
           // when there is no further atom to trigger a soft wrap.
@@ -731,8 +730,16 @@ export function compose(
       const right = pen + (Number.isFinite(advance) ? Math.max(0, advance) : 0);
       if (field?.token && !tab) {
         field.findDecimal(line, text, i, end, right);
-        if (space && !hard && field.token.length > 1 && end > i + 1) {
-          space = false;
+        if (space && !hard && field.token.length > 1) {
+          // A marked space is not a break. At a leaf boundary seek
+          // consumes the next leaf, so keep it for the next iteration.
+          if (end > i + 1) {
+            space = false;
+          } else if (cursor && end === text.length && until < length) {
+            peeked = cursor.seek(until);
+            const first = peeked?.$contentText?.codePointAt(0);
+            space = cursor.position !== until || first === undefined || !extendsAtom(code, first);
+          }
         }
       }
 

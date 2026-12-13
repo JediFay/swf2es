@@ -20,6 +20,7 @@ mark true true false false
 mark false false true true
 mark true true false false
 tight 2 2 true true
+marked space 2 2 73 73
 auto 73 45 2 2 true true
 auto 73 45 4 4 true true
 auto 73 45 4 4 true true
