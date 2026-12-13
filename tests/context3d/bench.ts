@@ -1,6 +1,6 @@
 // Backend draw submission and shader constants, with interleaved A/B timings and pixel hashes.
 // node tests/context3d/bench.ts [checkout A checkout B] [--draws 2000] [--frames 90]
-//   [--runs 3] [--samples 0] [--gpu] [--only static,transform,material,programs,targets]
+//   [--runs 3] [--samples 0] [--gpu] [--only static,transform,matrix,material,programs,targets]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -37,6 +37,7 @@ assert.ok(runs > 0, "--runs must be positive");
 const names = [
   "static",
   "transform",
+  "matrix",
   "material",
   "all-changing",
   "uniforms-repeated",

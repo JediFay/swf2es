@@ -89,3 +89,30 @@ lateCast("asLateDeep", new Leaf(1, "x", 3), Base);
 lateCast("asLateMiss", new Middle(1, "x"), Vec);
 lateCast("asLateIface", new Leaf(1, "x", 3), Shape);
 lateCast("asLateNull", null, Base);
+
+// A table of bound functions, as in code compiled from C. The receiver
+// and method vary, but no arguments cross the call.
+time("boundTable", function():*
+	{
+		var a:Square = new Square(3);
+		var b:Square = new Square(5);
+		var methods:Vector.<Function> = new <Function>[a.area, b.area, a.perimeter, b.perimeter];
+		var sum:Number = 0;
+		for (var i:int = 0; i < N; i++)
+		{
+			sum += methods[i & 3]();
+		}
+		return sum;
+	});
+
+time("boundOne", function():*
+	{
+		var v:Vec = new Vec(1, 2);
+		var scale:Function = v.scaled;
+		var sum:Number = 0;
+		for (var i:int = 0; i < N; i++)
+		{
+			sum += scale(i & 7);
+		}
+		return sum;
+	});

@@ -207,6 +207,11 @@ function isScriptObject(v: Value): boolean {
 /** The name avmplus' getUintProperty looks a number up by: public, at every version. */
 const ELEMENT_NAME = new Multiname(CONSTANT_MultinameL, [publicNs], [255], null, false);
 
+// Both mark a method closure. Only a directly bound method needs the
+// forwarding frame in callValue.
+const DIRECT_CLOSURE = Symbol("direct");
+const CHECKED_CLOSURE = Symbol("checked");
+
 /** Whether prototype `p` has `name` of its own, as protoOwn finds it, with one lookup. */
 function protoHas(p: AsObject, name: string): boolean {
   const a: Value[] | undefined = p.$a;
@@ -1810,22 +1815,18 @@ export class Runtime {
 
     let f = typeof o === "object" ? byMethod.get(method) : undefined;
     if (!f) {
+      const checked = (method as CountedMethod).$min !== undefined;
       f = this.newFunctionObject(
-        (method as CountedMethod).$min === undefined
-          ? (...args: Value[]) => {
-              // biome-ignore lint/style/useConst: a const is folded into a tail call (see Runtime.getProperty)
-              let r: Value;
-              r = method.apply(o, args);
-              return r;
-            }
-          : (...args: Value[]) => this.callBound(method, o, args),
+        checked ? (...args: Value[]) => this.callBound(method, o, args) : method.bind(o),
         null,
       );
       // Its length is the method's declared parameters, not the wrapper's: a
       // native's from its ABC, a compiled method's from the parameters it declares.
       f.$length = (method as CountedMethod).$length ?? method.length;
       f.$id = (method as Method & { $id?: number }).$id ?? 0;
-      f.$closure = true;
+      // A checked native already has a wrapper. An extra frame can put
+      // its caller beyond the stack that codeDomain sees.
+      f.$closure = checked ? CHECKED_CLOSURE : DIRECT_CLOSURE;
       // Whose method it is, for moduleOf.
       f.$of = this.receiverTraits(o) ?? traits;
       if (typeof o === "object") {
@@ -2389,10 +2390,27 @@ export class Runtime {
     return r;
   }
 
+  /**
+   * Pass the existing arguments straight to the bound method. Keep this
+   * frame at one call site for all arities: the player identifies a call
+   * by name by the exact frames between the caller and the method.
+   */
+  private callClosure(f: Method, args: Value[]): Value {
+    const result = f.apply(null, args);
+
+    // Keep this frame even after minification, as in debugNative.
+    return result === undefined ? undefined : result;
+  }
+
   callValue(f: Value, receiver: Value, args: Value[], mn: Multiname | null): Value {
     let r: Value;
     if (f !== null && typeof f === "object") {
       if (f.$f) {
+        if (f.$closure === DIRECT_CLOSURE) {
+          r = this.callClosure(f.$f, args);
+          return r;
+        }
+
         r = f.$f.apply(receiver ?? f.$global ?? null, args);
         return r;
       }
