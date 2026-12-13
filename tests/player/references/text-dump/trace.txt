@@ -1,0 +1,113 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<block>
+</block>
+
+<?xml version='1.0' encoding='UTF-8'?>
+<line ascent='0.00000000000' descent='0.00000000000' rotation='0'>
+  <elements>
+    <graphic child='0' x='0.00000000000' y='-23.00000000000' rotation='0'/>
+  </elements>
+  <clusters>
+    <cluster xLeft='0.00000000000' xCenter='7.00000000000' xRight='14.00000000000' cursorOnLeft='n' cursorOnRight='y' wordBoundaryOnLeft='y' wordBoundaryOnRight='y'/>
+  </clusters>
+</line>
+
+<?xml version='1.0' encoding='UTF-8'?>
+<block>
+  <line ascent='0.00000000000' descent='0.00000000000' rotation='0'>
+    <elements>
+      <graphic child='0' x='0.00000000000' y='-23.00000000000' rotation='0'/>
+    </elements>
+    <clusters>
+      <cluster xLeft='0.00000000000' xCenter='7.00000000000' xRight='14.00000000000' cursorOnLeft='n' cursorOnRight='y' wordBoundaryOnLeft='y' wordBoundaryOnRight='y'/>
+    </clusters>
+  </line>
+</block>
+
+<?xml version='1.0' encoding='UTF-8'?>
+<block>
+</block>
+
+null
+<?xml version='1.0' encoding='UTF-8'?>
+<line ascent='8.32031250000' descent='2.58984375000' rotation='0'>
+  <elements>
+    <glyph isEmbedded='n' fontName='Times New Roman' isBold='n' isItalic='n' gid='36' pointSize='12.00000000000' x='*' y='0.00000000000' rotation='0' color='#FF123456'/>
+    <glyph isEmbedded='n' fontName='Times New Roman' isBold='n' isItalic='n' gid='3' pointSize='12.00000000000' x='*' y='0.00000000000' rotation='0' color='#FF123456'/>
+  </elements>
+  <clusters>
+    <cluster xLeft='*' xCenter='*' xRight='*' cursorOnLeft='n' cursorOnRight='y' wordBoundaryOnLeft='y' wordBoundaryOnRight='y'/>
+    <cluster xLeft='*' xCenter='*' xRight='*' cursorOnLeft='y' cursorOnRight='y' wordBoundaryOnLeft='y' wordBoundaryOnRight='y'/>
+  </clusters>
+</line>
+
+<?xml version='1.0' encoding='UTF-8'?>
+<block>
+  <line ascent='8.32031250000' descent='2.58984375000' rotation='0'>
+    <elements>
+      <glyph isEmbedded='n' fontName='Times New Roman' isBold='n' isItalic='n' gid='36' pointSize='12.00000000000' x='*' y='0.00000000000' rotation='0' color='#FF123456'/>
+      <glyph isEmbedded='n' fontName='Times New Roman' isBold='n' isItalic='n' gid='3' pointSize='12.00000000000' x='*' y='0.00000000000' rotation='0' color='#FF123456'/>
+    </elements>
+    <clusters>
+      <cluster xLeft='*' xCenter='*' xRight='*' cursorOnLeft='n' cursorOnRight='y' wordBoundaryOnLeft='y' wordBoundaryOnRight='y'/>
+      <cluster xLeft='*' xCenter='*' xRight='*' cursorOnLeft='y' cursorOnRight='y' wordBoundaryOnLeft='y' wordBoundaryOnRight='y'/>
+    </clusters>
+  </line>
+  <line ascent='8.32031250000' descent='2.58984375000' rotation='0'>
+    <elements>
+      <glyph isEmbedded='n' fontName='Times New Roman' isBold='n' isItalic='n' gid='37' pointSize='12.00000000000' x='*' y='0.00000000000' rotation='0' color='#FF123456'/>
+    </elements>
+    <clusters>
+      <cluster xLeft='*' xCenter='*' xRight='*' cursorOnLeft='y' cursorOnRight='y' wordBoundaryOnLeft='y' wordBoundaryOnRight='y'/>
+    </clusters>
+  </line>
+</block>
+
+<?xml version='1.0' encoding='UTF-8'?>
+<block>
+</block>
+
+null
+<?xml version='1.0' encoding='UTF-8'?>
+<line ascent='21.84082031250' descent='6.31347656250' rotation='270'>
+  <elements>
+    <glyph isEmbedded='n' fontName='Arial' isBold='y' isItalic='y' gid='36' pointSize='30.00000000000' x='*' y='-8.15917968750' rotation='0' color='#7F123456'/>
+  </elements>
+  <clusters>
+    <cluster xLeft='*' xCenter='*' xRight='*' cursorOnLeft='n' cursorOnRight='y' wordBoundaryOnLeft='y' wordBoundaryOnRight='y'/>
+  </clusters>
+</line>
+
+<?xml version='1.0' encoding='UTF-8'?>
+<line ascent='20.80078125000' descent='6.47460937500' rotation='0'>
+  <elements>
+    <glyph isEmbedded='n' fontName='Times New Roman' isBold='n' isItalic='n' gid='3' pointSize='30.00000000000' x='0.00000000000' y='0.00000000000' rotation='0' color='#7F123456'/>
+  </elements>
+  <clusters>
+    <cluster xLeft='0.00000000000' xCenter='24.00000000000' xRight='48.00000000000' cursorOnLeft='n' cursorOnRight='y' wordBoundaryOnLeft='y' wordBoundaryOnRight='y'/>
+  </clusters>
+</line>
+
+<?xml version='1.0' encoding='UTF-8'?>
+<line ascent='20.80078125000' descent='6.47460937500' rotation='0'>
+  <elements>
+    <glyph isEmbedded='n' fontName='Times New Roman' isBold='n' isItalic='n' gid='3' pointSize='30.00000000000' x='*' y='0.00000000000' rotation='0' color='#7F123456'/>
+  </elements>
+  <clusters>
+    <cluster xLeft='*' xCenter='*' xRight='*' cursorOnLeft='n' cursorOnRight='y' wordBoundaryOnLeft='y' wordBoundaryOnRight='y'/>
+  </clusters>
+</line>
+
+<?xml version='1.0' encoding='UTF-8'?>
+<line ascent='20.80078125000' descent='6.47460937500' rotation='0'>
+  <elements>
+    <glyph isEmbedded='n' fontName='Times New Roman' isBold='n' isItalic='n' gid='3' pointSize='30.00000000000' x='*' y='0.00000000000' rotation='0' color='#7F123456'/>
+    <glyph isEmbedded='n' fontName='Times New Roman' isBold='n' isItalic='n' gid='3' pointSize='30.00000000000' x='*' y='0.00000000000' rotation='0' color='#7F123456'/>
+  </elements>
+  <clusters>
+    <cluster xLeft='*' xCenter='*' xRight='*' cursorOnLeft='n' cursorOnRight='y' wordBoundaryOnLeft='y' wordBoundaryOnRight='y'/>
+  </clusters>
+</line>
+
+true
+null

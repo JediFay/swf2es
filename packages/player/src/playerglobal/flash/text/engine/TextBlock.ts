@@ -4,6 +4,7 @@ import { coerceArgument, coerceInstance } from "../../display/InteractiveObject.
 import { boundary, reportUnformatted } from "./boundaries.js";
 import { contentLength, hasMirrors, invalidateLines } from "./ContentElement.js";
 import { compose } from "./compose.js";
+import { dumpLine, header } from "./dump.js";
 import { makeLine, releaseRange } from "./TextLine.js";
 import { baselines, engineString, rotations } from "./values.js";
 
@@ -169,6 +170,14 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
     declare $firstLine: Value;
     declare $lastLine: Value;
     declare $result: string | null;
+
+    dump(): string {
+      let xml = `${header}<block>\n`;
+      for (let line = this.$firstLine; line && line.$validity !== "invalid"; line = line.$next) {
+        xml += dumpLine(line.$line, "  ");
+      }
+      return `${xml}</block>\n`;
+    }
 
     get firstLine(): Value {
       return this.$firstLine ?? null;

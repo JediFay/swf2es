@@ -318,6 +318,9 @@ export function wordOnLeft(line: ComposedLine, atom: number): boolean {
     line.words = words.spans;
   }
 
-  const start = line.starts[atom];
+  // For a right-to-left atom its visual left edge is the end of the
+  // logical character range.
+  const level = line.bidi?.levels[atom] ?? 0;
+  const start = line.starts[atom + (level & 1)];
   return edge(line.words, start + 1, true) === start;
 }

@@ -70,6 +70,7 @@ interface DeviceRun {
    */
   resolution: number;
   family: string;
+  rtl?: boolean;
   size: number;
   bold: boolean;
   italic: boolean;
@@ -259,6 +260,7 @@ export class TextItems {
       const run = (runs as DeviceRun[])[i];
       if (
         run.family === item.family &&
+        run.rtl === item.rtl &&
         same(run.size, item.size) &&
         run.bold === item.bold &&
         run.italic === item.italic &&
@@ -333,6 +335,7 @@ export class TextItems {
       left,
       resolution: scale === raster ? 0 : scale,
       family: item.family,
+      rtl: item.rtl,
       size: item.size,
       bold: item.bold,
       italic: item.italic,
@@ -356,6 +359,7 @@ export class TextItems {
     if (
       this.fullAt >= 0 ||
       (item.ascent + item.descent) * resolution + 2 > GLYPH_MOST ||
+      item.rtl ||
       !plainText(text)
     ) {
       return undefined;
@@ -438,6 +442,7 @@ export class TextItems {
       left: 0,
       resolution,
       family: item.family,
+      rtl: item.rtl,
       size: item.size,
       bold: item.bold,
       italic: item.italic,
@@ -505,6 +510,15 @@ export class TextItems {
 
   /** The run's font and spacing set on the canvas at `scale` canvas pixels a stage pixel. */
   private fontAt(context: CanvasRenderingContext2D, item: DeviceItem, scale: number): void {
+    // A previous measurement may have left this shared canvas in RTL.
+    // The pen always denotes the left edge, even for an RTL run.
+    if (item.rtl === undefined) {
+      context.direction = "inherit";
+      context.textAlign = "start";
+    } else {
+      context.direction = item.rtl ? "rtl" : "ltr";
+      context.textAlign = "left";
+    }
     context.font = cssFont(item.family, item.size * scale, item.bold, item.italic);
     context.letterSpacing = `${item.letterSpacing * scale}px`;
   }

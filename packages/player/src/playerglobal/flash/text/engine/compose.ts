@@ -6,6 +6,7 @@ import type { LineDrawing } from "../../../../display/textline.js";
 import type { DeviceItem } from "../../../../text/fonts.js";
 import { deviceMetrics } from "../../../../text/fonts.js";
 import { contentLength } from "./ContentElement.js";
+import { type Direction, reorder } from "./direction.js";
 import { baselinePosition, deviceFamily, faceMetrics } from "./metrics.js";
 
 type Element = avm2.AsObject;
@@ -15,7 +16,7 @@ type MirrorSpan = { element: Element; first: number; end: number };
 type LineRun = DeviceItem & { firstAtom: number };
 
 export class ComposedLine implements LineDrawing {
-  readonly runs: LineRun[] = [];
+  runs: LineRun[] = [];
   words?: number[];
   mirrors?: MirrorSpan[];
   earlier?: number;
@@ -23,8 +24,26 @@ export class ComposedLine implements LineDrawing {
   after?: number;
   readonly bounds = { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
   readonly starts: number[];
-  readonly edges = [0];
+  edges = [0];
+  bidi?: Direction;
+  rotation = "rotate0";
+  // A tab or line break has no drawing run. Keep the extra information
+  // needed by dump() only for these or otherwise exceptional formats.
+  styles?: {
+    first: number;
+    end: number;
+    family: string;
+    size: number;
+    bold: boolean;
+    italic: boolean;
+    shift: number;
+    color: number;
+    rotation: string;
+    ascent: number;
+  }[];
+
   graphics?: Map<number, { holder: Element; height: number }>;
+  declare graphicOrder?: number[];
   hasTabs = false;
   ascent = 0;
   descent = 0;
@@ -38,6 +57,14 @@ export class ComposedLine implements LineDrawing {
   constructor(begin: number, width: number) {
     this.starts = [begin];
     this.specified = width;
+  }
+
+  logical(index: number): number {
+    return this.bidi?.logical[index] ?? index;
+  }
+
+  visual(index: number): number {
+    return this.bidi?.visual[index] ?? index;
   }
 
   get end(): number {
@@ -250,7 +277,7 @@ function addMirrors(
   end: number,
 ): boolean {
   // Trailing spaces and hard breaks have atoms but no mirror area.
-  if (line.edges[first] >= line.width) {
+  if (line.bidi ? first >= line.bidi.mirrorEnd : line.edges[first] >= line.width) {
     return true;
   }
 
@@ -273,6 +300,62 @@ function addMirrors(
   return true;
 }
 
+// AIR visits leaves in logical order. Within a leaf it emits one set
+// of mirrors per contiguous visual piece, from left to right. Reorder
+// once per leaf even if thousands of groups mirror the same atoms.
+function visualMirrors(line: ComposedLine): boolean {
+  const spans = line.mirrors;
+  const bidi = line.bidi;
+  if (!spans || !bidi) {
+    return true;
+  }
+
+  // Zero marks unmirrored atoms, including the trailing whitespace
+  // which may now sit on the left of the visible text.
+  const owner = new Uint32Array(line.count);
+  for (let i = 0; i < spans.length; i++) {
+    const { first, end } = spans[i];
+    if (!i || first !== spans[i - 1].first) {
+      owner.fill(i + 1, first, Math.min(end, bidi.mirrorEnd));
+    }
+  }
+
+  type Piece = { first: number; end: number; next?: Piece };
+  const pieces: (Piece | undefined)[] = new Array(spans.length + 1);
+  let count = 0;
+  for (let end = line.count; end > 0; ) {
+    let first = end - 1;
+    const leaf = owner[bidi.logical[first]];
+    while (first && owner[bidi.logical[first - 1]] === leaf) {
+      first--;
+    }
+
+    if (leaf) {
+      if (++count > MAX_REGIONS) {
+        return false;
+      }
+      pieces[leaf] = { first, end, next: pieces[leaf] };
+    }
+
+    end = first;
+  }
+
+  const result: MirrorSpan[] = [];
+  for (let i = 0; i < spans.length; i++) {
+    for (let piece = pieces[i + 1]; piece; piece = piece.next) {
+      for (let j = i; j < spans.length && spans[j].first === spans[i].first; j++) {
+        if (result.length === MAX_REGIONS) {
+          return false;
+        }
+        result.push({ element: spans[j].element, first: piece.first, end: piece.end });
+      }
+    }
+  }
+
+  line.mirrors = result.length ? result : undefined;
+  return true;
+}
+
 /** REMOVED handlers can change the mirrors after layout. Walk just
  * the leaves that fit, keeping the positions already measured. */
 export function refreshMirrors(block: Element, line: ComposedLine): boolean {
@@ -283,7 +366,10 @@ export function refreshMirrors(block: Element, line: ComposedLine): boolean {
   }
 
   if (!root.$elements) {
-    return !root.$eventMirror || addMirrors(line, undefined, root, 0, line.count);
+    return (
+      !root.$eventMirror ||
+      (addMirrors(line, undefined, root, 0, line.count) && visualMirrors(line))
+    );
   }
 
   const cursor = new Cursor(root, block);
@@ -292,7 +378,7 @@ export function refreshMirrors(block: Element, line: ComposedLine): boolean {
   while (atom < line.count) {
     const child = cursor.seek(line.starts[atom]);
     if (!child) {
-      return !cursor.exhausted;
+      return !cursor.exhausted && visualMirrors(line);
     }
 
     cursor.position += contentLength(child);
@@ -307,7 +393,7 @@ export function refreshMirrors(block: Element, line: ComposedLine): boolean {
     }
   }
 
-  return true;
+  return visualMirrors(line);
 }
 
 const mark = /\p{Mark}/u;
@@ -380,6 +466,7 @@ export function compose(
   let wrapWidth = 0;
   let wrapAnywhere = false;
   let previousCode = -1;
+  let possibleRtl = false;
   let continuations: Map<number, string> | undefined;
   let extra = 0;
   // Make progress even on a shared tree spanning billions of zero-width
@@ -427,6 +514,7 @@ export function compose(
     while (at < until) {
       const i = at - base;
       const code = text.codePointAt(i) ?? 0;
+      possibleRtl ||= code >= 0x590;
 
       // A combining mark at the start of the next leaf extends the
       // preceding atom even when the elements have different formats.
@@ -451,7 +539,7 @@ export function compose(
 
       const hard = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
       const tab = code === 9;
-      const space = code === 32 || hard;
+      const space = code === 32 || code === 0x3000 || hard;
       const end = atomEnd(text, i, code);
       let advance: number;
       if (graphic) {
@@ -584,12 +672,14 @@ export function compose(
       cursor.position = until;
     }
 
+    let control = false;
     let run: LineRun | undefined;
     let start = 0;
     while (atom < line.count && line.starts[atom] < until) {
       const i = line.starts[atom] - base;
       const code = text.charCodeAt(i);
       if (code === 9 || code === 10 || code === 13 || code === 0x2028 || code === 0x2029) {
+        control = true;
         line.hasTabs ||= code === 9;
         if (run) {
           run.text = text.slice(start, i);
@@ -624,6 +714,22 @@ export function compose(
       }
 
       atom++;
+    }
+
+    if (control || format.alpha !== 1 || format.textRotation !== "auto") {
+      line.styles ??= [];
+      line.styles.push({
+        first,
+        end: atom,
+        family,
+        size,
+        bold,
+        italic,
+        shift,
+        color: ((Math.trunc(format.alpha * 255) << 24) | (format.color & 0xffffff)) >>> 0,
+        rotation: format.textRotation,
+        ascent: size * faceMetrics(font).ascent,
+      });
     }
 
     if ((groups?.length || mirrored) && !addMirrors(line, groups, child, first, atom)) {
@@ -668,6 +774,13 @@ export function compose(
     }
   }
 
+  line.rotation = block.$rotation ?? "rotate0";
+  if (possibleRtl || block.$bidi === 1) {
+    reorder(line, block.$bidi ?? 0);
+    if (line.mirrors && !visualMirrors(line)) {
+      return "tooManyRegions";
+    }
+  }
   line.totalAscent = Math.max(line.totalAscent, line.ascent);
   line.bounds.yMin = -Math.ceil(line.totalAscent * 20) / 20;
   line.bounds.yMax = Math.ceil(line.descent * 20) / 20;

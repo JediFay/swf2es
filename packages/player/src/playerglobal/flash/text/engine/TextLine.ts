@@ -9,6 +9,7 @@ import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument } from "../../display/InteractiveObject.js";
 import { wordOnLeft } from "./boundaries.js";
 import { ComposedLine, interval, refreshMirrors } from "./compose.js";
+import { dumpLine, header } from "./dump.js";
 import { baselinePosition } from "./metrics.js";
 import { makeRegions } from "./TextLineMirrorRegion.js";
 import { baselines, engineString } from "./values.js";
@@ -232,7 +233,7 @@ export function makeLine(
     for (const [atom, graphic] of data.graphics) {
       // A wrapper places the graphic without overwriting its own transform.
       const holder = graphic.holder;
-      s.rt.setProperty(holder, s.rt.publicName("x"), data.edges[atom]);
+      s.rt.setProperty(holder, s.rt.publicName("x"), data.edges[data.visual(atom)]);
       s.rt.setProperty(holder, s.rt.publicName("y"), -graphic.height);
       s.rt.callProperty(line, add, holder);
       // ADDED handlers can recompose this line in another block.
@@ -353,6 +354,10 @@ export function textLineNatives(s: Scripting): avm2.Natives {
       return this.$line.width;
     }
 
+    dump(): string | null {
+      return this.$validity === "invalid" ? null : header + dumpLine(this.$line, "");
+    }
+
     get ascent(): number {
       return this.$line.ascent;
     }
@@ -399,13 +404,24 @@ export function textLineNatives(s: Scripting): avm2.Natives {
       this.$line.words = undefined;
     }
 
+    getAtomTextRotation(index: number): string {
+      check(this.$line, index);
+      return this.$line.rotation;
+    }
+
+    getAtomBidiLevel(index: number): number {
+      const data = this.$line;
+      check(data, index);
+      return data.bidi?.levels[data.logical(index)] ?? 0;
+    }
+
     getAtomWordBoundaryOnLeft(index: number): boolean {
       check(this.$line, index);
-      return wordOnLeft(this.$line, index);
+      return wordOnLeft(this.$line, this.$line.logical(index));
     }
 
     getAtomIndexAtCharIndex(index: number): number {
-      return interval(this.$line.starts, index);
+      return this.$line.visual(interval(this.$line.starts, index));
     }
 
     getAtomIndexAtPoint(stageX: number, stageY: number): number {
@@ -417,14 +433,14 @@ export function textLineNatives(s: Scripting): avm2.Natives {
       const [x, y] = apply(matrix, stageX, stageY);
       const data = this.$line;
       const atom = interval(data.edges, x);
-      const ascent = data.graphics?.get(atom)?.height ?? data.ascent;
+      const ascent = data.graphics?.get(data.logical(atom))?.height ?? data.ascent;
       return y >= -ascent && y < data.descent ? atom : -1;
     }
 
     getAtomBounds(index: number): Value {
       const data = this.$line;
       check(data, index);
-      const ascent = data.graphics?.get(index)?.height ?? data.ascent;
+      const ascent = data.graphics?.get(data.logical(index))?.height ?? data.ascent;
       return s.rt.construct(
         s.rt.classNamed("flash.geom::Rectangle"),
         data.edges[index],
@@ -440,18 +456,40 @@ export function textLineNatives(s: Scripting): avm2.Natives {
     }
 
     getAtomGraphic(index: number): Value {
-      check(this.$line, index);
-      return this.$line.graphics?.get(index)?.holder.$graphic ?? null;
+      const data = this.$line;
+      check(data, index);
+      if (!data.graphics) {
+        return null;
+      }
+
+      // AIR returns the last graphic through the *next* visual atom,
+      // including for text between graphics and after the last one.
+      let order = data.graphicOrder;
+      if (!order) {
+        order = [...data.graphics.keys()];
+        if (data.bidi) {
+          for (let i = 0; i < order.length; i++) {
+            order[i] = data.visual(order[i]);
+          }
+          order.sort((a, b) => a - b);
+        }
+
+        order.push(data.count + 1);
+        data.graphicOrder = order;
+      }
+
+      const at = interval(order, index + 1);
+      return at < 0 ? null : (data.graphics.get(data.logical(order[at]))?.holder.$graphic ?? null);
     }
 
     getAtomTextBlockBeginIndex(index: number): number {
       check(this.$line, index);
-      return this.$line.starts[index];
+      return this.$line.starts[this.$line.logical(index)];
     }
 
     getAtomTextBlockEndIndex(index: number): number {
       check(this.$line, index);
-      return this.$line.starts[index + 1];
+      return this.$line.starts[this.$line.logical(index) + 1];
     }
   }
 
