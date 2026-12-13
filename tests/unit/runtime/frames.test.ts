@@ -92,6 +92,7 @@ test("the runtime calls a SWF's functions, and its own that do, in no tail posit
     "callPropLex",
     "call",
     "callValue",
+    "callClosure",
     "enter",
     "callInterface",
     "callSuper",

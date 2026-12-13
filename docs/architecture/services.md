@@ -41,8 +41,8 @@ which the player reads from the stack:
   `fscommand`, `Loader.loadBytes`), and the frame after must be a SWF
   module's: a direct call.
 - `fscommand`, a package-level function, a SWF reaches by its name through
-  the runtime, `Runtime.call`, `callValue` and the method closure's
-  wrapper, so that one chain is accepted too, frame for frame, at the
+  the runtime, `Runtime.call`, `callValue` and `callClosure`,
+  so that one chain is accepted too, frame for frame, at the
   sites the player measures once, at the first check, by making such a
   call to a probe of its own (`Code.byNameChain`) (the build's own sites, minified or not; if the probe does
   not see the chain, no call matches).
