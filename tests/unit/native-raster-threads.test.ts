@@ -553,6 +553,22 @@ test("a shared draw carries immutable triangles even when the caller can keep a 
   assert.deepEqual(drawScene(shared, target, steps), expected);
   assert.ok(shared.threadBands > before);
   assert.equal(shared.geometryHits, 0);
+
+  // With only 300 KB for input, samples and setup, the two fills
+  // have to share their geometry even in the workers' input.
+  const wasm = exportsOf(shared);
+  const base = (wasm.resetArena as (n: number) => number)(0);
+  (wasm.setLimit as (n: number) => void)(base + 300_000);
+  const shifted = identityRow();
+  shifted[4] = 50;
+  const again: Step = (k) =>
+    k.fill(positions, colors, indices, shifted, 0, 0, null, null, 0, null, null, key);
+  const bands = shared.threadBands;
+  const both = [...steps, again];
+  assert.deepEqual(drawScene(shared, target, both), drawScene(alone, target, both));
+  assert.ok(shared.threadBands > bands);
+  assert.equal(shared.geometryHits, 1);
+  assert.deepEqual(drawScene(shared, target, steps), expected);
   shared.dispose();
 });
 
@@ -930,54 +946,78 @@ test("disposing a thread before its first reply settles startup", { timeout: 200
   assert.equal(await loading, 0);
 });
 
-test("tall triangles fit with workers and with idle texture copies as they do alone", () => {
-  // At this width each 64K band holds one pixel row. Each triangle
-  // needs a reference in all 64 bands, but only 16 of the taller ones.
+/** At this width each 64K band holds one pixel row, each 256K band four. */
+function sliverTarget(height: number): RasterTarget {
   const width = 4096;
-  const height = 64;
-  const target: RasterTarget = {
-    ...onePixel,
-    width,
-    height,
-    samples: 4,
-    view: [2 / width, 2 / height, -1, -1],
-  };
-  const positions = Float32Array.of(0, 0, 0.25, 0, 0, height);
-  const colors = new Uint32Array(3).fill(~0);
-  const indices = Uint32Array.from({ length: 3 * 8000 }, (_, i) => i % 3);
-  const steps: Step[] = [(k) => k.fill(positions, colors, indices, identityRow(), 0, 0)];
+  return { ...onePixel, width, height, samples: 4, view: [2 / width, 2 / height, -1, -1] };
+}
 
-  function draw(shared: boolean, warm: boolean): Uint32Array {
+/** A reference to each triangle in every band but very little ink. */
+function slivers(target: RasterTarget, count: number, key: object | null = null): Step {
+  const positions = Float32Array.of(0, 0, 0.25, 0, 0, target.height);
+  const colors = new Uint32Array(3).fill(~0);
+  const indices = Uint32Array.from({ length: 3 * count }, (_, i) => i % 3);
+  return (k) =>
+    k.fill(positions, colors, indices, identityRow(), 0, 0, null, null, 0, null, null, key);
+}
+
+test("tall triangles fit with workers and with idle texture copies as they do alone", () => {
+  const target = sliverTarget(64);
+  const single = slivers(target, 8000);
+  const repeat = slivers(target, 4000, {});
+
+  function draw(shared: boolean, warm: boolean, twice: boolean): Uint32Array {
     // Let the worker finish before the caller runs out of memory setting up.
     const threads = inline(1, (message, worker) =>
       worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]),
     );
     const kernel = new RasterKernel(shared ? { threads: threads.host } : {});
     kernel.prepare();
-    (exportsOf(kernel).setLimit as (bytes: number) => void)(3_000_000);
+    // The second limit leaves space for one copy of the repeated triangles.
+    (exportsOf(kernel).setLimit as (bytes: number) => void)(twice ? 2_600_000 : 3_000_000);
 
     if (warm) {
       drawScene(kernel, onePixel, [texturedPixel(0, 1, 1, new Uint8Array(1 << 20), 512)]);
       assert.equal(kernel.textureBytes, 1 << 20);
     }
 
-    const out = drawScene(kernel, target, steps);
+    const out = drawScene(kernel, target, twice ? [repeat, repeat] : [single]);
     if (shared) {
       // The worker still takes bands of the next draw that fits.
       assert.ok((threads.started[0]?.posted ?? 0) >= 2);
+      const bands = kernel.threadBands;
       drawScene(kernel, target, []);
-      assert.ok(kernel.threadBands > 0);
+      assert.ok(kernel.threadBands > bands);
     }
 
     kernel.dispose();
     return out;
   }
 
-  const expected = draw(false, false);
+  const expected = draw(false, false, false);
   assert.notEqual(expected[0], target.clear);
-  assert.deepEqual(draw(true, false), expected);
-  assert.deepEqual(draw(false, true), expected);
-  assert.deepEqual(draw(true, true), expected);
+  assert.deepEqual(draw(false, false, true), expected);
+  for (const twice of [false, true]) {
+    assert.deepEqual(draw(true, false, twice), expected);
+    assert.deepEqual(draw(false, true, twice), expected);
+    assert.deepEqual(draw(true, true, twice), expected);
+  }
+});
+
+test("the instance can shrink between attempts and still retry the tall bands", () => {
+  const kernel = new RasterKernel();
+  kernel.prepare();
+  (exportsOf(kernel).setLimit as (bytes: number) => void)(39_000_000);
+  drawScene(kernel, onePixel, [texturedPixel(0, 1, 1, new Uint8Array(1 << 20), 512)]);
+
+  // The idle texture leaves the first attempt just short of room,
+  // after growing the instance past 16 MiB. The next attempt lets
+  // both go. Its short bands need 125 MiB for references alone.
+  const target = sliverTarget(512);
+  const out = drawScene(kernel, target, [slivers(target, 64000)]);
+  assert.notEqual(out[0], target.clear);
+  assert.equal(out[1], target.clear);
+  kernel.dispose();
 });
 
 test("a stalled thread never sees the retry after the caller runs out of memory", (t) => {

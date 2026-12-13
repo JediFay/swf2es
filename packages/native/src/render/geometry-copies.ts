@@ -13,6 +13,8 @@ interface Block {
 export class GeometryCopies {
   private held = new WeakMap<object, Block>();
   size = 0;
+  /** Bytes placed in the input itself on a retry without kept copies. */
+  inputBytes = 0;
   readonly blocks: Block[] = [];
   private readonly fills: number[] = [];
   private readonly keys: object[] = [];
@@ -24,47 +26,68 @@ export class GeometryCopies {
     this.sizes.push(bytes);
   }
 
+  /** Whether a retry could save space by copying a repeated block just once. */
+  get mayRepeat(): boolean {
+    return this.keys.length > 1;
+  }
+
   /** After the draw, let go of every key, keeping only the weak references. */
   forget(): void {
+    this.inputBytes = 0;
     this.blocks.length = 0;
     this.fills.length = this.keys.length = this.sizes.length = 0;
   }
 
   /** The instance or its kept geometry is gone. Keep this draw's offers for a retry. */
   reset(): void {
+    this.inputBytes = 0;
     this.blocks.length = 0;
     this.held = new WeakMap();
     this.size = 0;
   }
 
-  /** The bytes to leave out of the input, none on the last try for memory. */
+  /**
+   * The bytes to leave out of the input. On a retry, keep nothing
+   * across draws but let fills share one copy within the input itself.
+   */
   plan(alone: boolean): number {
-    if (alone) {
+    if (alone || this.inputBytes) {
       this.reset();
+    }
+
+    if (alone && !this.mayRepeat) {
       return 0;
     }
 
-    const retry = this.size !== 0;
+    const blocks = alone ? new Map<object, Block>() : this.held;
+    let size = this.size;
     let saved = 0;
     for (let i = 0; i < this.keys.length; i++) {
       const key = this.keys[i] as object;
       const bytes = this.sizes[i] as number;
-      let block = this.held.get(key);
+      let block = blocks.get(key);
       if (!block || block.bytes !== bytes) {
-        if (this.size + bytes > MAX_COPY) {
-          if (retry) {
+        if (!alone && size + bytes > MAX_COPY) {
+          if (this.size) {
             this.reset();
             return this.plan(false);
           }
           continue;
         }
-        block = { offset: this.size, bytes, ready: false };
-        this.size += bytes;
-        this.held.set(key, block);
+        block = { offset: size, bytes, ready: false };
+        size += bytes;
+        blocks.set(key, block);
       }
       this.blocks[this.fills[i] as number] = block;
       saved += bytes;
     }
+
+    if (alone) {
+      this.inputBytes = size;
+      return saved - size;
+    }
+
+    this.size = size;
     return saved;
   }
 }

@@ -523,8 +523,8 @@ export class RasterKernel {
 
     const bytes = colors.length * 12 + indices.length * 4 + (sampled ? sampled.length * 4 : 0);
     this.bytes += bytes + ROW_FLOATS * 4;
-    // Threads receive the draw's input, so it must carry the geometry too.
-    if (immutable && !this.host && bytes >= MIN_COPY && bytes <= MAX_COPY) {
+    // A shared draw can still compact repeated geometry on a retry.
+    if (immutable && bytes >= MIN_COPY && bytes <= MAX_COPY) {
       this.geometry ??= new GeometryCopies();
       this.geometry.offer(i, immutable, bytes);
     }
@@ -901,25 +901,28 @@ export class RasterKernel {
       return setup + band * (this.stencilled ? 5 : 4) * (this.deepest + 1);
     };
 
-    // Shared or not decided first, as a draw drawn here alone is drawn in taller bands; out of
-    // memory in them, as one of many layers nested runs out four times as soon, in shorter ones.
+    // Prefer taller bands when drawing alone. Shorter bands can save
+    // space for the samples of deeply nested layers.
     const pool = this.sharing();
-    let answer = REFUSED;
+    let retryTall = pool !== null;
     if (!pool) {
-      answer = this.attempt(into, bytes, extra(BAND_SAMPLES_ALONE), false, pool, true);
+      const first = this.attempt(into, bytes, extra(BAND_SAMPLES_ALONE), false, null, true);
+      if (first !== OUT_OF_MEMORY) {
+        return first === READY;
+      }
+
+      // The short attempt can discard a large instance, including the
+      // idle copies that kept the taller bands from fitting.
+      retryTall = this.idle() || this.geometry?.mayRepeat === true;
     }
 
-    if (pool || answer === OUT_OF_MEMORY) {
-      answer = this.attempt(into, bytes, extra(BAND_SAMPLES), false, pool, false);
-    }
-
+    let answer = this.attempt(into, bytes, extra(BAND_SAMPLES), false, pool, false);
     if (answer !== OUT_OF_MEMORY) {
       return answer === READY;
     }
 
-    // Try the short bands without idle texture and geometry copies.
-    const evict = this.idle();
-    if (evict) {
+    // Try the short bands without idle copies, packing repeated triangles once.
+    if (this.idle() || this.geometry?.mayRepeat) {
       // A stalled worker can still write the first attempt's shared buffers.
       answer = this.attempt(
         into,
@@ -934,7 +937,7 @@ export class RasterKernel {
     // Each triangle needs a reference in every band it spans. Tall, thin
     // triangles can cost more in references than short bands save in
     // samples. Retry tall bands alone if we have yet to do so without idle copies.
-    if (answer === OUT_OF_MEMORY && (pool || evict)) {
+    if (answer === OUT_OF_MEMORY && retryTall) {
       answer = this.attempt(into, bytes, extra(BAND_SAMPLES_ALONE), true, null, true);
     }
 
@@ -1071,7 +1074,9 @@ export class RasterKernel {
     }
 
     const wasm = this.wasm as RasterExports;
-    const geometry = this.geometry;
+    // Worker inputs must be self-contained. Only the caller drawing
+    // alone uses the cache. A retry can pack copies in the input for both.
+    const geometry = this.host && !alone ? null : this.geometry;
     if (geometry) {
       const was = geometry.size;
       const saved = geometry.plan(alone);
@@ -1131,6 +1136,9 @@ export class RasterKernel {
       block = this.glyphInput.writeSegments(floats, block);
     }
 
+    const inline = this.geometry?.inputBytes ?? 0;
+    const geometryAt = inline ? block : this.keptAt + this.kept;
+    block += inline;
     for (let i = 0; i < count; i++) {
       const positions = this.positions[i] as Float32Array;
       const colors = this.colors[i] as Uint32Array | null;
@@ -1138,7 +1146,7 @@ export class RasterKernel {
       const f = (fills + i * FILL) >> 2;
       const texels = this.texels[i];
       const saved = this.geometry?.blocks[i];
-      const offset = saved ? this.keptAt + this.kept + saved.offset : block;
+      const offset = saved ? geometryAt + saved.offset : block;
       const color = offset + positions.byteLength;
       const index = color + (colors ? colors.byteLength : 0);
       const texel = index + indices.byteLength;
