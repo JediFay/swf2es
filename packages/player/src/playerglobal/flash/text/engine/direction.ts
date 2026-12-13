@@ -140,7 +140,7 @@ export interface Direction {
   levels: Uint8Array;
   logical: Uint32Array;
   visual: Uint32Array;
-  trailing: number;
+  mirrorEnd: number;
 }
 
 export function reorder(line: ComposedLine, level: number): void {
@@ -240,7 +240,14 @@ export function reorder(line: ComposedLine, level: number): void {
     }
   }
 
-  const edges = [0];
+  // A trailing tab resets its direction but still contributes to the
+  // width. Only atoms beyond the measured width hang outside mirrors.
+  let mirrorEnd = count;
+  while (mirrorEnd && line.edges[mirrorEnd - 1] >= line.width) {
+    mirrorEnd--;
+  }
+  // In RTL the hanging atoms are on the left of the line's origin.
+  const edges = [base & 1 ? line.width - line.edges[count] : 0];
   for (let i = 0; i < count; i++) {
     const source = logical[i];
     visual[source] = i;
@@ -287,7 +294,7 @@ export function reorder(line: ComposedLine, level: number): void {
   }
   line.runs = runs;
   line.edges = edges;
-  line.bidi = { levels, logical, visual, trailing };
+  line.bidi = { levels, logical, visual, mirrorEnd };
 }
 
 function hasRtl(run: { text: string }): boolean {

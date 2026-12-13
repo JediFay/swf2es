@@ -277,7 +277,7 @@ function addMirrors(
   end: number,
 ): boolean {
   // Trailing spaces and hard breaks have atoms but no mirror area.
-  if (line.bidi ? first >= line.bidi.trailing : line.edges[first] >= line.width) {
+  if (line.bidi ? first >= line.bidi.mirrorEnd : line.edges[first] >= line.width) {
     return true;
   }
 
@@ -316,7 +316,7 @@ function visualMirrors(line: ComposedLine): boolean {
   for (let i = 0; i < spans.length; i++) {
     const { first, end } = spans[i];
     if (!i || first !== spans[i - 1].first) {
-      owner.fill(i + 1, first, Math.min(end, bidi.trailing));
+      owner.fill(i + 1, first, Math.min(end, bidi.mirrorEnd));
     }
   }
 
@@ -539,7 +539,7 @@ export function compose(
 
       const hard = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
       const tab = code === 9;
-      const space = code === 32 || hard;
+      const space = code === 32 || code === 0x3000 || hard;
       const end = atomEnd(text, i, code);
       let advance: number;
       if (graphic) {

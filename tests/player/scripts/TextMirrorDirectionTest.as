@@ -33,6 +33,18 @@ package
 				show(level, "\u05d0a", "b\u05d1", false);
 				show(level, "\u05d0\u05d1", "xyz", true);
 				show(level, "x", "\u05d0  ", false);
+				for each (var suffix:String in ["  ", "\t", " \t", "\t ", " \n", "\u3000"])
+				{
+					var block:TextBlock = new TextBlock(new TextElement("a\u05d0b" + suffix, new ElementFormat(), mirrors[0]));
+					block.bidiLevel = level;
+					var line:TextLine = block.createTextLine();
+					var region:TextLineMirrorRegion = line.mirrorRegions[0];
+					clicks = "";
+					line.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 1, -1));
+					line.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 46, -1));
+					trace(level, region.bounds.x, Math.abs(region.bounds.right - line.textWidth) < 0.01,
+							line.textWidth == 48, line.getAtomCenter(0) < 0, clicks);
+				}
 			}
 		}
 
