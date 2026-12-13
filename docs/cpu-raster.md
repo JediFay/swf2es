@@ -154,8 +154,8 @@ a quarter of the size an idle instance retains.
 
 An overhanging or fractional placement needs the snapshot compositor
 for clipping. A draw past the limit, a failed reservation, a threaded
-drawer or a destination newer on the GPU takes the snapshot path too. So does a checked
-automatic draw, which compares the separate source to WebGL before
+drawer or a destination newer on the GPU takes the snapshot path too.
+So does a checked automatic draw, which compares the separate source to WebGL before
 composition. `drawObject` calls `drawn` whichever way the draw went, so
 `DisplayBitmaps` can follow CPU draws as it follows GPU ones.
 
@@ -218,14 +218,14 @@ bounds samples per draw. More triangles, or more draws in a frame,
 can cost more. The [benchmarks](benchmarks.md#bitmap-draws-followed-by-a-read)
 give the size and readback sweeps, the node run and the mixed workloads.
 
-**Coherence.** A CPU draw writes the store's CPU pixels and bumps
-`version`; the texture is uploaded again when next shown, which is
-asynchronous and far cheaper than `readPixels`. A GPU draw goes through
-`Paints.drawn` and `StoreCopy` as now. A CPU draw whose scene samples a
-store newer on the GPU pays one readback through `readable`, which the
-heuristic counts as an R. The GPU path also keeps some of a store's
-operations on the GPU (`BitmapStore.onGpu`: fills, copies, scrolls); a
-CPU draw into such a store reads it back first, also an R.
+**Coherence.** A CPU draw with ink changes the store's CPU pixels
+and increments `version`. The next display of that version needs an
+upload. A GPU draw goes through `Paints.drawn` and `StoreCopy`.
+A CPU draw may have to read a newer GPU copy of its source or
+destination. Only a readback of an outstanding GPU draw at its
+recorded version earns an R. A fill, copy or scroll on the GPU
+changes the version, so reading that result cannot train the choice
+for the earlier draw.
 
 Two registries let go of what the GPU holds, which the CPU backend in the
 same view then needs again:
@@ -377,35 +377,33 @@ interpolated by f32 plane equations from GL's provoking (last) vertex, so a
 flat triangle is not always a constant span (see Shading); source-over
 blends the unrounded source in f32 and rounds once, ties to even. Against
 SwiftShader the unresolved samples match byte for byte (0 of 127 million
-channels over 12,000 random scenes). The resolve is `drawSampled`'s:
-`FilterRunner.halve` reads each 2×2 once, linearly at the corner they
-share, into an 8-bit target, so each halving rounds; two halvings at n = 4,
-not one division by 16. A tie of the mean (a sum of 2 mod 4) rounds either
-way on SwiftShader (about a third down, and on an RTX 4060 about two
-thirds), depending on the weights at the shared corner and so on which
-pooled texture the layer got; the kernel rounds it up, which leaves about
-2 % of resolved channels a level off. A pull request to `dev` makes the
-GPU's halving explicit (four texel reads, rounded half up, two passes at
-n = 4), after which the resolve is exact too.
+channels over 12,000 random scenes). The resolve matches `drawSampled`.
+`FilterRunner.halve` reads each 2×2 block explicitly and rounds its
+mean half up. At n = 4 both passes round. This matches the kernel
+exactly. An earlier version sampled the shared corner with a linear
+sampler. Depending on the pooled texture, SwiftShader rounded about
+a third of ties down and an RTX 4060 about two thirds. That left
+about 2% of resolved channels one level off.
 
-**Bands.** The command buffer runs one band of pixel rows at a time: n·h
-sample rows, at most about 256 KiB of samples, so clearing, filling,
-stencilling and resolving stay in cache. Triangles are binned into the
-bands their y-range touches once per draw, in draw order. A draw is set
-up by one call and drawn a band at a call (`rasterDraw`, `rasterBand`;
-slice 2a): the caller takes each band's resolved pixels before the next
-is drawn, so the instance holds a draw's geometry, its textures and one
-band, never the target, and nothing is allocated after the set-up, so no
-band can fail. A whole 16-sample buffer for a large bitmap would not fit
-the instance's ceiling anyway (128 MiB, `arena.zig`), and with the output
-held whole a 4096×4096 texture did not fit beside a 4096×4096 target.
-What is still refused is a draw whose textures of bytes do not fit the
-instance together (one past some 30 million texels, 8192×4096); a texture
-of one colour is held as one texel, which reads the same under every
-sampler.
+**Bands.** A draw bins triangles into the bands their y-range
+touches, once and in draw order. Each depth has its own sample
+buffer. On the caller alone its target size is 262,144 samples
+(1 MiB), on threads or a retry 65,536 (256 KiB). Masks add one
+byte per sample. A band has whole pixel rows and whole blocks of the
+coarsest layer, so a single row of blocks can exceed that target.
 
-**Shading,** after `fillFragment`. A triangle with three equal colours and
-no texture is a constant span, transformed and premultiplied once.
+After `rasterDraw` sets up a snapshot, `rasterBand` draws a band
+without allocating. The caller copies out the resolved pixels before
+drawing the next band. This leaves room for a 4096 × 4096 texture
+even when drawing it at full size in a 128 MiB instance. A direct
+`drawInto` can hold up to 4 MiB of destination as well (section 2).
+A draw's textures must fit together with its geometry and bands.
+One texture past some 30 million texels, such as 8192 × 4096, can
+exceed that limit. A texture of one colour takes only one texel.
+
+**Shading.** A triangle with three equal colours and no texture
+can often use a single transformed and premultiplied value for a span.
+Near rounding ties the kernel evaluates the colour plane per sample.
 Otherwise colour and texel are interpolated along the span. With a
 texture the straight colour is `t.rgb / t.a * vColor.rgb` and
 `t.a * vColor.a`, a clear texel staying clear; then
@@ -519,8 +517,8 @@ the fuzzer fail on:
   What lies outside the rectangle, or outside the target's, is not
   drawn, and a layer never popped draws nothing. 4,095 are open at once
   at most; a draw past them, or past the memory its bands take, is
-  refused. Each depth takes a whole band, as the target's does: 256 KiB
-  of samples, and 64 KiB of mask counts where the draw has masks, so
+  refused. At the smaller band size each depth takes up to 256 KiB
+  of samples and 64 KiB of mask counts in the usual case, so
   that within the kernel's 128 MiB a draw of masks is refused at about
   350 to 400 layers nested at once (more without masks, fewer as its
   fills and textures take room). The wrapper's estimate of a draw's
@@ -536,10 +534,12 @@ the fuzzer fail on:
   does (`below`: inverted, subtracted or cleared) from the push, a
   filter's bitmap (`solid`) from the operand, and `BLEND_FRONT`'s early
   return for normal, layer, screen and add with nothing below. Where the
-  GL backend blends instead (normal, layer, add, screen, multiply,
-  `ALPHA_MASK`), the kernel blends as GL does: the byte below taken as
-  `byte * 257 / 65535`, multiply's colour `s * d + d * (1 - sa)`, an alpha
-  mask's `d * sa`. A composite is kept to the masks below it.
+  GL backend blends (normal, layer, add, screen and some multiplies),
+  the kernel takes the byte below as `byte * 257 / 65535` and uses
+  `s * d + d * (1 - sa)` for multiply's colour. An alpha mask reads
+  the layer below. As in `maskedCompositeFragment`, at mask alpha 255
+  it keeps the byte below, and otherwise it takes `(d * m) >> 8`.
+  A composite is kept to the masks below it.
 - A layer of one flat fill in a mode `blendable` takes is drawn straight
   onto what is below (the GPU's `blendDirect`), each sample the mode's
   formula over the sample below, within the layer's cover cut to what is
@@ -570,22 +570,13 @@ JS, which `render` cannot import, to the bit. The output is then sampled a
 texel a pixel by the band pass (HELD, COMPOSITE of a layer), so its
 resolve gives it back exactly.
 
-That is adl's arithmetic: Flash filters a draw's layers at whole pixels.
-Today the GPU path runs `FilterPlan`'s passes at n units a pixel (in a
-draw the target's scale is n, `drawAlone`) and averages them; slice D1
-measured that at up to 128 a channel from adl at MEDIUM and HIGH
-(`filters-draw-quality`, #1318). (The `filters`, `bevel-draw` and
-`gradient-draw` cases' "within 12" is the stage's error, not a draw's:
-the test page captures the stage at n samples, so those cases never
-reach `drawAlone`.) The GPU path moves to whole pixels too, in a
-slice of its own on `dev` before slice 4c (section 6, slice D1; section
-7, decision 10), so that both paths filter the same pixels, each within
-about a level of adl, and section 5's filter bound can be tight. Running
-at a unit a pixel also costs n² less than filtering the samples would on
-the CPU. Since #1290 a glow's and a shadow's kernel sums
-in integers, with the same bytes as before in less time, so filtered
-draws are cheaper than the first draft assumed; the arithmetic, and so
-this design, is unchanged.
+Flash filters a draw's layers at whole pixels. Before D1 the GPU
+ran `FilterPlan` at n units a pixel and averaged the results.
+`filters-draw-quality` measured differences from adl up to 128 a
+channel at MEDIUM and HIGH. Since #1318 both paths filter the
+resolved layer at the bitmap's pixel size. That also saves filtering
+n² samples per pixel on the CPU. The stage captures in `filters`,
+`bevel-draw` and `gradient-draw` exercise a different path.
 
 The CPU backend translates the frame's filter records (`render/src/filters.ts`:
 colours in 255ths, values with the target's units) into the kernels'
@@ -617,27 +608,23 @@ the offsets' colour, and leaves the rest clear; the convolution reads a
 sub-bitmap of the box and its reach; the displacement's colour mode fills
 the ring outside the map.
 
-What adl does in a chain, as `filter-chain-edges` traces it: each filter
-works over the object's bitmap grown by the rects of the filters before
-it, and a colour matrix maps every pixel of that and nothing past it (an
-alpha offset of 128 makes the clear pixels there 0x80000000 and leaves
-the rest of the layer clear). So the planner gives each COLOR_MATRIX
-record four insets, from the layer's left, top, right and bottom to that
-box: the chain's padding less what the filters before it grew the object
-by (a blur, glow, bevel or gradient filter by its growth, `ceil` of its
-rect's at the units on each side, so a shadow to its side alone, capped
-at its padding; an inner one and a colour matrix by none; the
-convolution and the displacement by their padding on every side). Both drawers
-map the box alone: the CPU copies it through the kernel's matrix, the
-GPU's pass clears texels outside it. Before, both mapped the whole
-padded layer, which a following blur, shadow or glow then read as an
-opaque slab past the object (155 to 255 a channel from Flash). In a
-BitmapData draw adl's bitmap of the object has no extra pixel right and
-down, which the stage's has and the convolution's box keeps (a bias
-filling it is 51 to 55 off in a draw, 5 on the stage), and a
-convolution after a shadow reads the object grown all round by the
-shadow's padding, where adl grows it to the shadow's side alone (64 off);
-both are left as they are, the case's comment names them.
+The box a filter reads is the object's bitmap grown by preceding
+filters. A Shape can add a pixel to the right or bottom in a draw
+as well as on stage. This applies to a container too where the Shape
+reaches that edge. `planFilters` starts with these edges and records
+the four insets from the padded layer to the box before each filter.
+A colour matrix maps the clear pixels inside this box as well as the
+ink. Outside it the output stays clear. Applying an alpha offset to
+the entire layer used to give a following blur, shadow or glow a
+solid slab outside the object, up to 255 levels from Flash.
+
+`growthOf` uses each side's growth for a blur, glow, bevel or
+gradient, capped by its padding. Inner filters and a colour matrix
+add nothing. A convolution grows the box by the taps' reach on each
+axis, a displacement by its padding on all four sides. The planner
+records the corresponding boxes for the CPU and GPU.
+`filter-chain-edges` checks, among others, a convolution after a
+shadow and a colour matrix after a convolution.
 
 **Text.** The CPU reads the same advanced glyphs, grid fit, thickness,
 sharpness and cutoff tables as `glyphsVertex`. It copies each outline
@@ -943,80 +930,50 @@ runs report but do not fail on.
 | Filtered layers | 3 a channel within them, outliers up to 1 in 1,000 of their pixels, none past 8 (measured, 4c; the target was 1 a channel); see below | 4c |
 | Advanced text | 0 against SwiftShader, the case's tolerance against Flash | 4d |
 
-Each starting value is replaced, in the slice named, by what was measured
-on SwiftShader, and is never loosened later without a line here saying
-why.
+The table records the bounds set from measurements in the named slices.
+Subsequent slices keep those bounds or tighten them.
 
-**Filtered draws.** The CPU runs adl's kernels at whole pixels. Once
-slice D1 is in, the GPU runs its passes at whole pixels too, on the same
-resolved layer, so the two differ only by the passes' arithmetic against
-the kernels', and each lies within about a level of adl. The target 4c is
-expected to confirm is 1 a channel between the CPU and the GPU, with
-outliers only where a case's comment names a difference of the GPU's
-passes from adl other than sampling: the corners of a bevel at 45°, where
-adl reads its offset a 256th further out (`gradient-draw` allows 5). Before
-D1 the GPU filtered the samples, up to 128 a channel from adl in a
-draw at MEDIUM or HIGH (the convolution; 6 to 24 for the others). Two tests hold it:
+**Filtered draws.** Since D1 both drawers filter at whole pixels.
+The CPU uses the native `applyFilter` kernels. The GPU's passes
+round differently. Two comparisons keep these differences visible.
 
-- Against Flash: under `?drawer=cpu` every case that draws filtered
-  objects into bitmaps (`filters-draw-quality`, at 3 a channel with no
-  outliers since D1, and the drawn cells of `filter-masks` and
-  `filtered-colors`) passes its references at its own tolerance and
-  outliers. The stage filter cases (`filters`, `bevel-draw`,
-  `gradient-draw`, `convolution-draw`) are stage captures, which the CPU
-  drawer never draws.
-  Where the CPU comes closer, the case records a tighter `cpuTolerance`,
-  so that the CPU cannot drift back.
-- Against the GPU: the checking drawer compares a draw with a FILTER or
-  HOLD command at 1 a channel, with outliers up to 1 in 1,000 of the
-  filtered layers' pixels; slice 4c measures the largest difference over
-  those cases and random filtered draws on SwiftShader and sets both
-  numbers from it. Should it measure more than the target, 4c writes the
-  measured bound here, and why, rather than loosening it quietly.
+- Under `?drawer=cpu` the Flash references keep their own bounds.
+  In 4c both drawers came within 3 levels per channel on
+  `filters-draw-quality`. The CPU had 42 channels past 2 against
+  the GPU's 648. Neither supported a tighter bound with zero
+  outliers. The current `filter-chain-edges` case allows 36 channels
+  past 14 where straight colour magnifies low-alpha differences.
+- Against SwiftShader the original target of one level did not hold.
+  The 86 filtered draws in 4c differed by at most 3 levels. The
+  expanded suite now compares 112 filtered draws (121,389 filtered
+  pixels), still with no channel past 3. Section 5's table gives the
+  checked limits. Outside filtered rectangles the comparison is exact.
 
-Measured in 4c, on SwiftShader. Against Flash the CPU comes closer than
-the GPU but not by a tighter pair: `filters-draw-quality` is 3 a channel
-off at most for both drawers, with 42 channels past 2 for the CPU against
-the GPU's 648 (521 past 1 against 1,586); `filter-masks`,
-`filtered-colors` and `filter-chain-edges` draw the same for both (the
-last within 16 a channel of Flash but at 141 channels, at the causes its
-comment names). So no case records a `cpuTolerance`. Against the GPU the
-target does not hold:
+`tests/player/raster-filters.ts` separately exercises random chains of
+one to three filters, including nested filtered layers. These are the
+600 draws on SwiftShader with the current filter boxes. None was
+refused. The rate is the highest number of channels past 3 per 1,000
+filtered **pixels** in a single draw. The maximum difference can
+come from a different draw.
 
-- The cases' 86 filtered draws are at most 3 a channel apart, none past
-  3: inner glows, bevels and the gradient filters of
-  `filters-draw-quality`, where the GPU's float formulas meet adl's
-  integer steps, which the CPU follows.
-- `tests/player/raster-filters.ts`'s 600 random draws, random chains of
-  one to three filters, some in a filtered layer inside another
-  (`inner === 2`), split by what can magnify a level's difference:
-  - No filter that reads straight colour (217 draws, 297,629 pixels): 33
-    in 1,000 of a draw's channels past 3 at most, 2.3 past 8, furthest
-    35. The share is random case 52's: a blur in a nested layer, then a
-    drop shadow of distance 0, strength 3.5 and hideObject, whose strength
-    multiplies the GPU's float blur's rounding against adl's integer steps
-    (9 apart at most). The furthest is case 61's (a blur, a gradient glow,
-    add), and past 8 the rest are gradient filters too: one looks its
-    colour up by the blurred alpha in a table of 256, so an alpha a level
-    apart takes the next entry, which is 20 to 35 away where two stops lie
-    close (case 18, a drop shadow, bevel and gradient glow: 20, its glow's
-    stops 8 entries apart). Asserted (`PLAIN_OUTLIERS`, `PLAIN_FURTHEST`).
-  - A filter that reads straight colour (the colour matrix, the
-    convolution, the displacement), first (122 draws) or after another
-    (198): up to 254 and 255. It divides by alpha, so a level at an alpha
-    of a few levels becomes tens: at the object's anti-aliased edge when
-    it comes first, at a blur's or glow's fringe after. Reported.
-  - Composited as an alpha mask or erased (63 draws): up to 254 at 36 in
-    1,000. Such a composite keeps what is below where the layer's alpha is
-    0 and takes nearly all of it at 1, so a level at a glow's last pixel
-    becomes 127 or more. Reported.
+| Chain | Draws | Filtered pixels | Channels past 3 | Highest rate | Maximum difference |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No straight colour, ordinary blend | 217 | 297,629 | 188 | 31.703 | 35 |
+| Straight colour read by the first filter alone | 122 | 100,410 | 85 | 33.462 | 254 |
+| Straight colour read after a filter | 198 | 240,673 | 223 | 46.951 | 65 |
+| No straight colour, `ALPHA` or `ERASE` blend | 63 | 73,815 | 28 | 7.168 | 254 |
 
-  An earlier version of this section put all of these down to straight
-  colour. Part of it was the colour matrix mapping the whole padded layer
-  on both drawers, while the GPU's later passes read the edge texel past
-  the layer and the kernels read clear there: fixed, as above, by the
-  matrix's box, after which no chain without a straight-colour reader
-  goes past 35.
+In the first group a strong shadow can amplify a one-level difference
+between a floating-point blur and integer steps. A gradient filter
+uses the blurred alpha to look up a colour. Moving one entry along
+the table can give a difference of 35 near closely spaced stops.
+The test asserts `PLAIN_OUTLIERS` and `PLAIN_FURTHEST` for this group.
+
+The other groups are reported. A colour matrix, a convolution or a
+displacement can divide by a very small alpha at an antialiased edge
+or a blur's fringe. The `ALPHA` and `ERASE` blend modes can jump from
+keeping to dropping nearly all the colour below at a one-level alpha
+change. These modes are separate from an `ALPHA_MASK` composite.
 
 The checking drawer compares the pixels of a draw's filtered layers (the
 backend's `filteredRects`, a nested layer's pixels counted once) at 3 a
@@ -1040,8 +997,7 @@ counts channels against pixels, as the share in `raster-filters.ts` does:
   of their own, with `filter-chain-edges`.
 - The inner glow's, the bevel's and the gradient filters' formulas are
   floats, where adl steps in ints: up to 3 a channel off adl's integer
-  kernels, which the CPU follows. Left for slice D1's passes at whole
-  pixels.
+  kernels, which the CPU follows, even with both at whole pixels.
 - The planner's filter offsets are f32s, rounded from the f64 distance
   and angle, a 256th and so a pixel off `applyFilter` on a 256th's
   boundary. Worked out in f64 and stored truncated to 256ths, which an
@@ -1053,12 +1009,7 @@ counts channels against pixels, as the share in `raster-filters.ts` does:
   at a cap of 3 are 72 apart, and a blur of 9 alone is lopsided on the
   GPU. Flash caps nothing, so neither drawer is Flash's there.
 
-Not verified against Flash: `growthOf` grows the object by the
-convolution's and the displacement's whole padding on every side, so a
-colour matrix after either maps that box, and no reference has a matrix
-after a convolution.
-
-Tests:
+**Test coverage**
 
 1. **Kernel tests:** Zig tests in `raster.zig` (run by
    `pnpm --filter @swf2es/native build:wasm`) and
@@ -1356,10 +1307,9 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   chunk; 6000 by 6000 wrapped 0.37 s for 2.0.
 - **4c. Filtered layers.** Resolved, filtered at a pixel a unit by the
   native kernels, composited; the records' translation and its unit test.
-  Needs slice D1 merged into `cpu-raster` first. Accepted by section 5's
-  two filter tests, whose bounds this slice confirms at the target (1 a
-  channel) or sets from what it measures. Done: the bounds measured are
-  3 a channel and 1 in 1,000 within the filtered layers (section 5);
+  D1 landed first. Section 5's measured bounds are 3 per channel,
+  with at most one outlying channel per 1,000 filtered pixels and
+  none past 8.
   `filters-draw-quality`, `filter-masks`, `filtered-colors` and the new
   `filter-chain-edges` join the cases the CPU draws alone.
   A filtered layer costs on SwiftShader, CPU against GPU with its read
@@ -1469,8 +1419,8 @@ Decided on 2026-12-05:
    GPU's until a reference says otherwise.
 2. **Filters in a CPU draw use the native `applyFilter` kernels,** which
    are adl-matched and already written, rather than a port of
-   `FilterPlan`'s passes (`blurShrink` included). CPU and GPU filtered
-   draws then differ within the tolerance section 5 sets and tests.
+   `FilterPlan`'s passes (`blurShrink` included). Section 5 gives the
+   player cases' limits and separate random-chain results.
 3. **Package: `@swf2es/render/cpu` imports `@swf2es/native` directly.**
    This replaced, the same day, a first decision to pass the kernels in by
    an interface. Only the `cpu` subpath does: the rule becomes "render on
@@ -1511,15 +1461,13 @@ Decided on 2026-12-05:
    tessellations and uploads for the same art.
 6. **Device text in node: not drawn,** with a host hook for glyph rasters
    later; no new dependency.
-7. **Memory: the CPU backend runs in a wasm instance of its own** (of
-   the `render` module, as `RasterKernel`'s), with its own 128 MiB ceiling
-   apart from the
-   tessellators' (lyon's fills reach 30 to 34 MB of theirs on 95-contour
-   decks), and past a memory budget it halves n, as `drawAlone` does for
-   the texture limit; a draw that does not fit at n = 1 is not drawn, as
-   one past the texture limit is not. Filtered layers at n² size are the
-   large part, so the budget is checked from `measureLayers`' rectangles
-   before the draw.
+7. **Memory.** The CPU backend runs in a wasm instance of its own,
+   with its own 128 MiB ceiling apart from the tessellators'.
+   `drawAlone` halves n only to fit the texture limit. At memory
+   pressure the kernel tries shorter bands, then gives up idle
+   texture and geometry copies. It keeps n throughout. A draw
+   that still cannot fit is refused. An automatic view can run
+   the plan on WebGL.
 8. **Tolerances are set on SwiftShader,** as CI has only SwiftShader;
    other GPUs are reported, not failed (section 5).
 9. **The main-thread budget and the heuristic's thresholds** come from
@@ -1529,10 +1477,9 @@ Decided on 2026-12-05:
 10. **The GPU's filtered draws filter at whole pixels too** (decided
     2026-12-05), as adl does: slice D1, a pull request to `dev` outside the
     integration branch, checked against adl's references, merged before
-    slice 4c. Both paths then filter the same resolved layer, each within
-    about a level of adl, and section 5's filter bound targets 1 a channel
-    rather than 12. This is decision 1's rule at work: a Flash reference
-    shows the GPU wrong, so it changes, and the CPU is built to match.
+    slice 4c. Both paths now filter the same resolved layer. The
+    initial target of one level between them became the measured
+    bounds in section 5. The Flash cases kept their own references.
 11. **The browser's CPU/GPU choice is off by default when the branch is
     done** (decided 2026-12-05). A host opts in with a `RenderViewOptions`
     flag, and the test page with `?drawer=auto`. It becomes the default
