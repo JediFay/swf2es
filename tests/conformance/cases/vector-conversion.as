@@ -118,6 +118,16 @@ copied[4] = 200;
 trace("numbers", copied.length, copied.fixed, 1 / copied[0], copied[1], copied[2], copied[3], numbers[4], copied[8191]);
 trace("same numbers", Vector.<Number>(copied) === copied);
 
+// Crossing the initial reservation still copies and converts the tail.
+var largeNumbers:Array = [];
+for (i = 0; i < 262144; i++)
+{
+	largeNumbers.push(i + 0.25);
+}
+largeNumbers.push("42.5", -0.0);
+copied = Vector.<Number>(largeNumbers);
+trace("number tail", copied.length, copied[262143], copied[copied.length - 2], 1 / copied[copied.length - 1]);
+
 delete numbers[100];
 delete numbers[101];
 Array.prototype[100] = 7.5;
