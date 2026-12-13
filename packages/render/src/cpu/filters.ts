@@ -486,9 +486,30 @@ function convolution(
   }
 
   const area = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  // An object entirely off the target can still have padding in it
+  // (measure.ts, filteredRect). Even an empty or inverted box has taps
+  // within reach. Without clamping they all read the filter's colour,
+  // so ask the kernel for an area wholly past the right edge. Clamping
+  // to an empty axis selects its upper bound, the texel before the end.
+  const clamp = v[at + 9] > 0.5;
+  let input: BitmapSource;
+  if (box.width > 0 && box.height > 0) {
+    input = cut(source, box);
+  } else if (clamp) {
+    input = cut(source, {
+      x: box.width > 0 ? box.x : Math.max(0, box.x + box.width - 1),
+      y: box.height > 0 ? box.y : Math.max(0, box.y + box.height - 1),
+      width: Math.max(1, box.width),
+      height: Math.max(1, box.height),
+    });
+  } else {
+    input = source;
+    area.x = width + hx;
+  }
+
   const matrix = Array.from(v.subarray(at + 15, at + 15 + cols * rows));
   const convolved = kernel.convolve(
-    cut(source, box),
+    input,
     area,
     {
       matrixX: cols,
@@ -500,7 +521,7 @@ function convolution(
         (channelByte(v[at + 2]) << 16) | (channelByte(v[at + 3]) << 8) | channelByte(v[at + 4]),
       // The record's alpha is in whole 255ths, which the kernel floors from a fraction.
       alpha: (v[at + 5] + 0.5) / 255,
-      clamp: v[at + 9] > 0.5,
+      clamp,
       preserveAlpha: v[at + 10] > 0.5,
     },
     true,
@@ -510,8 +531,8 @@ function convolution(
   }
 
   place(out, width, convolved, {
-    x: area.x + box.x,
-    y: area.y + box.y,
+    x: x0 + box.x,
+    y: y0 + box.y,
     width: area.width,
     height: area.height,
   });
@@ -551,6 +572,18 @@ function displacement(
   const a = byteOf(v[at + 14]);
   const straight = (c: number) => (a > 0 ? byteOf((v[at + c] * 255) / a) : 0);
   const mode = v[at + 10];
+  // The colour can reach the target even when the object misses it.
+  if (mode > 2.5) {
+    const color =
+      ((a << 24) | (byteOf(v[at + 11]) << 16) | (byteOf(v[at + 12]) << 8) | byteOf(v[at + 13])) >>>
+      0;
+    fillRing(out, width, height, box, v[at + 15], v[at + 16], color);
+  }
+
+  if (box.width <= 0 || box.height <= 0 || box.x >= width || box.y >= height) {
+    return out;
+  }
+
   // Wrapping and clamping use the full box, even when its extra row or
   // column lies outside the output. Only write the intersection.
   const right = box.x + box.width;
@@ -604,13 +637,6 @@ function displacement(
     return null;
   }
 
-  if (mode > 2.5) {
-    const color =
-      ((a << 24) | (byteOf(v[at + 11]) << 16) | (byteOf(v[at + 12]) << 8) | byteOf(v[at + 13])) >>>
-      0;
-    fillRing(out, width, height, box, v[at + 15], v[at + 16], color);
-  }
-
   place(out, width, displaced, area);
   return out;
 }
@@ -640,6 +666,9 @@ function fillRing(
   const y0 = Math.max(0, box.y - gy);
   const x1 = Math.min(width, box.x + box.width + gx);
   const y1 = Math.min(height, box.y + box.height + gy);
+  if (!(x1 > x0)) {
+    return;
+  }
   for (let y = y0; y < y1; y++) {
     out.fill(color, y * width + x0, y * width + x1);
   }
@@ -651,6 +680,8 @@ function fillRing(
  * pixels more right and down, as a displacement's pass reads a pixel past
  * it. When padding is capped, this logical box can reach one pixel past
  * the layer. The shaders keep that pixel in the box for addressing.
+ * An object outside the target can leave a zero or negative extent
+ * between the insets. Its filter's reach can still overlap the layer.
  */
 function boxOf(
   v: Float32Array,
@@ -669,10 +700,6 @@ function boxOf(
     Number.isInteger(h) &&
     left >= 0 &&
     top >= 0 &&
-    w > 0 &&
-    h > 0 &&
-    left < width &&
-    top < height &&
     left + w <= width + 1 &&
     top + h <= height + 1
     ? { x: left, y: top, width: w, height: h }
@@ -686,17 +713,21 @@ function boxOf(
  */
 function cut(source: BitmapSource, rect: BitmapRect): BitmapSource {
   const { width, height, pixels } = source;
-  const w = Math.min(rect.width, width - rect.x);
-  const h = Math.min(rect.height, height - rect.y);
+  const across = layerSide(width);
+  const down = layerSide(height);
+  const x = Math.min(rect.x, across - 1);
+  const top = Math.min(rect.y, down - 1);
+  const w = Math.min(rect.width, width - x);
+  const h = Math.min(rect.height, height - top);
   if (rect.width === width && w === width && h === rect.height) {
-    const from = rect.y * width;
+    const from = top * width;
     return { width, height: h, transparent: true, pixels: pixels.subarray(from, from + h * width) };
   }
 
   const out = new Uint32Array(rect.width * rect.height);
-  const clampX = w < rect.width && width === layerSide(width);
+  const clampX = w < rect.width && width === across;
   for (let y = 0; y < h; y++) {
-    const from = (rect.y + y) * width + rect.x;
+    const from = (top + y) * width + x;
     const at = y * rect.width;
     out.set(pixels.subarray(from, from + w), at);
     if (clampX) {
@@ -704,7 +735,7 @@ function cut(source: BitmapSource, rect: BitmapRect): BitmapSource {
     }
   }
 
-  if (h < rect.height && height === layerSide(height)) {
+  if (h < rect.height && height === down) {
     const last = h * rect.width;
     out.copyWithin(last, last - rect.width, last);
   }
