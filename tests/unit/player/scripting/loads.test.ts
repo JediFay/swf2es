@@ -2604,3 +2604,64 @@ test("Loader.load and loadBytes take the name of the root to come in the call", 
     ["instance18", "instance7"],
   );
 });
+
+test("an AVM1 child's capture ends at unload, before its final frame, independently of its siblings", {
+  skip,
+}, async (t) => {
+  const signals: AbortSignal[] = [];
+  let closed = 0;
+  let reads = 0;
+  const { scripting, player, rt, loader } = await avm1Loading({
+    capture: {
+      get cameras() {
+        return reads ? [{ id: "fake", name: "Test" }] : [];
+      },
+      async prepare() {
+        reads++;
+        return true;
+      },
+      openCamera(_, __, events, signal) {
+        signals.push(signal);
+        events.state("granted");
+        return {
+          close() {
+            closed++;
+          },
+          setMode() {},
+        };
+      },
+    },
+  });
+  t.after(() => player.destroy());
+  const sibling = rt.construct(rt.classNamed("flash.display::Loader"));
+  rt.callProperty(player.root.object, rt.publicName("addChild"), sibling);
+  const actions = script(
+    `
+    var cam = Camera.get();
+    screen.attachVideo(cam);
+    _root.onEnterFrame = function() { screen.attachVideo(cam); };
+  `,
+    8,
+  )(flashAssembler());
+  const inner = avm1Swf([
+    w.videoStream(7, 10, 10),
+    w.place({ character: 7, depth: 7, name: "screen" }),
+    w.doAction([...actions.end().bytes()]),
+  ]);
+  scripting.loads.requestLoad(loader, inner);
+  scripting.loads.requestLoad(sibling, inner);
+  await scripting.settled();
+  player.tick();
+  player.tick();
+  assert.equal(reads, 1);
+  assert.equal(signals.length, 2);
+  rt.callProperty(loader, rt.publicName("unload"));
+  assert.equal(closed, 1);
+  assert.equal(signals.filter((s) => s.aborted).length, 1);
+  player.tick();
+  assert.equal(signals.length, 2);
+  assert.equal(closed, 1);
+  scripting.lifecycle.stopAll(player.root);
+  assert.equal(closed, 2);
+  assert.equal(scripting.captureLifetime.signal.aborted, false);
+});

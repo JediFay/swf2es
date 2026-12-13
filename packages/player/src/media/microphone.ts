@@ -4,9 +4,10 @@ import type { CaptureDevice, MicrophoneCapture, MicrophoneMode } from "../hosts.
 import { dispatchEvent, heard, removeListenersWhere } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
 import type { SoundMix, StreamingSound } from "./audio.js";
+import type { CaptureClient } from "./capture-client.js";
 import { CaptureResampler, microphoneRates } from "./capture-resampler.js";
 import { CaptureStatus } from "./capture-status.js";
-import { mixerMix, mixOf, outputMix } from "./sounds.js";
+import { mixOf } from "./sounds.js";
 
 export const microphoneStates = new WeakMap<avm2.AsObject, MicrophoneState>();
 const captures = new WeakMap<Scripting, Set<WeakRef<MicrophoneState>>>();
@@ -64,26 +65,24 @@ export class MicrophoneState {
   private reportedActivity = false;
   private activityPending = false;
   private pending = false;
-  private readonly queued = new Float32Array(16384);
-  private readonly queuedWords = new Uint32Array(this.queued.buffer);
+  private readonly queued: Float32Array;
+  private readonly queuedWords: Uint32Array;
   private queuedSamples = 0;
   private deliveryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
-    private readonly s: Scripting,
-    private readonly object: avm2.AsObject,
+    private readonly s: CaptureClient,
     readonly device: CaptureDevice,
     readonly index: number,
   ) {
-    this.consent = new CaptureStatus(s, object, "Microphone");
-    let states = captures.get(s);
-    if (!states) {
-      states = new Set();
-      captures.set(s, states);
+    this.queued = new Float32Array(s.as3 ? 16384 : 0);
+    this.queuedWords = new Uint32Array(this.queued.buffer);
+    this.consent = new CaptureStatus(s, "Microphone");
+    if (s.as3) {
+      this.track(s.as3.s);
     }
 
-    states.add(new WeakRef(this));
-    s.captureLifetime.signal.addEventListener(
+    s.signal.addEventListener(
       "abort",
       () => {
         const opened = this.active;
@@ -94,13 +93,23 @@ export class MicrophoneState {
     );
   }
 
+  private track(s: Scripting): void {
+    let states = captures.get(s);
+    if (!states) {
+      states = new Set();
+      captures.set(s, states);
+    }
+
+    states.add(new WeakRef(this));
+  }
+
   setLoopback(enabled: boolean): void {
     this.loopback = enabled;
     if (!enabled) {
       this.loopOwners = [];
       this.loopUnowned = false;
     } else {
-      const library = this.s.code.runningLibrary();
+      const library = this.s.as3?.s.code.runningLibrary();
       if (!library) {
         this.loopUnowned = true;
       } else if (!this.loopOwners.some((owner) => owner.deref() === library)) {
@@ -127,11 +136,15 @@ export class MicrophoneState {
     }
 
     // Taking a sampleData listener resyncs the device itself.
-    removeListenersWhere(
-      this.s,
-      this.object,
-      (fn) => this.s.code.calledLibrary(fn, null) === library,
-    );
+    const as3 = this.s.as3;
+    if (as3) {
+      removeListenersWhere(
+        as3.s,
+        as3.object,
+        (fn) => as3.s.code.calledLibrary(fn, null) === library,
+      );
+    }
+
     if (changed && this.active) {
       this.sync();
     }
@@ -159,11 +172,15 @@ export class MicrophoneState {
 
   settings(): void {
     this.capture?.setMode(this.mode());
-    this.output?.setMix(outputMix(this.mix, mixerMix(this.s)));
+    this.updateMix();
+  }
+
+  updateMix(): void {
+    this.output?.setMix(this.s.output(this.mix));
   }
 
   sync(): void {
-    if (this.disabled || this.s.destroyed || this.s.captureLifetime.signal.aborted) {
+    if (this.disabled || this.s.destroyed || this.s.signal.aborted) {
       return;
     }
 
@@ -174,7 +191,10 @@ export class MicrophoneState {
       this.submitted = 0;
     }
 
-    if (!(this.loopback && this.s.audio?.stream) && !heard(this.object, "sampleData")) {
+    if (
+      !(this.loopback && this.s.audio?.stream) &&
+      !(this.s.as3 && heard(this.s.as3.object, "sampleData"))
+    ) {
       this.stop();
       return;
     }
@@ -215,7 +235,7 @@ export class MicrophoneState {
             }
           },
         },
-        this.s.captureLifetime.signal,
+        this.s.signal,
       );
 
       if (current() && this.active) {
@@ -260,6 +280,7 @@ export class MicrophoneState {
 
     this.activityLevel = -1;
     this.activating = false;
+    this.reportedActivity = false;
     this.lastSound = -1;
     this.time = 0;
     this.position = 0;
@@ -287,7 +308,7 @@ export class MicrophoneState {
     const activating =
       this.silenceLevel < 100 &&
       (sound || (this.lastSound >= 0 && this.time - this.lastSound < this.silenceTimeout));
-    const observing = heard(this.object, "activity");
+    const observing = this.s.observesActivity();
     if (!observing) {
       this.reportedActivity = false;
     }
@@ -297,7 +318,7 @@ export class MicrophoneState {
       if (observing && !this.activityPending) {
         const generation = this.generation;
         this.activityPending = true;
-        this.s.loads.deferHostEvent(() => {
+        this.s.defer(() => {
           if (generation !== this.generation) {
             return;
           }
@@ -307,21 +328,11 @@ export class MicrophoneState {
             !this.s.destroyed &&
             this.active &&
             this.silenceLevel < 100 &&
-            heard(this.object, "activity") &&
+            this.s.observesActivity() &&
             this.reportedActivity !== this.activating
           ) {
             this.reportedActivity = this.activating;
-            dispatchEvent(
-              this.s,
-              this.object,
-              this.s.rt.construct(
-                this.s.rt.classNamed("flash.events::ActivityEvent"),
-                "activity",
-                false,
-                false,
-                this.activating,
-              ),
-            );
+            this.s.activity(this.activating);
           }
         });
       }
@@ -335,8 +346,8 @@ export class MicrophoneState {
 
       // The stream copies each block on append, so the resampler's buffer and the pair are reused.
       loop = this.loopResampler.push(samples, true);
-      this.output ??= this.s.audio.stream(outputMix(this.mix, mixerMix(this.s)), () => {
-        this.output?.setMix(outputMix(this.mix, mixerMix(this.s)));
+      this.output ??= this.s.audio.stream(this.s.output(this.mix), () => {
+        this.output?.setMix(this.s.output(this.mix));
       });
       // Never queue more than 200 ms while autoplay holds the output device.
       const played = this.output.positionMs * 44.1;
@@ -348,8 +359,13 @@ export class MicrophoneState {
       }
     }
 
+    const as3 = this.s.as3;
+    if (!as3) {
+      return;
+    }
+
     // A weak listener collected was taken off by no script, which would have resynced the device.
-    if (!heard(this.object, "sampleData")) {
+    if (!heard(as3.object, "sampleData")) {
       this.sync();
       return;
     }
@@ -391,7 +407,7 @@ export class MicrophoneState {
     if (!this.pending) {
       this.pending = true;
       const generation = this.generation;
-      this.s.loads.deferHostEvent(() => {
+      this.s.defer(() => {
         if (generation !== this.generation) {
           return;
         }
@@ -402,23 +418,23 @@ export class MicrophoneState {
     }
 
     // Worklet messages still arrive when hidden-page timers are throttled.
-    if (this.s.timers.realTime && this.queuedSamples >= targetRate / 10) {
+    if (this.s.realTime && this.queuedSamples >= targetRate / 10) {
       try {
         this.deliver();
       } catch (error) {
-        this.s.reportUncaught(error);
+        as3.s.reportUncaught(error);
       }
       return;
     }
 
     // Sample delivery cannot wait a whole low-rate movie frame. Hand-stepped hosts stay deterministic.
-    if (this.deliveryTimer === null && this.s.timers.realTime) {
+    if (this.deliveryTimer === null && this.s.realTime) {
       this.deliveryTimer = setTimeout(() => {
         this.deliveryTimer = null;
         try {
           this.deliver();
         } catch (error) {
-          this.s.reportUncaught(error);
+          as3.s.reportUncaught(error);
         }
       }, 100);
     }
@@ -435,14 +451,20 @@ export class MicrophoneState {
       return;
     }
 
-    const count = this.queuedSamples;
-    this.queuedSamples = 0;
-    if (!this.active || this.s.destroyed || !heard(this.object, "sampleData") || count === 0) {
+    const as3 = this.s.as3;
+    if (!as3) {
       return;
     }
 
-    const object = this.s.rt.construct(this.s.rt.classNamed("flash.utils::ByteArray"));
-    const bytes = avm2.bytesOf(this.s.rt, object);
+    const { s, object: target } = as3;
+    const count = this.queuedSamples;
+    this.queuedSamples = 0;
+    if (!this.active || s.destroyed || !heard(target, "sampleData") || count === 0) {
+      return;
+    }
+
+    const object = s.rt.construct(s.rt.classNamed("flash.utils::ByteArray"));
+    const bytes = avm2.bytesOf(s.rt, object);
     bytes.setLength(count * 4);
     // The words go in in the ByteArray's order (big-endian by default), with no view per event.
     const view = bytes.view;
@@ -453,10 +475,10 @@ export class MicrophoneState {
     }
 
     dispatchEvent(
-      this.s,
-      this.object,
-      this.s.rt.construct(
-        this.s.rt.classNamed("flash.events::SampleDataEvent"),
+      s,
+      target,
+      s.rt.construct(
+        s.rt.classNamed("flash.events::SampleDataEvent"),
         "sampleData",
         false,
         false,

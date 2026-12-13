@@ -75,6 +75,7 @@ import type { Cursor, PointerInput } from "./input/pointer.js";
 import type { TouchInput } from "./input/touch.js";
 import { LocalConnections } from "./localconnection.js";
 import { type AudioHost, browserAudioHost } from "./media/audio.js";
+import { CaptureSession } from "./media/capture-session.js";
 import { finishSounds, soundHostOf, stopAllSounds, timelineSoundsOf } from "./media/sounds.js";
 import {
   airLibrary,
@@ -173,6 +174,7 @@ const DEFAULT_CLASS = {
   bitmap: "flash.display::Bitmap",
   text: "flash.text::TextField",
   static: "flash.text::StaticText",
+  video: "flash.media::Video",
 };
 
 /**
@@ -322,13 +324,12 @@ export class Scripting {
   /** air.net.WebSocket's client: the global WebSocket's by default, null for none. */
   readonly webSocket: WebSocketHost | null;
   readonly audio: AudioHost | null;
-  private captureHost: CaptureHost | null;
-  /** The host as given, released at destroy though a failed prepare dropped it. */
-  private readonly captureGiven: CaptureHost | null;
-  /** The capture host's prepare, once asked for (prepareCapture), and whether it ended. */
-  private captureReady: Promise<void> | null = null;
-  private captureSettled = false;
-  readonly captureLifetime = new AbortController();
+  readonly captureSession: CaptureSession;
+
+  get captureLifetime(): AbortController {
+    return this.captureSession.lifetime;
+  }
+
   /** Opens the pages navigateToURL asks for: the browser's window by default, null for none. */
   readonly navigate: Navigate | null;
   readonly fileHost: FileHost | null;
@@ -667,8 +668,7 @@ export class Scripting {
         }
       : null;
     this.onUncaught = options.onUncaught ?? null;
-    this.captureHost = options.capture ?? null;
-    this.captureGiven = this.captureHost;
+    this.captureSession = new CaptureSession(options.capture ?? null);
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
     this.navigate = options.navigate === undefined ? browserNavigate() : options.navigate;
@@ -753,7 +753,7 @@ export class Scripting {
 
   /** Camera's and Microphone's host, or none. */
   get capture(): CaptureHost | null {
-    return this.captureHost;
+    return this.captureSession.host;
   }
 
   /**
@@ -761,7 +761,7 @@ export class Scripting {
    * names them waits for: until its prepare ends, not only until it starts.
    */
   get captureUnprepared(): boolean {
-    return !this.captureSettled && !!this.captureHost?.prepare;
+    return this.captureSession.unprepared;
   }
 
   /**
@@ -772,26 +772,7 @@ export class Scripting {
    * answers false: never a failed load, nor another try for each SWF.
    */
   prepareCapture(): Promise<void> {
-    if (!this.captureReady) {
-      const host = this.captureHost;
-      const settle = (ready: boolean) => {
-        if (!ready && this.captureHost === host) {
-          this.captureHost = null;
-        }
-
-        this.captureSettled = true;
-      };
-      if (!host?.prepare || this.captureLifetime.signal.aborted) {
-        settle(true);
-        this.captureReady = Promise.resolve();
-      } else {
-        this.captureReady = Promise.resolve()
-          .then(() => host.prepare?.() ?? true)
-          .then(settle, () => settle(false));
-      }
-    }
-
-    return this.captureReady;
+    return this.captureSession.prepare();
   }
 
   /**
@@ -813,8 +794,7 @@ export class Scripting {
 
     this.destroyed = true;
     this.gameInputs?.destroy();
-    this.captureLifetime.abort();
-    this.captureGiven?.release?.();
+    this.captureSession.destroy();
     this.loads.destroyAvm1();
     this.workers.stopAll();
     this.code.recorder?.drop();

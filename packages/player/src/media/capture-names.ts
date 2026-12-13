@@ -3,7 +3,7 @@
 // Its bytes are searched first, as most SWFs hold neither word; a game's own
 // Camera class holds the word but not flash.media's, which its constant
 // pool tells. getDefinitionByName finds them by a string of the full name.
-import { abcReferences } from "@swf2es/format";
+import { type ActionList, abcReferences } from "@swf2es/format";
 
 const textEncoder = new TextEncoder();
 const CLASSES = ["Camera", "Microphone"];
@@ -43,6 +43,37 @@ export function namesCapture(abcs: Uint8Array[]): boolean {
 
     if (abcReferences(abc, QUALIFIED).size > 0) {
       return true;
+    }
+  }
+
+  return false;
+}
+
+/** AVM1 names its globals in actions, case insensitively through SWF 6. */
+export function actionsNameCapture(bytes: Uint8Array, list: ActionList): boolean {
+  const folded = list.version <= 6;
+  for (const { offset, length } of list.blocks) {
+    const end = offset + length;
+    for (let at = offset; at < end; at++) {
+      const first = folded ? bytes[at] & ~32 : bytes[at];
+      if (first !== WORDS[0][0] && first !== WORDS[1][0]) {
+        continue;
+      }
+
+      const word = first === WORDS[0][0] ? WORDS[0] : WORDS[1];
+      if (at + word.length > end) {
+        continue;
+      }
+
+      let k = 1;
+      while (k < word.length && (folded ? bytes[at + k] | 32 : bytes[at + k]) === word[k]) {
+        k++;
+      }
+
+      // Action strings end with NUL. Avoid a device query for names like CameraController.
+      if (k === word.length && at + k < end && bytes[at + k] === 0) {
+        return true;
+      }
     }
   }
 

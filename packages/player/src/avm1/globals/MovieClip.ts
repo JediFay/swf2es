@@ -62,6 +62,7 @@ export interface Movie extends GeomHost {
   /** The stage's focus rectangle's, `_focusrect` up to SWF 5 and on the root. */
   focusRect: boolean;
   soundBufferTime: number;
+  readonly capture: { attachAudio(clip: MovieClip, value: Value): void };
   /**
    * Whether getBounds has switched the invalid bounds it gives in another
    * clip's space to 6710886.4, which it does for good once code of SWF 8 or
@@ -1024,6 +1025,11 @@ export function movieClipClass(movie: Movie): {
   proto.define("useHandCursor", true, avm1.DONT_ENUM);
   proto.define("enabled", true, avm1.DONT_ENUM);
   drawingMethods(method, (clip) => movie.swfOf(clip).version);
+  method("attachAudio", avm1.VERSION_6, (clip, args) => {
+    movie.capture.attachAudio(clip, args[0]);
+    return undefined;
+  });
+
   method("attachMovie", 0, (clip, args, version) => {
     if (args.length < 3) {
       return undefined;

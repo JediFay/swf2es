@@ -369,6 +369,9 @@ export class Lifecycle {
     const stop = (o: DisplayObject) => {
       if (o instanceof MovieClip) {
         o.playing = false;
+        if (o.avm1Root) {
+          this.s.loads.stopAvm1Capture(o);
+        }
       }
 
       if (o.object) {
