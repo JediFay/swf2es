@@ -1,4 +1,4 @@
-import { type SamplerSource, type ShaderSource, translate } from "../agal.js";
+import { type SamplerSource, type ShaderSource, translateShader } from "../agal.js";
 import type { Profile } from "../backend.js";
 import { linkProgram as link, ShaderError } from "../device/programs.js";
 import { Context3DError } from "../errors.js";
@@ -29,6 +29,7 @@ export interface ProgramState {
   vertexValues: Uint32Array;
   fragmentValues: Uint32Array;
   vertexVersion: number;
+  fragmentVersion: number;
 }
 
 /** A program's vertex shader and its fragment program, for translating the latter again. */
@@ -57,14 +58,14 @@ export function uploadProgram(
   profile: Profile,
 ): void {
   // Translate both before allocating anything on the GPU.
-  const vs = translate(vertex, "vertex", profile);
+  const vs = translateShader(vertex, "vertex", profile, 0, true);
   // The fragment program it already is keeps the samplers its draws found with mip levels or
   // anisotropy: an engine that uploads its programs again and again links each once, not
   // once here and once more at its next draw.
   const kept = state.agal;
   const same = kept !== null && kept.profile === profile && equal(kept.fragment, fragment);
   const derivatives = same ? kept.derivatives : 0;
-  const fs = translate(fragment, "fragment", profile, derivatives);
+  const fs = translateShader(fragment, "fragment", profile, derivatives, true);
   for (let i = 0; i < fs.varyings.length; i++) {
     if (fs.varyings[i] & ~(vs.varyings[i] ?? 0)) {
       throw new Context3DError(
@@ -120,7 +121,7 @@ export function deriveSamplers(
   }
 
   const derivatives = agal.derivatives | mask;
-  const fs = translate(agal.fragment, "fragment", agal.profile, derivatives);
+  const fs = translateShader(agal.fragment, "fragment", agal.profile, derivatives, true);
   // Before it is linked: one that does not link is not compiled again at every draw, and
   // goes on reading level 0.
   agal.derivatives = derivatives;
@@ -160,12 +161,12 @@ function install(
   state.level = fs.level;
   for (let i = 0; i < vs.constants.length; i++) {
     const index = vs.constants[i];
-    state.vertex[index] = gl.getUniformLocation(handle, `vc${index}`);
+    state.vertex[index] = gl.getUniformLocation(handle, `vcDirect[${i}]`);
   }
 
   for (let i = 0; i < fs.constants.length; i++) {
     const index = fs.constants[i];
-    state.fragment[index] = gl.getUniformLocation(handle, `fc${index}`);
+    state.fragment[index] = gl.getUniformLocation(handle, `fcDirect[${i}]`);
   }
 
   for (let i = 0; i < fs.samplers.length; i++) {
@@ -183,6 +184,7 @@ function install(
   state.vertexValues = new Uint32Array(state.vertex.length * 4);
   state.fragmentValues = new Uint32Array(state.fragment.length * 4);
   state.vertexVersion = -1;
+  state.fragmentVersion = -1;
 }
 
 /** A program linked as the device links one, its failures Context3D's errors as before. */

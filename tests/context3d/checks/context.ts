@@ -78,6 +78,23 @@ export function color(bytes: Uint8Array, x: number, y: number, width: number): s
   ).toString(16);
 }
 
+/** An AGAL program: its rows of six words each. */
+export function agal(fragment: boolean, rows: number[][], version = 2): Uint8Array {
+  const bytes = new Uint8Array(7 + rows.length * 24);
+  const view = new DataView(bytes.buffer);
+  bytes[0] = 0xa0;
+  view.setUint32(1, version, true);
+  bytes[5] = 0xa1;
+  bytes[6] = fragment ? 1 : 0;
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = 0; j < 6; j++) {
+      view.setUint32(7 + i * 24 + j * 4, rows[i][j], true);
+    }
+  }
+
+  return bytes;
+}
+
 export function shader(fragment: boolean): Uint8Array {
   const bytes = new Uint8Array(31);
   const view = new DataView(bytes.buffer);

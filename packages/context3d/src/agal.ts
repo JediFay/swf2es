@@ -118,6 +118,17 @@ export function translate(
   /** The samplers whose reads in conditionals take derivatives whatever their flags say. */
   derivatives = 0,
 ): ShaderSource {
+  return translateShader(bytes, stage, profile, derivatives, false);
+}
+
+/** WebGL packs direct constants for bulk uploads. Standalone translation keeps named uniforms. */
+export function translateShader(
+  bytes: Uint8Array,
+  stage: ProgramType,
+  profile: Profile,
+  derivatives: number,
+  pack: boolean,
+): ShaderSource {
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 31 || (bytes.length - 7) % 24 !== 0) {
     throw new Context3DError("agalLength", "Invalid AGAL program length");
@@ -817,6 +828,19 @@ export function translate(
     finish += "\n  gl_FragDepth = depth.x;";
   }
 
+  const direct = [...constants];
+  if (pack && direct.length) {
+    // Keep holes out of the uniform array, but put adjacent registers in consecutive
+    // elements even when the shader reads them out of order.
+    direct.sort((a, b) => a - b);
+    const prefix = stage === "vertex" ? "vc" : "fc";
+    names.set(`${prefix}Direct`, `uniform vec4 ${prefix}Direct[${direct.length}];`);
+    for (let i = 0; i < direct.length; i++) {
+      const name = `${prefix}${direct[i]}`;
+      names.set(name, `#define ${name} ${prefix}Direct[${i}]`);
+    }
+  }
+
   return {
     source: `#version 300 es
 precision highp float;
@@ -838,7 +862,7 @@ void main() {
 }`,
     varyings,
     attributes: [...attributes],
-    constants: [...constants],
+    constants: direct,
     indirect,
     samplers: [...samplers.values()],
     outputs: count,
