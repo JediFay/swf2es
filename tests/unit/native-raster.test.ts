@@ -111,6 +111,80 @@ const BLUE = 0xff0000ff;
 /** Two texels, red and blue. */
 const RED_BLUE = [255, 0, 0, 255, 0, 0, 255, 255];
 
+test("immutable geometry follows the textures in the instance and moves with each draw's row", () => {
+  const kernel = new RasterKernel();
+  const key = {};
+  const tex = textureOf(1, 2, RED_BLUE);
+  const unit = rectangle(0, 0, 1, 1);
+  // Only the first four vertices are indexed. Enough to keep in the instance.
+  const positions = new Float32Array(4096);
+  positions.set(unit.positions);
+  const colors = new Uint32Array(2048).fill(WHITE);
+  const texels = new Float32Array(positions.length).fill(1.5);
+  const rgba = new Uint32Array(2);
+  const fill = (x: number) => {
+    const transform = row();
+    transform[4] = x;
+    kernel.fill(positions, colors, unit.indices, transform, 0, 0, texels, tex, 0, null, null, key);
+  };
+  const once = (x: number, expected: number[]) => {
+    kernel.begin(target(2, 1));
+    fill(x);
+    assert.ok(kernel.finish(rgba));
+    assert.deepEqual(Array.from(rgba), expected);
+  };
+  once(0, [BLUE, 0]);
+  once(1, [0, BLUE]);
+  assert.equal(kernel.geometryHits, 1);
+  // Growing the texture displaces every kept vertex. Its new pixels
+  // are read on both fills, with one copy of their geometry.
+  tex.width = 3;
+  tex.version++;
+  tex.pixels = Uint8Array.from([0, 0, 0, 0, ...RED_BLUE]);
+  kernel.begin(target(2, 1));
+  fill(0);
+  fill(1);
+  assert.ok(kernel.finish(rgba));
+  assert.deepEqual(Array.from(rgba), [RED, RED]);
+  assert.equal(kernel.geometryHits, 2);
+  kernel.dropTexture(tex.id);
+  once(1, [0, RED]);
+  assert.equal(kernel.geometryHits, 3);
+  kernel.release();
+  once(0, [RED, 0]);
+  assert.equal(kernel.geometryHits, 3);
+});
+
+test("geometry turnover bounds the cache and a draw larger than it still fits", () => {
+  const kernel = new RasterKernel();
+  const unit = rectangle(0, 0, 1, 1);
+  const positions = new Float32Array(2 * 65536);
+  positions.set(unit.positions);
+  const colors = new Uint32Array(65536).fill(WHITE);
+  const out = new Uint32Array(1);
+  const keys = Array.from({ length: 10 }, () => ({}));
+  const offer = (key: object) =>
+    kernel.fill(positions, colors, unit.indices, row(), 0, 0, null, null, 0, null, null, key);
+  for (const key of keys) {
+    kernel.begin(target(1, 1));
+    offer(key);
+    assert.ok(kernel.finish(out));
+    assert.equal(out[0], WHITE);
+  }
+  assert.ok(kernel.capacity < 6 << 20);
+  assert.equal(kernel.geometryHits, 0);
+  kernel.begin(target(1, 1));
+  for (const key of keys) {
+    offer(key);
+  }
+  assert.ok(kernel.finish(out));
+  assert.equal(out[0], WHITE);
+  // A draw begun and dropped must leave no saved block at the next fill's position.
+  kernel.begin(target(1, 1));
+  offer(keys[0]);
+  assert.deepEqual(draw(kernel, target(1, 1), [rectangle(2, 0, 3, 1)]), [0]);
+});
+
 test("a sample on a left or a top edge is covered, on a right or a bottom edge not", () => {
   // Edges through samples' centres: two triangles, and their shared diagonal's samples once.
   const kernel = new RasterKernel();

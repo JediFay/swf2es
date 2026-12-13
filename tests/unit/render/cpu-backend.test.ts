@@ -331,6 +331,29 @@ function gradient(f: Frame, data: GeometryData, texture: number, how: Gradient =
   return row;
 }
 
+test("reused geometry ids and mutable vertices always draw their current triangles", () => {
+  const f = frame();
+  const data = rectangle(0, 0, 1, 1);
+  const positions = new Float32Array(4096);
+  positions.set(data.positions);
+  const colors = new Uint32Array(2048).fill(WHITE);
+  const large = { ...data, positions, colors };
+  const id = fill(f, large);
+  assert.deepEqual(draw(f, 2, 1), [WHITE, 0]);
+
+  // Even the same arrays can be given back with new content after removal.
+  f.geometries.remove(id);
+  positions.set(rectangle(1, 0, 2, 1).positions);
+  assert.equal(f.geometries.add(large).id, id);
+  assert.deepEqual(draw(f, 2, 1), [0, WHITE]);
+  f.geometries.remove(id);
+  assert.equal(f.geometries.add(large, true).id, id);
+  assert.deepEqual(draw(f, 2, 1), [0, WHITE]);
+  positions.set(data.positions);
+  f.geometries.update(id);
+  assert.deepEqual(draw(f, 2, 1), [WHITE, 0]);
+});
+
 test("it supports CLEAR and RUN of fills, snapped or not, of one colour or a texture's", () => {
   const f = frame();
   fill(f, rectangle(0, 0, 2, 2));

@@ -106,8 +106,8 @@ export class Geometries extends Registry {
   /** Changes only when a handle can have become stale, including expiry and context loss. */
   removalVersion = 0;
   private readonly data: (GeometryData | null)[] = [];
-  /** Whether each geometry's arrays stay held once copied, as their owner changes them in place (update). */
-  private readonly kept: boolean[] = [];
+  /** A key unique to the arrays as added, or null for an owner changing them in place (update). */
+  private readonly immutable: (GeometryHandle | null)[] = [];
   /** Last frame the CPU asked for the arrays, when a view draws on both backends. */
   private readonly readAt: number[] = [];
   /** Whether each geometry is flat (GeometryData.flat), its arrays held or not. */
@@ -130,7 +130,7 @@ export class Geometries extends Registry {
     const handle = this.allocate(IDLE_FRAMES);
     const id = handle.id;
     this.data[id] = data;
-    this.kept[id] = keep;
+    this.immutable[id] = keep ? null : handle;
     this.flats[id] = data.flat === true;
     this.added.push(id);
     this.measure(id);
@@ -144,10 +144,15 @@ export class Geometries extends Registry {
    * keeps the indices it was added with (the atlas's Place.local).
    */
   update(id: number): void {
-    if (this.data[id] && this.kept[id]) {
+    if (this.data[id] && !this.immutable[id]) {
       this.measure(id);
       this.updated.push(id);
     }
+  }
+
+  /** A key for a copy of this generation's immutable arrays, across registries too. */
+  key(id: number): GeometryHandle | null {
+    return this.immutable[id] ?? null;
   }
 
   /**
@@ -156,7 +161,7 @@ export class Geometries extends Registry {
    * keeps using the geometry. A released geometry needs rebuild first.
    */
   hold(id: number): void {
-    if (this.data[id] && !this.kept[id]) {
+    if (this.data[id] && this.immutable[id]) {
       this.readAt[id] = this.frame;
     }
   }
@@ -169,7 +174,7 @@ export class Geometries extends Registry {
    * the arrays, so the atlas should try again in RELEASE_FRAMES.
    */
   release(id: number): boolean {
-    if (!this.kept[id]) {
+    if (this.immutable[id]) {
       const last = this.readAt[id];
       if (last !== undefined && this.frame - last < RELEASE_FRAMES) {
         return false;
@@ -302,7 +307,7 @@ export class Geometries extends Registry {
       this.readAt[id] = -RELEASE_FRAMES;
     }
     this.data[id] = null;
-    this.kept[id] = false;
+    this.immutable[id] = null;
     this.flats[id] = false;
   }
 }

@@ -1429,6 +1429,7 @@ export class CpuBackend implements Backend {
           depth,
           blend,
           scissor,
+          geometries.key(scene.geometry[i]),
         );
         continue;
       }
@@ -1452,6 +1453,7 @@ export class CpuBackend implements Backend {
           depth,
           blend,
           scissor,
+          geometries.key(scene.geometry[i]),
         );
       }
     }
