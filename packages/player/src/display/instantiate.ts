@@ -8,6 +8,7 @@ import { MovieClip } from "./movieclip.js";
 import { ShapeObject } from "./shapeobject.js";
 import { StaticTextObject, TextObject } from "./textobjects.js";
 import type { DisplayCharacter, Library } from "./timeline.js";
+import { VideoObject } from "./videoobject.js";
 
 /** A display object for a character, before its first frame: a shape, or a clip. */
 /** `hasImage` is PlaceObject3's flag where a timeline places it, which a bitmap's construction reads. */
@@ -33,6 +34,13 @@ export function displayFor(
       return new StaticTextObject(character, library.characters);
     case "text":
       return new TextObject(character, true, library);
+    case "video": {
+      const video = new VideoObject();
+      video.character = character;
+      video.boxWidth = character.width;
+      video.boxHeight = character.height;
+      return video;
+    }
     // Its states are made where it is constructed (Scripting.construct).
     case "button": {
       const button = new ButtonObject();

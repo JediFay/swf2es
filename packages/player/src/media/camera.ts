@@ -4,6 +4,7 @@ import type { VideoObject } from "../display/videoobject.js";
 import type { CameraCapture, CameraMode, CameraPicture, CaptureDevice } from "../hosts.js";
 import { dispatchEvent, heard, removeListenersWhere } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
+import type { CaptureClient } from "./capture-client.js";
 import { CaptureStatus } from "./capture-status.js";
 import { VideoSource } from "./video.js";
 
@@ -36,9 +37,7 @@ export class CameraState {
   private latestTime = 0;
 
   get currentFPS(): number {
-    const sinceArrival = this.s.timers.realTime
-      ? Math.max(0, this.s.timers.realTime() - this.lastArrival)
-      : 0;
+    const sinceArrival = this.s.realTime ? Math.max(0, this.s.realTime() - this.lastArrival) : 0;
     const now = this.latestTime + sinceArrival;
     while (this.frameCount && now - this.frameTimes[this.frameHead] > 1000) {
       this.frameHead = (this.frameHead + 1) % this.frameTimes.length;
@@ -80,20 +79,16 @@ export class CameraState {
   private framePending = false;
 
   constructor(
-    private readonly s: Scripting,
-    private readonly object: avm2.AsObject,
+    private readonly s: CaptureClient,
     readonly device: CaptureDevice,
     readonly index: number,
   ) {
-    this.consent = new CaptureStatus(s, object, "Camera");
-    let states = captures.get(s);
-    if (!states) {
-      states = new Set();
-      captures.set(s, states);
+    this.consent = new CaptureStatus(s, "Camera");
+    if (s.as3) {
+      this.track(s.as3.s);
     }
 
-    states.add(new WeakRef(this));
-    s.captureLifetime.signal.addEventListener(
+    s.signal.addEventListener(
       "abort",
       () => {
         const opened = this.active;
@@ -104,8 +99,18 @@ export class CameraState {
     );
   }
 
+  private track(s: Scripting): void {
+    let states = captures.get(s);
+    if (!states) {
+      states = new Set();
+      captures.set(s, states);
+    }
+
+    states.add(new WeakRef(this));
+  }
+
   attach(video: VideoObject): void {
-    if (this.s.destroyed || this.s.captureLifetime.signal.aborted) {
+    if (this.s.destroyed || this.s.signal.aborted) {
       return;
     }
 
@@ -115,7 +120,7 @@ export class CameraState {
       attached.delete(old);
     }
 
-    const library = this.s.code.runningLibrary();
+    const library = this.s.as3?.s.code.runningLibrary();
     this.owner = library ? new WeakRef(library) : null;
     this.video = new WeakRef(video);
     attached.set(video, this);
@@ -124,23 +129,26 @@ export class CameraState {
   }
 
   stopForLibrary(library: Library): void {
-    removeListenersWhere(
-      this.s,
-      this.object,
-      (fn) => this.s.code.calledLibrary(fn, null) === library,
-    );
+    const as3 = this.s.as3;
+    if (as3) {
+      removeListenersWhere(
+        as3.s,
+        as3.object,
+        (fn) => as3.s.code.calledLibrary(fn, null) === library,
+      );
+    }
 
     if (this.owner?.deref() === library) {
       this.detach();
     }
   }
 
-  detach(): void {
+  detach(retain = true): void {
     const video = this.video?.deref();
     if (video) {
       try {
         const cleared = video.picture === null;
-        video.source = this.s.destroyed ? null : this.source.snapshot();
+        video.source = retain && !this.s.destroyed ? this.source.snapshot() : null;
         if (cleared) {
           video.clear();
         }
@@ -165,6 +173,7 @@ export class CameraState {
     this.frameCount = 0;
     this.activityLevel = -1;
     this.activating = false;
+    this.reportedActivity = false;
   }
 
   setMode(mode: CameraMode): void {
@@ -179,12 +188,7 @@ export class CameraState {
   }
 
   private start(): void {
-    if (
-      this.active ||
-      this.s.destroyed ||
-      this.s.captureLifetime.signal.aborted ||
-      !this.s.capture
-    ) {
+    if (this.active || this.s.destroyed || this.s.signal.aborted || !this.s.capture) {
       return;
     }
 
@@ -232,7 +236,7 @@ export class CameraState {
             }
           },
         },
-        this.s.captureLifetime.signal,
+        this.s.signal,
       );
 
       if (current() && this.active) {
@@ -264,26 +268,28 @@ export class CameraState {
 
     this.frameTimes[(this.frameHead + this.frameCount++) % this.frameTimes.length] = picture.time;
     this.latestTime = picture.time;
-    this.lastArrival = this.s.timers.realTime?.() ?? 0;
+    this.lastArrival = this.s.realTime?.() ?? 0;
     this.source.publish(picture);
-    if (heard(this.object, "videoFrame") && !this.framePending) {
+    const as3 = this.s.as3;
+    if (as3 && heard(as3.object, "videoFrame") && !this.framePending) {
       const generation = this.generation;
       this.framePending = true;
-      this.s.loads.deferHostEvent(() => {
+      this.s.defer(() => {
         if (generation !== this.generation) {
           return;
         }
 
         this.framePending = false;
         if (!this.s.destroyed && this.active) {
-          dispatchEvent(this.s, this.object, this.s.event("videoFrame"));
+          dispatchEvent(as3.s, as3.object, as3.s.event("videoFrame"));
         }
       });
     }
 
-    if (!heard(this.object, "activity") || this.motionLevel === 100) {
+    const observing = this.s.observesActivity();
+    if (!observing || this.motionLevel === 100) {
       this.previous = null;
-      if (!heard(this.object, "activity")) {
+      if (!observing) {
         this.reportedActivity = false;
       }
 
@@ -324,7 +330,7 @@ export class CameraState {
       const generation = this.generation;
       if (!this.activityPending) {
         this.activityPending = true;
-        this.s.loads.deferHostEvent(() => {
+        this.s.defer(() => {
           if (generation !== this.generation) {
             return;
           }
@@ -337,17 +343,7 @@ export class CameraState {
             this.reportedActivity !== this.activating
           ) {
             this.reportedActivity = this.activating;
-            dispatchEvent(
-              this.s,
-              this.object,
-              this.s.rt.construct(
-                this.s.rt.classNamed("flash.events::ActivityEvent"),
-                "activity",
-                false,
-                false,
-                this.activating,
-              ),
-            );
+            this.s.activity(this.activating);
           }
         });
       }
@@ -357,12 +353,24 @@ export class CameraState {
 
 export function attachCamera(video: VideoObject, camera: avm2.Value): void {
   const state = camera && typeof camera === "object" ? cameraStates.get(camera) : undefined;
+  attachSource(video, state);
+}
+
+export function attachSource(video: VideoObject, state?: CameraState): void {
   const old = attached.get(video);
   if (old && old !== state) {
-    old.detach();
+    old.detach(!state);
   }
 
   if (state) {
     state.attach(video);
+  }
+}
+
+/** A placement leaving the timeline no longer needs even a still frame. */
+export function removePreview(video: VideoObject): void {
+  attached.get(video)?.detach(false);
+  if (video.source) {
+    video.source = null;
   }
 }

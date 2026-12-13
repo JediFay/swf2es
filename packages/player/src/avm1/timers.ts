@@ -36,7 +36,7 @@ export class Timers {
 
   constructor(
     private readonly movie: Avm1,
-    private readonly realTime: (() => number) | null,
+    readonly realTime: (() => number) | null,
   ) {
     this.start = this.realTime?.() ?? 0;
     const real = this.realTime;

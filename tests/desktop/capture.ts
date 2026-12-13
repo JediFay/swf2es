@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { missing } from "../../apps/desktop/src/launch/electron.ts";
+import { avm1Capture } from "../avm1-capture.ts";
 import { bare } from "../player/cases.ts";
 import { compiler } from "../player/scripts.ts";
 import { type App, display, withApp } from "./app.ts";
@@ -89,6 +90,8 @@ const source = `package {
     }
   }
 }`;
+const legacy = `${out}avm1.swf`;
+writeFileSync(legacy, avm1Capture(true));
 const movie = `${out}capture.swf`;
 writeFileSync(movie, bare(compiler(out)("DesktopCapture", source), 1, "DesktopCapture"));
 const idle = `${out}idle.swf`;
@@ -297,6 +300,33 @@ try {
         await app.evaluate(`swf2esDesktop.capture.status(swf2esDesktop.capture.epoch(), 'camera')`),
         "denied",
       );
+      // AS2 reaches the same two desktop prompts, including Stop from the native menu.
+      await boxes(app, 0);
+      const legacyAt = app.stdout.length;
+      await app.main(
+        `(async () => { await ${opening}.openEntry(${JSON.stringify(legacy)}); return true; })()`,
+      );
+      await app.until("AVM1 capture ready", () => {
+        const output = app.stdout.slice(legacyAt);
+        return (
+          output.includes("camera true true true true") && output.includes("microphone true true")
+        );
+      });
+      assert.equal(await app.main("captureBoxes.length"), 2);
+      await app.main(
+        `(() => { ${electron}.Menu.getApplicationMenu().getMenuItemById('stop-capture').click(); return true; })()`,
+      );
+      await app.until("AVM1 capture stopped", () => {
+        const output = app.stdout.slice(legacyAt);
+        return (
+          output.includes("status Camera.Muted Status true") &&
+          output.includes("status Microphone.Muted Status true")
+        );
+      });
+      await until(() =>
+        app.evaluate<boolean>("captureTracks.every(t => t.readyState === 'ended')"),
+      );
+
       // AIR requests explicit permission through the same dialog before attaching the camera.
       await boxes(app, 0);
       const airAt = app.stdout.length;

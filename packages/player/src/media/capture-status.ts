@@ -1,6 +1,4 @@
-import type { avm2 } from "@swf2es/runtime";
-import { dispatchEvent } from "../scripting/events.js";
-import type { Scripting } from "../scripting.js";
+import type { CaptureClient } from "./capture-client.js";
 
 /** Adobe documents consent changes, not each transport reopen, as status events. */
 export class CaptureStatus {
@@ -9,8 +7,7 @@ export class CaptureStatus {
   private pending = false;
 
   constructor(
-    private readonly s: Scripting,
-    private readonly object: avm2.AsObject,
+    private readonly s: CaptureClient,
     private readonly kind: "Camera" | "Microphone",
   ) {}
 
@@ -26,14 +23,14 @@ export class CaptureStatus {
     }
 
     this.pending = true;
-    this.s.loads.deferHostEvent(() => {
+    this.s.defer(() => {
       this.pending = false;
       if (this.s.destroyed || this.reported === this.muted) {
         return;
       }
 
       this.reported = this.muted;
-      this.dispatch(`${this.kind}.${this.muted ? "Muted" : "Unmuted"}`, "status");
+      this.s.status(`${this.kind}.${this.muted ? "Muted" : "Unmuted"}`);
     });
   }
 
@@ -47,27 +44,11 @@ export class CaptureStatus {
     this.set(true);
   }
 
-  /** Adobe documents the code, not its level; "status" is the level of every other capture code. */
   unavailable(): void {
-    this.s.loads.deferHostEvent(() => {
+    this.s.defer(() => {
       if (!this.s.destroyed) {
-        this.dispatch(`${this.kind}.Unavailable`, "status");
+        this.s.status(`${this.kind}.Unavailable`);
       }
     });
-  }
-
-  private dispatch(code: string, level: string): void {
-    dispatchEvent(
-      this.s,
-      this.object,
-      this.s.rt.construct(
-        this.s.rt.classNamed("flash.events::StatusEvent"),
-        "status",
-        false,
-        false,
-        code,
-        level,
-      ),
-    );
   }
 }

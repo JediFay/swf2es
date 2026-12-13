@@ -532,6 +532,7 @@ export class Swf2esPlayerElement extends ElementBase {
 
     if (name === "allowcapture" && value?.toLowerCase() === "false") {
       this.#session?.scripting?.captureLifetime.abort();
+      this.#session?.player?.avm1?.capture.stop();
     }
 
     if (name === "quality" && this.#session?.player) {
@@ -816,6 +817,7 @@ export class Swf2esPlayerElement extends ElementBase {
         // nothing.
         const { internal, offline, allows, objectID } = this.#access(pageUrl, opaqueUrl);
         avm1 = new Avm1(codegen, {
+          capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
           url,
           parameters: parseFlashVars(attribute(this, "flashvars")),
           // Without a base of the page's, its own URL.
