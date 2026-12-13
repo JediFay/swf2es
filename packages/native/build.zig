@@ -238,6 +238,8 @@ fn render(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
         "rasterBand",
         "rasterBands",
         "rasterBandAt",
+        "rasterDestination",
+        "rasterOver",
         "rasterKeep",
         "displaceFilter",
     };

@@ -284,6 +284,76 @@ test("the fills' arrays are read when the draw is finished, and none is kept", (
   assert.deepEqual(Array.from(out), [0x11223344, 0x11223344]);
 });
 
+test("source over in the instance respects the stride, clear samples and both alpha modes", () => {
+  const kernel = new RasterKernel();
+  // Odd width, more than one 4 by 4 band and a border on all sides.
+  const w = 259;
+  const h = 514;
+  const unit = rectangle(1, 0, w - 1, h);
+  const rgba = new Uint32Array(4).fill(0x800000ff);
+  const stride = w + 4;
+  const first = stride + 2;
+  const into = new Uint32Array(stride * (h + 2));
+  for (const n of [1, 2, 4]) {
+    for (const opaque of [false, true]) {
+      into.fill(0x40201008);
+      kernel.begin(target(w, h, n));
+      kernel.fill(unit.positions, rgba, unit.indices, row(), 0, 0);
+      assert.equal(
+        kernel.tryOver({ readable: into, pixels: into, offset: first, stride, opaque }),
+        true,
+      );
+      // Half red over premultiplied ARGB 40 20 10 08.
+      const color = opaque ? 0xff900804 : 0xa0900804;
+      for (let i = 0; i < into.length; i++) {
+        const x = (i % stride) - 2;
+        const y = Math.floor(i / stride) - 1;
+        const expected = x >= 1 && x < w - 1 && y >= 0 && y < h ? color : 0x40201008;
+        if (into[i] !== expected) {
+          assert.fail(`pixel ${x},${y} at ${n}, opaque ${opaque}`);
+        }
+      }
+    }
+  }
+
+  const before = into.slice();
+  kernel.begin(target(w, h, 4));
+  assert.equal(
+    kernel.tryOver({ readable: into, pixels: into, offset: first, stride, opaque: true }),
+    false,
+  );
+  assert.deepEqual(into, before);
+});
+
+test("declining source over leaves the destination intact and the snapshot available", () => {
+  const kernel = new RasterKernel();
+  const into = new Uint32Array(1025 * 1024).fill(17);
+  for (const [w, h, first, stride] of [
+    [1025, 1024, 0, 1025], // past the space for a destination
+    [4, 4, -1, 4],
+    [4, 4, 0, 3],
+    [4, 4, 1.5, 8],
+    [4, 4, 0, Number.NaN],
+    [4, 4, into.length - 4, 4],
+  ] as const) {
+    kernel.begin(target(w, h, 1, RED));
+    assert.equal(
+      kernel.tryOver({ readable: into, pixels: into, offset: first, stride, opaque: false }),
+      null,
+    );
+    const out = new Uint32Array(w * h);
+    assert.ok(kernel.finish(out));
+    assert.ok(out.every((p) => p === RED));
+  }
+  kernel.begin(target(4, 4, 3, WHITE));
+  assert.equal(
+    kernel.tryOver({ readable: into, pixels: into, offset: 0, stride: 4, opaque: false }),
+    null,
+  );
+  assert.equal(kernel.finish(new Uint32Array(16)), false);
+  assert.ok(into.every((p) => p === 17));
+});
+
 test("what is no draw is refused, and its pixels left as they were", () => {
   const kernel = new RasterKernel();
   const fill = rectangle(0, 0, 1, 1);

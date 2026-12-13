@@ -4,8 +4,9 @@
 //! source over in draw order, and halved to a sample a pixel. One call
 //! sets a draw up, over what raster-kernel.ts copies into the input
 //! (bitmap.zig's resetArena), and one a band draws it, each band's pixels
-//! taken before the next is drawn: the module never holds a target whole,
-//! so that a large target leaves its memory to the draw's textures.
+//! taken before the next is drawn. A small destination for source over
+//! can lie beside the bands. A large target leaves the memory to the
+//! draw's textures.
 //!
 //! The arithmetic is the GPU path's as measured on SwiftShader, Chrome's
 //! software GL, which tests/player/raster-kernel.ts holds it to sample for
@@ -87,6 +88,7 @@
 //! See the License for the specific language governing permissions and
 //! limitations under the License.
 const std = @import("std");
+const composition = @import("draw.zig");
 const builtin = @import("builtin");
 const glyph = @import("glyph.zig");
 
@@ -2775,6 +2777,8 @@ const answer_ready: usize = 2;
 var set_up: Drawing = undefined;
 var set_up_generation: u32 = 0;
 var set_up_live = false;
+/// A small destination reserved after setup, separate from the input and bands.
+var over_pixels: []u32 = &.{};
 /// rasterBand's answer: the band's pixels' address, its first row and its rows.
 var band_answer: [3]u32 = .{ 0, 0, 0 };
 
@@ -2911,8 +2915,34 @@ fn rasterDraw(address: usize) callconv(.c) usize {
         error.InvalidParams => answer_refused,
     };
     set_up_generation = arena.generation;
+    over_pixels = &.{};
     set_up_live = true;
     return answer_ready;
+}
+
+/// Reserve the pixels to draw over. A draw past 4 MiB or short of room
+/// can still be taken a band at a time by rasterBand.
+fn rasterDestination() callconv(.c) usize {
+    if (!set_up_live or set_up_generation != arena.generation or set_up.next != 0) return 0;
+    const pixels = set_up.t.width * set_up.t.height;
+    if (pixels > 1024 * 1024) return 0;
+    if (over_pixels.len == 0) over_pixels = arena.allocator.alloc(u32, pixels) catch return 0;
+    return @intFromPtr(over_pixels.ptr);
+}
+
+/// Composite the draw over the destination with BitmapData's own source
+/// over. The caller takes the block back only once the whole draw succeeded.
+fn rasterOver(force_opaque: u32) callconv(.c) usize {
+    if (!set_up_live or set_up_generation != arena.generation or set_up.next != 0 or over_pixels.len == 0) return composition.INVALID;
+    const bits: u32 = if (force_opaque == 0) 0 else 0xff000000;
+    var wrote = false;
+    while (set_up.step()) |rows| {
+        const first = rows.first * set_up.t.width;
+        const dst = over_pixels[first..][0..rows.pixels.len];
+        wrote = composition.overRow(dst, rows.pixels, bits) or wrote;
+    }
+    set_up_live = false;
+    return if (wrote) composition.WRITTEN else composition.UNTOUCHED;
 }
 
 /// The next band of the draw rasterDraw set up, drawn: the address of
@@ -2961,6 +2991,8 @@ comptime {
     if (builtin.target.cpu.arch.isWasm()) {
         @export(&rasterDraw, .{ .name = "rasterDraw" });
         @export(&rasterBand, .{ .name = "rasterBand" });
+        @export(&rasterDestination, .{ .name = "rasterDestination" });
+        @export(&rasterOver, .{ .name = "rasterOver" });
         @export(&rasterBands, .{ .name = "rasterBands" });
         @export(&rasterBandAt, .{ .name = "rasterBandAt" });
         @export(&rasterKeep, .{ .name = "rasterKeep" });

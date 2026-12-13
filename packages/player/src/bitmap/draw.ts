@@ -80,7 +80,7 @@ function drawObject(
   const before = follows ? store.version : 0;
   const solid = follows ? store.solidPixel : null;
 
-  // Plain source over goes on the GPU, the store left there until a script reads it.
+  // A renderer can composite plain source over as part of the draw.
   if (
     !c &&
     blend === "normal" &&

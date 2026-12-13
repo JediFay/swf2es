@@ -12,6 +12,7 @@ import {
   RASTER_SMOOTH,
   RASTER_SNAP,
   type RasterBlend,
+  type RasterDestination,
   RasterKernel,
   type RasterKernelOptions,
   type RasterRect,
@@ -116,6 +117,12 @@ interface Level {
 
 /** Whether the machine keeps a word's low byte first, as a texel's red is in rampOf's swapped words. */
 const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
+
+/** An optional source-over destination. The caller owns its pixels.
+ * `written` stays undefined where a regular snapshot comes back. */
+interface Destination extends RasterDestination {
+  written: boolean | undefined;
+}
 
 /** A ramp built from its record (rampOf): its 256 texels, RGBA bytes, as of the texture's version. */
 interface BuiltRamp {
@@ -659,7 +666,12 @@ export class CpuBackend implements Backend {
     return pixels ?? new Uint32Array(Math.max(0, width) * Math.max(0, height));
   }
 
-  /** As snapshotArgb, but null on refusal so a shared view can use its GPU. */
+  /**
+   * As snapshotArgb, but null on refusal so a shared view can use its GPU.
+   * If given a destination, try to composite over it in the kernel. On
+   * success return its pixels and say whether any were written. Otherwise
+   * return the snapshot for the caller to composite as usual.
+   */
   trySnapshotArgb(
     commands: Commands,
     scene: SceneList,
@@ -672,7 +684,11 @@ export class CpuBackend implements Backend {
     width: number,
     height: number,
     samples: number,
+    over?: Destination,
   ): Uint32Array | null {
+    if (over) {
+      over.written = undefined;
+    }
     this.filteredRects.length = 0;
     this.take(geometries, textures, keeps);
     if (width <= 0 || height <= 0) {
@@ -707,6 +723,7 @@ export class CpuBackend implements Backend {
         width,
         height,
         samples,
+        over,
       );
     } finally {
       this.sources = null;
@@ -734,8 +751,8 @@ export class CpuBackend implements Backend {
     width: number,
     height: number,
     samples: number,
+    over?: Destination,
   ): Uint32Array | null {
-    const pixels = new Uint32Array(width * height);
     // The view the WebGL backend's drawInto sets for a draw's layer, the target's size, its
     // corner the stage's origin moved by the target's x and y. The target is the draw's samples,
     // `width` by `height` times `samples` (drawAlone), which the kernel's grid is too.
@@ -784,7 +801,21 @@ export class CpuBackend implements Backend {
     this.openLevel(0, 0, target.width, target.height, commands.opaqueStage, false, 0, false);
     this.begin(0);
     this.walk(commands, scene, rows, geometries, textures, k, commands.length);
-    const drawn = kernel.finish(pixels);
+    // Every source, including the destination itself, is taken by
+    // the kernel before any of the store's pixels can be overwritten.
+    let pixels: Uint32Array | undefined;
+    if (over) {
+      const written = kernel.tryOver(over);
+      if (written !== null) {
+        over.written = written;
+        pixels = over.readable;
+      }
+    }
+    let drawn = true;
+    if (!pixels) {
+      pixels = new Uint32Array(width * height);
+      drawn = kernel.finish(pixels);
+    }
     this.forgetOutputs();
     this.filteredPixels += coveredPixels(this.filteredRects, width, height);
     if (!drawn) {

@@ -99,8 +99,7 @@ const kernels = [
   },
 ];
 
-function draw(kernel: RasterKernel, target: RasterTarget, fills: Fill[]): Uint32Array {
-  const out = new Uint32Array(target.width * target.height);
+function submit(kernel: RasterKernel, target: RasterTarget, fills: Fill[]): void {
   kernel.begin(target);
   for (const fill of fills) {
     if (fill.mask) {
@@ -122,7 +121,11 @@ function draw(kernel: RasterKernel, target: RasterTarget, fills: Fill[]): Uint32
       fill.masks ?? 0,
     );
   }
+}
 
+function draw(kernel: RasterKernel, target: RasterTarget, fills: Fill[]): Uint32Array {
+  const out = new Uint32Array(target.width * target.height);
+  submit(kernel, target, fills);
   assert.ok(kernel.finish(out), "the kernel refused a draw");
 
   return out;
@@ -1111,6 +1114,50 @@ function halve(samples: Uint32Array, w: number, h: number, n: number): Uint32Arr
   return from;
 }
 
+/** Compare the composited draw, padding included, to the snapshot
+ * put over the same words with Flash's per-channel integer rule. */
+function checkOver(
+  kernel: RasterKernel,
+  target: RasterTarget,
+  fills: Fill[],
+  snapshot: Uint32Array,
+  round: number,
+): void {
+  const { width, height } = target;
+  const stride = width + (round % 3);
+  const first = round % 5;
+  const opaque = round % 2 === 0;
+  const into = new Uint32Array(first + height * stride + 3);
+  for (let i = 0; i < into.length; i++) {
+    into[i] = Math.imul(i + round, 0x9e3779b9);
+  }
+  const expected = into.slice();
+  let wrote = false;
+  for (let i = 0; i < snapshot.length; i++) {
+    const s = snapshot[i];
+    const alpha = s >>> 24;
+    if (alpha === 0) {
+      continue;
+    }
+    wrote = true;
+    const at = first + Math.floor(i / width) * stride + (i % width);
+    const d = expected[at];
+    let word = opaque ? 0xff000000 : 0;
+    for (let shift = 0; shift < 32; shift += 8) {
+      const under = ((d >>> shift) & 255) * (256 - alpha);
+      word |= Math.min(255, ((s >>> shift) & 255) + (under >>> 8)) << shift;
+    }
+    expected[at] = word;
+  }
+  submit(kernel, target, fills);
+  assert.equal(
+    kernel.tryOver({ readable: into, pixels: into, offset: first, stride, opaque }),
+    wrote,
+    `round ${round}: wrote`,
+  );
+  assert.deepEqual(into, expected, `round ${round}: source over`);
+}
+
 function scenes(round: number, odd: boolean): void {
   const { plain, exact } = kernels[round % 3 === 0 ? 1 : 0];
   const n = 1 << below(3);
@@ -1149,6 +1196,7 @@ function scenes(round: number, odd: boolean): void {
   const out = draw(plain, target, fills);
   assert.deepEqual(out, halve(draw(plain, samples, fills), w, h, n), `round ${round}: halved`);
   assert.deepEqual(out, draw(exact, target, fills), `round ${round}: sample by sample`);
+  checkOver(plain, target, fills, out, round);
   assert.ok(plain.held && exact.held, `round ${round}: a trap`);
   if (fills.some((fill) => fill.texture?.pixels === null)) {
     // The kernel holds a texture of one colour as one texel: as its size of that colour's bytes.
@@ -1797,6 +1845,8 @@ interface Module {
   resetArena(bytes: number): number;
   rasterDraw(params: number): number;
   rasterBand(): number;
+  rasterDestination(): number;
+  rasterOver(opaque: number): number;
   rasterKeep(bytes: number): number;
 }
 
@@ -1820,6 +1870,8 @@ function words(): void {
   const input = module.resetArena(length * 4);
   assert.ok(input);
   assert.equal(module.rasterBand(), 0, "a band of a draw before the reset");
+  assert.equal(module.rasterDestination(), 0, "a destination after reset");
+  assert.equal(module.rasterOver(0), 0, "a draw after reset");
   const memory = new Uint32Array(module.memory.buffer);
   const floats = new Float32Array(module.memory.buffer);
   const base = input >> 2;
@@ -1911,7 +1963,19 @@ function words(): void {
   if (answer !== 2) {
     assert.ok(answer === 0 || answer === 1, `rasterDraw answered ${answer}`);
     assert.equal(module.rasterBand(), 0, "a band of a draw refused");
+    assert.equal(module.rasterDestination(), 0);
+    assert.equal(module.rasterOver(1), 0);
     return;
+  }
+
+  assert.equal(module.rasterOver(0), 0, "no destination reserved");
+  // A reserved destination does not prevent taking the bands instead.
+  if (stats.taken % 2 === 0) {
+    const dst = module.rasterDestination();
+    assert.equal(module.rasterDestination(), dst);
+    if (dst) {
+      assert.ok(dst + width * height * 4 <= module.memory.buffer.byteLength);
+    }
   }
 
   // Now and then left part drawn, as a draw dropped is: the next reset lets go of it.
@@ -1927,6 +1991,8 @@ function words(): void {
     assert.ok(many > 0 && rows + many <= height, "a band past the target");
     assert.ok(pixels + many * width * 4 <= bytes, "pixels past the memory");
     rows += many;
+    assert.equal(module.rasterDestination(), 0, "destination after taking a band");
+    assert.equal(module.rasterOver(0), 0, "composited after taking a band");
   }
 
   if (taking === height) {
@@ -1992,5 +2058,5 @@ assert.ok(
   `${stats.layers} layers in ${stats.layered} scenes, ${stats.unpopped} never composited, ${stats.deepest} deep at most; ${stats.wildDrawn} of ${stats.wild} random ones drawn`,
 );
 console.log(
-  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes, ${stats.clashes} more that name one id as two textures refused; ${stats.gradients} scenes of gradients' fills at one place each, ${stats.radial} of the fills radial, their entries' colours over ${stats.entries} samples; ${stats.masked} scenes of masks and flat fills as a stencil kept sample by sample has them, ${stats.masks} samples counted up or down and ${stats.kept} kept from a fill, ${stats.chains} of the scenes within masks up to 255 and ${stats.miscounted} steps at counts that are not the masks pushed, and ${stats.stencilled} of the scenes above with masks among their fills; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time; ${stats.layered} scenes of ${stats.layers} layers as their fills cut to them, ${stats.unpopped} never composited, ${stats.deepest} deep at most, ${stats.refusedLayers} draws of layers refused and ${stats.wildDrawn} of ${stats.wild} of random ones drawn; without a trap`,
+  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes checked sample by sample and composited over other pixels, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes, ${stats.clashes} more that name one id as two textures refused; ${stats.gradients} scenes of gradients' fills at one place each, ${stats.radial} of the fills radial, their entries' colours over ${stats.entries} samples; ${stats.masked} scenes of masks and flat fills as a stencil kept sample by sample has them, ${stats.masks} samples counted up or down and ${stats.kept} kept from a fill, ${stats.chains} of the scenes within masks up to 255 and ${stats.miscounted} steps at counts that are not the masks pushed, and ${stats.stencilled} of the scenes above with masks among their fills; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time; ${stats.layered} scenes of ${stats.layers} layers as their fills cut to them, ${stats.unpopped} never composited, ${stats.deepest} deep at most, ${stats.refusedLayers} draws of layers refused and ${stats.wildDrawn} of ${stats.wild} of random ones drawn; without a trap`,
 );

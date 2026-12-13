@@ -33,6 +33,11 @@ const names = [
   "varied",
   "varied2",
   "into",
+  "into4",
+  "intoSmall",
+  "intoInset",
+  "intoStrip",
+  "intoLarge",
   "small",
   "small2",
 ];
@@ -185,20 +190,25 @@ async function measure(dir: string | null): Promise<Result[]> {
           cpu.destroy();
         } else {
           const small = name === "small" || name === "small2";
-          const size = small ? 16 : 512;
+          const over = name.startsWith("into");
+          const size = small || name === "intoSmall" ? 16 : name === "intoLarge" ? 1024 : 512;
           const cpu = cpuDrawer();
           const o = new ShapeObject(null);
           const ink = o.drawing = new Drawing();
-          ink.beginFill({ type: "solid", color: name === "into" ? 0x80208090 : 0xff602099 });
+          ink.beginFill({ type: "solid", color: over ? 0x80208090 : 0xff602099 });
           const side = name === "clear" ? 32 : size;
           ink.drawRect(0, 0, side, side);
           ink.endFill();
           o.invalidate(CONTENT);
-          if (name === "into") {
+          if (over) {
             // Time the composition too, with a known opaque destination.
+            // Inset and strip exercise shorter rows with a stride.
             const dst = new BitmapStore(size, size, false, 0xff809040);
-            measure(name, 16, () => {
-              drawDisplayObject(cpu, dst, o, m, null, "normal", null, 1);
+            const clip = name === "intoInset" ? {x: 40, y: 40, width: 432, height: 432}
+              : name === "intoStrip" ? {x: 1, y: 0, width: 16, height: 512} : null;
+            const count = size === 16 ? 1000 : name === "intoStrip" ? 100 : name === "into4" ? 2 : size === 1024 ? 4 : 16;
+            measure(name, count, () => {
+              drawDisplayObject(cpu, dst, o, m, null, "normal", clip, name === "into4" ? 4 : 1);
               return dst.readable;
             });
           } else {

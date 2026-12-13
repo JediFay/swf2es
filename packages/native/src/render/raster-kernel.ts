@@ -24,9 +24,9 @@
 // only ever a cache of them. A texture of one colour is held as one texel.
 //
 // The module draws a band of the target at a time and each band's pixels
-// are taken before the next is drawn, so the instance never holds the
-// target: its memory, 128 MiB at most, is the draw's geometry and its
-// textures'. What it still cannot take is a draw whose textures do not
+// are taken before the next is drawn. A draw composited over a small
+// destination holds that rectangle in the instance, for a single copy
+// back. What it still cannot take is a draw whose textures do not
 // fit there together with its geometry: one texture past some 30 million
 // texels (5,800 a side, or 8,192 by 4,096), or several that large in one
 // draw, which a GPU with the texture memory draws.
@@ -57,6 +57,8 @@ interface RasterExports {
   resetArena(bytes: number): number;
   rasterDraw(params: number): number;
   rasterBand(): number;
+  rasterDestination(): number;
+  rasterOver(opaque: number): number;
   rasterBands(): number;
   rasterBandAt(index: number): number;
   rasterKeep(bytes: number): number;
@@ -82,6 +84,17 @@ export interface RasterTarget {
    * stage pixels. Left out, the target's samples are the stage's pixels.
    */
   stage?: ArrayLike<number>;
+}
+
+/** A rectangle of premultiplied ARGB, its offset and stride in words.
+ * `pixels` gives the same contents as `readable`, copied for writing if
+ * needed. It is only taken once a draw has written at least one pixel. */
+export interface RasterDestination {
+  readonly readable: Uint32Array;
+  readonly pixels: Uint32Array;
+  readonly offset: number;
+  readonly stride: number;
+  readonly opaque: boolean;
 }
 
 /**
@@ -281,6 +294,8 @@ export class RasterKernel {
   private width = 0;
   private height = 0;
   private samples = 1;
+  private destination: RasterDestination | null = null;
+  private written = false;
   private readonly view = new Float32Array(4);
   private unit = 1;
   private clear = 0;
@@ -787,6 +802,42 @@ export class RasterKernel {
   }
 
   /**
+   * Like finish, compositing this draw over a destination. True if any
+   * pixel was written, false for all clear, null if unavailable. On null
+   * nothing changed and the caller can still finish as a snapshot.
+   */
+  tryOver(destination: RasterDestination): boolean | null {
+    if (this.host || this.width * this.height > 1024 * 1024) {
+      return null;
+    }
+    const { offset: first, stride, readable } = destination;
+    if (
+      !Number.isSafeInteger(first) ||
+      first < 0 ||
+      !Number.isSafeInteger(stride) ||
+      stride < this.width ||
+      stride < 1 ||
+      first + (this.height - 1) * stride + this.width > readable.length
+    ) {
+      return null;
+    }
+    this.destination = destination;
+    try {
+      if (!this.run(readable)) {
+        return null;
+      }
+      this.forget();
+      return this.written;
+    } catch {
+      this.letGo();
+      return null;
+    } finally {
+      this.destination = null;
+      measureInstance(this.wasm);
+    }
+  }
+
+  /**
    * The instance let go of, and its memory with it, the textures' copies
    * too, the threads' as well; the next draw makes another, and copies in
    * the textures it names.
@@ -908,6 +959,10 @@ export class RasterKernel {
       return answer === OUT_OF_MEMORY ? OUT_OF_MEMORY : REFUSED;
     }
 
+    if (this.destination) {
+      return this.over(into, wasm, this.destination);
+    }
+
     // Setting the draw up may have grown the memory; its bands allocate nothing, and each
     // one's pixels are taken before the next is drawn over them.
     this.refresh();
@@ -922,6 +977,32 @@ export class RasterKernel {
       rows += many;
     }
 
+    return READY;
+  }
+
+  /** The destination alone crosses in and out. No snapshot or second instance. */
+  private over(into: Uint32Array, wasm: RasterExports, dst: RasterDestination): number {
+    const address = wasm.rasterDestination();
+    if (!address) {
+      return REFUSED;
+    }
+    this.refresh();
+    const { width, height, words } = this;
+    const { offset: first, stride } = dst;
+    const start = address >> 2;
+    copyRows(words, start, width, into, first, stride, width, height);
+    const result = wasm.rasterOver(dst.opaque ? 1 : 0);
+    if (!result) {
+      return REFUSED;
+    }
+    this.written = result === 2;
+    if (this.written) {
+      const pixels = dst.pixels;
+      if (pixels.length !== into.length) {
+        return REFUSED;
+      }
+      copyRows(pixels, first, stride, words, start, width, width, height);
+    }
     return READY;
   }
 
@@ -1710,4 +1791,32 @@ function same(a: RasterTexture, b: RasterTexture): boolean {
     solid(a) === solid(b) &&
     (!solid(a) || a.fill === b.fill)
   );
+}
+
+/** Narrow clipped draws need no pair of typed array views for every row. */
+function copyRows(
+  dst: Uint32Array,
+  to: number,
+  pitch: number,
+  src: Uint32Array,
+  from: number,
+  stride: number,
+  width: number,
+  height: number,
+): void {
+  if (width === stride && width === pitch) {
+    dst.set(src.subarray(from, from + width * height), to);
+    return;
+  }
+  for (let y = 0; y < height; y++) {
+    if (width <= 32) {
+      for (let x = 0; x < width; x++) {
+        dst[to + x] = src[from + x];
+      }
+    } else {
+      dst.set(src.subarray(from, from + width), to);
+    }
+    to += pitch;
+    from += stride;
+  }
 }

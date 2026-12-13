@@ -45,6 +45,7 @@ export {
   RASTER_SMOOTH,
   RASTER_SNAP,
   type RasterBlend,
+  type RasterDestination,
   RasterKernel,
   type RasterKernelOptions,
   type RasterRect,
