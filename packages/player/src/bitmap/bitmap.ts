@@ -387,6 +387,8 @@ export class BitmapStore {
   private mipWindow: { x: number; y: number; factor: number; bitmap: BitmapStore } | null = null;
   /** Counts each change, so a texture of the store knows to upload again. */
   version = 0;
+  /** Version last read on the CPU, apart from texture uploads (DrawChoice). */
+  lastRead = -1;
   /**
    * Whether the store is opaque but holds pixels below alpha 255, which
    * erase and alpha leave in one (drawBitmap), as Flash's memory does.
@@ -499,6 +501,7 @@ export class BitmapStore {
    * which may be the same, takes the one it writes first, so both are one array.
    */
   get readable(): Uint32Array {
+    this.lastRead = this.version;
     return this.read(true);
   }
 

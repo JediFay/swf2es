@@ -164,9 +164,8 @@ test("only render's src/cpu/ imports native", () => {
   assert.deepEqual(readJsonc("render/tsconfig.webgl.json").include, ["src/webgl"]);
 });
 
-// The player's CPU drawer (@swf2es/player/cpu) is its one part that imports render's CPU backend,
-// so that neither its index, nor its scene entry, which pages load, nor the workers' tree pulls it
-// in (build-thread.test.ts).
+// Only the player's CPU drawers import render's CPU backend. The WebGL
+// view loads its companion on demand. No worker pulls it in (build-thread.test.ts).
 test("only the player's src/cpu/ imports render's CPU backend", () => {
   const src = fileURLToPath(new URL("player/src/", root));
   const files = readdirSync(src, { recursive: true, encoding: "utf8" })
@@ -175,15 +174,20 @@ test("only the player's src/cpu/ imports render's CPU backend", () => {
   const importers = files.filter((file) =>
     /(?:from|import)\s*\(?\s*"@swf2es\/render\/cpu["/]/.test(readFileSync(join(src, file), "utf8")),
   );
-  assert.deepEqual(importers, ["cpu/drawer.ts"]);
+  assert.deepEqual(importers.sort(), ["cpu/auto.ts", "cpu/drawer.ts"]);
 
-  // Nor through src/cpu/ by a relative path.
+  // No relative path either, except the WebGL view's one dynamic import.
   const throughCpu = files.filter((file) => {
     if (file.startsWith("cpu/")) {
       return false;
     }
 
-    const source = readFileSync(join(src, file), "utf8");
+    let source = readFileSync(join(src, file), "utf8");
+    if (file === "scene/view.ts") {
+      assert.ok(source.includes('import("../cpu/auto.js")'));
+      source = source.replace('import("../cpu/auto.js")', "");
+    }
+
     return [...source.matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]*)"/g)].some(([, specifier]) =>
       relative(src, join(src, dirname(file), specifier))
         .replaceAll("\\", "/")
