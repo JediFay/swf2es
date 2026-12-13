@@ -410,6 +410,66 @@ function inline(count: number, draw: (message: unknown, kernel: RasterKernel) =>
   return { host, started };
 }
 
+const onePixel: RasterTarget = {
+  width: 1,
+  height: 1,
+  samples: 1,
+  view: [2, 2, -1, -1],
+  unit: 1,
+  clear: 0xff336699,
+};
+
+function texturedPixel(fill: number, version: number): Step {
+  const quad = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
+  const texture: RasterTexture = {
+    id: 1,
+    generation: 1,
+    version,
+    width: 1,
+    height: 1,
+    pixels: null,
+    fill,
+  };
+  return (kernel) =>
+    kernel.fill(
+      quad,
+      new Uint32Array(4).fill(~0),
+      Uint32Array.of(0, 1, 2, 0, 2, 3),
+      identityRow(),
+      0,
+      0,
+      quad,
+      texture,
+    );
+}
+
+test("a worker delayed through a wrap of the claim tag cannot draw the new bands", () => {
+  type Draw = Parameters<RasterKernel["drawShared"]>[0];
+  let pending: Draw | undefined;
+  let delivered = false;
+  const late = inline(1, (message, worker) => {
+    const draw = message as Draw;
+    if (!pending) {
+      pending = draw;
+    } else if (pending.seq === draw.seq) {
+      // The input is shared, but the delayed message still names the red texture.
+      worker.drawShared(pending);
+      delivered = true;
+    }
+  });
+  const kernel = new RasterKernel({ threads: { ...late.host, minSamples: 0 } });
+  assert.equal(drawScene(kernel, onePixel, [texturedPixel(0xffff0000, 1)])[0], 0xffff0000);
+  for (let i = 1; i < 0x8000; i++) {
+    drawScene(kernel, onePixel, []);
+  }
+
+  const pixel = drawScene(kernel, onePixel, [texturedPixel(0xff00ff00, 2)]);
+  assert.ok(delivered);
+  assert.equal(pixel[0], 0xff00ff00);
+  assert.equal(kernel.threadBands, 0);
+  kernel.dispose();
+});
+
 test("a shared draw carries immutable triangles even when the caller can keep a copy", () => {
   const target: RasterTarget = {
     width: 256,

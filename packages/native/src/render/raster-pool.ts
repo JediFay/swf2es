@@ -110,6 +110,7 @@ export const MINE = 3;
 /** The most bands a draw shares out: the claim's low half. */
 export const BANDS_MOST = 0xfffe;
 const CLOSED = 0xffff;
+const SEQ_MASK = 0x7fff;
 /** How long the caller waits at most for the threads' last bands without one finishing. */
 const STALL_MS = 5000;
 
@@ -134,7 +135,7 @@ export function claimBand(control: Int32Array, seq: number, total: number): numb
 
 /** A draw's sequence number as the claim's high half holds it. */
 function tagOf(seq: number): number {
-  return (seq & 0x7fff) << 16;
+  return (seq & SEQ_MASK) << 16;
 }
 
 /** Whether this realm shares memory between threads: never on a page that is not cross-origin isolated. */
@@ -148,7 +149,7 @@ export class RasterPool {
   private readonly threads: RasterThread[] = [];
   /** The threads that said they can draw, and so are posted draws. */
   private readonly ready = new Set<RasterThread>();
-  private readonly control = new Int32Array(new SharedArrayBuffer(CONTROL_WORDS * 4));
+  private control = new Int32Array(new SharedArrayBuffer(CONTROL_WORDS * 4));
   private input = new SharedArrayBuffer(0);
   /** The output the threads draw their bands into, and the bands' states, as the last draw posted holds them. */
   output = new Uint32Array(new SharedArrayBuffer(0));
@@ -275,8 +276,16 @@ export class RasterPool {
     textures: Iterable<SharedTextureSource>,
     relocate: (words: Uint32Array, index: Map<number, number>) => void,
   ): number {
-    this.seq = (this.seq + 1) & 0x7fff;
+    this.seq = (this.seq + 1) & SEQ_MASK;
     const seq = this.seq;
+    if (seq === 0) {
+      // A thread delayed before its first claim never held a band for settle
+      // to wait for. Leave the old claims closed forever and invalidate any
+      // copy of the input still in progress before reusing a tag.
+      Atomics.store(this.control, SEQ, -1);
+      this.control = new Int32Array(new SharedArrayBuffer(CONTROL_WORDS * 4));
+    }
+
     // Before the input is written over: a thread that copied it meanwhile finds the draw gone.
     Atomics.store(this.control, SEQ, seq);
     Atomics.store(this.control, DONE, 0);
