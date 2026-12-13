@@ -2,17 +2,17 @@ package
 {
 	import flash.utils.ByteArray;
 
-	// ByteArray's reads and writes of a fixed size on values typed
-	// ByteArray, each over a buffer long enough already: every write and
-	// read by itself, big-endian; a vertex's two floats set and read at a
-	// position, little-endian, as a mesh keeps its vertices; a varint
-	// written and read a byte at a time, as a protocol buffer's; writes
-	// that grow an empty ByteArray; and a subclass that overrides writeByte
-	// and readUnsignedByte, through a value typed ByteArray.
+	// Reads and writes on values typed ByteArray. Each fixed-size method by
+	// itself, big-endian, over a buffer long enough already. A vertex's two
+	// floats set and read at a position, little-endian, as a mesh keeps its
+	// vertices. A varint written and read a byte at a time, as a protocol
+	// buffer's. Writes that grow an empty ByteArray or reuse one. A subclass
+	// that overrides writeByte and readUnsignedByte. Whole quads and parts
+	// of them copied between buffers.
 	public class Codec
 	{
 		public static const SIZE:int = 65536;
-		public static function writeBytes(b:ByteArray, passes:int):uint
+		public static function writeSignedBytes(b:ByteArray, passes:int):uint
 		{
 			const count:int = SIZE / 1;
 			for (var p:int = 0; p < passes; p++)
@@ -103,7 +103,7 @@ package
 			}
 			return b.position + b.length;
 		}
-		public static function readBytes(b:ByteArray, passes:int):Number
+		public static function readSignedBytes(b:ByteArray, passes:int):Number
 		{
 			const count:int = SIZE / 1;
 			var s:Number = 0;
@@ -254,6 +254,71 @@ package
 			}
 			return s;
 		}
+		// Batch quads of four 20-byte vertices. Each quad fills its own buffer.
+		public static function makeQuads(count:int):Vector.<ByteArray>
+		{
+			const quads:Vector.<ByteArray> = new Vector.<ByteArray>(count);
+			for (var i:int = 0; i < count; i++)
+			{
+				const quad:ByteArray = new ByteArray();
+				quad.length = 80;
+				for (var j:int = 0; j < 20; j++)
+				{
+					quad.writeInt((i * 20 + j) * 2654435);
+				}
+				quads[i] = quad;
+			}
+			return quads;
+		}
+		public static function writeQuads(b:ByteArray, quads:Vector.<ByteArray>, passes:int):uint
+		{
+			const count:int = quads.length;
+			for (var p:int = 0; p < passes; p++)
+			{
+				b.position = 0;
+				for (var i:int = 0; i < count; i++)
+				{
+					b.writeBytes(quads[i]);
+				}
+			}
+			return b.position;
+		}
+		public static function writePairs(b:ByteArray, quads:Vector.<ByteArray>, passes:int):uint
+		{
+			const count:int = quads.length;
+			for (var p:int = 0; p < passes; p++)
+			{
+				b.position = 0;
+				for (var i:int = 0; i < count; i++)
+				{
+					b.writeBytes(quads[i], 20, 40);
+				}
+			}
+			return b.position;
+		}
+		public static function readVertices(b:ByteArray, dest:ByteArray, passes:int):uint
+		{
+			const size:int = b.length;
+			for (var p:int = 0; p < passes; p++)
+			{
+				b.position = 0;
+				for (var i:int = 0; i < size; i += 20)
+				{
+					b.readBytes(dest, i, 20);
+				}
+			}
+			return b.position;
+		}
+		public static function checksum(b:ByteArray):uint
+		{
+			var hash:uint = 0;
+			b.position = 0;
+			while (b.bytesAvailable)
+			{
+				hash = hash * 31 + b.readUnsignedByte();
+			}
+			return hash;
+		}
 		public static function writeVarint(b:ByteArray, value:uint):void
 		{
 			while (value >= 0x80)
@@ -380,11 +445,11 @@ const bytes:ByteArray = new ByteArray();
 bytes.length = Codec.SIZE;
 time("writeByte", function():*
 	{
-		return Codec.writeBytes(bytes, PASSES * 1);
+		return Codec.writeSignedBytes(bytes, PASSES * 1);
 	});
 time("readByte", function():*
 	{
-		return Codec.readBytes(bytes, PASSES * 1);
+		return Codec.readSignedBytes(bytes, PASSES * 1);
 	});
 time("readUnsignedByte", function():*
 	{
@@ -467,3 +532,25 @@ time("overridden", function():*
 		masked.length = 4096;
 		return Codec.overridden(masked, PASSES * 4) + masked.calls;
 	});
+const quads:Vector.<ByteArray> = Codec.makeQuads(800);
+const batch:ByteArray = new ByteArray();
+batch.length = quads.length * 80;
+time("writeBytes", function():*
+	{
+		return Codec.writeQuads(batch, quads, PASSES * 4);
+	});
+trace("quads " + Codec.checksum(batch));
+const pairs:ByteArray = new ByteArray();
+pairs.length = quads.length * 40;
+time("writeBytesRange", function():*
+	{
+		return Codec.writePairs(pairs, quads, PASSES * 4);
+	});
+trace("pairs " + Codec.checksum(pairs));
+const vertices:ByteArray = new ByteArray();
+vertices.length = batch.length;
+time("readBytes", function():*
+	{
+		return Codec.readVertices(batch, vertices, PASSES);
+	});
+trace("vertices " + Codec.checksum(vertices));
