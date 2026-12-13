@@ -523,8 +523,8 @@ export class RasterKernel {
 
     const bytes = colors.length * 12 + indices.length * 4 + (sampled ? sampled.length * 4 : 0);
     this.bytes += bytes + ROW_FLOATS * 4;
-    // Threads receive the draw's input, so it must carry the geometry too.
-    if (immutable && !this.host && bytes >= MIN_COPY && bytes <= MAX_COPY) {
+    // A shared draw can still compact repeated geometry on a retry.
+    if (immutable && bytes >= MIN_COPY && bytes <= MAX_COPY) {
       this.geometry ??= new GeometryCopies();
       this.geometry.offer(i, immutable, bytes);
     }
@@ -901,21 +901,28 @@ export class RasterKernel {
       return setup + band * (this.stencilled ? 5 : 4) * (this.deepest + 1);
     };
 
-    // Shared or not decided first, as a draw drawn here alone is drawn in taller bands; out of
-    // memory in them, as one of many layers nested runs out four times as soon, in shorter ones.
+    // Prefer taller bands when drawing alone. Shorter bands can save
+    // space for the samples of deeply nested layers.
     const pool = this.sharing();
-    let answer = REFUSED;
+    let retryTall = pool !== null;
     if (!pool) {
-      answer = this.attempt(into, bytes, extra(BAND_SAMPLES_ALONE), false, pool, true);
+      const first = this.attempt(into, bytes, extra(BAND_SAMPLES_ALONE), false, null, true);
+      if (first !== OUT_OF_MEMORY) {
+        return first === READY;
+      }
+
+      // The short attempt can discard a large instance, including the
+      // idle copies that kept the taller bands from fitting.
+      retryTall = this.idle() || this.geometry?.offered === true;
     }
 
-    if (pool || answer === OUT_OF_MEMORY) {
-      answer = this.attempt(into, bytes, extra(BAND_SAMPLES), false, pool, false);
+    let answer = this.attempt(into, bytes, extra(BAND_SAMPLES), false, pool, false);
+    if (answer !== OUT_OF_MEMORY) {
+      return answer === READY;
     }
 
-    // Out of memory, perhaps for the copies of textures this draw names none of: once more
-    // without them. Not a draw refused as invalid, which is that alone too.
-    if (answer === OUT_OF_MEMORY && this.idle()) {
+    // Try the short bands without idle copies, packing repeated triangles once.
+    if (this.idle() || this.geometry?.offered) {
       // A stalled worker can still write the first attempt's shared buffers.
       answer = this.attempt(
         into,
@@ -925,6 +932,13 @@ export class RasterKernel {
         pool?.broken ? null : pool,
         false,
       );
+    }
+
+    // Each triangle needs a reference in every band it spans. Tall, thin
+    // triangles can cost more in references than short bands save in
+    // samples. Retry tall bands alone if we have yet to do so without idle copies.
+    if (answer === OUT_OF_MEMORY && retryTall) {
+      answer = this.attempt(into, bytes, extra(BAND_SAMPLES_ALONE), true, null, true);
     }
 
     return answer === READY;
@@ -950,20 +964,19 @@ export class RasterKernel {
 
     const end = this.write(input, tall);
     const wasm = this.wasm as RasterExports;
-    // Posted before this instance sets it up, so that the threads set it up meanwhile.
-    const seq = pool
-      ? pool.post(
-          this.buffer as ArrayBuffer,
-          input,
-          end - input,
-          extra,
-          this.width,
-          this.height,
-          this.named.values(),
-          (words, index) => this.relocate(words, input, index),
-        )
-      : 0;
-    if (pool) {
+    // A retry can fit the caller's layout after the textures more
+    // tightly than a self-contained worker input. Draw it here then.
+    if (pool && !this.geometry?.size) {
+      const seq = pool.post(
+        this.buffer as ArrayBuffer,
+        input,
+        end - input,
+        extra,
+        this.width,
+        this.height,
+        this.named.values(),
+        (words, index) => this.relocate(words, input, index),
+      );
       return this.shareBands(into, pool, seq, input);
     }
 
@@ -1063,7 +1076,7 @@ export class RasterKernel {
     const geometry = this.geometry;
     if (geometry) {
       const was = geometry.size;
-      const saved = geometry.plan(alone);
+      const saved = geometry.plan(this.host !== null, alone, this.kept, bytes);
       if (geometry.size !== was) {
         const at = wasm.rasterKeep(this.kept + geometry.size);
         if (at) {
@@ -1120,6 +1133,9 @@ export class RasterKernel {
       block = this.glyphInput.writeSegments(floats, block);
     }
 
+    const inline = this.geometry?.inputBytes ?? 0;
+    const geometryAt = inline ? block : this.keptAt + this.kept;
+    block += inline;
     for (let i = 0; i < count; i++) {
       const positions = this.positions[i] as Float32Array;
       const colors = this.colors[i] as Uint32Array | null;
@@ -1127,7 +1143,7 @@ export class RasterKernel {
       const f = (fills + i * FILL) >> 2;
       const texels = this.texels[i];
       const saved = this.geometry?.blocks[i];
-      const offset = saved ? this.keptAt + this.kept + saved.offset : block;
+      const offset = saved ? geometryAt + saved.offset : block;
       const color = offset + positions.byteLength;
       const index = color + (colors ? colors.byteLength : 0);
       const texel = index + indices.byteLength;
