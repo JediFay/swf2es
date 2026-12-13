@@ -84,6 +84,7 @@ if (drawer && update) {
 const CPU_CASES = [
   "draw-objects",
   "draw-scroll",
+  "scroll-bounds",
   "draw-idle",
   // Slice 2a, bitmaps and bitmap fills, and its two erase cases.
   "bitmap-placement",
@@ -143,6 +144,7 @@ const CHECK_CASES = [
   "draw-objects",
   "draw-root-blend",
   "draw-scroll",
+  "scroll-bounds",
   "draw-triangles",
   "draw-triangles-culling",
   "filter-chain-edges",
