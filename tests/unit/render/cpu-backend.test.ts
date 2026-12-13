@@ -1008,11 +1008,21 @@ test("support checks and unsupported draws never acquire an earlier GPU texture"
   assert.equal(f.backend.unsupported, 1);
   assert.equal(reads, 0);
   f.scene.truncate(1);
+  const large = f.textures.addFilled(32768, 1, RED);
+  const later = f.textures.get(large.id);
+  assert.ok(later);
+  later.fill = null;
+  f.textures.provide(large.id, () => RED);
+  fill(f, textured(0, 0, 1, 1), undefined, null, 0, large.id);
+  assert.ok(!supports(f), "the dimensions alone rule out this texture");
+  assert.deepEqual(draw(f, 1, 1), [0]);
+  assert.equal(reads, 0);
+  f.scene.truncate(1);
   assert.deepEqual(draw(f, 1, 1), [BLUE]);
   assert.equal(reads, 1);
   f.textures.provide(image.id, () => new Uint8Array(3));
   assert.deepEqual(draw(f, 1, 1), [0], "invalid recovered bytes refused");
-  assert.equal(f.backend.unsupported, 2);
+  assert.equal(f.backend.unsupported, 3);
 });
 
 test("CPU snapshots bound the lists for a hidden stage while preserving each change", () => {

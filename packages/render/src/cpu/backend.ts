@@ -62,6 +62,7 @@ import {
 } from "../scene.js";
 import { LINE_TEXELS, type TextureData, type Textures } from "../textures.js";
 import { chainRuns, runChain } from "./filters.js";
+import { fits } from "./texture.js";
 
 /**
  * The widest or tallest target the raster kernel draws, in samples
@@ -70,9 +71,6 @@ import { chainRuns, runChain } from "./filters.js";
  * (RenderView's drawAlone).
  */
 const TEXTURE_LIMIT = 32768;
-
-/** The widest and tallest texture the kernel reads (raster.zig's max_texture). */
-const TEXTURE_SIDE = 32767;
 
 /**
  * The most masks a sample's count holds, the eight bits of the WebGL
@@ -1716,7 +1714,10 @@ export class CpuBackend implements Backend {
         continue;
       }
 
-      if (!texture.pixels && texture.fill === null && texture.recover && !texture.source) {
+      if (!fits(texture)) {
+        return false;
+      }
+      if (!texture.pixels && texture.fill === null && texture.recover) {
         this.needed.push(scene.texture[i]);
       } else if (!readable(texture)) {
         return false;
@@ -1758,14 +1759,6 @@ export class CpuBackend implements Backend {
  */
 function readable(texture: TextureData): boolean {
   const { width, height, pixels } = texture;
-  if (texture.source) {
-    return false;
-  }
-
-  if (texture.line !== undefined && (width !== LINE_TEXELS || height !== 1)) {
-    return false;
-  }
-
   if (texture.ramp) {
     return (
       pixels instanceof Uint8Array &&
@@ -1773,10 +1766,6 @@ function readable(texture: TextureData): boolean {
       pixels[RAMP_COUNT] >= 1 &&
       pixels[RAMP_COUNT] <= RAMP_STOPS
     );
-  }
-
-  if (!(width >= 1 && height >= 1 && width <= TEXTURE_SIDE && height <= TEXTURE_SIDE)) {
-    return false;
   }
 
   return pixels

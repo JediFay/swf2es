@@ -19,6 +19,7 @@ import {
   GRADIENT,
 } from "../filters.js";
 import type { TextureData, Textures } from "../textures.js";
+import { fits } from "./texture.js";
 
 /**
  * Where adl's offsets in 256ths run out, as the player's applyFilter has
@@ -120,14 +121,14 @@ function textureRuns(
     return true;
   }
 
-  if (data.source || data.ramp || (width > 0 && (data.width !== width || data.height !== height))) {
+  if (!fits(data) || data.ramp || (width > 0 && (data.width !== width || data.height !== height))) {
     return false;
   }
 
   const { pixels } = data;
   if (needed && !pixels && data.fill === null && data.recover) {
     needed.push(id);
-    return data.width >= 1 && data.height >= 1;
+    return true;
   }
   return (
     data.width >= 1 &&
