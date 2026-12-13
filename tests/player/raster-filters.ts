@@ -18,8 +18,8 @@
 // with no filter that reads straight colour. The rest it reports: a colour
 // matrix, a convolution or a displacement divides by alpha, which makes a
 // level at a low alpha tens, after another filter or at the object's
-// anti-aliased edges; and an alpha mask's or an erase's composite takes
-// all of what is below or none at a level's alpha.
+// anti-aliased edges. ALPHA on a non-solid layer keeps what is below
+// at zero alpha and drops nearly all of it at one.
 //
 // --threads N draws the CPU's bands on N Web Workers besides the page's,
 // however small the draw, and prints a digest of every CPU draw's pixels,
@@ -49,16 +49,12 @@ interface Measure {
 }
 
 /**
- * How many of the filtered pixels' channels of a draw with no filter that
- * reads straight colour may be past FILTERED_TOLERANCE, and how far apart
- * any may be, as SwiftShader measures them (600 draws). The share, 33.1 in
- * 1,000, is random case 52's: a blur in a nested layer, then a drop shadow
- * of distance 0, strength 3.5 and hideObject, whose strength multiplies the
- * GPU's float blur's rounding against adl's integer steps (9 apart at
- * most). The furthest, 35, is case 61's (a blur, a gradient glow, add) and
- * the other gradient filters': an alpha a level apart takes the next entry
- * of their table of 256, which steps steeply where two stops lie close
- * (case 18's 20, a gradient glow's stops 8 entries apart).
+ * Channels past FILTERED_TOLERANCE per filtered pixel, and maximum
+ * channel difference, for the plain group. The original 600 draws
+ * reached 33.1 per 1,000 pixels. With the current filter boxes they
+ * reach 31.7. A shadow's strength can amplify the blur's rounding,
+ * and a gradient glow can jump to a different colour when two stops
+ * are close (case 61, a difference of 35).
  */
 const PLAIN_OUTLIERS = 34 / 1000;
 const PLAIN_FURTHEST = 35;
@@ -89,12 +85,7 @@ interface Result {
   first: Measure;
   /** And those with one after another filter. */
   after: Measure;
-  /**
-   * The draws with none composited as an alpha mask or erased, which keep
-   * what is below where the layer is clear and take nearly all of it where
-   * its alpha is a level: a level apart at a glow's last pixel is half the
-   * channel or more.
-   */
+  /** The draws with no straight-colour filter in ALPHA or ERASE mode. */
   stepped: Measure;
   kinds: Record<string, Measure>;
   examples: string[];
@@ -573,8 +564,8 @@ if (bench) {
 const result = value as Result;
 const line = (name: string, m: Measure) =>
   `${name}: ${m.draws} draws of ${m.pixels} filtered pixels, ${m.outliers} channels past ` +
-  `${FILTERED_TOLERANCE}, at most ${(m.share * 1000).toFixed(3)} in 1,000 of a draw's, furthest ${m.furthest}; ` +
-  `past ${LEVELS.map((level, l) => `${level} ${(m.shares[l] * 1000).toFixed(1)}`).join(", ")} in 1,000`;
+  `${FILTERED_TOLERANCE}, at most ${(m.share * 1000).toFixed(3)} per 1,000 filtered pixels in one draw, furthest ${m.furthest}; ` +
+  `past ${LEVELS.map((level, l) => `${level} ${(m.shares[l] * 1000).toFixed(1)}`).join(", ")} per 1,000 filtered pixels`;
 console.log(
   `raster kernel's filtered layers: ${result.cases} draws on ${result.renderer}, ${result.held} held, ` +
     `${result.nested} holding a layer; ${result.leftOut} left out or refused`,
@@ -587,7 +578,7 @@ console.log(`  ${line("all", result.all)}`);
 console.log(`  ${line("no straight colour", result.plain)}`);
 console.log(`  ${line("straight colour first", result.first)}`);
 console.log(`  ${line("straight colour after a filter", result.after)}`);
-console.log(`  ${line("none, composited as an alpha mask or erased", result.stepped)}`);
+console.log(`  ${line("no straight colour, ALPHA or ERASE", result.stepped)}`);
 for (const [kind, m] of Object.entries(result.kinds).sort()) {
   console.log(`  ${line(kind, m)}`);
 }
@@ -623,12 +614,10 @@ if (!gpu) {
 }
 
 if (!gpu) {
-  // Chains with a filter that reads straight colour, or composited as an
-  // alpha mask or erased, are only reported (Result's plain, first, after
-  // and stepped).
+  // Report the straight-colour readers and ALPHA or ERASE separately.
   assert.ok(
     result.plain.share <= PLAIN_OUTLIERS,
-    `no straight colour: ${(result.plain.share * 1000).toFixed(3)} in 1,000 channels past ${FILTERED_TOLERANCE}`,
+    `no straight colour: ${(result.plain.share * 1000).toFixed(3)} channels past ${FILTERED_TOLERANCE} per 1,000 filtered pixels`,
   );
   assert.ok(
     result.plain.furthest <= PLAIN_FURTHEST,
