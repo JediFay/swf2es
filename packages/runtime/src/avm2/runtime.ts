@@ -99,6 +99,7 @@ import {
   publicNs,
   publicQname,
   qname,
+  type TestType,
   TypeName,
 } from "./names.js";
 import { FloatVector, setFloatElement } from "./natives/float-vector.js";
@@ -3200,7 +3201,7 @@ export class Runtime {
   // The verifier checks these names before the method runs. Bind the type
   // in its domain even for null, but leave the defining script uninitialized
   // until a value needs the class object.
-  private bindTestType(mn: Multiname | TypeName): TypeRef {
+  private bindTestType(mn: Multiname | TypeName): TestType {
     if (mn instanceof TypeName) {
       const base = this.bindTestType(mn.baseName);
       const param = mn.param(0);
@@ -3238,11 +3239,13 @@ export class Runtime {
       return true;
     }
 
-    if (type === "void") {
+    if (typeof type === "string") {
       return v === undefined;
     }
 
-    return v !== null && v !== undefined && this.isInstance(v, this.classOf(type));
+    return (
+      v !== null && v !== undefined && this.isInstanceOf(v, (type.cls ?? this.resolve(type)).$it)
+    );
   }
 
   asType(v: Value, mn: Multiname | TypeName): Value {

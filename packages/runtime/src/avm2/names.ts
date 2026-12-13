@@ -4,9 +4,10 @@
 // interns them, so two modules' `public` are one object and names compare by
 // identity. A private namespace is only ever equal to itself.
 
-import type { AsObject, TypeRef } from "./descriptors.js";
+import type { AsObject } from "./descriptors.js";
 import type { Domain, Script } from "./domain.js";
 import { NO_CACHE, type PropertyCache } from "./property-cache.js";
+import type { ClassRef, VectorRef } from "./traits.js";
 
 /** Namespace kinds, numbered as the compiler's NS_* constants. */
 export const NS_Public = 0;
@@ -90,6 +91,9 @@ export const MADE_Unknown = 0;
 export const MADE_Number = 1;
 export const MADE_Value = 2;
 
+/** Static type tests bind even primitive classes by reference. Only void has no class, and null means *. */
+export type TestType = ClassRef | VectorRef | "void" | null;
+
 /**
  * A name as a property lookup uses it: its namespaces, each with the API
  * version it sees bindings at, and its local name, null for any name.
@@ -125,7 +129,7 @@ export class Multiname {
   /** The class it names, once resolved (Runtime.resolveName). */
   cls: AsObject | null = null;
   /** The type bound by astype and istype, independently of lookup by name. */
-  testType: TypeRef | undefined;
+  testType: TestType | undefined;
   /** Fixed at construction so indexed access needs no getter in its hot path. */
   readonly elementName: boolean;
   /**
@@ -234,7 +238,7 @@ export class Multiname {
 
 /** A TypeName, `Base.<Param>`, whose parts are other multinames of its module. */
 export class TypeName {
-  testType: TypeRef | undefined;
+  testType: TestType | undefined;
   names: (Multiname | TypeName | null)[] = [];
 
   constructor(
