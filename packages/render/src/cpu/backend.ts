@@ -1581,10 +1581,12 @@ export class CpuBackend implements Backend {
   }
 
   /**
-   * A fill may still have the exact bytes in Wasm even though WebGL
-   * released its upload. Filter maps still need JS bytes in chainRuns.
+   * A fill can reuse its descriptor after WebGL releases the upload.
+   * Keep the loader even if a filtered layer evicts the instance between
+   * the probe and the fill. The kernel can then reload or refuse the draw.
+   * Filter maps still need JS bytes in chainRuns.
    */
-  private cached(textures: Textures, id: number): boolean {
+  private deferred(textures: Textures, id: number): boolean {
     const texture = this.told[id];
     if (!texture?.load) {
       return false;
@@ -1598,8 +1600,7 @@ export class CpuBackend implements Backend {
       texture.width === data.width &&
       texture.height === data.height &&
       texture.version === textures.version(id) &&
-      texture.generation === textures.generation(id) &&
-      this.kernel.holdsTexture(id, texture.generation, texture.version)
+      texture.generation === textures.generation(id)
     );
   }
 
@@ -1610,7 +1611,7 @@ export class CpuBackend implements Backend {
    */
   private textureOf(textures: Textures, id: number): RasterTexture | null {
     let texture = this.told[id];
-    if (texture && this.cached(textures, id)) {
+    if (texture && this.deferred(textures, id)) {
       return texture;
     }
 
@@ -1757,7 +1758,7 @@ export class CpuBackend implements Backend {
         return false;
       }
       if (!texture.pixels && texture.fill === null && texture.recover) {
-        if (!this.cached(textures, scene.texture[i])) {
+        if (!this.deferred(textures, scene.texture[i])) {
           this.needed.push(scene.texture[i]);
         }
       } else if (!readable(texture)) {

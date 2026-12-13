@@ -988,6 +988,34 @@ test("its texture limit may be a GPU's, and another backend may take the registr
   assert.deepEqual(f.textures.removed, [texture]);
 });
 
+test("a cached source lost after the probe refuses the draw instead of filling with zero", () => {
+  const f = frame({ drainsRegistries: false });
+  const image = f.textures.add(1, 1, Uint8Array.of(255, 0, 0, 255));
+  const data = f.textures.get(image.id);
+  assert.ok(data);
+  let available = false;
+  f.textures.provide(image.id, () => (available ? Uint8Array.of(255, 0, 0, 255) : null));
+  fill(f, textured(0, 0, 1, 1), undefined, null, 0, image.id);
+  assert.deepEqual(draw(f, 2, 1), [RED, 0]);
+  data.pixels = null;
+
+  // Drop the instance between planning and the fills, as can happen
+  // when a filtered layer needs a much smaller instance first.
+  const other = f.textures.addFilled(1, 1, BLUE);
+  const second = f.textures.get(other.id);
+  assert.ok(second);
+  second.fill = null;
+  f.textures.provide(other.id, () => {
+    f.backend.release();
+    return BLUE;
+  });
+  fill(f, textured(1, 0, 2, 1), undefined, null, 0, other.id);
+  assert.deepEqual(draw(f, 2, 1), [0, 0]);
+  assert.equal(f.backend.refused, 1);
+  available = true;
+  assert.deepEqual(draw(f, 2, 1), [RED, BLUE]);
+});
+
 test("support checks and unsupported draws never acquire an earlier GPU texture", () => {
   const f = frame({ drainsRegistries: false });
   const image = f.textures.addFilled(1, 1, BLUE);
