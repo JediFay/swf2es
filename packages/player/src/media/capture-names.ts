@@ -70,7 +70,8 @@ export function actionsNameCapture(bytes: Uint8Array, list: ActionList): boolean
         k++;
       }
 
-      if (k === word.length) {
+      // Action strings end with NUL. Avoid a device query for names like CameraController.
+      if (k === word.length && at + k < end && bytes[at + k] === 0) {
         return true;
       }
     }

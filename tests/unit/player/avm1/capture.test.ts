@@ -7,6 +7,7 @@ import type {
   MicrophoneEvents,
 } from "../../../../packages/player/dist/hosts.js";
 import type { AudioHost } from "../../../../packages/player/dist/media/audio.js";
+import { flashAssembler, script } from "../../../avm1-script.ts";
 import * as w from "../../../swf-writer.ts";
 import { files, movie, play, take } from "./network.ts";
 
@@ -41,7 +42,7 @@ test("capture waits only for actions that name devices, including a loaded SWF 6
   };
   const child = movie('trace(cAMera.get().name + " " + microphone.names[0]);', 6);
   const p = await play(
-    'var holder = createEmptyMovieClip("holder", 1); holder.loadMovie("child.swf");',
+    'var CameraController = 1; var holder = createEmptyMovieClip("holder", 1); holder.loadMovie("child.swf");',
     { capture, fetch: files({ "child.swf": child }) },
   );
   assert.equal(reads, 0);
@@ -49,6 +50,8 @@ test("capture waits only for actions that name devices, including a loaded SWF 6
   p.player.tick();
   assert.deepEqual(take(p), ["Camera Microphone"]);
   assert.equal(reads, 1);
+  p.avm1.halted = true;
+  assert.equal(releases, 1);
   p.player.destroy();
   assert.equal(releases, 1);
 });
@@ -218,18 +221,34 @@ test("attachAudio plays under the clip's Sound transform and closes on removal",
 });
 
 test("unloading an AVM1 child releases only attachments it still owns on parent clips", async () => {
-  const child = movie(`
-    var c = Camera.get();
-    c.onStatus = function(info) { trace("child " + info.code); };
-    _root.preview.attachVideo(c);
-    _root.speaker.attachAudio(Microphone.get());
-    trace("attached");
-  `);
-  for (const reclaim of [false, true]) {
-    const stopped: string[] = [];
-    const cameras: CameraEvents[] = [];
-    const p = await play(
-      `
+  for (const imported of [false, true]) {
+    const source = `
+      var c = Camera.get();
+      Camera.prototype.onStatus = function(info) { trace("inherited " + info.code); };
+      c.onStatus = function(info) { trace("child " + info.code); };
+      _root.preview.attachVideo(c);
+      _root.speaker.attachAudio(Microphone.get());
+      trace("attached");
+    `;
+    const swf = (tags: Uint8Array[]) =>
+      w.swf({
+        version: 8,
+        width: 10,
+        height: 10,
+        frameCount: 1,
+        tags: [...tags, w.showFrame(), w.end()],
+      });
+    const child = imported ? swf([w.importAssets("lib.swf", [[9, "box"]])]) : movie(source);
+    const library = swf([
+      w.sprite(3, 1, [w.showFrame(), w.end()]),
+      w.exportAssets([[3, "box"]]),
+      w.doInitAction(3, [...script(source, 8)(flashAssembler()).end().bytes()]),
+    ]);
+    for (const reclaim of [false, true]) {
+      const stopped: string[] = [];
+      const cameras: CameraEvents[] = [];
+      const p = await play(
+        `
       var holder = createEmptyMovieClip("holder", 1);
       holder.loadMovie("child.swf");
       _root.onEnterFrame = function() {
@@ -240,56 +259,57 @@ test("unloading an AVM1 child releases only attachments it still owns on parent 
         }
       };
     `,
-      {
-        fetch: files({ "child.swf": child }),
-        capture: {
-          ...host,
-          openCamera(_, __, events) {
-            cameras.push(events);
-            return {
-              close() {
-                stopped.push("camera");
-              },
-              setMode() {},
-            };
+        {
+          fetch: files({ "child.swf": child, "lib.swf": library }),
+          capture: {
+            ...host,
+            openCamera(_, __, events) {
+              cameras.push(events);
+              return {
+                close() {
+                  stopped.push("camera");
+                },
+                setMode() {},
+              };
+            },
+            openMicrophone() {
+              return {
+                close() {
+                  stopped.push("microphone");
+                },
+                setMode() {},
+              };
+            },
           },
-          openMicrophone() {
-            return {
-              close() {
-                stopped.push("microphone");
-              },
-              setMode() {},
-            };
+          audio: {
+            stream() {
+              throw new Error("no samples");
+            },
+            decode() {
+              throw new Error("unexpected decode");
+            },
           },
         },
-        audio: {
-          stream() {
-            throw new Error("no samples");
-          },
-          decode() {
-            throw new Error("unexpected decode");
-          },
-        },
-      },
-      8,
-      [
-        w.videoStream(1, 120, 90),
-        w.sprite(2, 1, [w.showFrame(), w.end()]),
-        w.place({ character: 1, depth: 1, name: "preview" }),
-        w.place({ character: 2, depth: 2, name: "speaker" }),
-      ],
-    );
-    await p.deliver();
-    p.player.tick();
-    assert.deepEqual(take(p), ["attached"]);
-    assert.equal(cameras.length, 1);
-    p.player.tick();
-    await p.deliver();
-    assert.deepEqual(stopped.sort(), reclaim ? [] : ["camera", "microphone"]);
-    cameras[0].state("granted");
-    await p.deliver();
-    assert.deepEqual(take(p), []);
-    p.player.destroy();
-    assert.deepEqual(stopped.sort(), ["camera", "microphone"]);
+        8,
+        [
+          w.videoStream(1, 120, 90),
+          w.sprite(2, 1, [w.showFrame(), w.end()]),
+          w.place({ character: 1, depth: 1, name: "preview" }),
+          w.place({ character: 2, depth: 2, name: "speaker" }),
+        ],
+      );
+      await p.deliver();
+      p.player.tick();
+      assert.deepEqual(take(p), ["attached"]);
+      assert.equal(cameras.length, 1);
+      p.player.tick();
+      await p.deliver();
+      assert.deepEqual(stopped.sort(), reclaim ? [] : ["camera", "microphone"]);
+      cameras[0].state("granted");
+      await p.deliver();
+      assert.deepEqual(take(p), []);
+      p.player.destroy();
+      assert.deepEqual(stopped.sort(), ["camera", "microphone"]);
+    }
   }
 });

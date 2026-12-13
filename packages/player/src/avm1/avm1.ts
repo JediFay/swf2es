@@ -374,7 +374,19 @@ const METHODS = new Map<number, string>([
 export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly rt = new avm1.Runtime();
   /** Whether the SWF has stopped for good at what Flash cannot read: nothing plays or runs after. */
-  halted = false;
+  private ended = false;
+  get halted(): boolean {
+    return this.ended;
+  }
+
+  set halted(value: boolean) {
+    this.ended = value;
+    if (value) {
+      // Player skips future ticks for a halted movie.
+      this.capture.destroy();
+    }
+  }
+
   /**
    * The main SWF, the one the player plays, and each SWF by its library,
    * loaded ones among them.
@@ -1007,6 +1019,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         }
 
         this.adopt(swf);
+        if (importer) {
+          this.capture.imported(swf, importer);
+        }
+
         readRootFrames(imported, swf);
         this.installImports(from.library, from.imports, root);
         for (const frame of [...swf.frames.keys()].sort((a, b) => a - b)) {
@@ -1083,7 +1099,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
     if (this.halted) {
       this.fileLifetime.abort();
-      this.capture.destroy();
       this.net.destroy();
       this.localConnections.destroy(this);
       return;
@@ -1772,7 +1787,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     // A SWF stopped for good takes nothing more: its loads and connections end.
     if (this.halted) {
       this.fileLifetime.abort();
-      this.capture.destroy();
       this.net.destroy();
       this.localConnections.destroy(this);
       return;

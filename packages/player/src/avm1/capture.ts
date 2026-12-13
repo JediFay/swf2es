@@ -9,6 +9,11 @@ import { timelineMix } from "../media/sounds.js";
 import type { Avm1 } from "./avm1.js";
 import type { Avm1Swf } from "./swf.js";
 
+/** An import shares its loading movie's lifetime without retaining the movie. */
+interface Owner {
+  unloaded: boolean;
+}
+
 /** Each AVM1 has its own devices. A Loader's child shares enumeration and Stop with its parent. */
 export class Avm1Capture {
   readonly session: CaptureSession;
@@ -17,8 +22,8 @@ export class Avm1Capture {
   readonly microphones = new Map<avm1.Avm1Object, MicrophoneState>();
   private readonly clips = new Map<MovieClip, MicrophoneState>();
   private readonly owners = new Map<MicrophoneState, MovieClip>();
-  private readonly attachedBy = new WeakMap<CameraState | MicrophoneState, Avm1Swf>();
-  private readonly unloaded = new WeakSet<Avm1Swf>();
+  private readonly attachedBy = new WeakMap<CameraState | MicrophoneState, Owner>();
+  private readonly lifetimes = new WeakMap<Avm1Swf, Owner>();
   destroyed = false;
 
   constructor(
@@ -62,29 +67,46 @@ export class Avm1Capture {
     this.owners.clear();
   }
 
+  private owner(swf: Avm1Swf): Owner {
+    let owner = this.lifetimes.get(swf);
+    if (!owner) {
+      owner = { unloaded: false };
+      this.lifetimes.set(swf, owner);
+    }
+
+    return owner;
+  }
+
+  imported(swf: Avm1Swf, importer: Avm1Swf): void {
+    if (this.session.host) {
+      this.lifetimes.set(swf, this.owner(importer));
+    }
+  }
+
+  expired(fn: avm1.Value): boolean {
+    const swf = fn instanceof avm1.ScriptFunction && this.movie.external.owner(fn.code);
+    return !!swf && !!this.lifetimes.get(swf)?.unloaded;
+  }
+
   /** loadMovie shares devices. A child can attach one to a clip outside its own subtree. */
   unload(swf: Avm1Swf): void {
     if (!this.session.host) {
       return;
     }
 
-    this.unloaded.add(swf);
+    const owner = this.owner(swf);
+    owner.unloaded = true;
     const forget = (self: avm1.Avm1Object) => {
       for (const name of ["onStatus", "onActivity"]) {
         const field = self.own(name, swf.version);
-        const fn = field?.value;
-        if (
-          field &&
-          fn instanceof avm1.ScriptFunction &&
-          this.movie.external.owner(fn.code) === swf
-        ) {
+        if (field && this.expired(field.get ?? field.value)) {
           self.remove(field);
         }
       }
     };
     for (const [self, camera] of this.cameras) {
       forget(self);
-      if (this.attachedBy.get(camera) === swf) {
+      if (this.attachedBy.get(camera) === owner) {
         this.attachedBy.delete(camera);
         camera.detach(false);
       }
@@ -93,7 +115,7 @@ export class Avm1Capture {
     for (const [self, mic] of this.microphones) {
       forget(self);
       const clip = this.owners.get(mic);
-      if (clip && this.attachedBy.get(mic) === swf) {
+      if (clip && this.attachedBy.get(mic) === owner) {
         this.attachAudio(clip, false);
       }
     }
@@ -102,11 +124,12 @@ export class Avm1Capture {
   private claim(device: CameraState | MicrophoneState): boolean {
     const swf =
       this.movie.external.owner(this.movie.realm.current?.code) ?? this.movie.currentSwf();
-    if (this.signal.aborted || this.unloaded.has(swf)) {
+    const owner = this.owner(swf);
+    if (this.signal.aborted || owner.unloaded) {
       return false;
     }
 
-    this.attachedBy.set(device, swf);
+    this.attachedBy.set(device, owner);
     return true;
   }
 
@@ -191,7 +214,19 @@ export class Avm1Device implements CaptureClient {
     this.devices.movie.net.defer(fn);
   }
 
+  // An unload handler can reinstall itself, and the callback can come from the prototype.
+  // Never run a getter on the host's frame or audio callback.
+  private listens(name: string): boolean {
+    const handler = avm1.find(this.self, name, this.devices.movie.version);
+    const fn = handler?.get ?? handler?.value;
+    return fn instanceof avm1.Avm1Function && !this.devices.expired(fn);
+  }
+
   status(code: string): void {
+    if (!this.listens("onStatus")) {
+      return;
+    }
+
     const movie = this.devices.movie;
     const info = movie.realm.newObject(movie.version);
     avm1.set(info, "code", code, movie.version);
@@ -200,13 +235,13 @@ export class Avm1Device implements CaptureClient {
   }
 
   observesActivity(): boolean {
-    // Don't run a getter on the host's frame or audio callback.
-    const handler = avm1.find(this.self, "onActivity", this.devices.movie.version);
-    return !!handler && (handler.get !== null || handler.value instanceof avm1.Avm1Function);
+    return this.listens("onActivity");
   }
 
   activity(active: boolean): void {
-    this.devices.movie.callback(this.self, "onActivity", [active]);
+    if (this.observesActivity()) {
+      this.devices.movie.callback(this.self, "onActivity", [active]);
+    }
   }
 
   output() {
