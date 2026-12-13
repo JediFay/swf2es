@@ -263,6 +263,7 @@ export function reorder(line: ComposedLine, level: number): void {
       const x = edges[left] + tracking;
       if (first === run.firstAtom && line.starts[next] >= end) {
         run.x = x;
+        run.rtl = (levels[first] & 1) !== 0;
         runs.push(run);
         break;
       }
@@ -272,7 +273,14 @@ export function reorder(line: ComposedLine, level: number): void {
       for (let j = 0; j < pens.length; j++) {
         pens[j] -= run.pens[from];
       }
-      runs.push({ ...run, firstAtom: first, x, pens, text: run.text.slice(from, to) });
+      runs.push({
+        ...run,
+        firstAtom: first,
+        rtl: (levels[first] & 1) !== 0,
+        x,
+        pens,
+        text: run.text.slice(from, to),
+      });
       first = next;
     }
   }

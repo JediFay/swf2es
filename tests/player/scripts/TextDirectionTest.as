@@ -71,6 +71,24 @@ package
 			}
 			trace(colors);
 
+			block = new TextBlock(new TextElement("\u05d0\u05d1 ", reds));
+			block.bidiLevel = 1;
+			line = block.createTextLine();
+			pixels.fillRect(pixels.rect, 0xFFFFFF);
+			pixels.draw(line, matrix);
+			var empty:Boolean = true;
+			for (x = 0; x < line.getAtomBounds(0).right - 1; x++)
+			{
+				for (y = 0; y < 80; y++)
+				{
+					if (pixels.getPixel(x, y) != 0xFFFFFF)
+					{
+						empty = false;
+					}
+				}
+			}
+			trace(line.getAtomTextBlockBeginIndex(0), empty);
+
 			for each (var content:String in ["a\u05d0\u05d1c", " \u0627\u0661 ", "\u202babc\u202c"])
 			{
 				for each (level in [0, 1, 2, 63, 128, 255, 256, 999])
