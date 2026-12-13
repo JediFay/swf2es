@@ -189,7 +189,8 @@ page's `?drawer` for `BitmapData.draw` of display objects.
   source. The GPU's result is kept. The comparison on SwiftShader is
   byte for byte outside filtered rectangles, with
   [measured limits](../cpu-raster.md#5-correctness) inside them.
-  A difference writes both snapshots and a diff to
+  Every mismatch is reported. The first three mismatches of at most
+  262,144 pixels each also write both snapshots and a diff to
   `out/<case>/draw-<n>.*`. Unsupported draws are counted separately.
   Each case has a minimum number of comparisons in `check-floors.json`
   that can only go up (`--update-floors`).
@@ -200,7 +201,8 @@ page's `?drawer` for `BitmapData.draw` of display objects.
   has released source arrays.
 
 All three modes run under `pnpm test`. Use `--all` for every case
-locally. Every run, including the default GPU shards, checks that
+except known gaps. In CPU mode only `CPU_CASES` must have no omitted
+draws. Every run, including the default GPU shards, checks that
 membership of `CHECK_CASES` agrees with whether a case drew into a
 bitmap.
 

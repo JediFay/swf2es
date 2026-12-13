@@ -758,8 +758,9 @@ no DOM or node types either; `tests/unit/boundaries.test.ts` and
 Use `node tests/player/bench.ts --readback 500 --drawer auto` to time
 repeated draws followed by reads. Compare with `--drawer gpu` and
 `--drawer cpu` on the same renderer. `--gpu` selects the machine's
-GPU. `--node --threads 0,1,3,7 --digest` checks the CPU drawer alone
-against the same draws with worker threads. For individual operations,
+GPU. Run `node tests/player/bench.ts --readback 500 --node --threads 0,1,3,7 --digest`
+to compare the CPU drawer alone with the same draws on worker threads.
+For individual operations,
 `node tests/player/raster-bench.ts --before DIR --runs 7` alternates
 this checkout with a built checkout in `DIR` and compares pixel hashes.
 

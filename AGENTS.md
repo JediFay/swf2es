@@ -74,7 +74,7 @@ node tests/player/run.ts --update [case...]  # draw the player's references in F
                               # (SWF2ES_FLASH_FRESH=1: not from oracle/out/flash's cache)
 node tests/player/run.ts --drawer cpu|check|auto [--all | case...] [--threads N]
                               # CPU_CASES vs Flash, CHECK_CASES on both drawers (check-floors.json)
-                              # or the WebGL view's opt-in choice. --all plays every case locally.
+                              # or the WebGL view's opt-in choice. --all skips only known gaps.
                               # --threads N gives cpu and check N extra threads for the CPU's bands
 node tests/player/auto-drawer.ts     # automatic choice, GPU readbacks, CPU uploads and fallback
 node tests/player/shared-draws.ts    # a shared view after GPU uploads released its sources
