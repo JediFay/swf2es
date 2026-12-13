@@ -71,9 +71,6 @@ import { chainRuns, runChain } from "./filters.js";
  */
 const TEXTURE_LIMIT = 32768;
 
-/** The widest and tallest texture the kernel reads (raster.zig's max_texture). */
-const TEXTURE_SIDE = 32767;
-
 /**
  * The most masks a sample's count holds, the eight bits of the WebGL
  * backend's stencil (draws.ts, STENCIL_MOST): masks pushed past it are left
@@ -139,9 +136,8 @@ export interface CpuBackendOptions extends RasterKernelOptions {
   /**
    * Whether it takes what the registries list as added and removed, as a
    * backend that alone draws a view's frames must (true by default); false
-   * where another backend of the same view takes them. It then draws no
-   * textured fill: the other backend lets a texture's pixels go as it
-   * uploads them, and the lists that say when they changed are not its own.
+   * where the GPU takes them. In a shared view Textures.read borrows
+   * pixels from their owners and Textures.share forwards removals.
    */
   drainsRegistries?: boolean;
 }
@@ -160,8 +156,9 @@ export interface CpuBackendOptions extends RasterKernelOptions {
  * LAYER_POP, composited in every blend mode but a shader's, alpha masks
  * among them, a layer of one flat fill in a mode that blendsDirect drawn
  * straight onto what is below as the WebGL backend does (blendDirect), and
- * held layers (HOLD_PUSH, HELD), drawn where they are composited, all of no
- * filters. `supports` says whether a
+ * held layers (HOLD_PUSH, HELD), drawn where they are composited. Filters
+ * run on resolved layers at one texel a pixel. Advanced text reads the
+ * outlines uploaded for the draw, even as a stencil. `supports` says whether a
  * frame's commands ask for no more, and a draw whose commands ask for more
  * is drawn as nothing. It draws no stage frames and never loses what it
  * draws on.
@@ -181,11 +178,9 @@ export interface CpuBackendOptions extends RasterKernelOptions {
  * row of; a radial gradient's fill reads it at each sample's own place
  * (the kernel's RASTER_RADIAL).
  *
- * A texture's pixels stay its registry's: it never lets them go as a GPU
- * does once it has uploaded them (TextureData's pixels), and the kernel's
- * instance keeps a copy of each texture a draw named, made again only for
- * pixels the registry listed as set since (pending), counted here as the
- * texture's version, and let go of as the registry lists it removed. The
+ * Alone, a texture's pixels stay its registry's. When a GPU shares the
+ * registries it lets them go after upload, and the CPU can ask the owner
+ * for them. The kernel keeps a copy by id, generation and version. The
  * instance let go of (release), the copies go with it, and the next draw
  * copies in what it names from the registry.
  */
@@ -275,8 +270,10 @@ export class CpuBackend implements Backend {
   private drawSamples = 1;
   /** The stage fill program's uStage for the draw begun. */
   private readonly stage = new Float32Array(4);
-  /** How many times each texture's pixels were added or set, by id: its version to the kernel. */
-  private readonly versions: number[] = [];
+  /** Owners to ask for pixels only after the whole plan passed the feature probe. */
+  private readonly needed: number[] = [];
+  /** A shared view returns its borrowed pixels after each snapshot. */
+  private readonly borrowed: number[] = [];
   /** Each texture as the kernel is told of it, by id: one object a texture, filled as it is named. */
   private readonly told: (RasterTexture | undefined)[] = [];
   /** The ramps built from their records, by their textures' ids. */
@@ -292,6 +289,11 @@ export class CpuBackend implements Backend {
     this.textureLimit = textureLimit;
     this.drains = drainsRegistries;
     this.kernel = new RasterKernel(kernel);
+  }
+
+  /** A shared view needs the GPU to take the registry lists. */
+  get drainsRegistries(): boolean {
+    return this.drains;
   }
 
   /** Whether the kernel holds an instance, with its memory, which a draw makes as it needs one. */
@@ -399,13 +401,10 @@ export class CpuBackend implements Backend {
    * program draws it is else its run's to say. LAYER_PUSH and LAYER_POP,
    * each pop after a push of its own, in any blend mode but a shader's
    * (KERNEL), and HOLD_PUSH, HOLD_POP and HELD, a held layer's content its
-   * draws, masks and the held layers before it; FILTER, and a held layer's
-   * chain, only where the chain is of no filters (`filters`), and then, at
-   * a `target`'s filterPixel past 1, of a layer whose rectangle lies on
-   * whole pixels, which it is halved to as the GPU halves it. False for
-   * any other command or flag, for a geometry whose arrays its registry let go of once a GPU
-   * copied them (Geometries.release), and for any texture where another
-   * backend takes the registries (drainsRegistries). What it accepts the
+   * draws, masks and the held layers before it. Filters run at one texel
+   * per pixel (chainRuns). A layer halved to whole pixels must lie on
+   * whole pixels. False for any other command or flag, a geometry whose
+   * arrays are released or a texture with no CPU source. What it accepts the
    * kernel may still refuse whole, as it reads the arrays: a fill whose
    * colours are not half its positions, an input past its 48 MiB, memory
    * it runs out of, layers nested deeper than its memory holds; such a
@@ -420,6 +419,7 @@ export class CpuBackend implements Backend {
     filters: Filters | null = null,
     target: Target | null = null,
   ): boolean {
+    this.needed.length = 0;
     const ops = commands.ops;
     const params = commands.params;
     // A draw that says none halves nothing, as the WebGL backend's filters take it.
@@ -635,18 +635,97 @@ export class CpuBackend implements Backend {
     height: number,
     samples: number,
   ): Uint32Array {
+    const pixels = this.trySnapshotArgb(
+      commands,
+      scene,
+      rows,
+      geometries,
+      textures,
+      filters,
+      keeps,
+      target,
+      width,
+      height,
+      samples,
+    );
+    return pixels ?? new Uint32Array(Math.max(0, width) * Math.max(0, height));
+  }
+
+  /** As snapshotArgb, but null on refusal so a shared view can use its GPU. */
+  trySnapshotArgb(
+    commands: Commands,
+    scene: SceneList,
+    rows: Rows,
+    geometries: Geometries,
+    textures: Textures,
+    filters: Filters,
+    keeps: Keeps,
+    target: Target,
+    width: number,
+    height: number,
+    samples: number,
+  ): Uint32Array | null {
     this.filteredRects.length = 0;
     this.take(geometries, textures, keeps);
-    const pixels = new Uint32Array(Math.max(0, width) * Math.max(0, height));
-    if (pixels.length === 0) {
-      return pixels;
+    if (width <= 0 || height <= 0) {
+      return new Uint32Array(0);
     }
 
-    if (!this.supports(commands, scene, rows, geometries, textures, filters, target)) {
-      this.unsupported++;
-      return pixels;
-    }
+    try {
+      if (!this.supports(commands, scene, rows, geometries, textures, filters, target)) {
+        this.unsupported++;
+        return null;
+      }
 
+      // Only now may a source trigger a GPU readback. A later feature
+      // sending the draw to WebGL must leave earlier sources there.
+      for (const id of this.needed) {
+        const texture = textures.read(id);
+        if (!texture || !readable(texture)) {
+          this.unsupported++;
+          return null;
+        }
+      }
+
+      return this.drawArgb(
+        commands,
+        scene,
+        rows,
+        geometries,
+        textures,
+        filters,
+        target,
+        width,
+        height,
+        samples,
+      );
+    } finally {
+      if (!this.drains) {
+        for (const id of this.borrowed) {
+          const texture = this.told[id];
+          if (texture) {
+            texture.pixels = null;
+          }
+        }
+        this.borrowed.length = 0;
+        textures.endReads();
+      }
+    }
+  }
+
+  private drawArgb(
+    commands: Commands,
+    scene: SceneList,
+    rows: Rows,
+    geometries: Geometries,
+    textures: Textures,
+    filters: Filters,
+    target: Target,
+    width: number,
+    height: number,
+    samples: number,
+  ): Uint32Array | null {
+    const pixels = new Uint32Array(width * height);
     // The view the WebGL backend's drawInto sets for a draw's layer, the target's size, its
     // corner the stage's origin moved by the target's x and y. The target is the draw's samples,
     // `width` by `height` times `samples` (drawAlone), which the kernel's grid is too.
@@ -685,7 +764,7 @@ export class CpuBackend implements Backend {
     // The filtered layers whose chains run, each drawn and filtered first, as the GPU's are.
     if (!this.filterAll(commands, scene, rows, geometries, textures, filters, holds, k)) {
       this.refused++;
-      return pixels;
+      return null;
     }
 
     // The draw's own target first, a layer the target's size to the WebGL backend (`canvas`).
@@ -700,6 +779,7 @@ export class CpuBackend implements Backend {
     this.filteredPixels += coveredPixels(this.filteredRects, width, height);
     if (!drawn) {
       this.refused++;
+      return null;
     }
 
     return pixels;
@@ -902,8 +982,7 @@ export class CpuBackend implements Backend {
   /**
    * Whether chain `chain` of `filters` runs on the CPU (chainRuns), in a
    * draw into a bitmap at a texel a pixel, whose filters run at its pixels
-   * (`target`'s filterPixel its samples, at a unit a pixel), and with the
-   * registries' textures its own.
+   * (`target`'s filterPixel its samples, at a unit a pixel).
    */
   private chainRuns(
     filters: Filters | null,
@@ -912,7 +991,6 @@ export class CpuBackend implements Backend {
     target: Target | null,
   ): boolean {
     return (
-      this.drains &&
       filters !== null &&
       target !== null &&
       chain >= 0 &&
@@ -920,7 +998,7 @@ export class CpuBackend implements Backend {
       target.filterPixel === target.pixel &&
       target.scale === target.pixel &&
       target.resolution === 1 &&
-      chainRuns(filters, chain, textures)
+      chainRuns(filters, chain, textures, this.needed)
     );
   }
 
@@ -1461,10 +1539,12 @@ export class CpuBackend implements Backend {
    * of for one removed. Unless another backend takes them.
    */
   private take(geometries: Geometries, textures: Textures, keeps: Keeps): void {
-    // TODO(cpu-raster phase 5): a view holding both backends must not let this one empty the
-    // lists, or the GPU's atlas and textures never see what was added and removed: it is made
-    // with drainsRegistries false, or the lists are shared between the two.
+    // A companion CPU backend sees writes by version and removals through
+    // Textures.share. Only the GPU may empty the lists the stage will use.
     if (!this.drains) {
+      geometries.compactChanges();
+      textures.compactChanges();
+      keeps.compactChanges();
       return;
     }
 
@@ -1475,22 +1555,19 @@ export class CpuBackend implements Backend {
     // Removed first: an id let go of and given to another texture since is in both lists.
     const removed = textures.removed;
     for (let k = 0; k < removed.length; k++) {
-      this.kernel.dropTexture(removed[k]);
-      this.told[removed[k]] = undefined;
-      this.ramps[removed[k]] = undefined;
-    }
-
-    // A version for every time a texture's pixels were set, never begun over, so that an id's
-    // next texture does not come to a version the kernel holds of the one before.
-    const pending = textures.pending;
-    const versions = this.versions;
-    for (let k = 0; k < pending.length; k++) {
-      versions[pending[k]] = (versions[pending[k]] ?? 0) + 1;
+      this.dropTexture(removed[k]);
     }
 
     removed.length = 0;
-    pending.length = 0;
+    textures.pending.length = 0;
     keeps.removed.length = 0;
+  }
+
+  /** A texture let go of by either a shared registry or the CPU's own. */
+  dropTexture(id: number): void {
+    this.kernel.dropTexture(id);
+    this.told[id] = undefined;
+    this.ramps[id] = undefined;
   }
 
   /**
@@ -1499,7 +1576,7 @@ export class CpuBackend implements Backend {
    * that is gone.
    */
   private textureOf(textures: Textures, id: number): RasterTexture | null {
-    const data = textures.get(id);
+    const data = textures.read(id);
     if (!data) {
       return null;
     }
@@ -1511,7 +1588,10 @@ export class CpuBackend implements Backend {
     }
 
     texture.generation = textures.generation(id);
-    texture.version = this.versions[id] ?? 0;
+    texture.version = textures.version(id);
+    if (!this.drains && !texture.pixels && data.pixels) {
+      this.borrowed.push(id);
+    }
     texture.width = data.width;
     texture.height = data.height;
     texture.pixels = data.ramp
@@ -1633,7 +1713,12 @@ export class CpuBackend implements Backend {
         continue;
       }
 
-      if (!(this.drains && readable(texture))) {
+      if (!fits(texture)) {
+        return false;
+      }
+      if (!texture.pixels && texture.fill === null && texture.recover) {
+        this.needed.push(scene.texture[i]);
+      } else if (!readable(texture)) {
         return false;
       }
 
@@ -1665,6 +1750,22 @@ export class CpuBackend implements Backend {
   }
 }
 
+/** The widest and tallest texture the kernel reads (raster.zig's max_texture). */
+const TEXTURE_SIDE = 32767;
+
+/** Check before recovering any pixels, since a source may require a GPU readback. */
+function fits(texture: TextureData): boolean {
+  const { width, height } = texture;
+  return (
+    !texture.source &&
+    width >= 1 &&
+    height >= 1 &&
+    width <= TEXTURE_SIDE &&
+    height <= TEXTURE_SIDE &&
+    (texture.line === undefined || (width === LINE_TEXELS && height === 1))
+  );
+}
+
 /**
  * Whether the kernel reads `texture` from what its registry holds: bytes
  * for its size or one colour, within the kernel's limit, or a ramp's
@@ -1673,14 +1774,6 @@ export class CpuBackend implements Backend {
  */
 function readable(texture: TextureData): boolean {
   const { width, height, pixels } = texture;
-  if (texture.source) {
-    return false;
-  }
-
-  if (texture.line !== undefined && (width !== LINE_TEXELS || height !== 1)) {
-    return false;
-  }
-
   if (texture.ramp) {
     return (
       pixels instanceof Uint8Array &&
@@ -1688,10 +1781,6 @@ function readable(texture: TextureData): boolean {
       pixels[RAMP_COUNT] >= 1 &&
       pixels[RAMP_COUNT] <= RAMP_STOPS
     );
-  }
-
-  if (!(width >= 1 && height >= 1 && width <= TEXTURE_SIDE && height <= TEXTURE_SIDE)) {
-    return false;
   }
 
   return pixels

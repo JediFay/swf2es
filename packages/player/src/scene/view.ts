@@ -12,6 +12,7 @@ import {
   blendsDirect,
   CLAMP,
   Commands,
+  DRAW,
   FILL_SHADER,
   Filters,
   firstDifference,
@@ -87,6 +88,15 @@ import {
 } from "./text.js";
 import { placedRowAt, TextItems } from "./text-items.js";
 import { Videos } from "./videos.js";
+
+/** A second backend for bitmap draws. The GPU still owns the stage and registry lists. */
+interface BitmapBackend {
+  readonly drainsRegistries: boolean;
+  dropTexture(id: number): void;
+  uploadOutlines: Backend["uploadOutlines"];
+  trySnapshotArgb(...args: Parameters<NonNullable<Backend["snapshotArgb"]>>): Uint32Array | null;
+  destroy(): void;
+}
 
 export interface RenderViewOptions {
   /** The stage's size in pixels, and the canvas' pixels a stage pixel. */
@@ -233,6 +243,7 @@ export class RenderView implements Drawer {
   private height: number;
   private stageQuality = "HIGH";
   private readonly backend: Backend;
+  private companion: BitmapBackend | null = null;
   /** The backend where it is WebGL's on a canvas, as by default; null for another. */
   private readonly webgl: WebGLBackend | null;
   /** The size the canvas, or another backend's target, was asked to be (resize). */
@@ -461,6 +472,18 @@ export class RenderView implements Drawer {
     }
 
     return this.webgl;
+  }
+
+  /**
+   * Share the view's registries from the first upload. The companion may
+   * read across a GPU release and must leave the stage's lists intact.
+   */
+  protected shareDraws(backend: BitmapBackend): void {
+    if (this.companion || this.textures.size || backend.drainsRegistries) {
+      throw new Error("a shared drawer needs fresh registries owned by the stage backend");
+    }
+    this.companion = backend;
+    this.textures.share((id) => backend.dropTexture(id));
   }
 
   /** The context came back: the backend made again, and every texture added again as it is drawn. */
@@ -2213,6 +2236,14 @@ export class RenderView implements Drawer {
   ): Uint32Array {
     const backend = this.backend;
     const pixels = this.drawAlone(o, m, width, height, samples, (n) => {
+      if (this.companion) {
+        const cpu = this.snapshotOnCpu(this.companion, o, width, height, n);
+        if (cpu) {
+          return cpu;
+        }
+      }
+
+      this.uploadOutlines();
       // ARGB as the backend has it where it does (the CPU's), else its RGBA swapped.
       if (backend.snapshotArgb) {
         return backend.snapshotArgb(
@@ -2250,6 +2281,57 @@ export class RenderView implements Drawer {
   }
 
   /**
+   * A GPU upload can have released a geometry's arrays. Remove every
+   * released geometry the pass named, invalidate spans naming those ids
+   * and let the owners build them again in one more walk. If that still
+   * leaves an unavailable source, the GPU draws the same plan.
+   */
+  private snapshotOnCpu(
+    cpu: BitmapBackend,
+    o: DisplayObject,
+    width: number,
+    height: number,
+    n: number,
+  ): Uint32Array | null {
+    const { scene, geometries } = this;
+    let rebuild = false;
+    for (let i = 0; i < scene.length; i++) {
+      if (scene.kind[i] === DRAW && geometries.rebuild(scene.geometry[i])) {
+        rebuild = true;
+      }
+    }
+
+    if (rebuild) {
+      this.drawnRoot = null;
+      this.spans.drop();
+      this.planAlone(o);
+    }
+
+    cpu.uploadOutlines(saffronStore.data, saffronStore.used, saffronStore.epoch);
+    const pixels = cpu.trySnapshotArgb(
+      this.commands,
+      scene,
+      this.rows,
+      geometries,
+      this.textures,
+      this.filters,
+      this.keeps,
+      this.target,
+      width,
+      height,
+      n,
+    );
+    if (pixels) {
+      for (let i = 0; i < scene.length; i++) {
+        if (scene.kind[i] === DRAW) {
+          geometries.hold(scene.geometry[i]);
+        }
+      }
+    }
+    return pixels;
+  }
+
+  /**
    * `o` drawn as `snapshot` draws it, then composited source over into
    * `store` at (x, y) on the GPU, into the store's texture, where it stays
    * till a script reads the pixels (Paints): nothing is read back, nor the
@@ -2277,8 +2359,9 @@ export class RenderView implements Drawer {
     }
 
     const handle = this.paints.storeTexture(store);
-    const drawn = this.drawAlone(o, m, width, height, samples, (n) =>
-      this.backend.drawIntoTexture(
+    const drawn = this.drawAlone(o, m, width, height, samples, (n) => {
+      this.uploadOutlines();
+      return this.backend.drawIntoTexture(
         this.commands,
         this.scene,
         this.rows,
@@ -2294,8 +2377,8 @@ export class RenderView implements Drawer {
         x,
         y,
         !store.transparent,
-      ),
-    );
+      );
+    });
     if (!drawn) {
       return false;
     }
@@ -2381,8 +2464,9 @@ export class RenderView implements Drawer {
       across,
       down,
       samples,
-      (n) =>
-        this.backend.drawIntoTexture(
+      (n) => {
+        this.uploadOutlines();
+        return this.backend.drawIntoTexture(
           this.commands,
           this.scene,
           this.rows,
@@ -2399,7 +2483,8 @@ export class RenderView implements Drawer {
           y,
           opaque,
           margin,
-        ),
+        );
+      },
       zoom,
     );
     return !!drawn;
@@ -2459,18 +2544,12 @@ export class RenderView implements Drawer {
     this.snapshotting = true;
     this.drawMatrix = o.scroll ? shifted(m, o.scroll) : m;
     try {
-      this.scene.reset();
-      this.rows.reset();
-      this.filters.reset();
       if (saffronStore.used > MOST * 0.75) {
         resetSegments();
       }
 
       allowResets(false);
-      this.walkFrom(o);
-      measureLayers(this.scene, this.rows, this.geometries, this.target);
-      plan(this.scene, 0, this.commands);
-      this.uploadOutlines();
+      this.planAlone(o);
       return draw(n);
     } finally {
       allowResets(true);
@@ -2478,6 +2557,15 @@ export class RenderView implements Drawer {
       // What the pass named is drawn: none of it is named by a draw to come (usedSinceDrawn).
       this.textures.executed();
     }
+  }
+
+  private planAlone(o: DisplayObject): void {
+    this.scene.reset();
+    this.rows.reset();
+    this.filters.reset();
+    this.walkFrom(o);
+    measureLayers(this.scene, this.rows, this.geometries, this.target);
+    plan(this.scene, 0, this.commands);
   }
 
   /**
@@ -2613,6 +2701,7 @@ export class RenderView implements Drawer {
    */
   destroy(): void {
     this.displayBitmaps?.destroy();
+    this.companion?.destroy();
     this.backend.destroy();
     this.parts.destroy();
     this.releaseOutlines();

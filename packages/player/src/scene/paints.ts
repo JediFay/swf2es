@@ -206,6 +206,10 @@ export class Paints {
       solid === null
         ? this.textures.add(store.width, store.height, this.bytesOf(store, -1), idle)
         : this.textures.addFilled(store.width, store.height, solid, idle);
+    if (this.textures.shared) {
+      this.offerStore(handle.id, new WeakRef(store));
+    }
+
     // The texture holds the pixels now: a library bitmap's go till they are read, made again then.
     store.uploaded();
     this.stores.set(store, { handle, version: store.version, copy: null, pinned: false });
@@ -228,6 +232,7 @@ export class Paints {
       store.copies.add(kept.copy);
     }
 
+    this.textures.written(kept.handle.id);
     store.drawnOnGpu(kept.copy);
     kept.version = store.version;
     if (!kept.pinned) {
@@ -259,7 +264,12 @@ export class Paints {
 
   /** `rect` of texture `handle` cleared to `pixel`: a store's fill on the GPU. */
   fillStore(handle: TextureHandle, rect: PixelRect, pixel: number): boolean {
-    return !!this.gpu && this.textures.alive(handle) && this.gpu.fill(handle.id, rect, pixel);
+    if (!this.gpu || !this.textures.alive(handle) || !this.gpu.fill(handle.id, rect, pixel)) {
+      return false;
+    }
+
+    this.textures.written(handle.id);
+    return true;
   }
 
   /**
@@ -280,7 +290,12 @@ export class Paints {
     }
 
     const from = this.storeTexture(source);
-    return this.textures.alive(handle) && this.gpu.copy(from.id, rect, handle.id, dx, dy);
+    if (!this.textures.alive(handle) || !this.gpu.copy(from.id, rect, handle.id, dx, dy)) {
+      return false;
+    }
+
+    this.textures.written(handle.id);
+    return true;
   }
 
   /** `store`'s texture let go of, as the store is disposed. */
@@ -294,6 +309,30 @@ export class Paints {
     if (this.textures.alive(handle)) {
       this.textures.remove(handle.id);
     }
+  }
+
+  /**
+   * Reading a store for a CPU draw can bring back its newest GPU pixels.
+   * Keep only a weak reference. A GPU-only copy can be pinned until the
+   * store is collected, and a source must never keep that store alive.
+   */
+  private offerStore(id: number, ref: WeakRef<BitmapStore>): void {
+    this.textures.provide(id, () => {
+      const store = ref.deref();
+      if (!store || store.disposed) {
+        return null;
+      }
+
+      const solid = store.holdsAlpha ? null : store.solidPixel;
+      if (solid !== null) {
+        return solid;
+      }
+
+      const bytes = this.bytesOf(store, -1);
+      // A lazy library bitmap stays shared, and can let its pixels go again.
+      store.uploaded();
+      return bytes;
+    });
   }
 
   /**
@@ -367,6 +406,16 @@ export class Paints {
       made.push({ ct: ct && { ...ct }, handle, built: line !== null });
     }
 
+    if (this.textures.shared) {
+      // The slot may be refilled under another transform. Read the one
+      // currently attached to the slot, never the original upload bytes.
+      const slot = known ?? made[made.length - 1];
+      this.textures.provide(handle.id, () => {
+        const bytes = this.textures.bytes(RAMP_BYTES);
+        rampRecord(bytes, fill.stops, fill.linearRgb, slot.ct);
+        return slot.built ? bytes : this.rampBytes(bytes, -1);
+      });
+    }
     return handle;
   }
 

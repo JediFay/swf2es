@@ -71,6 +71,9 @@ export class DeviceGlyphs {
   texture(): TextureHandle {
     if (!this.handle || !this.textures.alive(this.handle)) {
       this.handle = this.textures.add(WIDTH, this.height, this.page, IDLE_FRAMES);
+      if (this.textures.shared) {
+        this.textures.provide(this.handle.id, () => this.page);
+      }
     }
 
     return this.handle;

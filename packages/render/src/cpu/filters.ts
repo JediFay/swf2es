@@ -45,7 +45,12 @@ const CHANNELS = [1, 2, 4, 8];
  * ShaderFilter, whose kernel is the GPU's, nor a filter worked out at
  * other units, whose passes the GPU runs at its target's texels.
  */
-export function chainRuns(filters: Filters, chain: number, textures: Textures): boolean {
+export function chainRuns(
+  filters: Filters,
+  chain: number,
+  textures: Textures,
+  needed?: number[],
+): boolean {
   const v = filters.values;
   for (let i = filters.chains[chain]; i < filters.chains[chain + 1]; i++) {
     const at = filters.start[i];
@@ -59,7 +64,10 @@ export function chainRuns(filters: Filters, chain: number, textures: Textures): 
 
         break;
       case GRADIENT:
-        if (v[at + 3] !== 1 || !textureRuns(textures, filters.texture[i], GRADIENT_TEXELS, 1)) {
+        if (
+          v[at + 3] !== 1 ||
+          !textureRuns(textures, filters.texture[i], GRADIENT_TEXELS, 1, needed)
+        ) {
           return false;
         }
 
@@ -83,7 +91,7 @@ export function chainRuns(filters: Filters, chain: number, textures: Textures): 
       }
 
       case DISPLACEMENT:
-        if (!textureRuns(textures, filters.texture[i], 0, 0)) {
+        if (!textureRuns(textures, filters.texture[i], 0, 0, needed)) {
           return false;
         }
 
@@ -100,24 +108,37 @@ export function chainRuns(filters: Filters, chain: number, textures: Textures): 
  * Whether texture `id` is gone, or one whose texels the CPU reads: bytes for
  * its size, or one colour; `width` by `height` where they are not 0.
  */
-function textureRuns(textures: Textures, id: number, width: number, height: number): boolean {
+function textureRuns(
+  textures: Textures,
+  id: number,
+  width: number,
+  height: number,
+  needed?: number[],
+): boolean {
   const data = id < 0 ? null : textures.get(id);
   if (!data) {
     return true;
   }
 
-  if (data.source || data.ramp || (width > 0 && (data.width !== width || data.height !== height))) {
+  // A map goes through displace.zig in tiles. Its sides can be as
+  // long as a BitmapData's, past the fill sampler's 32767.
+  if (
+    data.source ||
+    data.ramp ||
+    !(data.width >= 1 && data.height >= 1 && data.width <= 2 ** 27 && data.height <= 2 ** 27) ||
+    (width > 0 && (data.width !== width || data.height !== height))
+  ) {
     return false;
   }
 
   const { pixels } = data;
-  return (
-    data.width >= 1 &&
-    data.height >= 1 &&
-    (pixels
-      ? pixels instanceof Uint8Array && pixels.length >= data.width * data.height * 4
-      : data.fill !== null)
-  );
+  if (needed && !pixels && data.fill === null && data.recover) {
+    needed.push(id);
+    return true;
+  }
+  return pixels
+    ? pixels instanceof Uint8Array && pixels.length >= data.width * data.height * 4
+    : data.fill !== null;
 }
 
 /**
@@ -312,7 +333,7 @@ function gradient(
 ): Uint32Array | null {
   const v = filters.values;
   const at = filters.start[i];
-  const data = filters.texture[i] < 0 ? null : textures.get(filters.texture[i]);
+  const data = filters.texture[i] < 0 ? null : textures.read(filters.texture[i]);
   if (!data) {
     return source.pixels;
   }
@@ -511,7 +532,7 @@ function displacement(
 ): Uint32Array | null {
   const v = filters.values;
   const at = filters.start[i];
-  const data = filters.texture[i] < 0 ? null : textures.get(filters.texture[i]);
+  const data = filters.texture[i] < 0 ? null : textures.read(filters.texture[i]);
   if (!data) {
     return source.pixels;
   }
