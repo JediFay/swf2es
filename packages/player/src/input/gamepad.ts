@@ -5,8 +5,10 @@ import { dispatchTo, hears, WeakTargets } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
 
 type AsObject = avm2.AsObject;
+type Pads = readonly (Gamepad | null)[];
+const NO_PADS: Pads = [];
 
-function gamepads(): readonly (Gamepad | null)[] | null {
+function gamepads(): Pads | null {
   try {
     return globalThis.navigator?.getGamepads?.() ?? null;
   } catch {
@@ -24,8 +26,16 @@ export interface Control {
   changed: boolean;
 }
 
+function update(control: Control, value: number): void {
+  if (value !== control.value) {
+    control.changed = true;
+    control.value = value;
+  }
+}
+
 /** A ring of whole samples, in the order of the requested control IDs. */
 export class Samples {
+  static readonly MAX_BUFFER_SIZE = 32000;
   private readonly values: Float64Array;
   private next = 0;
   private count = 0;
@@ -53,20 +63,31 @@ export class Samples {
     this.count = Math.min(this.capacity, this.count + rows);
   }
 
-  drain(bytes: avm2.Bytes): number {
+  drain(bytes: avm2.Bytes, append: boolean): number {
     const count = this.count;
+    const width = this.controls.length;
+    const size = count * width * Float64Array.BYTES_PER_ELEMENT;
+    if (!append) {
+      // Reuse a normal destination between reads. Regrowing a ByteArray can
+      // expose its old tail, so zero what this write won't overwrite.
+      if (bytes.shared || bytes.buffer.length > Samples.MAX_BUFFER_SIZE) {
+        bytes.clear();
+      } else {
+        bytes.setLength(0);
+        bytes.buffer.fill(0, size);
+      }
+    }
+
     // Even a zero-length shortWrite would grow a ByteArray positioned past its end.
     if (!count) {
       return 0;
     }
 
-    const width = this.controls.length;
     const start = this.count === this.capacity ? this.next : 0;
 
     // AIR writes from position and leaves the cursor on the first sample.
-    const position = bytes.position;
-    let at = bytes.shortWrite(count * width * 8);
-    bytes.position = position;
+    let at = bytes.shortWrite(size);
+    bytes.position = at;
 
     for (let i = 0; i < count; i++) {
       const row = ((start + i) % this.capacity) * width;
@@ -175,13 +196,14 @@ export class Device {
   }
 
   private readControls(pad: Gamepad): void {
-    for (let i = 0; i < this.controls.length; i++) {
-      const control = this.controls[i];
-      const value = i < this.axes ? pad.axes[i] : pad.buttons[i - this.axes].value;
-      if (value !== control.value) {
-        control.changed = true;
-        control.value = value;
-      }
+    // A single loop mixing numbers and button objects boxes each axis in V8.
+    const { axes, buttons } = pad;
+    for (let i = 0; i < axes.length; i++) {
+      update(this.controls[i], axes[i]);
+    }
+
+    for (let i = 0; i < buttons.length; i++) {
+      update(this.controls[this.axes + i], buttons[i].value);
     }
   }
 
@@ -222,26 +244,45 @@ export class GameInputs {
   supported = false;
 
   constructor(private readonly s: Scripting) {
-    this.poll();
+    this.devices = this.enumerate(this.poll());
   }
 
   listen(target: AsObject): void {
     this.targets.add(target);
   }
 
-  private poll(): readonly (Gamepad | null)[] {
+  private poll(): Pads {
     const pads = gamepads();
     this.supported = pads !== null;
+    return pads ?? NO_PADS;
+  }
+
+  /** Most frames change only control values. Keep the dense list until a slot changes. */
+  private unchanged(pads: Pads): boolean {
+    let count = 0;
+    for (let i = 0; i < pads.length; i++) {
+      const pad = pads[i];
+      if (pad?.connected) {
+        const d = this.devices[count++];
+        if (!d || d.index !== pad.index || !d.matches(pad)) {
+          return false;
+        }
+      }
+    }
+
+    return count === this.devices.length;
+  }
+
+  private enumerate(pads: Pads): Device[] {
     const next: Device[] = [];
-    for (const pad of pads ?? []) {
+    for (const pad of pads) {
       if (pad?.connected) {
         const old = this.devices.find((d) => d.index === pad.index);
         next.push(old?.matches(pad) ? old : new Device(this.s, pad));
       }
     }
 
-    this.devices = next;
-    return pads ?? [];
+    return next;
   }
 
   private notify(target: AsObject, type: string, device: Device): void {
@@ -258,9 +299,9 @@ export class GameInputs {
     }
   }
 
-  frame(): void {
+  private connections(pads: Pads): void {
     const previous = this.devices;
-    const pads = this.poll();
+    this.devices = this.enumerate(pads);
     const removed = previous.filter((d) => !this.devices.includes(d));
     for (const d of removed) {
       d.enable(false);
@@ -282,6 +323,13 @@ export class GameInputs {
           this.notify(target, "deviceAdded", d);
         }
       }
+    }
+  }
+
+  frame(): void {
+    const pads = this.poll();
+    if (this.initial || !this.unchanged(pads)) {
+      this.connections(pads);
     }
 
     for (const d of this.devices) {

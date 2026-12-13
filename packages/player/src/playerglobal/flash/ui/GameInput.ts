@@ -121,7 +121,7 @@ export function gameInputNatives(s: Scripting): avm2.Natives {
       }
 
       // AIR applies MAX_BUFFER_SIZE to the bytes of all sampled doubles.
-      if (count * ids.length * Float64Array.BYTES_PER_ELEMENT > 32000) {
+      if (count * ids.length * Float64Array.BYTES_PER_ELEMENT > Samples.MAX_BUFFER_SIZE) {
         throw s.rt.error("flash.errors::MemoryError", 2006);
       }
 
@@ -154,12 +154,7 @@ export function gameInputNatives(s: Scripting): avm2.Natives {
         return 0;
       }
 
-      const bytes = avm2.bytesOf(s.rt, data);
-      if (!append) {
-        bytes.clear();
-      }
-
-      return device.samples.drain(bytes);
+      return device.samples.drain(avm2.bytesOf(s.rt, data), !!append);
     }
   }
 

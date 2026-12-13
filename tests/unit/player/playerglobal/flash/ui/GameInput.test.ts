@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
-import type { avm2 } from "@swf2es/runtime";
+import { avm2 } from "@swf2es/runtime";
 import { Player } from "../../../../../../packages/player/dist/player.js";
 import { Scripting } from "../../../../../../packages/player/dist/scripting.js";
 import { bare } from "../../../../../player/cases.ts";
@@ -210,6 +210,38 @@ test("sample rows wrap, drain in control order and append at the ByteArray curso
   start(100);
   player.tick();
   assert.equal(call(d, "getCachedSamples", data), Math.floor(1000 / player.frameRate / 5));
+});
+
+test("shorter sample reads reuse storage without exposing old samples on regrowth", async (t) => {
+  const p = pad();
+  const { player, rt, get, set, call, input } = await setup(t, () => [null, p]);
+  const d = call(input, "getDeviceAt", 0);
+  const data = rt.construct(rt.classNamed("flash.utils::ByteArray"));
+  const bytes = avm2.bytesOf(rt, data);
+  const ids = rt.resolve(rt.vector("String")).$it.instance();
+  ids.$a = ["AXIS_0"];
+  set(d, "enabled", true);
+  call(d, "startCachingSamples", 2, ids);
+
+  for (const shared of [false, true]) {
+    if (shared) {
+      bytes.share();
+    }
+
+    p.axes[0] = 0.5;
+    player.tick();
+    player.tick();
+    assert.equal(call(d, "getCachedSamples", data), 2);
+    const storage = bytes.buffer;
+    p.axes[0] = -1;
+    player.tick();
+    assert.equal(call(d, "getCachedSamples", data), 1);
+    assert.equal(bytes.buffer, storage);
+    assert.equal(get(data, "length"), 8);
+    set(data, "length", 16);
+    assert.equal(call(data, "readDouble"), -1);
+    assert.equal(call(data, "readDouble"), 0);
+  }
 });
 
 test("between-frame samples send one change with the latest value and stop on destroy", async (t) => {
