@@ -168,6 +168,10 @@
 // pixels, which must be the same at every count of threads, and is for a
 // change to the kernel that means to keep them to compare with one before.
 //
+// --drawer gpu|cpu|auto selects the WebGL view (default), a CPU drawer
+// for BitmapData draws, or the WebGL view's automatic choice. The stage
+// stays on WebGL. Use --gpu to run WebGL on the machine's GPU.
+//
 // --readback N plays instead a script that each frame makes a new
 // BitmapData of 546 by 693, transparent (--opaque: opaque) and clear,
 // draws a filled and lined outline of N edges into it, asks its
@@ -334,6 +338,13 @@ import { libraryAbcs } from "./libraries.ts";
 import { compiler } from "./scripts.ts";
 
 const args = process.argv.slice(2);
+const drawerAt = args.indexOf("--drawer");
+const drawerName = drawerAt < 0 ? "gpu" : args[drawerAt + 1];
+if (drawerName !== "gpu" && drawerName !== "auto" && drawerName !== "cpu") {
+  throw new Error("--drawer takes gpu, auto or cpu");
+}
+
+const drawer = drawerName === "gpu" ? undefined : drawerName;
 /** What each --mask-mode moves (BenchMaskedFilters.as.template's MOTION), and how its masks clip. */
 const MASK_MODES: Record<string, { motion: number; alpha: boolean; masked: boolean }> = {
   static: { motion: 0, alpha: false, masked: true },
@@ -2529,6 +2540,7 @@ if (args.includes("--swf")) {
 async function playFile(path: string): Promise<void> {
   const played = await playPlayer(new Uint8Array(readFileSync(path)), option("frames", 0), {
     gpu: args.includes("--gpu"),
+    drawer,
     resolution: option("resolution", 1),
     mounts,
     cpuProfilePath: cpuProfile,
@@ -2601,6 +2613,7 @@ async function playFile(path: string): Promise<void> {
       ),
     ),
     displayMB: round(played.displayBytes / 2 ** 20),
+    ...(drawer ? { drawer, drawerCounts: played.drawerCounts } : {}),
     spikeMs: round(spikeMs),
     spikes: spikes.map((s) => ({
       ...(profile ? { functions: within(profile, s.begun, s.ms) } : {}),
@@ -2870,6 +2883,7 @@ if (args.includes("--node")) {
 }
 
 const result = await benchPlayer(swf, frames, {
+  drawer,
   gpu: args.includes("--gpu"),
   mounts,
   idleRenders,
@@ -2971,6 +2985,7 @@ const summary = {
                                                       : gradients > 0
                                                         ? `${gradients} gradients, ${copies} copies each, ${gradientSize} pixels, tint ${tint}`
                                                         : shapes,
+  ...(drawer ? { drawer } : {}),
   counts: result.counts,
   heapMb: result.heap.map((b) => Math.round(b / 1e5) / 10),
   geometry: result.geometry,

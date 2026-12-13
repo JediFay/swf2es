@@ -1,0 +1,209 @@
+// Exercise the WebGL view's choice on real draws, including the readback
+// and upload that change its mind. A dropped read must break the same
+// assertion as a drawer that never switches.
+//
+//   node tests/player/auto-drawer.ts
+import assert from "node:assert/strict";
+import { withPage } from "./chrome.ts";
+
+const { value, exception } = await withPage("runSwf", (evaluate) =>
+  evaluate<string>(`(async () => {
+    const { RenderView } = await import("@swf2es/player/scene");
+    const { BitmapObject } = await import("/player/display/bitmapobject.js");
+    const { BitmapStore } = await import("/player/bitmap/bitmap.js");
+    const m = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+    const options = { width: 10, height: 10, checked: true };
+    const auto = { ...options, drawer: "auto" };
+    const assert = (ok, message) => {
+      if (!ok) {
+        throw new Error(message);
+      }
+    };
+    const store = (transparent = true) => new BitmapStore(10, 10, transparent, 0x88336699);
+    const object = () => new BitmapObject(new BitmapStore(5, 4, true, 0x80ffc040));
+    const draw = (view, o, dst = store()) => {
+      assert(view.drawInto(dst, o, m, 2, 3, 5, 4, 2), "draw refused");
+      return dst;
+    };
+    const reference = new RenderView(options);
+    assert(reference.drawerReady === null && !reference.textures.shared, "default opted in");
+    const o = object();
+    const expected = draw(reference, o);
+    assert(expected.newerOnGpu, "default read back");
+    const pixels = expected.readable;
+    assert(pixels[32] !== pixels[0], "empty GPU reference");
+    const same = (dst, ref = pixels) => {
+      const actual = dst.readable;
+      assert(actual.length === ref.length && actual.every((p, i) => p === ref[i]), "wrong composite");
+    };
+    assert(!performance.getEntriesByType("resource").some(r =>
+      /\\/(player|render)\\/cpu\\//.test(r.name)), "loaded CPU code by default");
+
+    const gone = new RenderView(auto);
+    gone.destroy();
+    assert(!(await gone.drawerReady) && !gone.companion, "installed into a destroyed view");
+
+    const testSwitch = (view, drop) => {
+      const choice = view.paints.choice;
+      const read = choice.read;
+      const a = draw(view, o);
+      assert(a.newerOnGpu, "first draw was not on the GPU");
+      if (drop) {
+        choice.read = () => {};
+      }
+      same(a);
+      choice.read = read;
+      const b = draw(view, o);
+      assert(b.newerOnGpu, "switched before the second read");
+      same(b);
+      const c = draw(view, o);
+      assert(!c.newerOnGpu, "missed switch after the second read");
+      same(c);
+    };
+    const mutant = new RenderView(auto);
+    assert(await mutant.drawerReady, "no automatic drawer");
+    let mutation;
+    try {
+      testSwitch(mutant, true);
+    } catch (e) {
+      mutation = e.message;
+    } finally {
+      mutant.destroy();
+    }
+    assert(mutation === "missed switch after the second read", "dropped R escaped the test");
+
+    // A rotating set of keys. A late read older than the last sixteen
+    // writes must not tip the prior, and a GPU destination takes precedence.
+    const history = new RenderView(auto);
+    assert(await history.drawerReady, "no history");
+    try {
+      const oldest = draw(history, object());
+      const gpu = draw(history, object());
+      for (let i = 0; i < 4; i++) {
+        draw(history, object());
+      }
+      for (let i = 0; i < 11; i++) {
+        same(draw(history, object()));
+      }
+      same(oldest);
+      const last = draw(history, object());
+      assert(last.newerOnGpu, "a read older than the history changed the prior");
+      same(last);
+      const fresh = draw(history, object());
+      assert(!fresh.newerOnGpu, "twelve fresh readbacks did not change the prior");
+      same(fresh);
+      const key = object();
+      assert(draw(history, key, gpu).newerOnGpu, "a cold key took a newer GPU destination");
+      for (let i = 0; i < 4; i++) {
+        draw(history, key);
+      }
+      assert(draw(history, object()).newerOnGpu, "a readback did not age out of the prior");
+    } finally {
+      history.destroy();
+    }
+
+    const view = new RenderView(auto);
+    view.render(o);
+    assert(await view.drawerReady, "failed to install after an early upload");
+    try {
+      testSwitch(view, false);
+      const opaque = draw(view, o, store(false));
+      assert(!opaque.newerOnGpu, "opaque CPU draw missed");
+      same(opaque, draw(reference, o, store(false)).readable);
+      const show = dst => view.render(new BitmapObject(dst));
+      show(opaque);
+      assert(view.drawerCounts.uploads === 0, "a read CPU result counted as an upload");
+      const upload = () => {
+        const dst = draw(view, o);
+        assert(!dst.newerOnGpu, "early return to WebGL");
+        show(dst);
+        show(dst);
+      };
+      for (let i = 0; i < 7; i++) {
+        upload();
+      }
+      same(draw(view, o));
+      for (let i = 0; i < 8; i++) {
+        upload();
+      }
+      assert(view.drawerCounts.uploads === 15, "missing or double-counted upload");
+      assert(draw(view, o).newerOnGpu, "did not return to WebGL");
+
+      const p = object();
+      const shown = draw(view, p);
+      show(shown);
+      const reads = view.drawerCounts.readbacks;
+      same(shown);
+      const changed = draw(view, p);
+      changed.fillRect({ x: 0, y: 0, width: 2, height: 1 }, 0xffffffff);
+      assert(changed.getPixel32(0, 0) === 0xffffffff, "missed fill");
+      assert(view.drawerCounts.readbacks === reads, "read counted after show or overwrite");
+      const first = draw(view, p);
+      const second = draw(view, p);
+      same(first);
+      same(second);
+      const third = draw(view, p);
+      assert(third.newerOnGpu, "a late read completed a broken streak");
+      same(third);
+      const source = draw(view, p);
+      assert(!source.newerOnGpu, "streak never completed");
+      const before = view.drawerCounts.uploads;
+      view.snapshot(new BitmapObject(source), m, 10, 10, 1);
+      show(source);
+      assert(view.drawerCounts.uploads === before, "CPU source counted as an unread upload");
+
+      // A CPU source or destination newer on WebGL must be read back,
+      // but a refused CPU attempt still draws once on WebGL.
+      const newer = draw(view, object());
+      assert(newer.newerOnGpu, "new object started on the CPU too early");
+      const prior = view.drawerCounts.readbacks;
+      view.snapshot(new BitmapObject(newer), m, 10, 10, 1);
+      assert(view.drawerCounts.readbacks === prior + 1, "CPU source read missed");
+      const old = draw(view, object());
+      const twice = draw(reference, o);
+      draw(reference, p, twice);
+      draw(view, p, old);
+      assert(!old.newerOnGpu, "trained object did not take GPU destination");
+      same(old, twice.readable);
+      const cpu = view.companion;
+      const snapshot = cpu.trySnapshotArgb;
+      cpu.trySnapshotArgb = () => null;
+      const refused = draw(view, p);
+      cpu.trySnapshotArgb = snapshot;
+      assert(refused.newerOnGpu && view.drawerCounts.fallbacks === 1, "missing fallback");
+      same(refused);
+
+      const big = new BitmapStore(768, 768, true, 0);
+      assert(view.drawInto(big, p, m, 0, 0, 768, 768, 4) && big.newerOnGpu, "ignored budget");
+      big.dispose();
+      const counts = view.drawerCounts;
+      assert(counts.cpu > 0 && counts.cpu === counts.checked, "an automatic draw was unchecked");
+      cpu.trySnapshotArgb = function(...args) {
+        const pixels = snapshot.apply(this, args);
+        pixels[0] ^= 1;
+        return pixels;
+      };
+      let difference;
+      try {
+        view.snapshot(o, m, 5, 4, 1);
+      } catch (e) {
+        difference = e.message;
+      } finally {
+        cpu.trySnapshotArgb = snapshot;
+      }
+      assert(difference?.includes("differs from WebGL"), "corrupt pixel escaped the check");
+      assert(cpu.held, "no raster memory");
+      for (let i = 0; i < 122; i++) {
+        view.frame();
+      }
+      assert(!cpu.held, "idle drawer held its raster memory");
+      same(draw(view, p));
+      return JSON.stringify(counts);
+    } finally {
+      view.destroy();
+      reference.destroy();
+    }
+  })()`),
+);
+assert.equal(exception, null, exception ?? "browser exception");
+console.log(`automatic bitmap draws passed, ${value}`);

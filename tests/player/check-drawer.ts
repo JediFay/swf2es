@@ -87,6 +87,8 @@ export interface DrawMismatch<Pixels = Uint32Array> {
 export interface DrawChecks<Pixels = Uint32Array> {
   /** Draws asked of the drawer, a display object drawn into a bitmap each, compared or not. */
   draws: number;
+  /** With ?drawer=auto, the view's choices and comparisons. */
+  automatic?: NonNullable<import("@swf2es/player/scene").RenderView["drawerCounts"]>;
   /** Draws both drew and compared. */
   compared: number;
   /** Draws the CPU left something out of (CpuDrawer's `unsupported`), not compared. */
