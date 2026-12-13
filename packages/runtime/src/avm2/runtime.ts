@@ -1812,12 +1812,7 @@ export class Runtime {
     if (!f) {
       f = this.newFunctionObject(
         (method as CountedMethod).$min === undefined
-          ? (...args: Value[]) => {
-              // biome-ignore lint/style/useConst: a const is folded into a tail call (see Runtime.getProperty)
-              let r: Value;
-              r = method.apply(o, args);
-              return r;
-            }
+          ? method.bind(o)
           : (...args: Value[]) => this.callBound(method, o, args),
         null,
       );
@@ -2389,10 +2384,27 @@ export class Runtime {
     return r;
   }
 
+  /**
+   * Pass the existing arguments straight to the bound method. Keep this
+   * frame at one call site for all arities: the player identifies a call
+   * by name by the exact frames between the caller and the method.
+   */
+  private callClosure(f: Method, args: Value[]): Value {
+    const result = f.apply(null, args);
+
+    // Keep this frame even after minification, as in debugNative.
+    return result === undefined ? undefined : result;
+  }
+
   callValue(f: Value, receiver: Value, args: Value[], mn: Multiname | null): Value {
     let r: Value;
     if (f !== null && typeof f === "object") {
       if (f.$f) {
+        if (f.$closure) {
+          r = this.callClosure(f.$f, args);
+          return r;
+        }
+
         r = f.$f.apply(receiver ?? f.$global ?? null, args);
         return r;
       }
