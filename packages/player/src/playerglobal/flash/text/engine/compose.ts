@@ -43,6 +43,7 @@ export class ComposedLine implements LineDrawing {
   }[];
 
   graphics?: Map<number, { holder: Element; height: number }>;
+  declare graphicOrder?: number[];
   hasTabs = false;
   ascent = 0;
   descent = 0;

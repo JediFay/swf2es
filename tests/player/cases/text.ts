@@ -1261,6 +1261,15 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "text-atom-graphic",
+    swf: (abc) => bare(abc, 1, "TextAtomGraphicTest"),
+    script: "TextAtomGraphicTest",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "text-line-reuse",
     swf: (abc) => bare(abc, 1, "TextLineReuseTest", 120, 45),
     script: "TextLineReuseTest",
