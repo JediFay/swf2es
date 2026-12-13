@@ -409,6 +409,40 @@ function inline(count: number, draw: (message: unknown, kernel: RasterKernel) =>
   return { host, started };
 }
 
+test("a shared draw carries immutable triangles even when the caller can keep a copy", () => {
+  const target: RasterTarget = {
+    width: 256,
+    height: 256,
+    samples: 4,
+    view: [1 / 128, 1 / 128, -1, -1],
+    unit: 1,
+    clear: 0,
+  };
+  const positions = new Float32Array(4096);
+  positions.set([1, 0, 200, 0, 200, 256, 1, 256]);
+  const colors = new Uint32Array(2048).fill(0xff0000ff);
+  const indices = Uint32Array.of(0, 1, 2, 0, 2, 3);
+  const key = {};
+  const steps: Step[] = [
+    (k) => k.fill(positions, colors, indices, identityRow(), 0, 0, null, null, 0, null, null, key),
+  ];
+  const alone = new RasterKernel();
+  const expected = drawScene(alone, target, steps);
+  assert.deepEqual(drawScene(alone, target, steps), expected);
+  assert.equal(alone.geometryHits, 1);
+  assert.equal(expected[1], 0xffff0000);
+  const all = inline(1, (message, kernel) =>
+    kernel.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]),
+  );
+  const shared = new RasterKernel({ threads: all.host });
+  drawScene(shared, target, steps);
+  const before = shared.threadBands;
+  assert.deepEqual(drawScene(shared, target, steps), expected);
+  assert.ok(shared.threadBands > before);
+  assert.equal(shared.geometryHits, 0);
+  shared.dispose();
+});
+
 test("a worker draws both outlines of a glyph run, packed across the bands", () => {
   const target: RasterTarget = {
     width: 256,
