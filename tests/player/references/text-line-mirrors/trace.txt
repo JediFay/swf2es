@@ -1,0 +1,36 @@
+none null
+empty 1009
+null 1009
+regions 4 false true null null
+false false true false true true null [object TextLineMirrorRegion]
+true false false true true true null null
+false false true false true false [object TextLineMirrorRegion] null
+false true false true true false null null
+group true true
+bounds true true
+changed valid true true true
+hole 1009
+cleared 0 null
+graphic (x=0, y=-30, w=24, h=30)
+spaces null
+trim true
+links true true true true null null
+released true true true true true
+2160
+again false true true true
+listens true true
+first added true true 2 false true false
+last added true true 2 false true false
+first test true true 2 true true false
+last test true true 2 true true false
+last click true true 2 true true false
+first mouseMove true true 2 true true false
+first mouseOver true true 2 false false true
+last mouseMove true true 2 true true false
+first mouseOut true true 2 false false true
+last mouseOver true true 2 false false true
+last mouseOut true true 2 false false true
+first added false true 3 false true false
+last added false true 3 false true false
+last click false true 3 true true false
+first click true true 2 true true false

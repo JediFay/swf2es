@@ -9,11 +9,14 @@ import { contentLength } from "./ContentElement.js";
 
 type Element = avm2.AsObject;
 
+type MirrorSpan = { element: Element; first: number; end: number };
+
 type LineRun = DeviceItem & { firstAtom: number };
 
 export class ComposedLine implements LineDrawing {
   readonly runs: LineRun[] = [];
   words?: number[];
+  mirrors?: MirrorSpan[];
   earlier?: number;
   before?: number;
   after?: number;
@@ -86,6 +89,8 @@ export class Cursor {
   private readonly views?: Map<Element, number>;
   private chains?: Map<Element, Element>;
   private group: Element;
+  private collectMirrors = false;
+  mirrorGroups?: Element[];
   private index = 0;
   private base = 0;
   private lastInk = -1;
@@ -103,7 +108,12 @@ export class Cursor {
     }
   }
 
-  rewind(root: Element): void {
+  rewind(root: Element, collectMirrors = false): void {
+    this.collectMirrors = collectMirrors;
+    if (collectMirrors && root.$eventMirror) {
+      this.mirrorGroups = [root];
+    }
+
     this.group = root;
     this.parents.length = 0;
     this.index = this.base = this.position = this.work = 0;
@@ -151,6 +161,10 @@ export class Cursor {
           return null;
         }
 
+        if (group.$eventMirror && this.mirrorGroups) {
+          this.mirrorGroups.pop();
+        }
+
         this.base = this.parents.pop();
         this.index = this.parents.pop();
         this.group = this.parents.pop();
@@ -162,12 +176,14 @@ export class Cursor {
         // A shared subtree may be reached through thousands of nested
         // single-child groups. Cross each such chain once per composition.
         const head = child;
-        while (child.$elements?.length === 1) {
+        while (child.$elements?.length === 1 && !child.$eventMirror) {
           child = this.chains?.get(child) ?? child.$elements[0];
         }
 
-        this.chains ??= new Map();
-        this.chains.set(head, child);
+        if (head !== child) {
+          this.chains ??= new Map();
+          this.chains.set(head, child);
+        }
       }
 
       if (child.$elements) {
@@ -182,6 +198,11 @@ export class Cursor {
         }
 
         if (child.$elements.length) {
+          if (this.collectMirrors && child.$eventMirror) {
+            this.mirrorGroups ??= [];
+            this.mirrorGroups.push(child);
+          }
+
           this.parents.push(group, this.index, this.base);
           this.group = child;
           this.base = this.position;
@@ -210,6 +231,33 @@ export class Cursor {
     }
 
     return null;
+  }
+}
+
+function addMirrors(
+  line: ComposedLine,
+  groups: Element[] | undefined,
+  child: Element,
+  first: number,
+  end: number,
+): void {
+  // Trailing spaces and hard breaks have atoms but no mirror area.
+  if (line.edges[first] >= line.width) {
+    return;
+  }
+
+  line.mirrors ??= [];
+  const regions = line.mirrors;
+  // A deep stack of mirrored groups can multiply even a short line.
+  const limit = 1000000;
+  if (groups) {
+    for (let i = 0; i < groups.length && regions.length < limit; i++) {
+      regions.push({ element: groups[i], first, end });
+    }
+  }
+
+  if (child.$eventMirror && regions.length < limit) {
+    regions.push({ element: child, first, end });
   }
 }
 
@@ -428,7 +476,7 @@ export function compose(
 
   // Only allocate runs for text that stayed on this line. A soft wrap
   // can discard a partial word spanning several formatted elements.
-  cursor?.rewind(root);
+  cursor?.rewind(root, true);
   let atom = 0;
   while (atom < line.count) {
     const child = cursor ? cursor.seek(line.starts[atom]) : root;
@@ -436,6 +484,11 @@ export function compose(
       break;
     }
 
+    // AIR gives every mirrored group a separate region on each leaf,
+    // from the outside in. Only the final pass knows which leaves fit.
+    const groups = cursor?.mirrorGroups;
+    const mirrored = child.$eventMirror;
+    const first = atom;
     if (child.$traits.name === "flash.text.engine::GraphicElement") {
       if (cursor) {
         cursor.position++;
@@ -444,6 +497,10 @@ export function compose(
       const height = child.$elementHeight ?? 15;
       line.graphics.set(atom++, { holder: child.$holder, height });
       line.totalAscent = Math.max(line.totalAscent, height);
+      if (groups?.length || mirrored) {
+        addMirrors(line, groups, child, first, atom);
+      }
+
       continue;
     }
 
@@ -506,6 +563,10 @@ export function compose(
       }
 
       atom++;
+    }
+
+    if (groups?.length || mirrored) {
+      addMirrors(line, groups, child, first, atom);
     }
 
     if (run) {

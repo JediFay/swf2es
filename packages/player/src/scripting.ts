@@ -403,7 +403,7 @@ export class Scripting {
   mapTouchToMouse = true;
   /** Where its events keep what dispatch reads and writes (scripting/events.ts's eventFields). */
   eventFields: EventFields | null = null;
-  /** Where Rectangle and Point keep their fields, found by flash/display/BitmapData.ts's geomSlots. */
+  /** Where Rectangle and Point keep their fields, found by geomSlots. */
   geomSlots: GeomSlots | null = null;
   /** The display object the next DisplayObject allocation is for, while the player constructs a timeline child's class. */
   pending: DisplayObject | null = null;

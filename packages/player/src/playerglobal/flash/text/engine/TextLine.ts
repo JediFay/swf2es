@@ -6,8 +6,10 @@ import { apply, invert } from "../../../../display/geometry.js";
 import { TextLineObject } from "../../../../display/textline.js";
 import { listenersChanged } from "../../../../scripting/events.js";
 import type { Scripting } from "../../../../scripting.js";
+import { coerceArgument } from "../../display/InteractiveObject.js";
 import { wordOnLeft } from "./boundaries.js";
 import { ComposedLine, interval } from "./compose.js";
+import { makeRegions } from "./TextLineMirrorRegion.js";
 
 type Value = avm2.Value;
 
@@ -59,6 +61,7 @@ function resetLine(s: Scripting, line: Value, block: Value, data: ComposedLine):
   const display: TextLineObject = line.$display;
   line.$textBlock = block;
   line.$line = data;
+  line.$mirrorRegions = null;
   line.$rawLength = data.end - data.starts[0];
   display.line = data;
   display.invalidate(CONTENT);
@@ -202,6 +205,10 @@ export function makeLine(
     next.$validity = "invalid";
   }
 
+  if (data.mirrors) {
+    makeRegions(s, line, data);
+  }
+
   if (data.graphics) {
     const add = s.rt.publicName("addChild");
     for (const [atom, graphic] of data.graphics) {
@@ -238,6 +245,7 @@ export function textLineNatives(s: Scripting): avm2.Natives {
     declare $lineList: Value;
     declare $next: Value;
     declare $previous: Value;
+    declare $mirrorRegions: Value;
 
     get textBlock(): Value {
       return this.$textBlock;
@@ -249,6 +257,32 @@ export function textLineNatives(s: Scripting): avm2.Natives {
 
     get nextLine(): Value {
       return this.$next;
+    }
+
+    get mirrorRegions(): Value {
+      return this.$mirrorRegions ?? null;
+    }
+
+    getMirrorRegion(value: Value): Value {
+      const mirror = coerceArgument(s, value, "flash.events::EventDispatcher");
+      const regions = this.$mirrorRegions?.$a;
+      // AIR reads the mutable vector directly, even when it is null.
+      if (!regions) {
+        throw s.rt.error("TypeError", 1009);
+      }
+
+      for (let i = 0; i < regions.length; i++) {
+        const region = regions[i];
+        if (!region) {
+          throw s.rt.error("TypeError", 1009);
+        }
+
+        if (region.$mirror === mirror) {
+          return region;
+        }
+      }
+
+      return null;
     }
 
     get validity(): string {
