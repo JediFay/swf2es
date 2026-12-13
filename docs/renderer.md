@@ -613,6 +613,13 @@ point without `RADIAL_FILL`, which its run's other entries would decide
 the program of. An entry whose texture is gone draws nothing, as on the
 GPU.
 
+The CPU checks the size of every filtered layer before reading back any
+pixels. A distant shadow can make a layer much larger than the bitmap.
+The drawer refuses the draw if any output exceeds 32,767 pixels on a
+side or the outputs held together reach 128 MiB, the size of the
+render arena. It converts each output to RGBA in its own buffer and
+drops it at the end of the draw, even if a later layer fails.
+
 In a CPU-only view, the registry keeps a texture's pixels after use.
 Where the CPU shares a view with WebGL, only WebGL takes the registry
 lists. The CPU gets texture removals through `Textures.share` and checks
@@ -763,6 +770,8 @@ to compare the CPU drawer alone with the same draws on worker threads.
 For individual operations,
 `node tests/player/raster-bench.ts --before DIR --runs 7` alternates
 this checkout with a built checkout in `DIR` and compares pixel hashes.
+Use `filtered filtered4` to time a 512 × 512 square with a blur at one
+and four samples a side.
 
 Each change is judged by frame time, not by counts:
 
