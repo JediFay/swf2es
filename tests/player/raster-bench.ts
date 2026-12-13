@@ -4,7 +4,7 @@
 //
 //   node tests/player/raster-bench.ts [--before DIR] [--runs N] [case...]
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 import { withPage } from "./chrome.ts";
 
 const args = process.argv.slice(2);
@@ -31,7 +31,7 @@ async function measure(dir: string | null): Promise<Result[]> {
   const mounts: [string, string][] = dir
     ? ["native", "render", "player"].map((pkg) => [
         `/${pkg}/`,
-        `${resolve(dir, "packages", pkg, "dist")}/`,
+        `${resolve(dir, "packages", pkg, "dist")}${sep}`,
       ])
     : [];
   const { value, exception } = await withPage(
