@@ -28,7 +28,7 @@ one-pixel readback waits for completion. Call counts come from a separate warmed
 frame so instrumentation does not affect timing. These are backend measurements,
 not an ActionScript workload or a game's frame rate. Omit `--gpu` for SwiftShader.
 `--draws`, `--frames` and `--samples` control the workload; `--only` selects a
-comma-separated subset of `static`, `transform`, `material`, `all-changing`,
+comma-separated subset of `static`, `transform`, `matrix`, `material`, `all-changing`,
 `uniforms-repeated`, `program-materials`, `programs`, `bindings`, `attributes`,
 `index-ranges`, `indices-changing`, `indices-uploading`,
 `indices-uploading-bytes`, `states`, `states-enabled`, `states-changing`,
@@ -39,6 +39,7 @@ registers changing, program/target switches and indirect vertex addressing. `bin
 `attributes` switches programs with different active vertex inputs. Every frame
 checks GL errors and context loss. Results are JSON on stdout; progress goes to stderr.
 
+`transform` changes one matrix row per draw and `matrix` changes all four.
 `uniforms-repeated` rewrites the same matrix and material before each draw.
 `program-materials` alternates eight programs, rewriting each program's own material
 on every switch. These exercise value reuse across writes; `all-changing` changes

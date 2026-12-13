@@ -1026,8 +1026,8 @@ export class Code {
   /**
    * The exact sites of the runtime's frames between a SWF's frame and a
    * library's global function it calls by name, `fscommand(...)`, which
-   * reaches it as Runtime.call, then callValue, then the method closure's
-   * wrapper: found by making such a call to a probe of the player's own,
+   * reaches it as Runtime.call, then callValue, then callClosure. Make
+   * such a call to a probe of the player's own to find the sites,
    * so they are this build's, minified or not. Null where the probe does
    * not see them as expected, which no call then matches.
    */
@@ -1042,7 +1042,7 @@ export class Code {
     };
     const holder = { proto: { [avm2.methodKey(0)]: probe } };
     this.s.rt.call(this.s.rt.methodClosure(undefined, holder as never, 0), null);
-    // wholeStack, the probe, the wrapper, callValue, call, then this.
+    // wholeStack, the probe, callClosure, callValue, call, then this.
     const sites = stack === null ? [] : avm2.frameSites(stack);
     const here = sites[0] === undefined || sites[0] === null ? null : avm2.siteScript(sites[0]);
     const chain = sites.slice(2, 5);
