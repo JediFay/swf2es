@@ -1508,8 +1508,6 @@ export class RasterKernel {
 
         offset += held.bytes;
       }
-
-      this.gaps = false;
     }
 
     if (needed !== this.kept || this.keptAt === 0) {
@@ -1524,6 +1522,9 @@ export class RasterKernel {
       this.kept = needed;
     }
 
+    // Only a successful reservation closes the last gap. Otherwise
+    // even an untextured draw must retry shrinking the kept region.
+    this.gaps = false;
     this.refresh();
     const words = this.words;
     const all = new Uint8Array(this.buffer as ArrayBuffer);

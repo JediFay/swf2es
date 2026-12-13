@@ -420,6 +420,33 @@ test("an instance grown past what it keeps is let go of at the next draw far sma
   assert.deepEqual(draw(kernel, target(1, 1), [rectangle(0, 0, 1, 1)]), [WHITE]);
 });
 
+test("a failed reservation still frees a dropped texture on the next untextured draw", () => {
+  const kernel = new RasterKernel();
+  const texture = placed(1, 2400, 2400);
+  assert.deepEqual(draw(kernel, target(1, 1), [textured(texture, 0, 0, 1, 1)]), [placedAt(0, 0)]);
+  assert.ok(kernel.capacity > 16 << 20);
+  kernel.dropTexture(1);
+
+  // The new copy exceeds the instance's 128 MiB limit before its loader runs.
+  const large = { ...texture, width: 8192, height: 8192, pixels: null, load: () => null };
+  const unit = rectangle(0, 0, 1, 1);
+  kernel.begin(target(1, 1));
+  kernel.fill(
+    unit.positions,
+    new Uint32Array(4).fill(WHITE),
+    unit.indices,
+    row(),
+    0,
+    0,
+    null,
+    large,
+  );
+  assert.ok(!kernel.finish(new Uint32Array(1)));
+  assert.equal(kernel.textureBytes, 0);
+  assert.deepEqual(draw(kernel, target(1, 1), [unit]), [WHITE]);
+  assert.ok(kernel.capacity < 16 << 20, kernel.capacity + " bytes");
+});
+
 test("draws just under what an instance keeps keep one instance", () => {
   // 2040 by 2040 texels are 15.9 MiB, which the module's own memory takes past 16: each such
   // draw would else let go of the instance the one before grew, and copy the texture in again.
