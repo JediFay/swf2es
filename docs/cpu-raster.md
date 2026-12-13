@@ -655,6 +655,13 @@ tolerance against the triangles.
   toward the 48 MiB input limit even when cached. Mutable vertices,
   masks, glyphs and blocks under 16 KiB travel with the input, as
   does all geometry for draws on a thread host.
+
+  On a retry without the cache, repeated immutable blocks can still
+  share one copy in the input. This keeps the worker's input
+  self-contained. In the two-fill test in `native-raster-threads.test.ts`
+  the input fell from 49,548 bytes to 24,948 on retry, preserving both
+  transforms. The next draw supplies its own geometry again.
+
   `raster-bench.ts --before DIR geometry` moves 16,384 quads
   (1,152 KiB) over a 32 × 32 bitmap. Alternating builds gave
   458.5 → 428.5 µs a draw in seven runs, 465 → 451.5 over nine.
@@ -802,7 +809,10 @@ tolerance against the triangles.
   or 512,000 bytes across 16 tall ones. Only the tall layout fits the
   3,000,000-byte limit in the regression test. On memory pressure
   the caller can try both layouts without idle copies, even if the
-  first attempt was shared.
+  first attempt was shared. With a Node worker and the normal 128 MiB
+  ceiling, a 4,096 × 1,024 draw of 32,768 full-height triangles was
+  refused with short bands alone. The retry produced the single-thread
+  pixels and the worker took bands of the next draw.
 - What is left, by its ceiling on the avatar: edge setup (two 64-bit
   divisions each time a band reaches a triangle) 5 to 8%; compositeLayer
   four samples at a time along its rows, about 3%; one 256-entry table a channel
