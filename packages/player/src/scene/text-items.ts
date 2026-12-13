@@ -512,8 +512,13 @@ export class TextItems {
   private fontAt(context: CanvasRenderingContext2D, item: DeviceItem, scale: number): void {
     // A previous measurement may have left this shared canvas in RTL.
     // The pen always denotes the left edge, even for an RTL run.
-    context.direction = item.rtl ? "rtl" : "ltr";
-    context.textAlign = "left";
+    if (item.rtl === undefined) {
+      context.direction = "inherit";
+      context.textAlign = "start";
+    } else {
+      context.direction = item.rtl ? "rtl" : "ltr";
+      context.textAlign = "left";
+    }
     context.font = cssFont(item.family, item.size * scale, item.bold, item.italic);
     context.letterSpacing = `${item.letterSpacing * scale}px`;
   }
