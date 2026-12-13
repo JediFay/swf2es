@@ -790,13 +790,19 @@ tolerance against the triangles.
   slower and the avatar no faster. EXACT draws keep one sample at a
   time, which the unit tests and `tests/fuzz/raster.ts` hold the rows
   to.
-- **Taller bands for draws drawn alone** (done): 256K samples, not 64K,
-  where no thread shares the draw, so that a triangle's edges and planes
-  are set up in fewer bands: 6% on the avatar alone, 10% on the readback
-  scene (the avatar alone 92 ms). A draw out of memory in them, as one of
-  many layers nested runs out four times as soon, is drawn again in the
-  shorter ones. Shared draws keep 64K, which share out
-  evenly.
+- **Taller bands for draws on the caller alone.** With 256K samples
+  per band, a triangle's edges and planes are set up in fewer bands.
+  This saved 6% on the avatar (92 ms) and 10% on the readback scene.
+  Shared draws use 64K bands to divide the work more evenly.
+
+  Short bands need less space for the samples of nested layers. Tall
+  bands need fewer references to triangles that span many rows. For
+  8,000 full-height triangles on a 4,096 × 64 bitmap at four samples
+  a side, the references take 2,048,000 bytes across 64 short bands
+  or 512,000 bytes across 16 tall ones. Only the tall layout fits the
+  3,000,000-byte limit in the regression test. On memory pressure
+  the caller can try both layouts without idle copies, even if the
+  first attempt was shared.
 - What is left, by its ceiling on the avatar: edge setup (two 64-bit
   divisions each time a band reaches a triangle) 5 to 8%; compositeLayer
   four samples at a time along its rows, about 3%; one 256-entry table a channel
@@ -1523,10 +1529,10 @@ Decided on 2026-12-05:
 7. **Memory.** The CPU backend runs in a wasm instance of its own,
    with its own 128 MiB ceiling apart from the tessellators'.
    `drawAlone` halves n only to fit the texture limit. At memory
-   pressure the kernel tries shorter bands, then gives up idle
-   texture and geometry copies. It keeps n throughout. A draw
-   that still cannot fit is refused. An automatic view can run
-   the plan on WebGL.
+   pressure the kernel can give up idle texture and geometry
+   copies and try both band heights (section 4). It keeps n
+   throughout. A draw that still cannot fit is refused. An
+   automatic view can run the plan on WebGL.
 8. **Tolerances are set on SwiftShader,** as CI has only SwiftShader;
    other GPUs are reported, not failed (section 5).
 9. **The main-thread budget and the heuristic's thresholds** come from
