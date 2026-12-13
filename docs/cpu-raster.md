@@ -655,6 +655,13 @@ tolerance against the triangles.
   toward the 48 MiB input limit even when cached. Mutable vertices,
   masks, glyphs and blocks under 16 KiB travel with the input, as
   does all geometry for draws on a thread host.
+
+  On a retry without the cache, repeated immutable blocks can still
+  share one copy in the input. This keeps the worker's input
+  self-contained. In the two-fill test in `native-raster-threads.test.ts`
+  the input fell from 49,548 bytes to 24,948 on retry, preserving both
+  transforms. The next draw supplies its own geometry again.
+
   `raster-bench.ts --before DIR geometry` moves 16,384 quads
   (1,152 KiB) over a 32 × 32 bitmap. Alternating builds gave
   458.5 → 428.5 µs a draw in seven runs, 465 → 451.5 over nine.
@@ -726,6 +733,31 @@ tolerance against the triangles.
   The node bench now times the whole call for a direct draw and hashes
   the resulting rectangle on any thread count. Its earlier snapshot
   timings end before composition. The tick includes both in every run.
+- **Filter scratch space.** A filtered output already owns its ARGB
+  buffer. The conversion to RGBA for a texture or a snapshot uses that
+  buffer in place. A displacement map can be a single colour spanning
+  millions of pixels. Only the intersection of the map with the output
+  is converted to ARGB. A 6 × 5 layer reading a solid 1,024 × 1,024 map
+  converts at most 120 bytes, down from 4 MiB.
+
+  Multiple filtered layers can cover the same pixel. To count it once,
+  visit rectangles by left edge and keep the furthest right edge seen
+  on each row. This takes 2 KiB of row storage at 512 × 512 plus the
+  rectangle indices, replacing a 256 KiB mask on every draw. Both
+  scratch arrays are reused until idle release.
+
+  Medians in ms for `raster-bench.ts` in the same Chrome. Each pair
+  compares the change alone, with the same pixel digest before and
+  after. The last row measures the whole draw of six overlapping
+  256 × 256 blurred squares in a 512 × 512 bitmap.
+
+  | Case | Change | 7 alternating pairs | 9 alternating pairs |
+  | --- | --- | ---: | ---: |
+  | `filtered` | 512 × 512 blur, in-place conversion | 5.070 → 4.649 | 4.861 → 4.558 |
+  | `filtered4` | Same at four samples a side | 24.738 → 24.388 | 24.679 → 24.340 |
+  | `map` | 32 × 32 square shifted one pixel by the large map | 0.607 → 0.054 | 0.616 → 0.054 |
+  | `overlap` | Count the union by row | 7.363 → 7.153 | 7.330 → 7.169 |
+
 - Threads, where the host gives them (slice 5e): see below.
 - SIMD where the profile says, not along spans. The plan was 4-lane
   kernels along a span (constant spans as 128-bit stores, source-over four
@@ -765,13 +797,22 @@ tolerance against the triangles.
   slower and the avatar no faster. EXACT draws keep one sample at a
   time, which the unit tests and `tests/fuzz/raster.ts` hold the rows
   to.
-- **Taller bands for draws drawn alone** (done): 256K samples, not 64K,
-  where no thread shares the draw, so that a triangle's edges and planes
-  are set up in fewer bands: 6% on the avatar alone, 10% on the readback
-  scene (the avatar alone 92 ms). A draw out of memory in them, as one of
-  many layers nested runs out four times as soon, is drawn again in the
-  shorter ones. Shared draws keep 64K, which share out
-  evenly.
+- **Taller bands for draws on the caller alone.** With 256K samples
+  per band, a triangle's edges and planes are set up in fewer bands.
+  This saved 6% on the avatar (92 ms) and 10% on the readback scene.
+  Shared draws use 64K bands to divide the work more evenly.
+
+  Short bands need less space for the samples of nested layers. Tall
+  bands need fewer references to triangles that span many rows. For
+  8,000 full-height triangles on a 4,096 × 64 bitmap at four samples
+  a side, the references take 2,048,000 bytes across 64 short bands
+  or 512,000 bytes across 16 tall ones. Only the tall layout fits the
+  3,000,000-byte limit in the regression test. On memory pressure
+  the caller can try both layouts without idle copies, even if the
+  first attempt was shared. With a Node worker and the normal 128 MiB
+  ceiling, a 4,096 × 1,024 draw of 32,768 full-height triangles was
+  refused with short bands alone. The retry produced the single-thread
+  pixels and the worker took bands of the next draw.
 - What is left, by its ceiling on the avatar: edge setup (two 64-bit
   divisions each time a band reaches a triangle) 5 to 8%; compositeLayer
   four samples at a time along its rows, about 3%; one 256-entry table a channel
@@ -792,7 +833,8 @@ A large draw's bands are drawn on threads besides the caller's
 them: `nodeRasterThreads()` from `@swf2es/player-hosts/node` (worker
 threads), `webRasterThreads()` from `@swf2es/player-hosts/workers` (module
 Web Workers, from the workers' tree). By default one fewer than the cores,
-3 at most; the option names any count.
+3 at most. An explicit count is rounded down. A negative count or
+one outside the safe integer range starts no threads.
 
 - **One instance per thread, the same binary.** Each thread runs
   `serveRasterThread` with an instance of the `render` module of its own:
@@ -820,13 +862,27 @@ Web Workers, from the workers' tree). By default one fewer than the cores,
   as a draw alone is; a thread missing a texture the draw names claims no
   band; a host that cannot start a thread (no `Worker` in that scope, a
   policy that refuses one) leaves the kernel drawing alone.
+- **Late replies and failures.** The claim word has 15 bits for the
+  sequence number. At wrap, after 32,768 shared draws, the caller
+  replaces the control block. An old worker still waiting to claim its
+  first band can no longer claim one using a stale texture table.
+  A failed post retires that worker. The caller still waits for the
+  other workers' claims and draws any missing bands. A stalled pool
+  stays out of retries as well. Node keeps a worker alive until it
+  replies to the startup ping, then calls `unref()`. Destroying the
+  drawer settles a pending `startThreads()` even if a worker never
+  answers.
 - **Textures shared once.** A texture a draw names is copied into shared
   memory when it is first named or changes (keyed by id, generation and
   version, as the GPU's uploads), and each thread keeps its own instance
   copy as the caller's kernel does; a texture dropped is dropped on the
-  threads with the next draw. A bitmap that changes every frame and is used
-  as a fill is copied once a frame, as a GPU uploads it once: the bench's
-  128 by 128 one adds 64 KB a draw.
+  threads with the next shared draw. This includes copies evicted to
+  meet the shared memory limit. Otherwise a private copy can outlive
+  the entry that would tell the worker when to drop it. Alternating
+  two 2,048 × 2,049 bitmaps in a worker now leaves 16,785,408 bytes of
+  texture data after each draw, down from 33,570,816. A 128 × 128
+  bitmap that changes every frame adds 64 KiB to the shared input
+  each frame it is used as a fill.
 - **What textures cost.** A texture a shared draw names is held up to
   3 + N times with N threads: the registry's pixels, the caller's
   instance's copy, the shared copy, and one in each thread's instance; and
@@ -846,7 +902,7 @@ Web Workers, from the workers' tree). By default one fewer than the cores,
   64K took 5% longer shared, one of 256K half the time. The threads start
   with the first draw that large, or ahead by `startThreads()`, and draw from
   the first draw after they have answered; they live as long as the drawer,
-  end on `destroy()`, and do not keep node running.
+  and end on `destroy()`. Once ready, they let node exit.
 - **No shared memory, one thread.** BitmapData's draws are synchronous, so
   the caller must block for the threads' bands, which needs SharedArrayBuffer:
   a browser gives it only to a cross-origin-isolated page. Elsewhere no
@@ -978,6 +1034,25 @@ rest of the draw at 0, which the cases hold with none past 3. The budget
 counts channels against pixels, as the share in `raster-filters.ts` does:
 1 outlying channel for each 1,000 pixels, so 1 in 4,000 of the channels.
 `raster-filters.ts` asserts its random chains' bounds itself.
+
+**Filter borders.** A shape's convolution or displacement can address
+one more column and row than fits in a layer at the texture limit.
+Keep that extra pixel in the logical box for sampling, wrapping and
+clamping. WebGL rounds each texture side up to a multiple of 16 through
+128, then 128. The extra pixel reads clear in the unused margin or
+repeats the last texel where the layer fills the texture. Only the
+part inside the layer is written. All 105 unpadded probes in
+`raster-filters.ts` matched both SwiftShader and a Radeon RX 7900 XTX
+at one, two and four samples a side.
+
+When the object itself misses the destination, the layer's padding
+can still reach it. The two insets can then leave a box of zero or
+negative width or height. Keep the colour around a displacement and
+the convolution taps within reach. In two local comparisons against
+SwiftShader, all 3,024 placements of a square and 3,600 further
+placements including filter chains matched exactly. The player test
+in `tests/unit/player/cpu/drawer.test.ts` keeps the edge colour and
+clamped bias cases on both sides of the target.
 
 **Findings for WebGL**, from checking the CPU against it:
 
@@ -1272,7 +1347,12 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   rect, its fraction kept, and then clamps. Within the rect but past the
   bitmap a corner is 0, and where the map is not the pixel keeps its own.
   The output is a new buffer, so a source, map and destination that are
-  one bitmap read as they were. The kernel sums the place as ints where
+  one bitmap read as they were. Before asking for a map's pixels,
+  `applyFilter` checks whether it overlaps the part of the source rect
+  that reaches the destination. This leaves an unused map on the GPU
+  or in the library. It borrows shared source and map pixels for
+  reading, so the first write still pays for making a private copy.
+  The kernel sums the place as ints where
   every place of a tile stays within one, which the f64 gives exactly
   (15.4 to 10.3 ns a pixel). A tile's block of the source is, along each
   axis, the bitmap's places the rect holds or a window of the places the
@@ -1459,10 +1539,10 @@ Decided on 2026-12-05:
 7. **Memory.** The CPU backend runs in a wasm instance of its own,
    with its own 128 MiB ceiling apart from the tessellators'.
    `drawAlone` halves n only to fit the texture limit. At memory
-   pressure the kernel tries shorter bands, then gives up idle
-   texture and geometry copies. It keeps n throughout. A draw
-   that still cannot fit is refused. An automatic view can run
-   the plan on WebGL.
+   pressure the kernel can give up idle texture and geometry
+   copies and try both band heights (section 4). It keeps n
+   throughout. A draw that still cannot fit is refused. An
+   automatic view can run the plan on WebGL.
 8. **Tolerances are set on SwiftShader,** as CI has only SwiftShader;
    other GPUs are reported, not failed (section 5).
 9. **The main-thread budget and the heuristic's thresholds** come from
@@ -1567,6 +1647,26 @@ Decided on 2026-12-05:
     limit can be named so both draw at the same samples) and
     `drainsRegistries` (true where the CPU backend is the view's only one)
     are options.
+
+    A filtered layer can exceed the target by its padding. A 20 × 20
+    draw with a distant shadow once asked for 1,073,479,696 words of
+    scratch. Before reading back a source, refuse any filtered output
+    past 32,768 samples or 32,767 pixels on either axis and any set
+    of outputs reaching 128 MiB together. The draw needs room for
+    these textures in the raster instance. Drop JS references to
+    borrowed pixels and filtered outputs when the draw ends, including
+    on a refusal or exception. Idle release also covers filter memory
+    and shared buffers left after a lost raster instance.
+
+    A texture id, generation and version identify the pixels only
+    within one registry. The backend drops its copies and gradient
+    ramps when the registry changes. A single-entry `WeakSet` checks
+    the registry's identity. A `WeakRef` kept each discarded registry
+    alive for the rest of the JS job. In a synchronous loop creating
+    and destroying 4, 8 and 16 views with a 1 MiB upload each, the
+    extra array buffer bytes after collection went from 4, 8 and
+    16 MiB to zero in each case. `CpuDrawer.destroy()` also releases
+    the view itself. A subsequent draw creates a fresh view.
 15. **Unsupported draws come back clear and are counted** (1c, 1d):
     `unsupported` counts draws `supports` refused and draws whose device
     text was left out; `refused` counts draws the kernel could not take,
