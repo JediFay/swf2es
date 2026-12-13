@@ -129,7 +129,7 @@ export function eventDispatcherNatives(s: Scripting): avm2.Natives {
   class EventDispatcherNatives {
     /** The IEventDispatcher a composed dispatcher stands in for, as events' target. */
     declare $target: Value;
-    declare $listeners: Map<string, Listener[]> | undefined;
+    declare $listeners: Map<string, Listener[]> | null | undefined;
     declare $display: AsObject | undefined;
 
     "flash.events:EventDispatcher::ctor"(target: Value): void {

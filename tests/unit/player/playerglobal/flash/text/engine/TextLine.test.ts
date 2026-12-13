@@ -6,6 +6,7 @@ import {
   builtinLibrary,
   playerglobalLibrary,
 } from "../../../../../../../packages/player/dist/playerglobal/index.js";
+import { heard } from "../../../../../../../packages/player/dist/scripting/events.js";
 import { Scripting } from "../../../../../../../packages/player/dist/scripting.js";
 
 async function runtime() {
@@ -39,6 +40,30 @@ test("a removal callback can release the line before the one being recreated", a
   rt.callProperty(block, release, first, first);
   assert.ok(rt.getProperty(block, rt.publicName("firstInvalidLine")) === last);
   assert.equal(rt.getProperty(last, rt.publicName("validity")), "invalid");
+});
+
+test("a listener added to a mirror after layout is heard on the line and its children", async () => {
+  const rt = await runtime();
+  const mirror = rt.construct(rt.classNamed("flash.events::EventDispatcher"));
+  const format = rt.construct(rt.classNamed("flash.text.engine::ElementFormat"));
+  const text = rt.construct(rt.classNamed("flash.text.engine::TextElement"), "a", format, mirror);
+  const block = rt.construct(rt.classNamed("flash.text.engine::TextBlock"), text);
+  const line = rt.callProperty(block, rt.publicName("createTextLine"));
+  const child = rt.construct(rt.classNamed("flash.display::Sprite"));
+  const add = rt.publicName("addChild");
+  rt.callProperty(line, add, child);
+  assert.equal(heard(child, "added"), false);
+
+  const listener = { $f: () => {} };
+  rt.callProperty(mirror, rt.publicName("addEventListener"), "added", listener);
+  assert.equal(heard(line, "added"), true);
+  assert.equal(heard(child, "added"), true);
+
+  rt.callProperty(block, rt.publicName("recreateTextLine"), line);
+  rt.callProperty(line, add, child);
+  assert.equal(heard(child, "added"), true);
+  rt.callProperty(mirror, rt.publicName("removeEventListener"), "added", listener);
+  assert.equal(heard(child, "added"), false);
 });
 
 test("a graphic assigned its own holder reports #2024 after detaching the old child", async () => {
