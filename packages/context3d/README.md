@@ -170,9 +170,9 @@ again with them in `derivatives` once they do. AIR's rules hold: no output writt
 wrote it, or, with no `els`, where it was before the `if`. `od` writes the
 depth, clamped by the depth buffer. AIR's indirect reads reach the first 128
 vertex constants in every version and read 0 past them, so a program's bank
-stays `vc[128]`, indexed as AGAL 1's is; constants past it are uniforms of their
-own. Fragment programs have no indirect reads (#3639). AIR reads `iid` from
-vertex stream 15. In every version `sne` compares, two constant operands are
+stays `vc[128]`. Higher registers are addressed directly. Fragment programs have
+no indirect reads (#3639). AIR reads `iid` from vertex stream 15. In every
+version `sne` compares, two constant operands are
 refused (#3625, as are `kil`, `ddx` and `ddy` of a constant), each colour output
 is written once (#3744) from `oc0` up without gaps (#3775), and samplers take
 the four wraps and any format, which a draw then checks.
@@ -377,8 +377,17 @@ indirectly addressed vertex constants are uploaded as one bank after a write.
 Switching programs or targets preserves those versions, while successful program
 replacement resets them. Direct registers also retain their last uploaded float32
 bits, so rewriting equal values or restoring a program's material needs no upload.
-Signed zero and NaN payloads are compared exactly. Version and value
-arrays retain at most 3,744 bytes per program and are released on disposal;
-the context's two banks retain another 1,248 bytes of versions together.
-Shader translation and arithmetic are unchanged. See the
+Signed zero and NaN payloads are compared exactly. A draw skips the register
+scan for a shader stage with no writes since the program last drew. A draw
+inside a setter still sees the values written so far.
+
+The WebGL backend puts direct constants in a uniform array in register order.
+Each run of adjacent changed registers takes one `uniform4fv` call from the
+existing bank. Gaps in the shader's register list and unchanged values break a
+run. A driver can still give an optimized-out read a location within the active
+array prefix. Standalone `translate()` keeps its named uniforms.
+
+Version and value arrays cost 24 bytes per register through each stage's
+highest direct register, up to 10,800 bytes per program. Disposal releases
+them. The two context banks retain 3,600 bytes of versions together. See the
 [backend benchmark](../../tests/context3d/README.md) for upload counts and timings.
