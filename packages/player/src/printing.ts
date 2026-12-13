@@ -6,8 +6,10 @@ import type { Library } from "./display/timeline.js";
 import type { Drawer } from "./hosts.js";
 
 // Keep the spooled canvases bounded even if a script never sends the job.
-const MAX_PIXELS = 32 * 1024 * 1024;
+export const MAX_PIXELS = 32 * 1024 * 1024;
+export const MAX_PAGES = 256;
 export const MAX_PPI = 144;
+export const A4 = { width: 595, height: 842 };
 
 export interface Sheet {
   width: number;
@@ -18,13 +20,10 @@ interface Page extends Sheet {
   canvas: HTMLCanvasElement;
 }
 
-/** A different frame is a timeline image. Neither seek the live clip nor run its scripts. */
-function frameOf(d: DisplayObject, frame: number): DisplayObject {
-  if (!(d instanceof MovieClip) || frame <= 0 || frame === d.currentFrame) {
-    return d;
-  }
-
-  const { characters, root, classes, fonts, version } = d.library;
+// Imported clips resolve their own character IDs. Keep their libraries,
+// including cycles, without carrying over any live script or audio hooks.
+function printLibrary(source: Library, seen?: Map<Library, Library>): Library {
+  const { characters, root, classes, fonts, version } = source;
   const library: Library = {
     characters,
     root,
@@ -37,9 +36,20 @@ function frameOf(d: DisplayObject, frame: number): DisplayObject {
     uncaught: null,
     removing: null,
   };
-  const clip = new MovieClip(d.timeline, library);
-  clip.gotoFrame(frame);
-  return clip;
+
+  if (!source.origins) {
+    seen?.set(source, library);
+    return library;
+  }
+
+  seen ??= new Map();
+  seen.set(source, library);
+  library.origins = new Map();
+  for (const [character, origin] of source.origins) {
+    library.origins.set(character, seen.get(origin) ?? printLibrary(origin, seen));
+  }
+
+  return library;
 }
 
 // A dialog may stay open after print() returns. A second request must
@@ -58,7 +68,28 @@ export class PrintDocument {
   private readonly pages: Page[] = [];
   private pixels = 0;
 
+  // A legacy job can visit all the frames twice. Share only the script-free
+  // library, never the display list or the live playhead.
+  private source?: Library;
+  private copy?: Library;
+
   constructor(private readonly copies: number) {}
+
+  /** A different frame is a timeline image. Neither seek the live clip nor run its scripts. */
+  frameOf(d: DisplayObject, frame: number): DisplayObject {
+    if (!(d instanceof MovieClip) || frame <= 0 || frame === d.currentFrame) {
+      return d;
+    }
+
+    if (!this.copy || this.source !== d.library) {
+      this.source = d.library;
+      this.copy = printLibrary(d.library);
+    }
+
+    const clip = new MovieClip(d.timeline, this.copy);
+    clip.gotoFrame(frame);
+    return clip;
+  }
 
   add(
     drawer: Drawer,
@@ -68,10 +99,16 @@ export class PrintDocument {
     frame: number,
     ppi: number,
     bitmap: boolean,
+    // AS3 crops in local coordinates. AS2 crops after scaling, and the
+    // older print actions fit each selected box at a uniform scale.
+    placement: "local" | "screen" | number = "local",
   ): boolean {
     const scale = Math.max(1, ppi) / 72;
-    const a = scale * sprite.scaleX;
-    const d = scale * sprite.scaleY;
+    const a = scale * (typeof placement === "number" ? placement : sprite.scaleX);
+    const d = scale * (typeof placement === "number" ? placement : sprite.scaleY);
+    const cropX = placement === "screen" ? scale : a;
+    const cropY = placement === "screen" ? scale : d;
+
     if (area && !(area.width > 0 && area.height > 0)) {
       area = null;
     }
@@ -79,15 +116,15 @@ export class PrintDocument {
     // One point per unscaled pixel. Align the selected rectangle to the
     // top left and crop to the sheet, without stretching it to fit.
     const width = Math.ceil(
-      Math.min(sheet.width * scale, area ? area.width * Math.abs(a) : Infinity),
+      Math.min(sheet.width * scale, area ? area.width * Math.abs(cropX) : Infinity),
     );
     const height = Math.ceil(
-      Math.min(sheet.height * scale, area ? area.height * Math.abs(d) : Infinity),
+      Math.min(sheet.height * scale, area ? area.height * Math.abs(cropY) : Infinity),
     );
     if (
       !(width > 0 && height > 0) ||
       (this.pixels + width * height) * this.copies > MAX_PIXELS ||
-      (this.pages.length + 1) * this.copies > 256
+      (this.pages.length + 1) * this.copies > MAX_PAGES
     ) {
       return false;
     }
@@ -102,10 +139,10 @@ export class PrintDocument {
       return false;
     }
 
-    const tx = (a < 0 ? width : 0) - (area?.x ?? 0) * a;
-    const ty = (d < 0 ? height : 0) - (area?.y ?? 0) * d;
+    const tx = (cropX < 0 ? width : 0) - (area?.x ?? 0) * cropX;
+    const ty = (cropY < 0 ? height : 0) - (area?.y ?? 0) * cropY;
     const pixels = drawer.snapshot(
-      frameOf(sprite, frame),
+      this.frameOf(sprite, frame),
       { a, b: 0, c: 0, d, tx, ty },
       width,
       height,

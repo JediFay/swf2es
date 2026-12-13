@@ -209,7 +209,9 @@ export class Avm1Pointer implements Pointer {
     if (type === "move") {
       this.avm1.clipEvent(ClipEvent.mouseMove);
     } else if ((p.button ?? 0) === 0) {
-      this.avm1.clipEvent(type === "down" ? ClipEvent.mouseDown : ClipEvent.mouseUp);
+      this.avm1.printing.gesture(() =>
+        this.avm1.clipEvent(type === "down" ? ClipEvent.mouseDown : ClipEvent.mouseUp),
+      );
     }
   }
 
@@ -368,7 +370,11 @@ export class Avm1Pointer implements Pointer {
       this.redraws++;
     }
 
-    this.send(events);
+    if (left && type !== "move") {
+      this.avm1.printing.gesture(() => this.send(events));
+    } else {
+      this.send(events);
+    }
 
     // After the input and what it ran, as Ruffle resets the focus's highlight; a rectangle
     // hidden so draws again, a move included.

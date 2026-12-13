@@ -98,7 +98,7 @@ import {
 import { movieClipLoaderClass } from "./globals/MovieClipLoader.js";
 import { cameraClass, microphoneClass, netStreamClass, videoClass } from "./globals/media.js";
 import { netConnectionClass, Remoting } from "./globals/NetConnection.js";
-import { printJobClass } from "./globals/PrintJob.js";
+import { Avm1Printing } from "./globals/PrintJob.js";
 import { type FocusState, selectionObject } from "./globals/Selection.js";
 import { sharedObjectClass } from "./globals/SharedObject.js";
 import { soundClass } from "./globals/Sound.js";
@@ -456,6 +456,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly dropTargets = new WeakMap<DisplayObject, DisplayObject | null>();
   /** The keys, the pointer's buttons and Key's and Mouse's listeners. */
   readonly input = new Avm1Input(this);
+  readonly printing = new Avm1Printing(this);
   /** The focus, what Tab moves it through and Selection's listeners. */
   readonly focusTracker = new FocusTracker(this);
   readonly url: string;
@@ -597,6 +598,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       loadVariables: (into, url, form) => this.loadVariables(into as DisplayObject, url, form),
       loadMovie: (into, url, form) =>
         this.loadMovie(typeof into === "number" ? into : (into as DisplayObject), url, form),
+      printMovie: (target, box, bitmap, v) => this.printing.printMovie(target, box, bitmap, v),
       fsCommand: (command, args) => {
         if (options.fsCommand === undefined) {
           this.fsCommand(command);
@@ -747,7 +749,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       movieClipLoaderClass(this, this.swfVersion),
       avm1.DONT_ENUM,
     );
-    realm.global.define("PrintJob", printJobClass(realm), avm1.DONT_ENUM);
+    realm.global.define("PrintJob", this.printing.printJobClass(), avm1.DONT_ENUM);
     const menus = contextMenuClasses(realm);
     realm.global.define("ContextMenu", menus.ContextMenu, avm1.DONT_ENUM);
     realm.global.define("ContextMenuItem", menus.ContextMenuItem, avm1.DONT_ENUM);
@@ -1683,7 +1685,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
           }
 
           chosen = true;
-          run(() => this.callback(item, "onSelect", [menu.owner, item]));
+          this.printing.gesture(() =>
+            run(() => this.callback(item, "onSelect", [menu.owner, item])),
+          );
         },
       })),
     };
