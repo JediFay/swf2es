@@ -10,11 +10,14 @@ import { baselinePosition, deviceFamily, faceMetrics } from "./metrics.js";
 
 type Element = avm2.AsObject;
 
+type MirrorSpan = { element: Element; first: number; end: number };
+
 type LineRun = DeviceItem & { firstAtom: number };
 
 export class ComposedLine implements LineDrawing {
   readonly runs: LineRun[] = [];
   words?: number[];
+  mirrors?: MirrorSpan[];
   earlier?: number;
   before?: number;
   after?: number;
@@ -89,6 +92,8 @@ export class Cursor {
   private readonly views?: Map<Element, number>;
   private chains?: Map<Element, Element>;
   private group: Element;
+  private collectMirrors = false;
+  mirrorGroups?: Element[];
   private index = 0;
   private base = 0;
   private lastInk = -1;
@@ -106,7 +111,12 @@ export class Cursor {
     }
   }
 
-  rewind(root: Element): void {
+  rewind(root: Element, collectMirrors = false): void {
+    this.collectMirrors = collectMirrors;
+    if (collectMirrors && root.$eventMirror) {
+      this.mirrorGroups = [root];
+    }
+
     this.group = root;
     this.parents.length = 0;
     this.index = this.base = this.position = this.work = 0;
@@ -154,6 +164,10 @@ export class Cursor {
           return null;
         }
 
+        if (group.$eventMirror && this.mirrorGroups) {
+          this.mirrorGroups.pop();
+        }
+
         this.base = this.parents.pop();
         this.index = this.parents.pop();
         this.group = this.parents.pop();
@@ -165,12 +179,14 @@ export class Cursor {
         // A shared subtree may be reached through thousands of nested
         // single-child groups. Cross each such chain once per composition.
         const head = child;
-        while (child.$elements?.length === 1) {
+        while (child.$elements?.length === 1 && !child.$eventMirror) {
           child = this.chains?.get(child) ?? child.$elements[0];
         }
 
-        this.chains ??= new Map();
-        this.chains.set(head, child);
+        if (head !== child) {
+          this.chains ??= new Map();
+          this.chains.set(head, child);
+        }
       }
 
       if (child.$elements) {
@@ -185,6 +201,11 @@ export class Cursor {
         }
 
         if (child.$elements.length) {
+          if (this.collectMirrors && child.$eventMirror) {
+            this.mirrorGroups ??= [];
+            this.mirrorGroups.push(child);
+          }
+
           this.parents.push(group, this.index, this.base);
           this.group = child;
           this.base = this.position;
@@ -214,6 +235,79 @@ export class Cursor {
 
     return null;
   }
+}
+
+// Group depth times leaf count can dwarf the actual text. In node,
+// 65,536 regions and their rectangles retain about 16 MiB. Refuse a
+// larger line before publishing it with an incomplete region vector.
+const MAX_REGIONS = 65536;
+
+function addMirrors(
+  line: ComposedLine,
+  groups: Element[] | undefined,
+  child: Element,
+  first: number,
+  end: number,
+): boolean {
+  // Trailing spaces and hard breaks have atoms but no mirror area.
+  if (line.edges[first] >= line.width) {
+    return true;
+  }
+
+  line.mirrors ??= [];
+  const regions = line.mirrors;
+  if (regions.length + (groups?.length ?? 0) + (child.$eventMirror ? 1 : 0) > MAX_REGIONS) {
+    return false;
+  }
+
+  if (groups) {
+    for (let i = 0; i < groups.length; i++) {
+      regions.push({ element: groups[i], first, end });
+    }
+  }
+
+  if (child.$eventMirror) {
+    regions.push({ element: child, first, end });
+  }
+
+  return true;
+}
+
+/** REMOVED handlers can change the mirrors after layout. Walk just
+ * the leaves that fit, keeping the positions already measured. */
+export function refreshMirrors(block: Element, line: ComposedLine): boolean {
+  line.mirrors = undefined;
+  const root = block.$content;
+  if (!root || !line.count) {
+    return true;
+  }
+
+  if (!root.$elements) {
+    return !root.$eventMirror || addMirrors(line, undefined, root, 0, line.count);
+  }
+
+  const cursor = new Cursor(root, block);
+  cursor.rewind(root, true);
+  let atom = 0;
+  while (atom < line.count) {
+    const child = cursor.seek(line.starts[atom]);
+    if (!child) {
+      return !cursor.exhausted;
+    }
+
+    cursor.position += contentLength(child);
+    const first = atom;
+    while (atom < line.count && line.starts[atom] < cursor.position) {
+      atom++;
+    }
+
+    const groups = cursor.mirrorGroups;
+    if ((groups?.length || child.$eventMirror) && !addMirrors(line, groups, child, first, atom)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 const mark = /\p{Mark}/u;
@@ -249,7 +343,12 @@ function atomEnd(text: string, start: number, code: number): number {
   return end;
 }
 
-export type Composition = ComposedLine | "complete" | "insufficientWidth" | "unformatted";
+export type Composition =
+  | ComposedLine
+  | "complete"
+  | "insufficientWidth"
+  | "unformatted"
+  | "tooManyRegions";
 
 export function compose(
   block: Element,
@@ -431,7 +530,8 @@ export function compose(
 
   // Only allocate runs for text that stayed on this line. A soft wrap
   // can discard a partial word spanning several formatted elements.
-  cursor?.rewind(root);
+  const mirrors = block.$hasMirrors !== false;
+  cursor?.rewind(root, mirrors);
   let atom = 0;
   let baselineSize = 0;
   while (atom < line.count) {
@@ -440,6 +540,11 @@ export function compose(
       break;
     }
 
+    // AIR gives every mirrored group a separate region on each leaf,
+    // from the outside in. Only the final pass knows which leaves fit.
+    const groups = cursor?.mirrorGroups;
+    const mirrored = mirrors && child.$eventMirror;
+    const first = atom;
     if (child.$traits.name === "flash.text.engine::GraphicElement") {
       if (cursor) {
         cursor.position++;
@@ -448,6 +553,10 @@ export function compose(
       const height = child.$elementHeight ?? 15;
       line.graphics.set(atom++, { holder: child.$holder, height });
       line.totalAscent = Math.max(line.totalAscent, height);
+      if ((groups?.length || mirrored) && !addMirrors(line, groups, child, first, atom)) {
+        return "tooManyRegions";
+      }
+
       continue;
     }
 
@@ -515,6 +624,10 @@ export function compose(
       }
 
       atom++;
+    }
+
+    if ((groups?.length || mirrored) && !addMirrors(line, groups, child, first, atom)) {
+      return "tooManyRegions";
     }
 
     if (run) {

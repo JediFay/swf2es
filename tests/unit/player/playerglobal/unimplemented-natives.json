@@ -242,16 +242,8 @@
     "natives": [
       "flash.text.engine::TextBlock#dump",
       "flash.text.engine::TextLine#dump",
-      "flash.text.engine::TextLine#get:mirrorRegions",
       "flash.text.engine::TextLine#getAtomBidiLevel",
-      "flash.text.engine::TextLine#getAtomTextRotation",
-      "flash.text.engine::TextLine#getMirrorRegion",
-      "flash.text.engine::TextLineMirrorRegion#get:bounds",
-      "flash.text.engine::TextLineMirrorRegion#get:element",
-      "flash.text.engine::TextLineMirrorRegion#get:mirror",
-      "flash.text.engine::TextLineMirrorRegion#get:nextRegion",
-      "flash.text.engine::TextLineMirrorRegion#get:previousRegion",
-      "flash.text.engine::TextLineMirrorRegion#get:textLine"
+      "flash.text.engine::TextLine#getAtomTextRotation"
     ]
   },
   "authoring": {
