@@ -994,36 +994,46 @@ function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<str
       add("texUploads");
     }
   });
-  // Pixels brought back from the GPU, each a wait for it to finish; the
-  // bench's own wait, a single pixel, is not the player's.
   wrap(
     gl,
     "readPixels",
     (args, ms) => {
-      const pixels = (args[2] as number) * (args[3] as number);
-      if (pixels > 1) {
-        add("readbacks");
-        add("readbackPixels", pixels);
-        add("readbackMs", ms);
-      }
+      add("readbacks");
+      add("readbackPixels", (args[2] as number) * (args[3] as number));
+      add("readbackMs", ms);
     },
     true,
   );
 
-  // Count each bitmap draw once. The CPU drawer declines drawInto,
-  // then the player takes its snapshot. The stage is never counted.
+  // Count each bitmap draw once, at the samples drawAlone can fit.
+  // A declined drawInto is counted when the player takes its snapshot.
+  const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+  const samples = (width: number, height: number, n: number) => {
+    const side = Math.max(width, height);
+    if (side > limit) {
+      return;
+    }
+
+    while (n > 1 && side * n > limit) {
+      n /= 2;
+    }
+
+    add("bitmapSamples", width * height * n * n);
+  };
   const into = drawer.drawInto.bind(drawer);
   drawer.drawInto = (...args) => {
     const drawn = into(...args);
     if (drawn) {
-      add("bitmapSamples", args[5] * args[6] * args[7] ** 2);
+      samples(args[5], args[6], args[7]);
     }
 
     return drawn;
   };
-  wrap(drawer, "snapshot", (args) => {
-    add("bitmapSamples", (args[2] as number) * (args[3] as number) * (args[4] as number) ** 2);
-  });
+  const snapshot = drawer.snapshot.bind(drawer);
+  drawer.snapshot = (...args) => {
+    samples(args[2], args[3], args[4]);
+    return snapshot(...args);
+  };
   for (const method of ["bufferData", "bufferSubData"]) {
     wrap(gl, method, (args) => {
       add("uploads");
@@ -1610,8 +1620,11 @@ async function benchSwf(
 
     const gl = view.gl;
     name = rendererName(gl);
-    // Chrome's finish returns before the GPU process has drawn; a read waits for it.
-    const finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    // Chrome's finish returns early. Wait on a pixel, keeping this read
+    // outside the meter so the player's own one-pixel reads count too.
+    const read = gl.readPixels.bind(gl);
+    const pixel = new Uint8Array(4);
+    const finish = () => read(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     const heapNow = () =>
       (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ??
       0;
