@@ -48,10 +48,10 @@ export function makeRegions(s: Scripting, line: Value, data: ComposedLine): void
     region.$mirror = element.$eventMirror;
 
     let left = data.edges[first];
-    let right = Math.min(data.width, data.edges[end]);
+    let right = data.bidi ? data.edges[end] : Math.min(data.width, data.edges[end]);
     let ascent = data.ascent;
     let descent = data.descent;
-    const graphic = data.graphics?.get(first);
+    const graphic = data.graphics?.get(data.logical(first));
     if (graphic) {
       left = graphicEdge(left);
       right = graphicEdge(right);

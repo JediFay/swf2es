@@ -460,8 +460,30 @@ export function textLineNatives(s: Scripting): avm2.Natives {
     }
 
     getAtomGraphic(index: number): Value {
-      check(this.$line, index);
-      return this.$line.graphics?.get(this.$line.logical(index))?.holder.$graphic ?? null;
+      const data = this.$line;
+      check(data, index);
+      if (!data.graphics) {
+        return null;
+      }
+
+      // AIR returns the last graphic through the *next* visual atom,
+      // including for text between graphics and after the last one.
+      let order = data.graphicOrder;
+      if (!order) {
+        order = [...data.graphics.keys()];
+        if (data.bidi) {
+          for (let i = 0; i < order.length; i++) {
+            order[i] = data.visual(order[i]);
+          }
+          order.sort((a, b) => a - b);
+        }
+
+        order.push(data.count + 1);
+        data.graphicOrder = order;
+      }
+
+      const at = interval(order, index + 1);
+      return at < 0 ? null : (data.graphics.get(data.logical(order[at]))?.holder.$graphic ?? null);
     }
 
     getAtomTextBlockBeginIndex(index: number): number {

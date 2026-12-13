@@ -75,9 +75,10 @@ package
 			block.bidiLevel = 1;
 			line = block.createTextLine();
 			pixels.fillRect(pixels.rect, 0xFFFFFF);
+			matrix.tx = 24;
 			pixels.draw(line, matrix);
 			var empty:Boolean = true;
-			for (x = 0; x < line.getAtomBounds(0).right - 1; x++)
+			for (x = 0; x < matrix.tx - 1; x++)
 			{
 				for (y = 0; y < 80; y++)
 				{
