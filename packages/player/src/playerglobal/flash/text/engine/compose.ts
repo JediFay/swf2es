@@ -369,6 +369,57 @@ function atomEnd(text: string, start: number, code: number): number {
   return end;
 }
 
+// Keep the field measured from its stop until a break or the next tab
+// fixes its extent. During fitting, account for the shift without moving
+// all the edges again for every atom.
+class AlignedTab {
+  private decimal?: number;
+  private searchEnd = -1;
+  private match = -1;
+
+  constructor(
+    private readonly first: number,
+    private readonly target: number,
+    private readonly gap: number,
+    private readonly center: boolean,
+    readonly token: string,
+  ) {}
+
+  findDecimal(text: string, base: number, i: number, middle: number): void {
+    if (this.decimal !== undefined) {
+      return;
+    }
+
+    // Search each leaf of the field once, even for long, repeated tokens.
+    if (base + i >= this.searchEnd) {
+      const tab = text.indexOf("\t", i);
+      const end = tab < 0 ? text.length : tab;
+      this.searchEnd = base + end;
+      const index = text.slice(i, end).indexOf(this.token);
+      this.match = index < 0 ? -1 : base + i + index;
+    }
+
+    if (base + i === this.match) {
+      this.decimal = middle;
+    }
+  }
+
+  shift(right: number): number {
+    // A soft wrap can discard the atom containing the decimal token.
+    const span = Math.min(right, this.decimal ?? right) - this.target;
+    return Math.min(this.gap, this.center ? span / 2 : span);
+  }
+
+  align(line: ComposedLine, right: number): void {
+    const shift = this.shift(right);
+    for (let i = this.first; i <= line.count; i++) {
+      line.edges[i] -= shift;
+    }
+
+    line.width -= shift;
+  }
+}
+
 export type Composition =
   | ComposedLine
   | "complete"
@@ -400,6 +451,7 @@ export function compose(
   const line = new ComposedLine(begin, width);
   const cursor = root.$elements ? new Cursor(root, block) : null;
   let stop = 0;
+  let field: AlignedTab | undefined;
   let at = begin;
   let pen = 0;
   let wrap = 0;
@@ -482,23 +534,55 @@ export function compose(
       const space = code === 32 || hard;
       const end = atomEnd(text, i, code);
       let advance: number;
+
       if (graphic) {
         advance = child.$elementWidth ?? 15;
       } else if (tab) {
+        if (field) {
+          // Spaces count before another tab, but hang beyond a line break.
+          if (pen - field.shift(pen) > width) {
+            break scan;
+          }
+
+          field.align(line, pen);
+          field = undefined;
+          pen = line.edges[line.count];
+        }
+
         const x = pen + offset;
         const stops = block.$tabs;
         while (stops && stop < stops.length && (stops[stop].$tabStop?.position ?? 0) <= x) {
           stop++;
         }
 
-        const next = stops?.[stop]?.$tabStop?.position;
-        advance = next > x ? next - x : 48 - (x % 48);
+        const next = stops?.[stop]?.$tabStop;
+        if (next?.position > x) {
+          stop++;
+          advance = next.position - x;
+          if (next.position - offset <= width && next.alignment !== "start") {
+            field = new AlignedTab(
+              line.count + 1,
+              pen + advance,
+              advance,
+              next.alignment === "center",
+              next.alignment === "decimal" ? next.decimalAlignmentToken : "",
+            );
+          }
+        } else {
+          advance = 48 - (x % 48);
+        }
+
+        advance = Math.min(advance, width - pen);
       } else {
         advance = metrics.advance(hard ? " " : text.slice(i, end)) + spacing;
       }
 
       const right = pen + (Number.isFinite(advance) ? Math.max(0, advance) : 0);
-      if (!space && !(right <= width)) {
+      if (field?.token && !tab) {
+        field.findDecimal(text, base, i, (pen + right) / 2);
+      }
+
+      if (!space && !(right <= width || (field && right - field.shift(right) <= width))) {
         if (wrap > 0) {
           line.starts.length = wrap + 1;
           line.edges.length = wrap + 1;
@@ -547,6 +631,8 @@ export function compose(
   if (!line.count) {
     return "complete";
   }
+
+  field?.align(line, line.width);
 
   // Word punctuation can bridge two letters even when a forced
   // break separates them. Keep only the neighbours, never the block.

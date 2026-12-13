@@ -1234,6 +1234,15 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "text-tab-alignment",
+    swf: (abc) => bare(abc, 1, "TextTabAlignment"),
+    script: "TextTabAlignment",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "text-justifier",
     swf: (abc) => bare(abc, 1, "TextJustifierTest"),
     script: "TextJustifierTest",

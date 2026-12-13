@@ -1,0 +1,49 @@
+package
+{
+	import flash.display.Sprite;
+	import flash.text.engine.ContentElement;
+	import flash.text.engine.ElementFormat;
+	import flash.text.engine.GroupElement;
+	import flash.text.engine.TabStop;
+	import flash.text.engine.TextBlock;
+	import flash.text.engine.TextElement;
+	import flash.text.engine.TextLine;
+
+	public class TextTabAlignment extends Sprite
+	{
+		public function TextTabAlignment()
+		{
+			var format:ElementFormat = new ElementFormat();
+			var stops:Vector.<TabStop> = new <TabStop>[new TabStop("start", 80, "."),
+					new TabStop("end", 150)];
+			for each (var alignment:String in ["start", "end", "center", "decimal"])
+			{
+				stops[0].alignment = alignment;
+				var block:TextBlock = new TextBlock(new TextElement("A\t12.3  ", format), stops);
+				var line:TextLine = block.createTextLine(null, 200, 7);
+				var left:Number = line.getAtomBounds(2).x;
+				var right:Number = line.getAtomBounds(5).right;
+				trace(alignment, line.hasTabs, line.getAtomBounds(1).right == left, right == line.textWidth,
+						left == 73, right == 73, (left + right) / 2 == 73, line.getAtomCenter(4) == 73);
+
+				line = new TextBlock(new TextElement("A\t12.3", format), stops).createTextLine(null, 73, 7);
+				trace("fit", line.rawTextLength, line.textWidth);
+				line = new TextBlock(new TextElement("A\t12.3", format), stops).createTextLine(null, 50, 7);
+				trace("clip", line.rawTextLength, line.textWidth);
+			}
+
+			stops[0].decimalAlignmentToken = ",";
+			block = new TextBlock(new GroupElement(new <ContentElement>[
+					new TextElement("A\t12", format), new TextElement(",3,4\t56", format)]), stops);
+			line = block.createTextLine(null, 200, 7);
+			trace("fields", line.getAtomCenter(4), line.getAtomBounds(8).right == line.getAtomBounds(9).x,
+					line.textWidth, line.unjustifiedTextWidth);
+
+			line = new TextBlock(new TextElement("A\t12.3", format), stops).createTextLine(null, 200, 7);
+			trace("absent", line.textWidth);
+			stops[0].decimalAlignmentToken = "2.";
+			line = new TextBlock(new TextElement("A\t12.3", format), stops).createTextLine(null, 200, 7);
+			trace("token", line.getAtomCenter(3));
+		}
+	}
+}
