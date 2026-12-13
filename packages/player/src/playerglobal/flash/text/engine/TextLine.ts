@@ -6,9 +6,12 @@ import { apply, invert } from "../../../../display/geometry.js";
 import { TextLineObject } from "../../../../display/textline.js";
 import { listenersChanged } from "../../../../scripting/events.js";
 import type { Scripting } from "../../../../scripting.js";
+import { coerceArgument } from "../../display/InteractiveObject.js";
 import { wordOnLeft } from "./boundaries.js";
-import { ComposedLine, interval } from "./compose.js";
+import { ComposedLine, interval, refreshMirrors } from "./compose.js";
+import { dumpLine, header } from "./dump.js";
 import { baselinePosition } from "./metrics.js";
+import { makeRegions } from "./TextLineMirrorRegion.js";
 import { baselines, engineString } from "./values.js";
 
 type Value = avm2.Value;
@@ -61,16 +64,29 @@ function resetLine(s: Scripting, line: Value, block: Value, data: ComposedLine):
   const display: TextLineObject = line.$display;
   line.$textBlock = block;
   line.$line = data;
+  line.$mirrorRegions = null;
   line.$rawLength = data.end - data.starts[0];
   display.line = data;
   display.invalidate(CONTENT);
   if (display.children.length) {
+    const changes = s.mirrorChanges;
     s.rt.callProperty(line, s.rt.publicName("removeChildren"));
     // A REMOVED handler may have released earlier lines, putting this
     // one into an invalid suffix just before it becomes valid again.
     block.$invalidTail = null;
     if (line.$line !== data) {
       throw s.rt.error("ArgumentError", 2004);
+    }
+
+    if (
+      changes !== s.mirrorChanges &&
+      block.$hasMirrors !== false &&
+      line.$lineList === block &&
+      !refreshMirrors(block, data)
+    ) {
+      data.mirrors = undefined;
+      releaseRange(line, line);
+      throw s.rt.error("flash.errors::MemoryError", 1000);
     }
   }
 
@@ -198,10 +214,18 @@ export function makeLine(
     }
   }
 
+  // REMOVED handlers still see the previous creation result and
+  // can make this line fail before it contributes any boundaries.
+  block.$composedThrough = data.end;
+  block.$result = data.emergency ? "emergency" : "success";
   line.$validity = "valid";
   if (next && remaining && line.$next === next) {
     next.$rawLength -= remaining;
     next.$validity = "invalid";
+  }
+
+  if (data.mirrors) {
+    makeRegions(s, line, data);
   }
 
   if (data.graphics) {
@@ -209,7 +233,11 @@ export function makeLine(
     for (const [atom, graphic] of data.graphics) {
       // A wrapper places the graphic without overwriting its own transform.
       const holder = graphic.holder;
-      s.rt.setProperty(holder, s.rt.publicName("x"), data.edges[atom]);
+      s.rt.setProperty(
+        holder,
+        s.rt.publicName("x"),
+        data.edges[data.visual(atom)] + data.inset(atom),
+      );
       s.rt.setProperty(holder, s.rt.publicName("y"), -graphic.height);
       s.rt.callProperty(line, add, holder);
       // ADDED handlers can recompose this line in another block.
@@ -240,6 +268,7 @@ export function textLineNatives(s: Scripting): avm2.Natives {
     declare $lineList: Value;
     declare $next: Value;
     declare $previous: Value;
+    declare $mirrorRegions: Value;
 
     get textBlock(): Value {
       return this.$textBlock;
@@ -251,6 +280,32 @@ export function textLineNatives(s: Scripting): avm2.Natives {
 
     get nextLine(): Value {
       return this.$next;
+    }
+
+    get mirrorRegions(): Value {
+      return this.$mirrorRegions ?? null;
+    }
+
+    getMirrorRegion(value: Value): Value {
+      const mirror = coerceArgument(s, value, "flash.events::EventDispatcher");
+      const regions = this.$mirrorRegions?.$a;
+      // AIR reads the mutable vector directly, even when it is null.
+      if (!regions) {
+        throw s.rt.error("TypeError", 1009);
+      }
+
+      for (let i = 0; i < regions.length; i++) {
+        const region = regions[i];
+        if (!region) {
+          throw s.rt.error("TypeError", 1009);
+        }
+
+        if (region.$mirror === mirror) {
+          return region;
+        }
+      }
+
+      return null;
     }
 
     get validity(): string {
@@ -300,7 +355,11 @@ export function textLineNatives(s: Scripting): avm2.Natives {
     }
 
     get unjustifiedTextWidth(): number {
-      return this.$line.width;
+      return this.$line.unjustified ?? this.$line.width;
+    }
+
+    dump(): string | null {
+      return this.$validity === "invalid" ? null : header + dumpLine(this.$line, "");
     }
 
     get ascent(): number {
@@ -349,13 +408,24 @@ export function textLineNatives(s: Scripting): avm2.Natives {
       this.$line.words = undefined;
     }
 
+    getAtomTextRotation(index: number): string {
+      check(this.$line, index);
+      return this.$line.rotation;
+    }
+
+    getAtomBidiLevel(index: number): number {
+      const data = this.$line;
+      check(data, index);
+      return data.bidi?.levels[data.logical(index)] ?? 0;
+    }
+
     getAtomWordBoundaryOnLeft(index: number): boolean {
       check(this.$line, index);
-      return wordOnLeft(this.$line, index);
+      return wordOnLeft(this.$line, this.$line.logical(index));
     }
 
     getAtomIndexAtCharIndex(index: number): number {
-      return interval(this.$line.starts, index);
+      return this.$line.visual(interval(this.$line.starts, index));
     }
 
     getAtomIndexAtPoint(stageX: number, stageY: number): number {
@@ -367,14 +437,14 @@ export function textLineNatives(s: Scripting): avm2.Natives {
       const [x, y] = apply(matrix, stageX, stageY);
       const data = this.$line;
       const atom = interval(data.edges, x);
-      const ascent = data.graphics?.get(atom)?.height ?? data.ascent;
+      const ascent = data.graphics?.get(data.logical(atom))?.height ?? data.ascent;
       return y >= -ascent && y < data.descent ? atom : -1;
     }
 
     getAtomBounds(index: number): Value {
       const data = this.$line;
       check(data, index);
-      const ascent = data.graphics?.get(index)?.height ?? data.ascent;
+      const ascent = data.graphics?.get(data.logical(index))?.height ?? data.ascent;
       return s.rt.construct(
         s.rt.classNamed("flash.geom::Rectangle"),
         data.edges[index],
@@ -390,18 +460,40 @@ export function textLineNatives(s: Scripting): avm2.Natives {
     }
 
     getAtomGraphic(index: number): Value {
-      check(this.$line, index);
-      return this.$line.graphics?.get(index)?.holder.$graphic ?? null;
+      const data = this.$line;
+      check(data, index);
+      if (!data.graphics) {
+        return null;
+      }
+
+      // AIR returns the last graphic through the *next* visual atom,
+      // including for text between graphics and after the last one.
+      let order = data.graphicOrder;
+      if (!order) {
+        order = [...data.graphics.keys()];
+        if (data.bidi) {
+          for (let i = 0; i < order.length; i++) {
+            order[i] = data.visual(order[i]);
+          }
+          order.sort((a, b) => a - b);
+        }
+
+        order.push(data.count + 1);
+        data.graphicOrder = order;
+      }
+
+      const at = interval(order, index + 1);
+      return at < 0 ? null : (data.graphics.get(data.logical(order[at]))?.holder.$graphic ?? null);
     }
 
     getAtomTextBlockBeginIndex(index: number): number {
       check(this.$line, index);
-      return this.$line.starts[index];
+      return this.$line.starts[this.$line.logical(index)];
     }
 
     getAtomTextBlockEndIndex(index: number): number {
       check(this.$line, index);
-      return this.$line.starts[index + 1];
+      return this.$line.starts[this.$line.logical(index) + 1];
     }
   }
 

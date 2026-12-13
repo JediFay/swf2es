@@ -1,0 +1,25 @@
+unjustified false true true false true true
+break false false 4 false true
+fit 2 false false false
+allButLast false true true false true true
+break true false 4 true true
+fit 3 true true true
+allButMandatoryBreak false true true false true true
+break false false 4 true true
+fit 3 true true true
+allIncludingLast true true true true true true
+break true true 4 true true
+fit 3 true true true
+tab true 41 true 90
+equal true 90
+letters true 90 true
+mixed true true 120
+hanging 100 true 100 true
+hanging 100 true 100 true
+hanging 100 true 100 true
+rtl 90 0 <graphic child='0' x='0.00000000000',<graphic child='1' x='90.00000000000'
+both true true 40
+minimum 2
+optimum true true
+right ink true true true true
+left ink true

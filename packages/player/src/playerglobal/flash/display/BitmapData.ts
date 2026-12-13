@@ -38,7 +38,8 @@ import { encodePng } from "../../../bitmap/png.js";
 import type { Filter } from "../../../display/filters.js";
 import type { BitmapCharacter } from "../../../display/timeline.js";
 import { VideoObject } from "../../../display/videoobject.js";
-import type { GeomSlots, Scripting } from "../../../scripting.js";
+import { geomSlots } from "../../../scripting/geom-slots.js";
+import type { Scripting } from "../../../scripting.js";
 import { filterKindOf, recordOf } from "../filters/BitmapFilter.js";
 import { colorOf } from "../geom/Transform.js";
 import { programOf } from "./ShaderData.js";
@@ -118,27 +119,6 @@ function rectOf(s: Scripting, v: Value, span = false): PixelRect {
   const r = v as As3<"flash.geom::Rectangle">;
   const read = (k: "x" | "y" | "width" | "height") => s.rt.toNumber(s.rt.prop(r, k));
   return (span ? spanRect : pixelRect)(read("x"), read("y"), read("width"), read("height"));
-}
-
-/** `s`'s GeomSlots, found once playerglobal is loaded. */
-function geomSlots(s: Scripting): GeomSlots {
-  if (s.geomSlots) {
-    return s.geomSlots;
-  }
-
-  const rect = s.rt.classNamed("flash.geom::Rectangle");
-  const point = s.rt.classNamed("flash.geom::Point");
-  const field = (cls: AsObject, name: string) =>
-    avm2.instanceVarField(cls, name) ?? "$swf2esNoSlot";
-  s.geomSlots = {
-    x: field(rect, "x"),
-    y: field(rect, "y"),
-    width: field(rect, "width"),
-    height: field(rect, "height"),
-    pointX: field(point, "x"),
-    pointY: field(point, "y"),
-  };
-  return s.geomSlots;
 }
 
 /**

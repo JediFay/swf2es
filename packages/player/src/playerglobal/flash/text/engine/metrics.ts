@@ -75,16 +75,19 @@ function resolve(font: Font): void {
   const name = font.fontName;
   if (font.fontLookup !== "embeddedCFF") {
     if (!name.includes(",")) {
-      font.resolvedFamily = name;
-      font.face = lookup(name, bold, italic) ?? missing;
+      const key = name === "_serif" ? name : name.toLowerCase();
+      const face = lookup(key, bold, italic);
+      font.resolvedFamily = face && key.startsWith("_") ? key : name;
+      font.face = face ?? missing;
       return;
     }
 
     for (const entry of name.split(",")) {
       const family = entry.trim();
-      const face = lookup(family, bold, italic);
+      const key = family.toLowerCase();
+      const face = lookup(key, bold, italic);
       if (face) {
-        font.resolvedFamily = family;
+        font.resolvedFamily = key.startsWith("_") ? key : family;
         font.face = face;
         return;
       }
@@ -127,7 +130,7 @@ function times(bold: boolean, italic: boolean) {
 }
 
 function lookup(family: string, bold: boolean, italic: boolean) {
-  switch (family === "_serif" ? family : family.toLowerCase()) {
+  switch (family) {
     case "_serif":
     case "times new roman":
       return times(bold, italic);
