@@ -260,7 +260,7 @@ export function reorder(line: ComposedLine, level: number): void {
   for (const run of line.runs) {
     const start = line.starts[run.firstAtom];
     const end = start + run.text.length;
-    const tracking = run.x - line.edges[run.firstAtom];
+    const tracking = run.x - line.edges[run.firstAtom] - line.inset(run.firstAtom);
     let first = run.firstAtom;
     while (first < count && line.starts[first] < end) {
       let next = first + 1;
@@ -268,7 +268,7 @@ export function reorder(line: ComposedLine, level: number): void {
         next++;
       }
       const left = Math.min(visual[first], visual[next - 1]);
-      const x = edges[left] + tracking;
+      const x = edges[left] + tracking + line.inset(logical[left], levels[first]);
       if (first === run.firstAtom && line.starts[next] >= end) {
         run.x = x;
         run.rtl = (levels[first] & 1) !== 0;

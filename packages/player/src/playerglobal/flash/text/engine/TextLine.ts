@@ -233,7 +233,11 @@ export function makeLine(
     for (const [atom, graphic] of data.graphics) {
       // A wrapper places the graphic without overwriting its own transform.
       const holder = graphic.holder;
-      s.rt.setProperty(holder, s.rt.publicName("x"), data.edges[data.visual(atom)]);
+      s.rt.setProperty(
+        holder,
+        s.rt.publicName("x"),
+        data.edges[data.visual(atom)] + data.inset(atom),
+      );
       s.rt.setProperty(holder, s.rt.publicName("y"), -graphic.height);
       s.rt.callProperty(line, add, holder);
       // ADDED handlers can recompose this line in another block.
@@ -351,7 +355,7 @@ export function textLineNatives(s: Scripting): avm2.Natives {
     }
 
     get unjustifiedTextWidth(): number {
-      return this.$line.width;
+      return this.$line.unjustified ?? this.$line.width;
     }
 
     dump(): string | null {

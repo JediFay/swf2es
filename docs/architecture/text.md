@@ -231,6 +231,14 @@ offsets, atom edges, formatted runs and inline graphics. Editing the
 content invalidates lines. Their measurements still describe the text
 that was composed until the script recreates them.
 
+For an aligned tab the composer measures the following field from the
+stop, including its shift when deciding which atoms fit. A decimal token
+can span formatted leaves. A `SpaceJustifier` can shrink spaces to fit
+more text. After wrapping, it distributes the remaining width across
+spaces or between atoms and keeps the original width for
+`unjustifiedTextWidth`. Spaces hanging past the line keep their advances.
+Ordinary lines need neither a field nor a spacing table.
+
 Character offsets count UTF-16 code units in logical order. Atom indices
 follow the visual order. A line with right-to-left text or a right-to-left
 base direction builds maps between the two orders. Drawing, hit testing

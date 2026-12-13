@@ -48,15 +48,23 @@ export function dumpLine(line: ComposedLine, indent: string): string {
   let color = "";
   let previous: object | undefined;
   let onLeft = line.count > 0 && wordOnLeft(line, line.logical(0));
-  for (let i = 0; i < line.count; i++) {
+  for (let atom = 0; atom < line.count; atom++) {
+    const i = line.logical(atom);
     const graphic = line.graphics?.get(i);
-    const atom = line.visual(i);
     const x = line.edges[atom];
     if (graphic) {
-      xml += `${indent}    <graphic child='${child++}' x='${coordinate(x)}' y='${coordinate(-graphic.height)}' rotation='${angle}'/>\n`;
+      xml += `${indent}    <graphic child='${child++}' x='${coordinate(x + line.inset(i))}' y='${coordinate(-graphic.height)}' rotation='${angle}'/>\n`;
     } else {
+      // AIR lists elements and numbers graphic children in visual order.
+      // Inside an RTL span the format cursors walk backwards.
+      while (index && line.runs[index].firstAtom > i) {
+        index--;
+      }
       while (line.runs[index + 1]?.firstAtom <= i) {
         index++;
+      }
+      while (special && line.styles && line.styles[special - 1].end > i) {
+        special--;
       }
       while (line.styles && line.styles[special]?.end <= i) {
         special++;
@@ -82,7 +90,7 @@ export function dumpLine(line: ComposedLine, indent: string): string {
       const turn = "rotation" in style ? Number(style.rotation.slice(6)) : 0;
       const shift = "shift" in style ? style.shift - line.roman : -style.top - style.ascent;
       const advance = line.edges[atom + 1] - x;
-      let pen = x;
+      let pen = x + line.inset(i);
       if (turn === 90) {
         pen += style.size - style.ascent;
       } else if (turn === 180) {
@@ -101,10 +109,9 @@ export function dumpLine(line: ComposedLine, indent: string): string {
         xml += `${indent}    <glyph ${description} gid='${id}' pointSize='${fixed(style.size)}' x='${coordinate(gx)}' y='${coordinate(gy)}' rotation='${(angle + turn) % 360}' color='#${color}'/>\n`;
       }
     }
-    const left = line.edges[i];
-    const right = line.edges[i + 1];
-    const onRight = i + 1 === line.count || wordOnLeft(line, line.logical(i + 1));
-    clusters += `${indent}    <cluster xLeft='${fixed(left)}' xCenter='${fixed((left + right) / 2)}' xRight='${fixed(right)}' cursorOnLeft='${flag(i > 0 || line.starts[0] > 0)}' cursorOnRight='y' wordBoundaryOnLeft='${flag(onLeft)}' wordBoundaryOnRight='${flag(onRight)}'/>\n`;
+    const right = line.edges[atom + 1];
+    const onRight = atom + 1 === line.count || wordOnLeft(line, line.logical(atom + 1));
+    clusters += `${indent}    <cluster xLeft='${fixed(x)}' xCenter='${fixed((x + right) / 2)}' xRight='${fixed(right)}' cursorOnLeft='${flag(atom > 0 || line.starts[0] > 0)}' cursorOnRight='y' wordBoundaryOnLeft='${flag(onLeft)}' wordBoundaryOnRight='${flag(onRight)}'/>\n`;
     onLeft = onRight;
   }
   return `${xml}${indent}  </elements>\n${indent}  <clusters>\n${clusters}${indent}  </clusters>\n${indent}</line>\n`;

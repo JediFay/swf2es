@@ -8,6 +8,7 @@ import { deviceMetrics } from "../../../../text/fonts.js";
 import { contentLength } from "./ContentElement.js";
 import { type Direction, reorder } from "./direction.js";
 import { baselinePosition, deviceFamily, faceMetrics } from "./metrics.js";
+import { SpaceLayout } from "./TextJustifier.js";
 
 type Element = avm2.AsObject;
 
@@ -51,12 +52,25 @@ export class ComposedLine implements LineDrawing {
   center = 0;
   totalAscent = 0;
   width = 0;
+  unjustified?: number;
+  spacing?: { first: number; end: number; half: number };
   specified: number;
   emergency = false;
 
   constructor(begin: number, width: number) {
     this.starts = [begin];
     this.specified = width;
+  }
+
+  inset(index: number, level?: number): number {
+    const gap = this.spacing;
+    if (!gap) {
+      return 0;
+    }
+
+    // At an odd level the atom's left edge follows it in logical order.
+    const edge = index + ((level ?? this.bidi?.levels[index] ?? 0) & 1);
+    return edge > gap.first && edge < gap.end ? gap.half : 0;
   }
 
   logical(index: number): number {
@@ -73,6 +87,11 @@ export class ComposedLine implements LineDrawing {
 
   get count(): number {
     return this.starts.length - 1;
+  }
+
+  truncate(count: number, width: number): void {
+    this.starts.length = this.edges.length = count + 1;
+    this.width = width;
   }
 }
 
@@ -429,6 +448,102 @@ function atomEnd(text: string, start: number, code: number): number {
   return end;
 }
 
+// Keep the field measured from its stop until a break or the next tab
+// fixes its extent. During fitting, account for the shift without moving
+// all the edges again for every atom.
+class AlignedTab {
+  private decimal?: number;
+  private matched = 0;
+  private prefix?: number[];
+  breaks?: { count: number; width: number; anywhere: boolean }[];
+
+  constructor(
+    private readonly first: number,
+    private readonly target: number,
+    private readonly gap: number,
+    private readonly center: boolean,
+    readonly token: string,
+  ) {}
+
+  private extend(length: number, code: number, prefix: number[]): number {
+    while (length && this.token.charCodeAt(length) !== code) {
+      length = prefix[length - 1];
+    }
+
+    return this.token.charCodeAt(length) === code ? length + 1 : 0;
+  }
+
+  // A continuation extends the last atom without adding a new right edge.
+  findDecimal(line: ComposedLine, text: string, i: number, end: number, right?: number): void {
+    if (this.decimal !== undefined) {
+      return;
+    }
+
+    if (this.token.length === 1) {
+      if (right !== undefined && text.charCodeAt(i) === this.token.charCodeAt(0)) {
+        this.decimal = (line.edges[line.count] + right) / 2;
+      }
+
+      return;
+    }
+
+    // Tokens can span leaves. Grow the KMP prefix table only as far
+    // as the text actually matches, even for an enormous token.
+    this.prefix ??= [0];
+    const prefix = this.prefix;
+    for (let j = i; j < end; j++) {
+      this.matched = this.extend(this.matched, text.charCodeAt(j), prefix);
+      if (this.matched > prefix.length) {
+        const k = prefix.length;
+        prefix.push(this.extend(prefix[k - 1], this.token.charCodeAt(k), prefix));
+      }
+
+      if (this.matched === this.token.length) {
+        const start = line.end + j + 1 - i - this.matched;
+        const atom =
+          right !== undefined && start === line.end ? line.count : interval(line.starts, start);
+        // A token may end inside an atom, but it must start at its boundary.
+        if (atom >= 0 && line.starts[atom] === start) {
+          this.decimal = (line.edges[atom] + (line.edges[atom + 1] ?? right)) / 2;
+          return;
+        }
+
+        this.matched = prefix[this.matched - 1];
+      }
+    }
+  }
+
+  remember(count: number, width: number, anywhere: boolean): void {
+    // Completing a token can move several earlier breaks past the limit.
+    // Keep alternatives only while a prefix is still being matched.
+    if (this.matched && this.decimal === undefined) {
+      this.breaks ??= [];
+      this.breaks.push({ count, width, anywhere });
+      // Repeated partial matches can otherwise retain the entire line.
+      if (this.breaks.length > 2 * this.matched) {
+        this.breaks = this.breaks.slice(-this.matched);
+      }
+    } else if (this.breaks) {
+      this.breaks.length = 0;
+    }
+  }
+
+  shift(right: number): number {
+    // A soft wrap can discard the atom containing the decimal token.
+    const span = Math.min(right, this.decimal ?? right) - this.target;
+    return Math.min(this.gap, this.center ? span / 2 : span);
+  }
+
+  align(line: ComposedLine, right: number): void {
+    const shift = this.shift(right);
+    for (let i = this.first; i <= line.count; i++) {
+      line.edges[i] -= shift;
+    }
+
+    line.width -= shift;
+  }
+}
+
 export type Composition =
   | ComposedLine
   | "complete"
@@ -459,12 +574,21 @@ export function compose(
 
   const line = new ComposedLine(begin, width);
   const cursor = root.$elements ? new Cursor(root, block) : null;
+  const justifier = block.$justifier;
+  const spaces =
+    justifier?.$traits.name === "flash.text.engine::SpaceJustifier" &&
+    (justifier.$lineJustification !== "unjustified" || justifier.$optimumSpacing !== undefined)
+      ? new SpaceLayout(justifier)
+      : undefined;
   let stop = 0;
+  let field: AlignedTab | undefined;
+  let peeked: Element | undefined;
   let at = begin;
   let pen = 0;
   let wrap = 0;
   let wrapWidth = 0;
   let wrapAnywhere = false;
+  let mandatory = false;
   let previousCode = -1;
   let possibleRtl = false;
   let continuations: Map<number, string> | undefined;
@@ -473,7 +597,8 @@ export function compose(
   // characters. No one line can ask for more than MAX_LINE_WIDTH pixels.
   const limit = 1000000;
   scan: while (at < length) {
-    const child = cursor ? cursor.seek(at) : root;
+    const child = cursor ? (peeked ?? cursor.seek(at)) : root;
+    peeked = undefined;
     if (!child || (cursor && cursor.position >= length)) {
       break;
     }
@@ -528,6 +653,20 @@ export function compose(
         continuations ??= new Map();
         const atom = line.count - 1;
         continuations.set(atom, (continuations.get(atom) ?? "") + text.slice(0, count));
+        if (field && field.token.length > 1) {
+          field.findDecimal(line, text, 0, count);
+
+          // Finishing a token can move the field right. Recheck even
+          // when there is no further atom to trigger a soft wrap.
+          if (line.width - field.shift(line.width) - (spaces?.shrink ?? 0) > width) {
+            if (wrap < line.count) {
+              line.truncate(wrap, wrapWidth);
+            }
+
+            break scan;
+          }
+        }
+
         at = base + count;
         line.starts[line.count] = at;
         if ((line.emergency || line.count >= limit) && at < until) {
@@ -539,30 +678,80 @@ export function compose(
 
       const hard = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
       const tab = code === 9;
-      const space = code === 32 || code === 0x3000 || hard;
+      let space = code === 32 || code === 0x3000 || hard;
       const end = atomEnd(text, i, code);
       let advance: number;
+
       if (graphic) {
         advance = child.$elementWidth ?? 15;
       } else if (tab) {
+        if (field) {
+          // Spaces count before another tab, but hang beyond a line break.
+          if (pen - field.shift(pen) > width) {
+            break scan;
+          }
+
+          field.align(line, pen);
+          field = undefined;
+          pen = line.edges[line.count];
+        }
+
         const x = pen + offset;
         const stops = block.$tabs;
         while (stops && stop < stops.length && (stops[stop].$tabStop?.position ?? 0) <= x) {
           stop++;
         }
 
-        const next = stops?.[stop]?.$tabStop?.position;
-        advance = next > x ? next - x : 48 - (x % 48);
+        const next = stops?.[stop]?.$tabStop;
+        if (next?.position > x) {
+          stop++;
+          advance = next.position - x;
+          if (next.position - offset <= width && next.alignment !== "start") {
+            field = new AlignedTab(
+              line.count + 1,
+              pen + advance,
+              advance,
+              next.alignment === "center",
+              next.alignment === "decimal" ? next.decimalAlignmentToken : "",
+            );
+          }
+        } else {
+          advance = 48 - (x % 48);
+        }
+
+        advance = Math.min(advance, width - pen);
       } else {
         advance = metrics.advance(hard ? " " : text.slice(i, end)) + spacing;
+        if (spaces && (code === 32 || code === 160)) {
+          advance = spaces.space(line.count, advance, size);
+        }
       }
 
       const right = pen + (Number.isFinite(advance) ? Math.max(0, advance) : 0);
-      if (!space && !(right <= width)) {
+      if (field?.token && !tab) {
+        field.findDecimal(line, text, i, end, right);
+        if (space && !hard && field.token.length > 1) {
+          // A marked space is not a break. At a leaf boundary seek
+          // consumes the next leaf, so keep it for the next iteration.
+          if (end > i + 1) {
+            space = false;
+          } else if (cursor && end === text.length && until < length) {
+            peeked = cursor.seek(until);
+            const first = peeked?.$contentText?.codePointAt(0);
+            space = cursor.position !== until || first === undefined || !extendsAtom(code, first);
+          }
+        }
+      }
+
+      if (
+        !space &&
+        !(
+          right <= width ||
+          right - (field ? field.shift(right) : 0) - (!tab && spaces ? spaces.shrink : 0) <= width
+        )
+      ) {
         if (wrap > 0) {
-          line.starts.length = wrap + 1;
-          line.edges.length = wrap + 1;
-          line.width = wrapWidth;
+          line.truncate(wrap, wrapWidth);
           break scan;
         }
 
@@ -574,6 +763,10 @@ export function compose(
         if (line.count) {
           break scan;
         }
+      }
+
+      if (tab && spaces) {
+        spaces.tab(line.count + 1);
       }
 
       at = base + end;
@@ -593,10 +786,15 @@ export function compose(
       }
 
       if (hard || ((line.emergency || line.count >= limit) && (!cursor || at < until))) {
+        mandatory = hard;
         break scan;
       }
 
       if (space || tab || graphic || code === 45 || format.breakOpportunity === "any") {
+        if (field && field.token.length > 1) {
+          field.remember(wrap, wrapWidth, wrapAnywhere);
+        }
+
         wrap = line.count;
         wrapWidth = line.width;
         wrapAnywhere = format.breakOpportunity === "any";
@@ -607,6 +805,19 @@ export function compose(
   if (!line.count) {
     return "complete";
   }
+
+  while (
+    field?.breaks?.length &&
+    line.width - field.shift(line.width) - (spaces?.shrink ?? 0) > width
+  ) {
+    const previous = field.breaks[field.breaks.length - 1];
+    field.breaks.pop();
+    line.truncate(previous.count, previous.width);
+    wrapAnywhere = previous.anywhere;
+  }
+
+  field?.align(line, line.width);
+  spaces?.apply(line, line.end === length, mandatory);
 
   // Word punctuation can bridge two letters even when a forced
   // break separates them. Keep only the neighbours, never the block.
@@ -619,6 +830,7 @@ export function compose(
   // Only allocate runs for text that stayed on this line. A soft wrap
   // can discard a partial word spanning several formatted elements.
   const mirrors = block.$hasMirrors !== false;
+  const splitWords = spaces?.splitWords;
   cursor?.rewind(root, mirrors);
   let atom = 0;
   let baselineSize = 0;
@@ -673,6 +885,7 @@ export function compose(
     }
 
     let control = false;
+    let whitespace = false;
     let run: LineRun | undefined;
     let start = 0;
     while (atom < line.count && line.starts[atom] < until) {
@@ -686,7 +899,27 @@ export function compose(
           run = undefined;
         }
       } else {
+        let pen = line.edges[atom];
+        if (spaces) {
+          // Canvas fallback draws a whole run, ignoring its individual pens.
+          // Start a new run at each adjusted word, also isolating the spaces
+          // in bidi text where a trailing space can precede the ink.
+          if (splitWords) {
+            const blank = code === 32 || code === 160;
+            if (run && blank !== whitespace && (whitespace || possibleRtl || block.$bidi === 1)) {
+              run.text = text.slice(start, i);
+              run = undefined;
+            }
+
+            whitespace = blank;
+          }
+
+          pen += line.inset(atom);
+        }
+
         if (!run) {
+          const spacing = line.spacing;
+          const gap = spacing && atom >= spacing.first && atom < spacing.end ? 2 * spacing.half : 0;
           start = i;
           run = {
             kind: "device",
@@ -697,18 +930,19 @@ export function compose(
             bold,
             italic,
             color: ((Math.round(format.alpha * 255) << 24) | (format.color & 0xffffff)) >>> 0,
-            letterSpacing: format.trackingLeft + format.trackingRight,
+            letterSpacing: format.trackingLeft + format.trackingRight + gap,
             ascent: metrics.ascent,
             descent: metrics.descent,
-            x: line.edges[atom] + format.trackingLeft,
+            x: pen + format.trackingLeft,
             top: -metrics.ascent - shift,
             pens: [],
           };
           line.runs.push(run);
         }
 
-        const x = line.edges[atom] - run.x + format.trackingLeft;
-        for (let j = line.starts[atom]; j < Math.min(until, line.starts[atom + 1]); j++) {
+        const x = pen - run.x + format.trackingLeft;
+        run.pens.push(x);
+        for (let j = line.starts[atom] + 1; j < Math.min(until, line.starts[atom + 1]); j++) {
           run.pens.push(x);
         }
       }
