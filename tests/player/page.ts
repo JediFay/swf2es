@@ -183,6 +183,24 @@ async function drawerFor(
     return pixels;
   };
 
+  // A direct draw has no snapshot. Hash the composited rectangle on
+  // both the single-threaded path and the threaded fallback.
+  const into = cpu.drawInto.bind(cpu);
+  cpu.drawInto = (...args) => {
+    if (!into(...args)) {
+      return false;
+    }
+    const [store, , , x, y, w, h] = args;
+    const pixels = store.readable;
+    for (let row = y; row < y + h; row++) {
+      let at = row * store.width + x;
+      for (let i = 0; i < w; i++) {
+        cpuDigest = Math.imul(cpuDigest ^ (pixels[at++] as number), 16777619) >>> 0;
+      }
+    }
+    return true;
+  };
+
   const checking = DRAWER === "cpu" ? new CheckingDrawer(cpu) : new CheckingDrawer(surface, cpu);
 
   return { checking, cpu };

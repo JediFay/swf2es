@@ -39,6 +39,7 @@ import {
 } from "@swf2es/render";
 import { WebGLBackend } from "@swf2es/render/webgl";
 import { argbOf, type BitmapStore, noticesRead } from "../bitmap/bitmap.js";
+import type { BitmapOutput } from "../bitmap/output.js";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { concatColorInto, IDENTITY_COLOR, sameColor } from "../display/color.js";
 import { Container } from "../display/container.js";
@@ -95,7 +96,9 @@ interface BitmapBackend {
   readonly filteredRects: readonly number[];
   dropTexture(id: number): void;
   uploadOutlines: Backend["uploadOutlines"];
-  trySnapshotArgb(...args: Parameters<NonNullable<Backend["snapshotArgb"]>>): Uint32Array | null;
+  trySnapshotArgb(
+    ...args: [...Parameters<NonNullable<Backend["snapshotArgb"]>>, BitmapOutput?]
+  ): Uint32Array | null;
   destroy(): void;
 }
 
@@ -2344,6 +2347,48 @@ export class RenderView implements Drawer {
     );
   }
 
+  /** A CPU-only drawer's plain source-over draw, sharing the snapshot's walk and plan. */
+  drawOver(
+    cpu: BitmapBackend,
+    o: DisplayObject,
+    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
+    width: number,
+    height: number,
+    samples: number,
+    output: BitmapOutput,
+  ): void {
+    const pixels = this.drawAlone(o, m, width, height, samples, (n) =>
+      this.runCpu(cpu, width, height, n, output),
+    );
+    if (pixels) {
+      output.complete(pixels, width, height);
+    }
+  }
+
+  private runCpu(
+    cpu: BitmapBackend,
+    width: number,
+    height: number,
+    n: number,
+    output?: BitmapOutput,
+  ): Uint32Array | null {
+    cpu.uploadOutlines(saffronStore.data, saffronStore.used, saffronStore.epoch);
+    return cpu.trySnapshotArgb(
+      this.commands,
+      this.scene,
+      this.rows,
+      this.geometries,
+      this.textures,
+      this.filters,
+      this.keeps,
+      this.target,
+      width,
+      height,
+      n,
+      output,
+    );
+  }
+
   /**
    * A GPU upload can have released a geometry's arrays. Remove every
    * released geometry the pass named, invalidate spans naming those ids
@@ -2356,6 +2401,7 @@ export class RenderView implements Drawer {
     width: number,
     height: number,
     n: number,
+    output?: BitmapOutput,
   ): Uint32Array | null {
     const choice = this.paints.choice;
     if (choice && (this.backend.lost || this.backend.stale)) {
@@ -2376,20 +2422,8 @@ export class RenderView implements Drawer {
       this.planAlone(o);
     }
 
-    cpu.uploadOutlines(saffronStore.data, saffronStore.used, saffronStore.epoch);
-    const pixels = cpu.trySnapshotArgb(
-      this.commands,
-      scene,
-      this.rows,
-      geometries,
-      this.textures,
-      this.filters,
-      this.keeps,
-      this.target,
-      width,
-      height,
-      n,
-    );
+    // A checked draw still needs the separate source to compare to WebGL.
+    const pixels = this.runCpu(cpu, width, height, n, this.checked ? undefined : output);
     if (pixels) {
       if (choice && this.checked) {
         const reference = this.snapshotOnBackend(width, height, n);
@@ -2449,9 +2483,17 @@ export class RenderView implements Drawer {
     let cpu = false;
     const drawn = this.drawAlone(o, m, width, height, samples, (n) => {
       if (choice && this.companion && choice.prefers(o, store, width * height * n * n)) {
-        const pixels = this.snapshotOnCpu(this.companion, o, width, height, n);
+        const output = choice.output(store, x, y);
+        const pixels = this.snapshotOnCpu(
+          this.companion,
+          o,
+          width,
+          height,
+          n,
+          store.newerOnGpu ? undefined : output,
+        );
         if (pixels) {
-          choice.composite(store, pixels, x, y, width, height);
+          output.complete(pixels, width, height);
           cpu = true;
           return true;
         }

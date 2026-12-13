@@ -1,6 +1,7 @@
 import type { RasterThreadHost } from "@swf2es/native/render";
 import { CpuBackend } from "@swf2es/render/cpu";
 import type { BitmapStore } from "../bitmap/bitmap.js";
+import { BitmapOutput } from "../bitmap/output.js";
 import type { DisplayObject } from "../display/displayobject.js";
 import type { Drawer } from "../hosts.js";
 import { RenderView } from "../scene/view.js";
@@ -165,22 +166,47 @@ export class CpuDrawer implements Drawer {
     return pixels;
   }
 
-  /**
-   * Never: a draw is composited into its store by the player from its
-   * snapshot, through the store's pixels, as a draw with a colour transform
-   * or a blend mode is on the GPU too.
-   */
+  /** Plain source over. Larger draws use the usual banded snapshot. */
   drawInto(
-    _store: BitmapStore,
-    _o: DisplayObject,
-    _m: Affine,
-    _x: number,
-    _y: number,
-    _width: number,
-    _height: number,
-    _samples: number,
+    store: BitmapStore,
+    o: DisplayObject,
+    m: Affine,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    samples: number,
   ): boolean {
-    return false;
+    const backend = this.backend;
+    if (
+      store.disposed ||
+      store.newerOnGpu ||
+      store.holdsAlpha ||
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      x < 0 ||
+      y < 0 ||
+      width <= 0 ||
+      height <= 0 ||
+      x + width > store.width ||
+      y + height > store.height ||
+      Math.max(width, height) > backend.textureLimit ||
+      width * height > 1024 * 1024
+    ) {
+      return false;
+    }
+    const unsupported = backend.unsupported;
+    const texts = this.view.undrawnTexts;
+    this.busy = true;
+    // As with snapshot, a refused or unsupported draw is transparent.
+    // Count it once, without asking drawObject to retry the same plan.
+    this.view.drawOver(backend, o, m, width, height, samples, new BitmapOutput(store, x, y));
+    if (backend.unsupported !== unsupported || this.view.undrawnTexts !== texts) {
+      this.undrawn++;
+    }
+    return true;
   }
 
   /**

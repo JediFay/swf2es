@@ -70,7 +70,7 @@ test("a Shape drawn into a BitmapData is drawn on the CPU and composited into th
   assert.ok(!drawer.held);
 });
 
-test("its snapshot is premultiplied ARGB, and it never draws into a store itself", () => {
+test("its snapshot and plain source over use premultiplied ARGB", () => {
   const drawer = cpuDrawer();
   const pixels = drawer.snapshot(square({ type: "solid", color: 0x80ff0000 }), identity, 4, 4, 1);
   assert.equal(pixels.length, 16);
@@ -79,10 +79,42 @@ test("its snapshot is premultiplied ARGB, and it never draws into a store itself
   assert.equal(pixels[0], 0);
 
   const store = new BitmapStore(4, 4, true, 0);
-  assert.equal(drawer.drawInto(store, square(), identity, 0, 0, 4, 4, 1), false);
+  const before = store.version;
+  assert.equal(drawer.drawInto(store, square(), identity, 0, 0, 4, 4, 1), true);
   assert.equal(drawer.displayDraws, false);
-  assert.equal(store.pixels[3 * 4 + 3], 0);
+  assert.equal(store.pixels[3 * 4 + 3], RED);
+  assert.equal(store.version, before + 1);
+  // An all-clear layer does not bump the version.
+  assert.ok(drawer.drawInto(store, square(undefined, 20, 20), identity, 0, 0, 4, 4, 4));
+  assert.equal(store.version, before + 1);
+  assert.ok(!drawer.drawInto(store, square(), identity, 1, 0, 4, 4, 1));
+  assert.equal(store.version, before + 1);
   drawer.destroy();
+});
+
+test("a direct draw samples its own store before writing and matches a separate snapshot", () => {
+  const direct = cpuDrawer();
+  const reference = cpuDrawer();
+  reference.drawInto = () => false;
+  const run = (drawer: CpuDrawer, transparent: boolean) => {
+    const store = new BitmapStore(51, 35, transparent, 0x80406080);
+    const source = new BitmapObject(store);
+    const box = square({ type: "solid", color: 0x80ff8040 });
+    for (const samples of [1, 2, 4]) {
+      drawDisplayObject(drawer, store, box, identity, null, "normal", null, samples);
+      // The shifted, clipped input overlaps the destination.
+      const clip = { x: 2, y: 1, width: 41, height: 30 };
+      const move = { ...identity, tx: 1, ty: 2 };
+      drawDisplayObject(drawer, store, source, move, null, "normal", clip, samples);
+    }
+    assert.equal(drawer.unsupported + drawer.refused, 0);
+    return { pixels: store.readable, version: store.version };
+  };
+  for (const transparent of [false, true]) {
+    assert.deepEqual(run(direct, transparent), run(reference, transparent));
+  }
+  direct.destroy();
+  reference.destroy();
 });
 
 test("a child in a blend mode is composited in its layer as the GPU composites it", () => {

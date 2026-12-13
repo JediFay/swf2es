@@ -1,8 +1,8 @@
 // The opt-in choice for BitmapData.draw in a WebGL view. A script may
 // draw the same object into a new BitmapData each time. Learn from the
 // object, and keep only its counters on each outstanding store write.
-import { BitmapStore } from "../bitmap/bitmap.js";
-import { drawBitmap } from "../bitmap/composite.js";
+import type { BitmapStore } from "../bitmap/bitmap.js";
+import { BitmapOutput } from "../bitmap/output.js";
 import type { DisplayObject } from "../display/displayobject.js";
 
 // See docs/benchmarks.md. A pair of reads then a run of uploads kept
@@ -226,27 +226,9 @@ export class DrawChoice {
     this.checked++;
   }
 
-  /** The same plain source over as drawObject takes for a snapshot. */
-  composite(
-    store: BitmapStore,
-    pixels: Uint32Array,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-  ): void {
-    const at = { a: 1, b: 0, c: 0, d: 1, tx: x, ty: y };
-    drawBitmap(
-      store,
-      new BitmapStore(w, h, true, 0, pixels),
-      at,
-      null,
-      "normal",
-      null,
-      false,
-      false,
-      "drawing",
-    );
+  /** Keep composition code in the optional CPU chunk. */
+  output(store: BitmapStore, x: number, y: number): BitmapOutput {
+    return new BitmapOutput(store, x, y);
   }
 }
 

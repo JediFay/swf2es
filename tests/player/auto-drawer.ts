@@ -75,6 +75,38 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     }
     assert(mutation === "missed switch after the third read", "dropped R escaped the test");
 
+    // Checked draws keep a separate source for comparison. Prove that
+    // the normal view composites directly and that a missed reservation
+    // uses the same snapshot fallback exactly once.
+    const direct = new RenderView({ ...auto, checked: false });
+    assert(await direct.drawerReady, "no direct drawer");
+    try {
+      const kernel = direct.companion.kernel;
+      const over = kernel.tryOver.bind(kernel);
+      let writes = 0;
+      kernel.tryOver = (...args) => {
+        const result = over(...args);
+        if (result === true) writes++;
+        return result;
+      };
+      testSwitch(direct, false);
+      assert(writes === 1 && direct.drawerCounts.checked === 0, "missing direct composition");
+      const opaque = draw(direct, o, store(false));
+      same(opaque, draw(reference, o, store(false)).readable);
+      assert(writes === 2, "opaque composition missed the instance");
+      kernel.tryOver = () => null;
+      const fallback = draw(direct, o);
+      assert(!fallback.newerOnGpu, "failed reservation forced a GPU write");
+      same(fallback);
+      kernel.tryOver = over;
+      const gpu = draw(reference, o);
+      assert(gpu.newerOnGpu, "GPU destination already read");
+      const twice = draw(reference, o, draw(reference, o));
+      same(draw(direct, o, gpu), twice.readable);
+    } finally {
+      direct.destroy();
+    }
+
     // A rotating set of keys. A late read older than the last sixteen
     // writes must not tip the prior, and a GPU destination takes precedence.
     const history = new RenderView(auto);

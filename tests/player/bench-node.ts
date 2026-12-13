@@ -127,6 +127,25 @@ async function runOnce(
     hash?.update(new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
     return pixels;
   };
+  // Direct source over finishes the composition in the same call.
+  // Time a declined one only once, when the caller takes its snapshot.
+  const into = drawer.drawInto.bind(drawer);
+  drawer.drawInto = (...args) => {
+    const start = performance.now();
+    if (!into(...args)) {
+      return false;
+    }
+    draws.push(performance.now() - start);
+    if (hash) {
+      const [store, , , x, y, w, h] = args;
+      const pixels = store.readable;
+      for (let row = y; row < y + h; row++) {
+        const first = row * store.width + x;
+        hash.update(new Uint8Array(pixels.buffer, pixels.byteOffset + first * 4, w * 4));
+      }
+    }
+    return true;
+  };
   scripting.drawer = drawer;
   const player = new Player(swf, scripting, null);
   player.quality = "HIGH";
