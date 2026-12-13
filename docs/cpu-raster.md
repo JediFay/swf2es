@@ -198,21 +198,34 @@ same view then needs again:
   one it names, walks and plans again (once), and drops the stage's spans,
   as `rebuild`'s comment asks, since they name the removed ids. To keep
   that rare, the CPU backend holds the geometries of keys in CPU mode: a
-  `Geometries.hold(id)` that keeps the arrays as `add`'s `keep` does,
-  until the key leaves CPU mode or the geometry expires.
+  `Geometries.hold(id)` renewed each CPU draw. After three frames without
+  one, the atlas can release the arrays again. The atlas retries deferred
+  releases every `RELEASE_FRAMES`. A stage that keeps drawing the object
+  can therefore shed the arrays even if the script drops the draw key.
+  A new generation of the id inherits no hold.
 - **Textures:** `Textures` lets a texture's bytes go once the GPU has them
   (after `KEEP_FRAMES` for one set again), and a library bitmap's store
   lets its own pixels go once uploaded (#1175, `BitmapStore.uploaded`).
-  `Paints` gains a pixel source that makes a texture's pixels again from
-  what it was made of: a store's through `BitmapStore.texels`, which
+  `Paints` supplies the pixels again through `Textures.read`, leaving
+  the stage's pending uploads untouched. It reads a store's through `BitmapStore.texels`, which
   inflates a library bitmap without keeping it (never `pixels`, which
   makes the store the script's own and unshared), or `drawable` for an
   opaque store holding alpha, as `bytesOf` converts it; a gradient's ramp
   record again from its stops (`rampRecord`); device text's glyph page
   (`DeviceGlyphs` keeps it). A video's host image has no source and sends
   the draw to the GPU. The CPU backend keeps its own copies by id,
-  generation and version. Context-loss recovery reads stores the same way
-  already (`lostOnGpu` → `texels`).
+  generation and version. GPU draws, fills and copies advance the
+  version as uploads do. The GPU alone takes the registry lists, with
+  `Textures.share` telling the CPU when to evict a copy. A source holds
+  its store weakly, since a GPU copy may be pinned until the store is
+  collected. Scratch bytes borrowed for a draw return to the texture
+  pool on success or refusal. A feature probe examines metadata alone.
+  Only after the entire plan passes can a source cause a readback. If
+  the stage stays hidden, each registry compacts duplicate changes by
+  id once a list exceeds both 256 entries and twice its slot count.
+  Removals stay separate from additions for reused ids.
+  Context loss uses `lostOnGpu` → `texels` as
+  before.
 
 ## 3. The rasterizer
 
@@ -1260,10 +1273,16 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
 
 **Phase 5, the browser's choice and speed** (2 to 3 weeks):
 
-- **5a. Sources.** The `Paints` pixel source and `Geometries.hold`, the
-  rebuild-and-walk-again path. Accepted by a test drawing on the GPU for
-  `RELEASE_FRAMES` and more, then on the CPU, with the same pixels, and
-  `context-loss.ts` unchanged.
+- **5a. Sources.** `shared-draws.ts` released two geometries on WebGL
+  and recovered both in one more walk. The CPU draws matched WebGL,
+  including samples from a GPU draw, fill and copy. A second release,
+  a pending CPU upload and a forced refusal left the right stage and
+  bitmap pixels. In a run of 784 CPU draws, 768 changed a bitmap and
+  redrew a shape without a stage render. Duplicate registry entries
+  stayed bounded while hidden and the resumed GPU frame matched.
+  A GPU-only source later in the plan sent the whole draw to WebGL
+  without an earlier readback. The unmodified `context-loss.ts` and
+  `draw-counts.ts` passed.
 - **5b. The choice.** The R/U heuristic, off by default: a host opts in
   with a `RenderViewOptions` flag (`drawer: "auto"`, `"gpu"` the default),
   and the test page with `?drawer=auto`; `bench.ts --drawer`, the checked
