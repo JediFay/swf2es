@@ -240,6 +240,8 @@ function remember(font: string, size: number, style: number, metrics: DeviceMetr
  */
 export interface DeviceItem {
   kind: "device";
+  /** Resolved by the Text Engine for mixed-direction lines. */
+  rtl?: boolean;
   text: string;
   /** The device font's name, size, weight and style, as deviceMetrics measures it. */
   family: string;

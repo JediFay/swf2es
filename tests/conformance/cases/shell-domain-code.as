@@ -212,10 +212,25 @@ probe("load fresh's C", function():*
 	{
 		return fresh.loadBytes(bytes(FRESH_CHILD));
 	});
+// Another child uses the type fresh.C before the parent defines it.
+// Cast.loop(x:*) returns x is fresh.C with an istype instruction. A
+// test of null must bind the type without looking the class up by name.
+const CAST:String =
+	"10002e0000000007000443617374064f626a656374046c6f6f700143056672657368031601160600" +
+	"06070102070103070104070205070106040000000000000000000000000100000000000101020000" +
+	"0100020103010003010001010401000400030100020ed030650060022a3058001d68014700000101" +
+	"01000106d030d04900470000020101000101470000030102000104d1b204480000";
+var tested:Domain = new Domain(root);
+tested.loadBytes(bytes(FRESH_CHILD));
+tested.loadBytes(bytes(CAST));
+var tester:Class = tested.getClass("Cast");
+trace("before", tester.loop(null));
 probe("load the parent's fresh C", function():*
 	{
 		return root.loadBytes(bytes(FRESH_PARENT));
 	});
+var parentC:Class = root.getClass("fresh.C");
+trace("after", tester.loop(new parentC()), tested.getClass("fresh.C") === parentC);
 probe("load fresh's D", function():*
 	{
 		return fresh.loadBytes(bytes(FRESH_SUB));

@@ -10,10 +10,10 @@ import {
   dispatchEvent,
   displayOf,
   handlerOf,
-  hears,
   holdsTarget,
   type Listener,
   listenersChanged,
+  listens,
 } from "../../../scripting/events.js";
 import type { Scripting } from "../../../scripting.js";
 
@@ -151,13 +151,13 @@ export function eventDispatcherNatives(s: Scripting): avm2.Natives {
     }
 
     hasEventListener(type: Value): boolean {
-      return hears(this.$listeners?.get(typeOf(type)));
+      return listens(this, typeOf(type));
     }
 
     willTrigger(type: Value): boolean {
       const key = typeOf(type);
       for (let o: AsObject | null = this; o; o = displayOf(o)?.parent?.object ?? null) {
-        if (hears(o.$listeners?.get(key))) {
+        if (listens(o, key)) {
           return true;
         }
       }
