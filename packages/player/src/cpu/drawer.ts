@@ -1,3 +1,4 @@
+import type { RasterThreadHost } from "@swf2es/native/render";
 import { CpuBackend } from "@swf2es/render/cpu";
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import type { DisplayObject } from "../display/displayobject.js";
@@ -29,6 +30,13 @@ export interface CpuDrawerOptions {
    * path's reference, keeps, by default; 8, as most GPUs do.
    */
   subpixelBits?: 4 | 8;
+  /**
+   * Threads to draw a large draw's bands on besides the caller's, the same
+   * pixels as drawn on one (@swf2es/player-hosts' nodeRasterThreads in
+   * node): started as the first such draw comes, ended by `destroy`. None
+   * by default.
+   */
+  threads?: RasterThreadHost;
 }
 
 /**
@@ -60,6 +68,7 @@ export class CpuDrawer implements Drawer {
     this.backend = new CpuBackend({
       textureLimit: options.textureLimit,
       subpixelBits: options.subpixelBits,
+      threads: options.threads,
     });
     // The stage's size, colour and samples are a stage frame's, which it never draws. Its
     // quality stays HIGH: in a draw only a ShaderFilter's whole-pixel smoothing reads it
@@ -101,6 +110,25 @@ export class CpuDrawer implements Drawer {
    */
   get filteredRects(): readonly number[] {
     return this.backend.filteredRects;
+  }
+
+  /** How many bands of its draws the threads drew (`threads`), besides the caller's. */
+  get threadBands(): number {
+    return this.backend.threadBands;
+  }
+
+  /** How many threads draw its large draws' bands besides the caller's: those that have loaded. */
+  get threads(): number {
+    return this.backend.threads;
+  }
+
+  /**
+   * Its threads (`threads`) started ahead of its first large draw, which
+   * would else start them, it and the next few drawn on the caller's thread
+   * alone while they load: resolves with how many loaded.
+   */
+  startThreads(): Promise<number> {
+    return this.backend.startThreads();
   }
 
   /** Whether the raster kernel holds an instance, with its memory, till idle (`frame`). */
@@ -176,7 +204,7 @@ export class CpuDrawer implements Drawer {
     }
   }
 
-  /** What it holds let go of: the view, its tessellator, and the kernel's instance. */
+  /** What it holds let go of: the view, its tessellator, the kernel's instance and its threads. */
   destroy(): void {
     this.view.destroy();
   }

@@ -30,8 +30,9 @@
 // in out/<case>/draw-<n>.*.
 //
 //   node tests/player/run.ts [--shard i/n] [case...]   check (the i-th of n parts)
-//   node tests/player/run.ts --drawer cpu|check [--all] [--update-floors] [case...]
+//   node tests/player/run.ts --drawer cpu|check [--threads N] [--all] [--update-floors] [case...]
 //   node tests/player/run.ts --update [case...]   draw the references again in Flash
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { plainFileName, runFlash } from "../../oracle/flash.ts";
@@ -59,6 +60,12 @@ if (drawerAt >= 0 && drawerArg !== "cpu" && drawerArg !== "check") {
 }
 
 const drawer = drawerArg as "cpu" | "check" | undefined;
+// With --threads N, the CPU's drawer draws every draw's bands on N threads besides the page's.
+const threadsAt = args.indexOf("--threads");
+const threads = threadsAt < 0 ? 0 : Number(args[threadsAt + 1]);
+if (threadsAt >= 0 && !(drawer && Number.isInteger(threads) && threads > 0)) {
+  throw new Error("--threads takes a count of threads, with --drawer");
+}
 
 const updateFloors = args.includes("--update-floors");
 if (updateFloors && drawer !== "check") {
@@ -153,7 +160,7 @@ const CHECK_CASES = [
 ];
 const listed = drawer === "cpu" ? CPU_CASES : drawer === "check" ? CHECK_CASES : [];
 
-const valueAt = new Set([shardAt, drawerAt].filter((at) => at >= 0).map((at) => at + 1));
+const valueAt = new Set([shardAt, drawerAt, threadsAt].filter((at) => at >= 0).map((at) => at + 1));
 const names = args.filter((a, i) => !a.startsWith("--") && !valueAt.has(i));
 const all = args.includes("--all");
 if (all && (!drawer || names.length)) {
@@ -249,9 +256,11 @@ if (update) {
     }
   }
 
-  const results = await runPlayer(jobs, { mounts: [["/files/", files]], drawer });
+  const results = await runPlayer(jobs, { mounts: [["/files/", files]], drawer, threads });
   let failed = 0;
-  const drawn = { compared: 0, unsupported: 0, refused: 0, mismatches: 0 };
+  const drawn = { compared: 0, unsupported: 0, refused: 0, mismatches: 0, threadBands: 0 };
+  // Each case's digest of the CPU's pixels, for runs at other counts of threads to be the same.
+  const digests: string[] = [];
   const filtered = { draws: 0, pixels: 0, outliers: 0, share: 0, maxDifference: 0 };
   const raised: string[] = [];
   for (const [i, c] of chosen.entries()) {
@@ -331,6 +340,8 @@ if (update) {
       drawn.compared += r.drawer.compared;
       drawn.unsupported += r.drawer.unsupported;
       drawn.refused += r.drawer.refused;
+      drawn.threadBands += r.drawer.threadBands ?? 0;
+      digests.push(`${c.name} ${r.drawer.cpuDigest ?? "none"}`);
       drawn.mismatches += r.drawer.mismatches.length;
       const f = r.drawer.filtered;
       filtered.draws += f.draws;
@@ -381,6 +392,15 @@ if (update) {
       `${drawn.unsupported} draws the CPU does not draw yet, drawn as nothing, ` +
         `and ${drawn.refused} it refused`,
     );
+  }
+
+  if (drawer) {
+    const all = createHash("sha256").update(digests.sort().join("\n")).digest("hex");
+    console.log(`the CPU's pixels' digest ${all.slice(0, 16)}`);
+  }
+
+  if (threads) {
+    console.log(`${drawn.threadBands} bands drawn on the ${threads} threads besides the page's`);
   }
 
   console.log(`${chosen.length - failed} of ${chosen.length} cases as Flash drew them`);

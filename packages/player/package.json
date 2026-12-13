@@ -40,6 +40,10 @@
       "types": "./dist/cpu/index.d.ts",
       "default": "./dist/cpu/index.js"
     },
+    "./cpu-thread": {
+      "types": "./dist/raster-thread.d.ts",
+      "default": "./dist/raster-thread.js"
+    },
     "./libraries": {
       "types": "./dist/playerglobal/libraries.d.ts",
       "default": "./dist/playerglobal/libraries.js"

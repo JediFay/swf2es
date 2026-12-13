@@ -50,6 +50,8 @@ export {
   type RasterTarget,
   type RasterTexture,
 } from "./raster-kernel.js";
+export type { RasterThread, RasterThreadHost } from "./raster-pool.js";
+export { type RasterThreadPort, serveRasterThread } from "./raster-thread.js";
 export {
   type FillGeometry,
   type FillTessellate,

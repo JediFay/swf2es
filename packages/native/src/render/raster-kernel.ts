@@ -30,13 +30,33 @@
 // fit there together with its geometry: one texture past some 30 million
 // texels (5,800 a side, or 8,192 by 4,096), or several that large in one
 // draw, which a GPU with the texture memory draws.
+//
+// With threads (RasterKernelOptions.threads), a large draw's bands are drawn
+// on them as well as on the caller's thread (raster-pool.ts), each thread's
+// instance set up with the same input, the textures' copies its own.
 import { renderInstance } from "./module.js";
+import {
+  BAND_WORDS,
+  BANDS_MOST,
+  claimBand,
+  DONE,
+  DRAWN,
+  FAILED,
+  MINE,
+  RasterPool,
+  type RasterThreadHost,
+  SEQ,
+  type SharedDraw,
+  sharesMemory,
+} from "./raster-pool.js";
 
 interface RasterExports {
   memory: WebAssembly.Memory;
   resetArena(bytes: number): number;
   rasterDraw(params: number): number;
   rasterBand(): number;
+  rasterBands(): number;
+  rasterBandAt(index: number): number;
   rasterKeep(bytes: number): number;
 }
 
@@ -109,10 +129,19 @@ export interface RasterKernelOptions {
   subpixelBits?: 4 | 8;
   /**
    * Every sample shaded by the per-sample arithmetic, where a fill of one
-   * colour is else drawn as that colour wherever the two cannot differ: for
-   * tests, which hold the one to the other.
+   * colour is else drawn as that colour wherever the two cannot differ, and
+   * one sample at a time, where textured fills are else shaded four sample
+   * rows at once: for tests, which hold the one to the other.
    */
   exact?: boolean;
+  /**
+   * Threads to draw large draws' bands on besides the caller's, the same
+   * pixels as drawn alone: started as the first draw large enough comes,
+   * and drawing from the draw after they have loaded; ended by `dispose`.
+   * Where memory is not shared between threads, as on a page that is not
+   * cross-origin isolated, none is started.
+   */
+  threads?: RasterThreadHost;
 }
 
 /** A fill's flag: its vertices placed on quarters of a pixel, as the scene's SNAP places them. */
@@ -174,14 +203,19 @@ export interface RasterRect {
 /** The widest and tallest texture the module reads (raster.zig's max_texture). */
 const TEXTURE_SIDE = 32767;
 
-// raster.zig's flag.
+// raster.zig's flags.
 const EXACT = 1;
+const ALONE = 2;
 /** rasterDraw's answers: a draw refused as invalid, one memory ran out for, one set up. */
 const REFUSED = 0;
 const OUT_OF_MEMORY = 1;
 const READY = 2;
-/** raster.zig's band_samples: the samples of a band, which a draw's memory holds one of. */
+/**
+ * raster.zig's band_samples: the samples of a band, which a draw's memory holds one of; and
+ * band_samples_alone, a band's of a draw no thread shares (ALONE).
+ */
 const BAND_SAMPLES = 65536;
+const BAND_SAMPLES_ALONE = 262144;
 /** raster.zig's Params, 17 words, and FillParams, 19. */
 const PARAMS = 68;
 const FILL = 76;
@@ -215,6 +249,16 @@ const INPUT_BYTES = 48 << 20;
  * draw far smaller starts (room).
  */
 const KEEP_BYTES = 16 << 20;
+/**
+ * The fewest samples a draw shares out among threads: posting the draw and
+ * setting it up again on each thread cost a draw of 64K samples more than
+ * its bands saved (5% on 3 threads), and saved one of 256K half its time.
+ */
+const SHARED_SAMPLES = 1 << 18;
+/** FillParams' words that hold an address in the input, 0 for none: a shared draw's are counted from its start. */
+const ADDRESSES = [0, 1, 2, 3, 7, 18];
+/** FillParams' word that holds the address of the fill's texture. */
+const TEXTURE_WORD = 8;
 
 export class RasterKernel {
   private wasm: RasterExports | null = null;
@@ -225,6 +269,9 @@ export class RasterKernel {
   private floats = new Float32Array(0);
   private readonly bits: number;
   private readonly flags: number;
+  /** What starts the threads, till they are ended or sharing failed; and the threads. */
+  private host: RasterThreadHost | null;
+  private pool: RasterPool | null = null;
 
   // The target begun.
   private width = 0;
@@ -278,6 +325,8 @@ export class RasterKernel {
   private gaps = false;
   /** How many times a texture's pixels were copied into an instance, the first time and again. */
   textureCopies = 0;
+  /** How many bands other threads drew, of draws shared among them. */
+  threadBands = 0;
   /** The bytes the fills' blocks take. */
   private bytes = 0;
   /** Whether a fill was not what a fill is, which refuses the draw. */
@@ -286,6 +335,32 @@ export class RasterKernel {
   constructor(options: RasterKernelOptions = {}) {
     this.bits = options.subpixelBits ?? 4;
     this.flags = options.exact ? EXACT : 0;
+    this.host = options.threads ?? null;
+  }
+
+  /** How many threads draw bands besides the caller's: those started that have loaded. */
+  get threads(): number {
+    return this.pool ? this.pool.size : 0;
+  }
+
+  /**
+   * The threads started ahead of the first large draw, which would else
+   * start them and be drawn alone, as the next few are while they load:
+   * resolves with how many loaded. None where there are none to start.
+   */
+  async startThreads(): Promise<number> {
+    const pool = this.poolOf();
+    if (!pool) {
+      return 0;
+    }
+
+    await pool.loaded;
+    return pool.size;
+  }
+
+  /** The bytes of memory shared with the threads: the last draw's input and output, and textures. */
+  get sharedBytes(): number {
+    return this.pool ? this.pool.bytes : 0;
   }
 
   /** Whether an instance is held, with its memory. */
@@ -322,6 +397,8 @@ export class RasterKernel {
       this.copies.splice(this.copies.indexOf(held), 1);
       this.gaps = true;
     }
+
+    this.pool?.drop(id);
   }
 
   /** A draw into `target` begun, with no fills yet; one begun and not finished is dropped. */
@@ -632,7 +709,7 @@ export class RasterKernel {
       return this.run(into);
     } catch {
       // A trap: never resume that instance.
-      this.release();
+      this.letGo();
       return false;
     } finally {
       this.forget();
@@ -641,9 +718,27 @@ export class RasterKernel {
 
   /**
    * The instance let go of, and its memory with it, the textures' copies
-   * too; the next draw makes another, and copies in the textures it names.
+   * too, the threads' as well; the next draw makes another, and copies in
+   * the textures it names.
    */
   release(): void {
+    this.letGo();
+    this.pool?.release();
+  }
+
+  /**
+   * The instance let go of and the threads ended, for good: a later draw
+   * is drawn alone, in an instance made anew.
+   */
+  dispose(): void {
+    this.letGo();
+    this.pool?.dispose();
+    this.pool = null;
+    this.host = null;
+  }
+
+  /** The caller's instance alone let go of. */
+  private letGo(): void {
     this.wasm = null;
     this.buffer = null;
     this.words = new Uint32Array(0);
@@ -667,11 +762,33 @@ export class RasterKernel {
       return false;
     }
 
+    // A band's samples, and their counts of masks where the draw has any, for the target and
+    // each depth of layers: as raster.zig's begin sizes it, of whole rows of pixels and of the
+    // coarsest layer's blocks, so more than `budget` where one such row is.
+    const n = this.samples || 1;
+    const coarse = Math.max(1, Math.floor(this.coarsest / n));
+    const extra = (budget: number): number => {
+      const pixelRows = Math.floor(Math.min(height, Math.floor(budget / (width * n * n))) / coarse);
+      const band = Math.max(coarse, pixelRows * coarse) * n * width * n;
+      return setup + band * (this.stencilled ? 5 : 4) * (this.deepest + 1);
+    };
+
+    // Shared or not decided first, as a draw drawn here alone is drawn in taller bands; out of
+    // memory in them, as one of many layers nested runs out four times as soon, in shorter ones.
+    const pool = this.sharing();
+    let answer = REFUSED;
+    if (!pool) {
+      answer = this.attempt(into, bytes, extra(BAND_SAMPLES_ALONE), false, pool, true);
+    }
+
+    if (pool || answer === OUT_OF_MEMORY) {
+      answer = this.attempt(into, bytes, extra(BAND_SAMPLES), false, pool, false);
+    }
+
     // Out of memory, perhaps for the copies of textures this draw names none of: once more
     // without them. Not a draw refused as invalid, which is that alone too.
-    let answer = this.attempt(into, bytes, setup, false);
     if (answer === OUT_OF_MEMORY && this.idle()) {
-      answer = this.attempt(into, bytes, setup, true);
+      answer = this.attempt(into, bytes, extra(BAND_SAMPLES), true, pool, false);
     }
 
     return answer === READY;
@@ -679,10 +796,70 @@ export class RasterKernel {
 
   /**
    * The draw run in an instance that holds its textures, and with `alone`
-   * no others: READY once drawn, or why not.
+   * no others, its bands shared with `pool`'s threads or, with none, drawn
+   * here, with `tall` in taller bands: READY once drawn, or why not.
    */
-  private attempt(into: Uint32Array, bytes: number, setup: number, alone: boolean): number {
-    const { width, height, count } = this;
+  private attempt(
+    into: Uint32Array,
+    bytes: number,
+    extra: number,
+    alone: boolean,
+    pool: RasterPool | null,
+    tall: boolean,
+  ): number {
+    const input = this.reserve(bytes, extra, alone);
+    if (input === REFUSED || input === OUT_OF_MEMORY) {
+      return input;
+    }
+
+    const end = this.write(input, tall);
+    const wasm = this.wasm as RasterExports;
+    // Posted before this instance sets it up, so that the threads set it up meanwhile.
+    const seq = pool
+      ? pool.post(
+          this.buffer as ArrayBuffer,
+          input,
+          end - input,
+          extra,
+          this.width,
+          this.height,
+          this.named.values(),
+          (words, index) => this.relocate(words, input, index),
+        )
+      : 0;
+    if (pool) {
+      return this.shareBands(into, pool, seq, input);
+    }
+
+    const answer = wasm.rasterDraw(input);
+    if (answer !== READY) {
+      return answer === OUT_OF_MEMORY ? OUT_OF_MEMORY : REFUSED;
+    }
+
+    // Setting the draw up may have grown the memory; its bands allocate nothing, and each
+    // one's pixels are taken before the next is drawn over them.
+    this.refresh();
+    const height = this.height;
+    let rows = 0;
+    while (rows < height) {
+      const many = this.take(into, wasm.rasterBand());
+      if (many === 0) {
+        return REFUSED;
+      }
+
+      rows += many;
+    }
+
+    return READY;
+  }
+
+  /**
+   * The input's address in an instance made to hold the draw's textures,
+   * with `alone` no others, and `bytes` of input reserved, `extra` more
+   * needed besides: or REFUSED, or OUT_OF_MEMORY. No address is either, as
+   * the arena lies past the module's own data.
+   */
+  private reserve(bytes: number, extra: number, alone: boolean): number {
     if (alone) {
       for (const held of [...this.copies]) {
         if (!this.named.has(held.id)) {
@@ -702,17 +879,7 @@ export class RasterKernel {
       textures += this.named.has(held.id) ? 0 : held.bytes;
     }
 
-    // A band's samples, and their counts of masks where the draw has any, for the target and
-    // each depth of layers: as raster.zig's begin sizes it, of whole rows of pixels and of the
-    // coarsest layer's blocks, so more than BAND_SAMPLES where one such row is.
-    const n = this.samples || 1;
-    const coarse = Math.max(1, Math.floor(this.coarsest / n));
-    const pixelRows = Math.floor(
-      Math.min(height, Math.floor(BAND_SAMPLES / (width * n * n))) / coarse,
-    );
-    const band = Math.max(coarse, pixelRows * coarse) * n * width * n;
-    const bands = band * (this.stencilled ? 5 : 4) * (this.deepest + 1);
-    if (!this.room(bytes + setup + bands + textures)) {
+    if (!this.room(bytes + extra + textures)) {
       return REFUSED;
     }
 
@@ -720,20 +887,27 @@ export class RasterKernel {
       return OUT_OF_MEMORY;
     }
 
-    const wasm = this.wasm as RasterExports;
-    const input = wasm.resetArena(bytes);
+    const input = (this.wasm as RasterExports).resetArena(bytes);
     if (!input) {
       // Out of memory: the instance goes, and the next draw that fits makes another; unless
       // other draws' textures may be what took the room, which the next attempt lets go of.
       if (!this.idle()) {
-        this.release();
+        this.letGo();
       }
 
       return OUT_OF_MEMORY;
     }
 
     this.refresh();
-    const { words, floats } = this;
+    return input;
+  }
+
+  /**
+   * The draw's params and fills written into the instance's input at `input`,
+   * with `tall` in taller bands (ALONE): where they end.
+   */
+  private write(input: number, tall: boolean): number {
+    const { width, height, count, words, floats } = this;
     const fills = input + PARAMS;
     const p = input >> 2;
     words[p] = width;
@@ -743,7 +917,7 @@ export class RasterKernel {
     floats.set(this.view, p + 4);
     floats[p + 8] = this.unit;
     words[p + 9] = this.clear;
-    words[p + 10] = this.flags;
+    words[p + 10] = tall ? this.flags | ALONE : this.flags;
     words[p + 11] = fills;
     words[p + 12] = count;
     floats.set(this.stage, p + 13);
@@ -807,30 +981,292 @@ export class RasterKernel {
       }
     }
 
-    const answer = wasm.rasterDraw(input);
-    if (answer !== READY) {
-      return answer === OUT_OF_MEMORY ? OUT_OF_MEMORY : REFUSED;
+    return block;
+  }
+
+  /**
+   * The band rasterBand or rasterBandAt answered, `band`, taken into
+   * `into`: its rows, or 0 for none drawn.
+   */
+  private take(into: Uint32Array, band: number): number {
+    if (band === 0) {
+      return 0;
     }
 
-    // Setting the draw up may have grown the memory; its bands allocate nothing, and each
-    // one's pixels are taken before the next is drawn over them.
-    this.refresh();
+    const width = this.width;
     const drawn = this.words;
-    let rows = 0;
-    while (rows < height) {
-      const band = wasm.rasterBand();
-      if (band === 0) {
-        return REFUSED;
+    const at = (drawn[band >> 2] as number) >> 2;
+    const first = drawn[(band >> 2) + 1] as number;
+    const many = drawn[(band >> 2) + 2] as number;
+    into.set(drawn.subarray(at, at + many * width), first * width);
+    return many;
+  }
+
+  /**
+   * The threads, where the draw begun is large enough to share among them,
+   * its textures not too large to share (RasterPool's `takes`), and some
+   * have loaded.
+   */
+  private sharing(): RasterPool | null {
+    const n = this.samples || 1;
+    const samples = this.width * this.height * n * n;
+    const least = this.host?.minSamples ?? SHARED_SAMPLES;
+    if (!this.host || samples < least) {
+      return null;
+    }
+
+    const pool = this.poolOf();
+    // With no least, as tests ask, every draw is shared whatever its textures cost to copy.
+    const worth = least > 0 ? samples : Number.POSITIVE_INFINITY;
+    return pool && pool.size > 0 && pool.takes(this.named.values(), worth) ? pool : null;
+  }
+
+  /**
+   * The threads, started where they are not yet: none where none are
+   * given, memory is not shared, or one kept a band past all reason.
+   */
+  private poolOf(): RasterPool | null {
+    if (!this.host) {
+      return null;
+    }
+
+    if (this.pool?.broken) {
+      // Drawn alone from now on.
+      this.pool.dispose();
+      this.pool = null;
+      this.host = null;
+      return null;
+    }
+
+    if (!this.pool) {
+      if (!sharesMemory()) {
+        this.host = null;
+        return null;
       }
 
-      const at = (drawn[band >> 2] as number) >> 2;
-      const first = drawn[(band >> 2) + 1] as number;
-      const many = drawn[(band >> 2) + 2] as number;
-      into.set(drawn.subarray(at, at + many * width), first * width);
-      rows += many;
+      try {
+        this.pool = new RasterPool(this.host);
+      } catch {
+        // The host could not start threads at all: drawn alone.
+        this.host = null;
+        return null;
+      }
+    }
+
+    return this.pool;
+  }
+
+  /**
+   * The words of a shared draw's input, written at `input` of this
+   * instance, made its own: addresses counted from its start, and a
+   * fill's texture its place in the draw's list and one.
+   */
+  private relocate(words: Uint32Array, input: number, index: Map<number, number>): void {
+    const fills = (words[11] as number) - input;
+    words[11] = fills;
+    for (let i = 0; i < this.count; i++) {
+      const f = (fills >> 2) + i * (FILL >> 2);
+      for (const k of ADDRESSES) {
+        if (words[f + k] !== 0) {
+          words[f + k] = (words[f + k] as number) - input;
+        }
+      }
+
+      const texture = this.textures[i];
+      words[f + TEXTURE_WORD] = texture ? (index.get(texture.id) as number) + 1 : 0;
+    }
+  }
+
+  /**
+   * The draw posted to the threads as `seq`, set up at `input` and drawn
+   * on them and this one: the bands claimed here drawn into `into`, then
+   * those the threads drew taken from the output they share, and any they
+   * failed, or kept past all reason, drawn here. Whatever happens here, the
+   * bands the threads claimed are waited for, so that none writes the
+   * output once the next draw is posted.
+   */
+  private shareBands(into: Uint32Array, pool: RasterPool, seq: number, input: number): number {
+    const wasm = this.wasm as RasterExports;
+    const width = this.width;
+    let mine = 0;
+    let answer = READY;
+    let total = 0;
+    try {
+      const setUp = wasm.rasterDraw(input);
+      if (setUp !== READY) {
+        return setUp === OUT_OF_MEMORY ? OUT_OF_MEMORY : REFUSED;
+      }
+
+      this.refresh();
+      total = wasm.rasterBands();
+      for (;;) {
+        const band = claimBand(pool.words, seq, Math.min(total, BANDS_MOST));
+        if (band < 0) {
+          break;
+        }
+
+        // Counted as the caller's once claimed, drawn or not: settle waits for the threads' alone.
+        mine++;
+        if (this.take(into, wasm.rasterBandAt(band)) === 0) {
+          answer = REFUSED;
+          break;
+        }
+
+        pool.mine(band);
+      }
+    } finally {
+      pool.settle(seq, mine);
+    }
+
+    if (answer !== READY) {
+      return answer;
+    }
+
+    const states = pool.states;
+    const output = pool.output;
+    for (let band = 0; band < total; band++) {
+      const state = Atomics.load(states, band * BAND_WORDS);
+      if (state === DRAWN) {
+        const first = states[band * BAND_WORDS + 1] as number;
+        const many = states[band * BAND_WORDS + 2] as number;
+        into.set(output.subarray(first * width, (first + many) * width), first * width);
+        this.threadBands++;
+      } else if (state !== MINE && this.take(into, wasm.rasterBandAt(band)) === 0) {
+        return REFUSED;
+      }
     }
 
     return READY;
+  }
+
+  /**
+   * A draw posted to the threads, drawn on this one as one of them
+   * (serveRasterThread): set up as the caller's instance set it up, and
+   * every band it claims drawn into the shared output, till none is left.
+   * Nothing where the draw is gone by the time it comes, or this instance
+   * cannot take it: the caller then draws the bands.
+   */
+  drawShared(draw: SharedDraw): void {
+    for (const id of draw.drops) {
+      this.dropTexture(id);
+    }
+
+    const control = new Int32Array(draw.control);
+    if (Atomics.load(control, SEQ) !== draw.seq) {
+      return;
+    }
+
+    this.forget();
+    for (const texture of draw.textures) {
+      this.named.set(texture.id, {
+        id: texture.id,
+        generation: texture.generation,
+        version: texture.version,
+        width: texture.width,
+        height: texture.height,
+        pixels: texture.pixels ? new Uint8Array(texture.pixels) : null,
+        fill: texture.fill,
+      });
+    }
+
+    try {
+      this.drawPosted(draw, control);
+    } catch {
+      this.letGo();
+    } finally {
+      this.forget();
+    }
+  }
+
+  private drawPosted(draw: SharedDraw, control: Int32Array): void {
+    let input = this.reserve(draw.bytes, draw.extra, false);
+    if (input === OUT_OF_MEMORY && this.idle()) {
+      input = this.reserve(draw.bytes, draw.extra, true);
+    }
+
+    if (input === REFUSED || input === OUT_OF_MEMORY) {
+      return;
+    }
+
+    const words = this.words;
+    const p = input >> 2;
+    words.set(new Uint32Array(draw.input, 0, draw.bytes >> 2), p);
+    // Begun again meanwhile, the input may be the next draw's in part.
+    if (Atomics.load(control, SEQ) !== draw.seq) {
+      return;
+    }
+
+    const fills = (words[p + 11] as number) + input;
+    words[p + 11] = fills;
+    const count = words[p + 12] as number;
+    for (let i = 0; i < count; i++) {
+      const f = (fills >> 2) + i * (FILL >> 2);
+      for (const k of ADDRESSES) {
+        if (words[f + k] !== 0) {
+          words[f + k] = (words[f + k] as number) + input;
+        }
+      }
+
+      const texture = words[f + TEXTURE_WORD] as number;
+      if (texture === 0) {
+        continue;
+      }
+
+      const named = draw.textures[texture - 1];
+      const held = named ? this.byId.get(named.id) : undefined;
+      if (!held) {
+        // Not held here, which hold should have made sure of: the caller draws the bands.
+        return;
+      }
+
+      words[f + TEXTURE_WORD] = this.keptAt + held.offset;
+    }
+
+    const wasm = this.wasm as RasterExports;
+    if (wasm.rasterDraw(input) !== READY) {
+      return;
+    }
+
+    this.refresh();
+    const total = Math.min(wasm.rasterBands(), BANDS_MOST);
+    const states = new Int32Array(draw.states);
+    const output = new Uint32Array(draw.output);
+    const width = draw.width;
+    for (;;) {
+      const band = claimBand(control, draw.seq, total);
+      if (band < 0) {
+        return;
+      }
+
+      let state = FAILED;
+      try {
+        const answer = wasm.rasterBandAt(band);
+        if (answer !== 0) {
+          const drawn = this.words;
+          const at = (drawn[answer >> 2] as number) >> 2;
+          const first = drawn[(answer >> 2) + 1] as number;
+          const many = drawn[(answer >> 2) + 2] as number;
+          output.set(drawn.subarray(at, at + many * width), first * width);
+          states[band * BAND_WORDS + 1] = first;
+          states[band * BAND_WORDS + 2] = many;
+          state = DRAWN;
+        }
+      } finally {
+        // Done either way, so that the caller waits for no band that will never come.
+        Atomics.store(states, band * BAND_WORDS, state);
+        Atomics.add(control, DONE, 1);
+        Atomics.notify(control, DONE);
+      }
+
+      if (state === FAILED) {
+        return;
+      }
+    }
+  }
+
+  /** An instance made ahead of the first draw, so that it costs no draw its making. */
+  prepare(): void {
+    this.room(0);
   }
 
   /**
@@ -1028,7 +1464,7 @@ export class RasterKernel {
     // it grow a new instance past it, each to be let go of again.
     const held = this.wasm ? this.wasm.memory.buffer.byteLength : 0;
     if (held > KEEP_BYTES && (need <= KEEP_BYTES / 2 || need < held / 4)) {
-      this.release();
+      this.letGo();
     }
 
     if (!this.wasm) {

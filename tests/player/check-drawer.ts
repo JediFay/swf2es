@@ -52,6 +52,8 @@ export interface CpuCounts extends Drawer {
   readonly filteredPixels?: number;
   /** The last draw's filtered layers whose chains it ran, in its pixels: x, y, width, height each. */
   readonly filteredRects?: readonly number[];
+  /** The bands of its draws its threads drew, besides the caller's. */
+  readonly threadBands?: number;
   destroy(): void;
 }
 
@@ -91,6 +93,10 @@ export interface DrawChecks<Pixels = Uint32Array> {
   unsupported: number;
   /** Draws the CPU refused as too large, or its kernel could not take, not compared. */
   refused: number;
+  /** Under ?threads, the bands of the CPU's draws its threads drew, besides the page's. */
+  threadBands?: number;
+  /** FNV-1a of every pixel the CPU drew (page.ts), the same whatever the count of threads. */
+  cpuDigest?: number;
   mismatches: DrawMismatch<Pixels>[];
   /** What the compared draws with filtered layers came to, mismatched or not. */
   filtered: FilteredChecks;

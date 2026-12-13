@@ -15,7 +15,7 @@
 // the frame clock (realTime null), which nothing ticks once it is done,
 // and process.exit ends the worker threads left.
 //
-//   node tests/player/node.ts [case...]   check the cases, or those named
+//   node tests/player/node.ts [--threads N] [case...]   check the cases, or those named
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
@@ -32,7 +32,7 @@ import {
   type SocketHost,
 } from "@swf2es/player";
 import { type CpuDrawer, cpuDrawer } from "@swf2es/player/cpu";
-import { nodeWorkerHost } from "@swf2es/player-hosts/node";
+import { nodeRasterThreads, nodeWorkerHost } from "@swf2es/player-hosts/node";
 import { cases } from "./cases.ts";
 import { buildJobs, type CaseJob, traced, traceLines, traceMismatch } from "./jobs.ts";
 import { libraryAbcs } from "./libraries.ts";
@@ -65,7 +65,16 @@ if (!("gc" in globalThis)) {
   Object.assign(globalThis, { gc: runInNewContext("gc") });
 }
 
-const names = process.argv.slice(2);
+// --threads N draws every draw into a bitmap on N threads besides the case's own, however small,
+// which must trace what one thread draws.
+const args = process.argv.slice(2);
+const threadsAt = args.indexOf("--threads");
+const threads = threadsAt < 0 ? 0 : Number(args[threadsAt + 1]);
+if (!Number.isInteger(threads) || threads < 0) {
+  throw new Error(`--threads takes a count of threads, not ${args[threadsAt + 1]}`);
+}
+
+const names = args.filter((_, i) => i !== threadsAt && i !== threadsAt + 1);
 
 for (const name of [...Object.keys(NOT_IN_NODE), ...names]) {
   const c = cases.find((c) => c.name === name);
@@ -83,6 +92,9 @@ if (process.env.SWF2ES_CHECKED) {
   Scripting.checkRounds = true;
   Scripting.checkPicks = true;
 }
+
+/** The threads every case's drawer draws on, with --threads: each drawer starts its own. */
+const rasterThreads = nodeRasterThreads({ threads, minSamples: 0 });
 
 const codegenWasm = await WebAssembly.compile(
   readFileSync(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
@@ -190,7 +202,12 @@ async function play(job: CaseJob, trace: string[], playing: Playing): Promise<st
     playing.player = player;
     // Draws on the CPU, as a node host draws them: one drawer for AS3's and AVM1's, which the
     // caller destroys once the case is done, as the player's destroy leaves it to its host.
-    const d = cpuDrawer();
+    const d = cpuDrawer(threads ? { threads: rasterThreads } : {});
+    // Loaded before the case draws, so that its draws are shared from the first.
+    if (threads && (await d.startThreads()) !== threads) {
+      throw new Error(`fewer than ${threads} threads loaded`);
+    }
+
     playing.drawer = d;
     if (scripting) {
       scripting.drawer = d;
@@ -226,6 +243,7 @@ async function playInTime(job: CaseJob): Promise<{ trace: string[]; error: strin
   }
 
   // Its kernel's and tessellator's instances let go of, which nothing draws with any more.
+  threadBands += playing.drawer?.threadBands ?? 0;
   playing.drawer?.destroy();
 
   return { trace: trace.slice(), error };
@@ -233,6 +251,8 @@ async function playInTime(job: CaseJob): Promise<{ trace: string[]; error: strin
 
 let failed = 0;
 let passed = 0;
+/** The bands the drawers' threads drew, with --threads. */
+let threadBands = 0;
 let listedFailed = 0;
 for (const job of jobs) {
   const { trace, error } = await playInTime(job);
@@ -265,7 +285,7 @@ for (const job of jobs) {
 
 const listed = jobs.filter((job) => job.name in NOT_IN_NODE).length;
 console.log(
-  `${passed} of ${jobs.length - listed} cases traced as Flash traced them in node, and ${listedFailed} of NOT_IN_NODE's ${listed} did not, as listed`,
+  `${passed} of ${jobs.length - listed} cases traced as Flash traced them in node, and ${listedFailed} of NOT_IN_NODE's ${listed} did not, as listed${threads ? `; ${threadBands} bands drawn on the ${threads} threads besides each case's own` : ""}`,
 );
 // Workers' threads and the player's timers may still hold the process.
 process.exit(failed ? 1 : 0);

@@ -68,6 +68,14 @@
       "types": "./dist/node-worker.d.ts",
       "default": "./dist/node-worker.js"
     },
+    "./web-raster-thread": {
+      "types": "./dist/web-raster-thread.d.ts",
+      "default": "./dist/web-raster-thread.js"
+    },
+    "./node-raster-thread": {
+      "types": "./dist/node-raster-thread.d.ts",
+      "default": "./dist/node-raster-thread.js"
+    },
     "./websocket": {
       "types": "./dist/websocket.d.ts",
       "default": "./dist/websocket.js"

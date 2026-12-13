@@ -38,7 +38,7 @@ import {
 import { RenderView } from "@swf2es/player/scene";
 import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";
 import { precompiledModules } from "@swf2es/player-hosts/precompiled";
-import { webWorkerHost } from "@swf2es/player-hosts/workers";
+import { webRasterThreads, webWorkerHost } from "@swf2es/player-hosts/workers";
 import {
   type Commands,
   DRAW,
@@ -136,6 +136,10 @@ if (new URLSearchParams(location.search).has("checked")) {
 // compared and the GPU's kept. Whichever draws, a CheckingDrawer around it counts the draws
 // (check-drawer.ts), passing every call through. chrome.ts's `drawer` option sets it.
 const DRAWER = new URLSearchParams(location.search).get("drawer") ?? "gpu";
+// Under ?threads=N the CPU's drawer draws every draw's bands on N Web Workers besides the page's
+// thread, however small the draw (chrome.ts's `threads`): the pixels must be the same.
+const THREADS = Number(new URLSearchParams(location.search).get("threads") ?? 0);
+let cpuDigest = 0x811c9dc5;
 if (!["gpu", "cpu", "check"].includes(DRAWER)) {
   throw new Error(`?drawer=${DRAWER}: not gpu, cpu or check`);
 }
@@ -155,7 +159,29 @@ async function drawerFor(
   const { cpuDrawer } = await import("@swf2es/player/cpu");
   const gl = surface.gl;
   const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-  const cpu = cpuDrawer({ textureLimit: Math.min(limit, 32768) });
+  const threads = THREADS
+    ? webRasterThreads({
+        url: "/worker/player-hosts/web-raster-thread.js",
+        threads: THREADS,
+        minSamples: 0,
+      })
+    : undefined;
+  const cpu = cpuDrawer({ textureLimit: Math.min(limit, 32768), threads });
+  if (THREADS && (await cpu.startThreads()) !== THREADS) {
+    throw new Error(`fewer than ${THREADS} of the CPU drawer's threads loaded`);
+  }
+
+  // FNV-1a of every pixel the CPU drew, which the count of threads must not change.
+  const snapshot = cpu.snapshot.bind(cpu);
+  cpu.snapshot = (...args) => {
+    const pixels = snapshot(...args);
+    for (let i = 0; i < pixels.length; i++) {
+      cpuDigest = Math.imul(cpuDigest ^ (pixels[i] as number), 16777619) >>> 0;
+    }
+
+    return pixels;
+  };
+
   const checking = DRAWER === "cpu" ? new CheckingDrawer(cpu) : new CheckingDrawer(surface, cpu);
 
   return { checking, cpu };
@@ -195,10 +221,14 @@ function drawerRun(
   const { mismatches, ...counts } = checking.checks;
   const left =
     DRAWER === "cpu" && cpu ? { unsupported: cpu.unsupported, refused: cpu.refused } : {};
+  const threads = THREADS && cpu ? { threadBands: cpu.threadBands ?? 0 } : {};
+  const digest = cpu ? { cpuDigest } : {};
 
   return {
     ...counts,
     ...left,
+    ...threads,
+    ...digest,
     mismatches: mismatches.map(({ gpu, cpu, ...m }) => ({
       ...m,
       ...(gpu && cpu ? { gpu: rgbaBase64(gpu), cpu: rgbaBase64(cpu) } : {}),

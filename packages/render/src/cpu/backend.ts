@@ -307,6 +307,21 @@ export class CpuBackend implements Backend {
     return this.kernel.textureCopies;
   }
 
+  /** How many bands the kernel's threads drew (RasterKernelOptions.threads). */
+  get threadBands(): number {
+    return this.kernel.threadBands;
+  }
+
+  /** How many threads draw bands besides the caller's: those started that have loaded. */
+  get threads(): number {
+    return this.kernel.threads;
+  }
+
+  /** The kernel's threads started ahead of the first large draw: how many loaded (RasterKernel.startThreads). */
+  startThreads(): Promise<number> {
+    return this.kernel.startThreads();
+  }
+
   /**
    * The kernel's instance let go of, and its memory with it, for the next
    * draw to make another: what holds the backend calls it once draws stop
@@ -1404,6 +1419,7 @@ export class CpuBackend implements Backend {
   /** The kernel's instance let go of, and its memory with it, as `release` lets it go. */
   destroy(): void {
     this.release();
+    this.kernel.dispose();
   }
 
   /**

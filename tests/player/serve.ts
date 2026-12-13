@@ -54,6 +54,7 @@ export const importMap = {
     "@swf2es/player/context3d": "/player/playerglobal/context3d.js",
     "@swf2es/player/scene": "/player/scene/view.js",
     "@swf2es/player/cpu": "/player/cpu/index.js",
+    "@swf2es/player/cpu-thread": "/player/raster-thread.js",
     "@swf2es/player-hosts/capture": "/player-hosts/capture.js",
     "@swf2es/player-hosts/stage3d": "/player-hosts/stage3d.js",
     "@swf2es/player/worker": "/player/workers/thread.js",

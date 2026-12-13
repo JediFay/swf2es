@@ -21,13 +21,17 @@
 // anti-aliased edges; and an alpha mask's or an erase's composite takes
 // all of what is below or none at a level's alpha.
 //
+// --threads N draws the CPU's bands on N Web Workers besides the page's,
+// however small the draw, and prints a digest of every CPU draw's pixels,
+// which must be the same as without.
+//
 // --gpu runs on the machine's GPU, whose passes round otherwise: it reports,
 // and asserts nothing of the pixels. --bench times instead a draw of one
 // filtered layer of a few chains at a few sizes, at 1 and 4 samples, by each
 // backend: the median of --runs (15) after a warm-up, the GPU's with its
 // read back, as a snapshot is.
 //
-//   node tests/player/raster-filters.ts [--gpu] [cases, 600]
+//   node tests/player/raster-filters.ts [--gpu] [--threads N] [cases, 600]
 //   node tests/player/raster-filters.ts --bench [--gpu] [--runs N]
 import assert from "node:assert/strict";
 import { FILTERED_OUTLIERS, FILTERED_TOLERANCE } from "./check-drawer.ts";
@@ -64,6 +68,9 @@ const LEVELS = [1, 2, 3, 4, 6, 8, 16, 32];
 
 interface Result {
   renderer: string;
+  /** FNV-1a of every CPU draw's pixels, which threads must not change. */
+  digest: number;
+  threadBands: number;
   cases: number;
   leftOut: number;
   held: number;
@@ -97,9 +104,14 @@ const gpu = process.argv.includes("--gpu");
 const bench = process.argv.includes("--bench");
 const runsAt = process.argv.indexOf("--runs");
 const runs = runsAt < 0 ? 15 : Number(process.argv[runsAt + 1]);
+const threadsAt = process.argv.indexOf("--threads");
+const threads = threadsAt < 0 ? 0 : Number(process.argv[threadsAt + 1]);
 const cases = bench
   ? 0
-  : Number(process.argv.find((arg, i) => /^\d+$/.test(arg) && i !== runsAt + 1) ?? 600);
+  : Number(
+      process.argv.find((arg, i) => /^\d+$/.test(arg) && i !== runsAt + 1 && i !== threadsAt + 1) ??
+        600,
+    );
 
 interface Timing {
   chain: string;
@@ -124,7 +136,15 @@ const { value, exception } = await withPage(
     const names = gl.getExtension("WEBGL_debug_renderer_info");
     const renderer = String(gl.getParameter(names ? names.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
     const subpixelBits = gl.getParameter(gl.SUBPIXEL_BITS);
-    const cpu = new CpuBackend({ subpixelBits: subpixelBits === 4 ? 4 : 8 });
+    const { webRasterThreads } = await import("/player-hosts/workers.js");
+    const threads = ${threads}
+      ? webRasterThreads({ url: "/worker/player-hosts/web-raster-thread.js", threads: ${threads}, minSamples: 0 })
+      : undefined;
+    const cpu = new CpuBackend({ subpixelBits: subpixelBits === 4 ? 4 : 8, threads });
+    if (${threads} && (await cpu.startThreads()) !== ${threads}) {
+      throw new Error("fewer than ${threads} threads loaded");
+    }
+
     const cpuGeometries = new R.Geometries();
     const cpuTextures = new R.Textures();
     const cpuKeeps = new R.Keeps();
@@ -357,7 +377,7 @@ const { value, exception } = await withPage(
     const LEVELS = ${JSON.stringify(LEVELS)};
     const measure = () => ({ draws: 0, pixels: 0, outliers: 0, share: 0, furthest: 0, shares: LEVELS.map(() => 0) });
     const result = { renderer, cases: ${cases}, leftOut: 0, held: 0, nested: 0, modes: {}, all: measure(), plain: measure(), first: measure(), after: measure(), stepped: measure(),
-      kinds: {}, examples: [] };
+      kinds: {}, examples: [], digest: 0x811c9dc5, threadBands: 0 };
 
     for (let k = 0; k < ${cases}; k++) {
       const n = 1 << (k % 3);
@@ -444,6 +464,10 @@ const { value, exception } = await withPage(
       const filteredBefore = cpu.filteredPixels;
       const own = cpu.snapshot(commands, scene, rows, cpuGeometries, cpuTextures, filters, cpuKeeps, target, w, h, n);
       const filtered = cpu.filteredPixels - filteredBefore;
+      for (let i = 0; i < own.length; i++) {
+        result.digest = Math.imul(result.digest ^ own[i], 16777619) >>> 0;
+      }
+
       const missed = cpu.unsupported + cpu.refused - leftOut;
       result.leftOut += missed;
       if (missed && result.examples.length < 12) {
@@ -523,6 +547,7 @@ const { value, exception } = await withPage(
       }
     }
 
+    result.threadBands = cpu.threadBands;
     return result;
   })()`),
   gpu,
@@ -553,6 +578,10 @@ const line = (name: string, m: Measure) =>
 console.log(
   `raster kernel's filtered layers: ${result.cases} draws on ${result.renderer}, ${result.held} held, ` +
     `${result.nested} holding a layer; ${result.leftOut} left out or refused`,
+);
+console.log(
+  `  CPU pixels' digest ${result.digest.toString(16).padStart(8, "0")}` +
+    (threads ? `, ${result.threadBands} bands drawn on the ${threads} threads` : ""),
 );
 console.log(`  ${line("all", result.all)}`);
 console.log(`  ${line("no straight colour", result.plain)}`);

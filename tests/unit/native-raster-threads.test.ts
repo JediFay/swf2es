@@ -1,0 +1,639 @@
+// A raster kernel's draws shared among threads (raster-pool.ts): random
+// scenes large enough to be shared, of flat and three-colour fills,
+// bitmaps read each way, gradients' ramps, masks, layers in blend modes and
+// layers begun holding a texture, drawn alone and on 2, 4 and 8 threads,
+// byte for byte the same, as textures change, are let go of and come back;
+// the bands a thread fails or never takes drawn by the caller; and the
+// threads' lifetime, from the first large draw to `dispose`.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  RASTER_GL_ADD,
+  RASTER_GL_MULTIPLY,
+  RASTER_GL_OFF,
+  RASTER_GL_OVER,
+  RASTER_MIRROR,
+  RASTER_REPEAT,
+  RASTER_SMOOTH,
+  RASTER_SNAP,
+  type RasterBlend,
+  RasterKernel,
+  type RasterTarget,
+  type RasterTexture,
+  type RasterThread,
+  type RasterThreadHost,
+} from "@swf2es/native/render";
+import { nodeRasterThreads } from "@swf2es/player-hosts/node";
+
+let seed = 1;
+function random(): number {
+  seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+  return seed / 2 ** 32;
+}
+
+function below(n: number): number {
+  return Math.floor(random() * n);
+}
+
+function identityRow(): Float32Array {
+  const floats = new Float32Array(16);
+  floats[0] = 1;
+  floats[3] = 1;
+  floats.fill(1, 8, 12);
+  return floats;
+}
+
+/** A row that turns and scales about the origin, and moves, its colour transform random. */
+function randomRow(): Float32Array {
+  const floats = identityRow();
+  const turn = random() * Math.PI * 2;
+  const scale = 0.5 + random();
+  floats[0] = Math.cos(turn) * scale;
+  floats[1] = Math.sin(turn) * scale;
+  floats[2] = -Math.sin(turn) * scale;
+  floats[3] = Math.cos(turn) * scale;
+  floats[4] = random() * 40 - 20;
+  floats[5] = random() * 40 - 20;
+  if (random() < 0.3) {
+    floats[8] = random() * 1.5;
+    floats[11] = random();
+    floats[12] = random() * 0.2;
+  }
+
+  return floats;
+}
+
+interface Shape {
+  positions: Float32Array;
+  colors: Uint32Array;
+  indices: Uint32Array;
+  texels: Float32Array;
+}
+
+/** A fan of `points` about a centre within `w` by `h`, its colours one or each its own. */
+function fan(w: number, h: number, points: number): Shape {
+  const cx = random() * w;
+  const cy = random() * h;
+  const r = 10 + random() * Math.min(w, h) * 0.4;
+  const positions = [cx, cy];
+  const texels = [random() * 8, random() * 8];
+  const one = (random() * 2 ** 32) >>> 0;
+  const each = random() < 0.4;
+  const colors = [one];
+  const indices: number[] = [];
+  for (let i = 0; i <= points; i++) {
+    const t = (i / points) * Math.PI * 2;
+    const wobble = 0.6 + 0.4 * Math.sin(t * 3 + cx);
+    positions.push(cx + Math.cos(t) * r * wobble, cy + Math.sin(t) * r * wobble);
+    texels.push(random() * 16 - 4, random() * 16 - 4);
+    colors.push(each ? (random() * 2 ** 32) >>> 0 : one);
+    if (i > 0) {
+      indices.push(0, i, i + 1);
+    }
+  }
+
+  return {
+    positions: Float32Array.from(positions),
+    colors: Uint32Array.from(colors),
+    indices: Uint32Array.from(indices),
+    texels: Float32Array.from(texels),
+  };
+}
+
+/** The scenes' bitmaps, by id: each a version a change of its pixels, some of one colour. */
+const bitmaps = new Map<number, RasterTexture>();
+
+function bitmap(id: number): RasterTexture {
+  let texture = bitmaps.get(id);
+  if (!texture || random() < 0.15) {
+    const width = 1 + below(40);
+    const height = 1 + below(40);
+    const solid = random() < 0.2;
+    const pixels = solid ? null : new Uint8Array(width * height * 4);
+    if (pixels) {
+      for (let i = 0; i < pixels.length; i += 4) {
+        const a = below(256);
+        pixels[i] = below(a + 1);
+        pixels[i + 1] = below(a + 1);
+        pixels[i + 2] = below(a + 1);
+        pixels[i + 3] = a;
+      }
+    }
+
+    texture = {
+      id,
+      generation: 1,
+      version: (texture?.version ?? 0) + 1,
+      width,
+      height,
+      pixels,
+      fill: 0xff336699,
+    };
+    bitmaps.set(id, texture);
+  }
+
+  return texture;
+}
+
+/** A gradient's ramp, 256 by 1, read on the row's line. */
+function ramp(id: number): RasterTexture {
+  const pixels = new Uint8Array(1024);
+  for (let i = 0; i < 256; i++) {
+    pixels.set([i, 255 - i, (i * 7) & 255, 255], i * 4);
+  }
+
+  return { id, generation: 1, version: 1, width: 256, height: 1, pixels, fill: 0 };
+}
+
+const RAMP = ramp(100);
+const GLS = [RASTER_GL_OFF, RASTER_GL_OVER, RASTER_GL_ADD, RASTER_GL_MULTIPLY];
+
+function blend(): RasterBlend {
+  return {
+    gl: GLS[below(GLS.length)] as number,
+    mode: below(14),
+    fresh: random() < 0.5,
+    solid: random() < 0.3,
+    below: below(4),
+    rows: null,
+    row: 0,
+  };
+}
+
+/** One step of a scene: what it names of the kernel, in order. */
+type Step = (kernel: RasterKernel) => void;
+
+/** A random scene over a `w` by `h` target at `n` samples a side: its steps. */
+function scene(w: number, h: number, n: number): Step[] {
+  const steps: Step[] = [];
+  // Each changed or not as the scene begins: one id is one texture throughout a draw.
+  const textures = [0, 1, 2, 3].map(bitmap);
+  const fills = (count: number, masks: number) => {
+    for (let k = 0; k < count; k++) {
+      const shape = fan(w, h, 6 + below(30));
+      const row = random() < 0.5 ? identityRow() : randomRow();
+      const kind = below(4);
+      const snap = random() < 0.3 ? RASTER_SNAP : 0;
+      if (kind === 0) {
+        const texture = textures[below(4)] as RasterTexture;
+        const flags = [0, RASTER_SMOOTH, RASTER_REPEAT, RASTER_MIRROR | RASTER_SMOOTH][below(4)];
+        steps.push((kernel) =>
+          kernel.fill(
+            shape.positions,
+            shape.colors,
+            shape.indices,
+            row,
+            0,
+            (flags as number) | snap,
+            shape.texels,
+            texture,
+            masks,
+          ),
+        );
+      } else if (kind === 1) {
+        const line = identityRow();
+        line[6] = 0.5;
+        steps.push((kernel) =>
+          kernel.fill(
+            shape.positions,
+            shape.colors,
+            shape.indices,
+            line,
+            0,
+            snap,
+            shape.texels,
+            RAMP,
+            masks,
+          ),
+        );
+      } else {
+        steps.push((kernel) =>
+          kernel.fill(
+            shape.positions,
+            shape.colors,
+            shape.indices,
+            row,
+            0,
+            snap,
+            null,
+            null,
+            masks,
+          ),
+        );
+      }
+    }
+  };
+
+  fills(8 + below(12), 0);
+  if (random() < 0.6) {
+    const mask = fan(w, h, 12);
+    steps.push((kernel) => kernel.mask(mask.positions, mask.indices, identityRow(), 0, 0, 0, true));
+    fills(4 + below(6), 1);
+    steps.push((kernel) =>
+      kernel.mask(mask.positions, mask.indices, identityRow(), 0, 0, 0, false),
+    );
+  }
+
+  for (let layers = below(3); layers > 0; layers--) {
+    // A layer on whole blocks of `coarse` samples, within or across the target's samples.
+    // Halved to blocks of the target's samples, as a filtered layer of no filters is.
+    const coarse = n > 1 && random() < 0.5 ? n : 1;
+    const block = n;
+    const x = (below(w) - 10) * n;
+    const y = (below(h) - 10) * n;
+    const rect = {
+      x: Math.floor(x / block) * block,
+      y: Math.floor(y / block) * block,
+      width: (1 + below(w / 2)) * block,
+      height: (1 + below(h / 2)) * block,
+    };
+    const view = [
+      (2 * n) / rect.width,
+      (2 * n) / rect.height,
+      -1 - (2 * rect.x) / rect.width,
+      -1 - (2 * rect.y) / rect.height,
+    ];
+    const stage = [rect.x, rect.y, 1, 1 / n];
+    let held: RasterTexture | null = null;
+    if (coarse > 1 && random() < 0.5) {
+      const width = rect.width / n;
+      const height = rect.height / n;
+      const pixels = new Uint8Array(width * height * 4);
+      for (let i = 0; i < pixels.length; i += 4) {
+        const a = below(256);
+        pixels.set([below(a + 1), below(a + 1), below(a + 1), a], i);
+      }
+
+      // A filtered layer's output: a texture of its own each draw, let go of after it.
+      held = { id: 1000 + below(1000), generation: 1, version: 1, width, height, pixels, fill: 0 };
+    }
+
+    const b = blend();
+    steps.push((kernel) => kernel.layer(rect, view, stage, held, held ? n : 1));
+    fills(2 + below(6), 0);
+    steps.push((kernel) => {
+      kernel.composite(b, 0, coarse);
+      if (held) {
+        kernel.dropTexture(held.id);
+      }
+    });
+  }
+
+  return steps;
+}
+
+function drawScene(kernel: RasterKernel, target: RasterTarget, steps: Step[]): Uint32Array {
+  const out = new Uint32Array(target.width * target.height);
+  kernel.begin(target);
+  for (const step of steps) {
+    step(kernel);
+  }
+
+  assert.ok(kernel.finish(out), "a draw refused");
+  return out;
+}
+
+/** A target of about a million samples or more, so that the draw is shared. */
+function bigTarget(): RasterTarget {
+  const n = [1, 2, 4][below(3)] as number;
+  const side = Math.ceil(1024 / n) + below(200);
+  const width = side + below(100);
+  const height = side;
+  return {
+    width,
+    height,
+    samples: n,
+    view: [2 / width, 2 / height, -1, -1],
+    unit: 1,
+    clear: random() < 0.5 ? 0 : 0x80402010,
+  };
+}
+
+async function untilThreads(kernel: RasterKernel, count: number): Promise<void> {
+  for (let tries = 0; kernel.threads < count; tries++) {
+    assert.ok(tries < 500, `only ${kernel.threads} of ${count} threads loaded`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test("a draw is the same alone and shared among 2, 4 and 8 threads", async () => {
+  const alone = new RasterKernel();
+  const shared = [1, 3, 7].map((threads) => ({
+    threads,
+    kernel: new RasterKernel({ threads: nodeRasterThreads({ threads, minSamples: 0 }) }),
+  }));
+  try {
+    // The first large draw starts the threads, which draw from a draw after they have loaded.
+    const warm = bigTarget();
+    const steps = scene(warm.width, warm.height, warm.samples);
+    for (const { threads, kernel } of shared) {
+      drawScene(kernel, warm, steps);
+      await untilThreads(kernel, threads);
+    }
+
+    const before = shared.map(({ kernel }) => kernel.threadBands);
+
+    for (let round = 0; round < 10; round++) {
+      const target = bigTarget();
+      const steps = scene(target.width, target.height, target.samples);
+      const expected = drawScene(alone, target, steps);
+      for (const { threads, kernel } of shared) {
+        const drawn = drawScene(kernel, target, steps);
+        assert.ok(
+          drawn.every((pixel, i) => pixel === expected[i]),
+          `round ${round}, ${threads + 1} threads`,
+        );
+      }
+
+      // A bitmap let go of now and then, which the next scene to name copies in anew.
+      if (random() < 0.3) {
+        const id = below(4);
+        alone.dropTexture(id);
+        for (const { kernel } of shared) {
+          kernel.dropTexture(id);
+        }
+      }
+    }
+
+    // Over the rounds, not each: a busy machine may leave a thread no band of a draw.
+    shared.forEach(({ threads, kernel }, i) => {
+      assert.ok(kernel.threadBands > (before[i] as number), `no band drawn on ${threads} threads`);
+    });
+
+    // Let go of as idle, then drawn again: the threads' instances made anew, the same pixels.
+    const target = bigTarget();
+    const again = scene(target.width, target.height, target.samples);
+    const expected = drawScene(alone, target, again);
+    for (const { kernel } of shared) {
+      kernel.release();
+      assert.deepEqual(drawScene(kernel, target, again), expected);
+    }
+  } finally {
+    for (const { kernel } of shared) {
+      kernel.dispose();
+    }
+  }
+});
+
+/**
+ * Threads that run in this one: each draw posted is drawn there at once by
+ * `draw`, before the caller claims a band.
+ */
+function inline(count: number, draw: (message: unknown, kernel: RasterKernel) => void) {
+  const started: { posted: number; ended: boolean }[] = [];
+  const host: RasterThreadHost = {
+    threads: count,
+    start(receive) {
+      const kernel = new RasterKernel();
+      const state = { posted: 0, ended: false };
+      started.push(state);
+      const thread: RasterThread = {
+        post(message) {
+          state.posted++;
+          if (message === "ping") {
+            receive("ready");
+          } else if (message === "release") {
+            kernel.release();
+          } else {
+            draw(message, kernel);
+          }
+        },
+        terminate() {
+          state.ended = true;
+        },
+      };
+      return thread;
+    },
+  };
+
+  return { host, started };
+}
+
+test("bands a thread draws are taken from it, and those it fails drawn by the caller", () => {
+  const target = bigTarget();
+  const steps = scene(target.width, target.height, target.samples);
+  const expected = drawScene(new RasterKernel(), target, steps);
+
+  // A thread that draws every band before the caller claims one.
+  const all = inline(1, (message, kernel) =>
+    kernel.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]),
+  );
+  const greedy = new RasterKernel({ threads: all.host });
+  drawScene(greedy, target, steps);
+  const before = greedy.threadBands;
+  assert.deepEqual(drawScene(greedy, target, steps), expected);
+  assert.ok(greedy.threadBands > before);
+
+  // One that claims a band and fails it: the caller draws it.
+  const failing = inline(1, (message) => {
+    const draw = message as { seq: number; control: SharedArrayBuffer; states: SharedArrayBuffer };
+    const control = new Int32Array(draw.control);
+    const word = Atomics.load(control, 0);
+    if (Atomics.compareExchange(control, 0, word, word + 1) === word) {
+      Atomics.store(new Int32Array(draw.states), (word & 0xffff) * 3, 2);
+      Atomics.add(control, 1, 1);
+    }
+  });
+  const failed = new RasterKernel({ threads: failing.host });
+  drawScene(failed, target, steps);
+  assert.deepEqual(drawScene(failed, target, steps), expected);
+  assert.equal(failed.threadBands, 0);
+
+  // Disposed, the threads are ended, and the next draw is drawn alone.
+  greedy.dispose();
+  failed.dispose();
+  assert.ok(all.started.every((thread) => thread.ended));
+  assert.ok(failing.started.every((thread) => thread.ended));
+  const posted = all.started[0]?.posted;
+  assert.deepEqual(drawScene(greedy, target, steps), expected);
+  assert.equal(all.started[0]?.posted, posted);
+  assert.equal(greedy.threads, 0);
+});
+
+test("a small draw is drawn alone, and no thread starts till a large one comes", () => {
+  const threads = inline(2, () => assert.fail("a small draw was posted"));
+  const kernel = new RasterKernel({ threads: threads.host });
+  const small: RasterTarget = {
+    width: 64,
+    height: 64,
+    samples: 4,
+    view: [1 / 32, 1 / 32, -1, -1],
+    unit: 1,
+    clear: 0,
+  };
+  drawScene(kernel, small, scene(64, 64, 4));
+  assert.equal(threads.started.length, 0);
+  kernel.dispose();
+});
+
+test("where memory is not shared between threads, none starts and the draw is drawn alone", () => {
+  const scope = globalThis as { crossOriginIsolated?: boolean };
+  const was = Object.getOwnPropertyDescriptor(globalThis, "crossOriginIsolated");
+  scope.crossOriginIsolated = false;
+  try {
+    const threads = inline(2, () => assert.fail("a draw was posted"));
+    const kernel = new RasterKernel({ threads: threads.host });
+    const target = bigTarget();
+    const steps = scene(target.width, target.height, target.samples);
+    assert.deepEqual(
+      drawScene(kernel, target, steps),
+      drawScene(new RasterKernel(), target, steps),
+    );
+    assert.equal(threads.started.length, 0);
+    kernel.dispose();
+  } finally {
+    if (was) {
+      Object.defineProperty(globalThis, "crossOriginIsolated", was);
+    } else {
+      delete scope.crossOriginIsolated;
+    }
+  }
+});
+
+test("threads started ahead load, and exit as their kernel is disposed", async () => {
+  const exits: Promise<void>[] = [];
+  const node = nodeRasterThreads({ threads: 2 });
+  const host: RasterThreadHost = {
+    threads: node.threads,
+    start(receive, failed) {
+      let exited!: () => void;
+      exits.push(new Promise((resolve) => (exited = resolve)));
+      return node.start(receive, () => {
+        failed();
+        exited();
+      });
+    },
+  };
+  const kernel = new RasterKernel({ threads: host });
+  // Started ahead of any draw.
+  assert.equal(await kernel.startThreads(), 2);
+  assert.equal(kernel.threads, 2);
+  kernel.dispose();
+  await Promise.all(exits);
+  assert.equal(kernel.threads, 0);
+});
+
+/** The kernel's instance's exports, as a test replaces one of them. */
+function exportsOf(kernel: RasterKernel): Record<string, unknown> {
+  return (kernel as unknown as { wasm: Record<string, unknown> }).wasm;
+}
+
+test("a band the caller fails ends the draw at once, and the threads draw the next", () => {
+  const target = bigTarget();
+  const steps = scene(target.width, target.height, target.samples);
+  const expected = drawScene(new RasterKernel(), target, steps);
+  // A thread that takes no band, so that the caller claims every one.
+  const idle = inline(1, () => {});
+  const kernel = new RasterKernel({ threads: idle.host });
+  drawScene(kernel, target, steps);
+
+  for (const fail of [
+    () => 0,
+    // As a trap throws: the test's lib has no WebAssembly.RuntimeError type.
+    () => {
+      throw new Error("unreachable");
+    },
+  ]) {
+    const wasm = exportsOf(kernel);
+    (kernel as unknown as { wasm: Record<string, unknown> }).wasm = { ...wasm, rasterBandAt: fail };
+    const started = Date.now();
+    kernel.begin(target);
+    for (const step of steps) {
+      step(kernel);
+    }
+
+    assert.equal(kernel.finish(new Uint32Array(target.width * target.height)), false);
+    assert.ok(Date.now() - started < 1000, "the caller waited for a band it had claimed");
+    (kernel as unknown as { wasm: Record<string, unknown> | null }).wasm = kernel.held
+      ? wasm
+      : null;
+    assert.equal(kernel.threads, 1, "sharing ended");
+    assert.deepEqual(drawScene(kernel, target, steps), expected);
+  }
+
+  kernel.dispose();
+});
+
+test("a host that cannot start a thread leaves the kernel drawing alone", async () => {
+  const target = bigTarget();
+  const steps = scene(target.width, target.height, target.samples);
+  const expected = drawScene(new RasterKernel(), target, steps);
+  const host: RasterThreadHost = {
+    threads: 2,
+    start() {
+      throw new Error("Worker is not defined");
+    },
+  };
+  const kernel = new RasterKernel({ threads: host });
+  assert.deepEqual(drawScene(kernel, target, steps), expected);
+  assert.deepEqual(drawScene(kernel, target, steps), expected);
+  assert.equal(await kernel.startThreads(), 0);
+  kernel.dispose();
+});
+
+test("a draw whose textures cost more to copy than its bands save is drawn alone", () => {
+  let posted = 0;
+  const threads = inline(1, (message, kernel) => {
+    posted++;
+    kernel.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]);
+  });
+  const kernel = new RasterKernel({ threads: threads.host });
+  const alone = new RasterKernel();
+  // 512 by 512 at one sample, the least shared; a bitmap of 1024 by 512, 2 MB, to copy twice.
+  const target: RasterTarget = {
+    width: 512,
+    height: 512,
+    samples: 1,
+    view: [2 / 512, 2 / 512, -1, -1],
+    unit: 1,
+    clear: 0,
+  };
+  const pixels = new Uint8Array(1024 * 512 * 4);
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = i % 4 === 3 ? 255 : below(256);
+  }
+
+  const texture: RasterTexture = {
+    id: 9,
+    generation: 1,
+    version: 1,
+    width: 1024,
+    height: 512,
+    pixels,
+    fill: 0,
+  };
+  const square = {
+    positions: Float32Array.from([0, 0, 512, 0, 512, 512, 0, 512]),
+    colors: Uint32Array.from([~0, ~0, ~0, ~0]),
+    indices: Uint32Array.from([0, 1, 2, 0, 2, 3]),
+    texels: Float32Array.from([0, 0, 1024, 0, 1024, 512, 0, 512]),
+  };
+  const steps: Step[] = [
+    (k) =>
+      k.fill(
+        square.positions,
+        square.colors,
+        square.indices,
+        identityRow(),
+        0,
+        RASTER_SMOOTH,
+        square.texels,
+        texture,
+      ),
+  ];
+
+  // The first draw starts the thread; the second would copy the bitmap: drawn alone.
+  drawScene(kernel, target, steps);
+  const expected = drawScene(alone, target, steps);
+  assert.deepEqual(drawScene(kernel, target, steps), expected);
+  assert.equal(posted, 0);
+
+  // One of 128 by 128, 64 KB copied twice, is worth the copy.
+  texture.version = 2;
+  texture.width = 128;
+  texture.height = 128;
+  square.texels.set([0, 0, 128, 0, 128, 128, 0, 128]);
+  assert.deepEqual(drawScene(kernel, target, steps), drawScene(alone, target, steps));
+  assert.equal(posted, 1);
+  kernel.dispose();
+});

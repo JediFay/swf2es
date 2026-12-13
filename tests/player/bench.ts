@@ -151,6 +151,23 @@
 // its meshes: what drawing them anew each frame costs, and whether it
 // leaks. --culled has it cull half of them.
 //
+// --avatar N plays instead a script that each frame draws an avatar of N
+// parts, wobbly outlines of curves filled with colours, gradients and a
+// bitmap and lined, into a new BitmapData of 620 by 860 with
+// drawWithQuality at BEST, four samples a side, and reads a pixel, as a game
+// draws its characters' portraits: --filtered K gives K parts a glow or a
+// shadow, --changing adds a part filled with a bitmap the script changes
+// every frame.
+//
+// --node plays the scene in node instead of Chrome, BitmapData's draws on
+// the CPU (@swf2es/player/cpu), at each count of threads besides node's own
+// in --threads (0,1,3,7 by default), --runs R (3) runs of each interleaved:
+// each draw's time, the frames', the CPU time of every thread a frame, the
+// speedup over one thread, the threads' start and memory, and what a shared
+// draw posts to them (bench-node.ts). --digest adds a digest of every draw's
+// pixels, which must be the same at every count of threads, and is for a
+// change to the kernel that means to keep them to compare with one before.
+//
 // --readback N plays instead a script that each frame makes a new
 // BitmapData of 546 by 693, transparent (--opaque: opaque) and clear,
 // draws a filled and lined outline of N edges into it, asks its
@@ -268,6 +285,7 @@
 //     | --masked-filters N [--mask-mode moving|together|parent|static|alpha-moving|alpha-static|unmasked] [--mask-offset P]
 //     | --scripted N [--still] | --town N | --still-crowd N | --timelines N [--loop K] [--apart]
 //     | --scroll N | --readback N [--opaque] | --stamps N | --pen N
+//     | --avatar N [--filtered K] [--changing] [--node [--threads 0,1,3,7] [--runs R] [--digest]]
 //     | --triangles N [--culled] | --redraw N | --burst N [--every K] | --vectors N | --text N [--normal | --device [--still]]
 //     | --deck N [--paint solid|gradient|bitmap] [--ratio-change] [--deck-turn T]
 //     | --bitmaps N [--drawn K] [--respawn]
@@ -307,6 +325,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { zlibCompress } from "../../packages/format/dist/index.js";
 import * as w from "../swf-writer.ts";
+import { benchNode } from "./bench-node.ts";
 import { stemFont } from "./cases.ts";
 import { formatCensus, framesFrom, summarise } from "./census.ts";
 import { benchPlayer, playPlayer } from "./chrome.ts";
@@ -360,6 +379,7 @@ const shownPerFrame = Math.max(1, option("per-frame", 20));
 const scrolled = option("scroll", 0);
 const stamps = option("stamps", 0);
 const readback = option("readback", 0);
+const avatar = option("avatar", 0);
 const pen = option("pen", 0);
 const redraws = option("redraw", 0);
 const bursts = option("burst", 0);
@@ -1153,6 +1173,40 @@ function readbackSwf(edges: number, opaque: boolean): Uint8Array {
     "TRANSPARENT",
     String(!opaque),
   );
+  const abc = compiler()(name, source);
+  libraryAbcs();
+  return w.swf({
+    width: WIDTH,
+    height: HEIGHT,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0x102040),
+      w.doAbc(abc, name),
+      w.symbolClass([[0, "Main"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/** The avatar's class (--avatar): an avatar of many parts drawn at four samples a side each frame. */
+const AVATAR_SOURCE = readFileSync(
+  new URL("./scripts/BenchAvatar.as.template", import.meta.url),
+  "utf8",
+);
+
+/**
+ * The avatar (--avatar): `parts` filled and lined parts, `filtered` of them glowing or casting a
+ * shadow, and with `changing` one more filled with a bitmap whose pixels change every frame, drawn
+ * into a new 620 by 860 bitmap at four samples a side each frame.
+ */
+function avatarSwf(parts: number, filtered: number, changing: boolean): Uint8Array {
+  const name = `BenchAvatar${parts}F${filtered}${changing ? "Changing" : ""}`;
+  const source = AVATAR_SOURCE.replaceAll("PARTS", String(parts))
+    .replaceAll("FILTERED", String(filtered))
+    .replaceAll("CHANGING", String(changing));
   const abc = compiler()(name, source);
   libraryAbcs();
   return w.swf({
@@ -2704,93 +2758,115 @@ function within(profile: SampledProfile, from: number, ms: number): string[] {
 }
 
 const swf =
-  bitmaps > 0
-    ? bitmapsSwf(bitmaps, drawnBitmaps, args.includes("--respawn"))
-    : deck > 0
-      ? deckSwf(deck, paint, ratioChange, deckTurn)
-      : vectors > 0
-        ? vectorsSwf(vectors)
-        : redraws > 0
-          ? redrawSwf(redraws)
-          : bursts > 0
-            ? burstSwf(bursts, burstEvery)
-            : pen > 0
-              ? penSwf(pen)
-              : texts > 0
-                ? args.includes("--device")
-                  ? deviceTextSwf(texts, args.includes("--still"))
-                  : textSwf(texts, args.includes("--normal"))
-                : triangles > 0
-                  ? trianglesSwf(triangles, args.includes("--culled"))
-                  : scrolled > 0
-                    ? scrollSwf(scrolled)
-                    : readback > 0
-                      ? readbackSwf(readback, args.includes("--opaque"))
-                      : stamps > 0
-                        ? stampsSwf(stamps)
-                        : town > 0
-                          ? townSwf(town)
-                          : timelines > 0
-                            ? timelinesSwf(timelines, option("loop", 240), args.includes("--apart"))
-                            : stillCrowd > 0
-                              ? stillCrowdSwf(stillCrowd)
-                              : stillShapes > 0
-                                ? stillShapesSwf(stillShapes, option("change-every", 0))
-                                : drawnOnce > 0
-                                  ? drawnOnceSwf(drawnOnce, shownPerFrame)
-                                  : toggleBranches > 0
-                                    ? branchSwf(toggleBranches)
-                                    : toggle > 0
-                                      ? toggleSwf(toggle)
-                                      : toggleStatic > 0
-                                        ? toggleStaticSwf(toggleStatic)
-                                        : scripted > 0
-                                          ? scriptedSwf(scripted, args.includes("--still"))
-                                          : pulse > 0
-                                            ? pulseSwf(
-                                                pulse,
-                                                option("loop", 96),
-                                                option("line", 1),
-                                                option("squash", 1),
-                                              )
-                                            : masks > 0
-                                              ? masksSwf(masks, args.includes("--unmasked"))
-                                              : maskedFilters > 0
-                                                ? maskedFiltersSwf(
-                                                    maskedFilters,
-                                                    maskMode,
-                                                    maskOffset,
-                                                  )
-                                                : blends > 0
-                                                  ? blendsSwf(
-                                                      blends,
-                                                      blendFills,
-                                                      blendClips,
-                                                      blendAfter,
-                                                      blendFresh,
+  avatar > 0
+    ? avatarSwf(avatar, filtered, args.includes("--changing"))
+    : bitmaps > 0
+      ? bitmapsSwf(bitmaps, drawnBitmaps, args.includes("--respawn"))
+      : deck > 0
+        ? deckSwf(deck, paint, ratioChange, deckTurn)
+        : vectors > 0
+          ? vectorsSwf(vectors)
+          : redraws > 0
+            ? redrawSwf(redraws)
+            : bursts > 0
+              ? burstSwf(bursts, burstEvery)
+              : pen > 0
+                ? penSwf(pen)
+                : texts > 0
+                  ? args.includes("--device")
+                    ? deviceTextSwf(texts, args.includes("--still"))
+                    : textSwf(texts, args.includes("--normal"))
+                  : triangles > 0
+                    ? trianglesSwf(triangles, args.includes("--culled"))
+                    : scrolled > 0
+                      ? scrollSwf(scrolled)
+                      : readback > 0
+                        ? readbackSwf(readback, args.includes("--opaque"))
+                        : stamps > 0
+                          ? stampsSwf(stamps)
+                          : town > 0
+                            ? townSwf(town)
+                            : timelines > 0
+                              ? timelinesSwf(
+                                  timelines,
+                                  option("loop", 240),
+                                  args.includes("--apart"),
+                                )
+                              : stillCrowd > 0
+                                ? stillCrowdSwf(stillCrowd)
+                                : stillShapes > 0
+                                  ? stillShapesSwf(stillShapes, option("change-every", 0))
+                                  : drawnOnce > 0
+                                    ? drawnOnceSwf(drawnOnce, shownPerFrame)
+                                    : toggleBranches > 0
+                                      ? branchSwf(toggleBranches)
+                                      : toggle > 0
+                                        ? toggleSwf(toggle)
+                                        : toggleStatic > 0
+                                          ? toggleStaticSwf(toggleStatic)
+                                          : scripted > 0
+                                            ? scriptedSwf(scripted, args.includes("--still"))
+                                            : pulse > 0
+                                              ? pulseSwf(
+                                                  pulse,
+                                                  option("loop", 96),
+                                                  option("line", 1),
+                                                  option("squash", 1),
+                                                )
+                                              : masks > 0
+                                                ? masksSwf(masks, args.includes("--unmasked"))
+                                                : maskedFilters > 0
+                                                  ? maskedFiltersSwf(
+                                                      maskedFilters,
+                                                      maskMode,
+                                                      maskOffset,
                                                     )
-                                                  : branches > 0
-                                                    ? branchSwf(branches)
-                                                    : rig > 0
-                                                      ? rigSwf(
-                                                          rig,
-                                                          args.includes("--swap"),
-                                                          args.includes("--fresh"),
-                                                          args.includes("--blurred") ||
-                                                            filtered > 0,
-                                                          args.includes("--glide"),
-                                                        )
-                                                      : gradients > 0
-                                                        ? gradientsSwf(
-                                                            gradients,
-                                                            copies,
-                                                            tint,
-                                                            gradientSize,
+                                                  : blends > 0
+                                                    ? blendsSwf(
+                                                        blends,
+                                                        blendFills,
+                                                        blendClips,
+                                                        blendAfter,
+                                                        blendFresh,
+                                                      )
+                                                    : branches > 0
+                                                      ? branchSwf(branches)
+                                                      : rig > 0
+                                                        ? rigSwf(
+                                                            rig,
+                                                            args.includes("--swap"),
+                                                            args.includes("--fresh"),
+                                                            args.includes("--blurred") ||
+                                                              filtered > 0,
+                                                            args.includes("--glide"),
                                                           )
-                                                        : synthetic();
+                                                        : gradients > 0
+                                                          ? gradientsSwf(
+                                                              gradients,
+                                                              copies,
+                                                              tint,
+                                                              gradientSize,
+                                                            )
+                                                          : synthetic();
 if (args.includes("--write-swf")) {
   writeFileSync(args[args.indexOf("--write-swf") + 1], swf);
   process.exit(0);
+}
+
+if (args.includes("--node")) {
+  const threads = args.includes("--threads")
+    ? args[args.indexOf("--threads") + 1].split(",").map(Number)
+    : [0, 1, 3, 7];
+  await benchNode(swf, {
+    frames,
+    warmup: WARMUP,
+    threads,
+    runs: option("runs", 3),
+    json: args.includes("--json"),
+    digest: args.includes("--digest"),
+  });
+  // benchNode sets exitCode where the runs drew different pixels.
+  process.exit(process.exitCode ?? 0);
 }
 
 const result = await benchPlayer(swf, frames, {

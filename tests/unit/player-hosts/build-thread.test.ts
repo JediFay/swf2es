@@ -23,6 +23,7 @@ test("the worker script's modules import one another by relative paths within th
   assert.ok(existsSync(join(tree, "player-hosts/web-worker.js")), "no dist/thread/: pnpm build");
   const files = modules(tree);
   assert.ok(files.some((f) => f.endsWith("player/workers/thread.js")));
+  assert.ok(files.some((f) => f.endsWith("player-hosts/web-raster-thread.js")));
 
   for (const file of files) {
     const source = readFileSync(file, "utf8");
@@ -40,6 +41,7 @@ test("the worker script's modules import one another by relative paths within th
   }
 });
 
+// The CPU drawer's raster threads import the native kernel alone.
 test("the tree holds no CPU backend nor CPU drawer, which no worker imports", () => {
   assert.ok(existsSync(join(tree, "render/index.js")), "no dist/thread/: pnpm build");
   assert.ok(!existsSync(join(tree, "render/cpu")), "render/cpu is in the workers' tree");

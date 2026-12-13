@@ -234,6 +234,8 @@ fn render(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
         "wordsPixels", "drawPixels", "compositePixels", "encodeDxt",    "filledBy",        "lyonFault",   "checkFill",
         "rasterDraw",
         "rasterBand",
+        "rasterBands",
+        "rasterBandAt",
         "rasterKeep",
         "displaceFilter",
     };

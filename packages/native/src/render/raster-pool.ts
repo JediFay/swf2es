@@ -1,0 +1,528 @@
+// Threads a RasterKernel draws its draws' bands on (docs/cpu-raster.md,
+// "Threads"): each runs serveRasterThread (raster-thread.ts), with an
+// instance of the render module of its own, and is posted each draw's input
+// as the caller's kernel wrote it into its own instance, in shared memory.
+// Every thread sets the draw up as the caller's instance does, and the
+// bands are shared out by index: a thread, the caller's among them, claims
+// the next band no other has, draws it and claims another, till none is
+// left. No band reads another's samples, so the pixels are the same however
+// many threads draw them and whichever draws each.
+//
+// Shared memory needs SharedArrayBuffer, which a browser gives only a page
+// that is cross-origin isolated; without it the kernel draws alone, the
+// same pixels. The caller's thread waits for the others' last bands with
+// Atomics.wait, or where it may not wait, as a browser's page may not, by
+// reading till they are done: no longer than a band takes.
+
+/** A thread the host started, running serveRasterThread. */
+export interface RasterThread {
+  post(message: unknown): void;
+  /** Ends it, whatever it is doing. */
+  terminate(): void;
+}
+
+/**
+ * Starts the threads a RasterKernel draws bands on: worker_threads in node
+ * (@swf2es/player-hosts' nodeRasterThreads), Web Workers in a browser.
+ */
+export interface RasterThreadHost {
+  /** How many threads to start besides the caller's. */
+  readonly threads: number;
+  /**
+   * The fewest samples (pixels times samples squared) a draw must have to
+   * be shared: by default 256K (512 by 512 pixels at one sample, 128 by
+   * 128 at four a side), below which posting it and setting it up on each
+   * thread costs about what its bands save. Tests share every draw with 0,
+   * whatever its textures cost to copy.
+   */
+  readonly minSamples?: number;
+  /**
+   * One thread started: what it posts goes to `receive`, and an error
+   * that ends it to `failed`, from which nothing more comes.
+   */
+  start(receive: (message: unknown) => void, failed: () => void): RasterThread;
+}
+
+/** What a thread is posted besides a draw: the kernel's instance let go of, as the caller's was. */
+export const RELEASE = "release";
+/**
+ * What a thread is posted as it starts, and answers once it can draw: a
+ * thread counts as loaded only once it answers a message posted to it,
+ * as Chrome holds what a page posts to a Web Worker that has just loaded
+ * till the page's thread has run a task of its own (workers.ts in
+ * @swf2es/player-hosts says more).
+ */
+export const PING = "ping";
+export const READY = "ready";
+
+/** A texture a shared draw names, its pixels in shared memory. */
+export interface SharedTexture {
+  id: number;
+  generation: number;
+  version: number;
+  width: number;
+  height: number;
+  fill: number;
+  pixels: SharedArrayBuffer | null;
+}
+
+/**
+ * A draw posted to the threads: its input as raster.zig's Params and the
+ * fills' blocks, every address in it counted from its start, and a fill's
+ * texture its place in `textures` and one (0: none).
+ */
+export interface SharedDraw {
+  seq: number;
+  control: SharedArrayBuffer;
+  input: SharedArrayBuffer;
+  bytes: number;
+  /** What the kernel needs besides the input (RasterKernel's `run`). */
+  extra: number;
+  output: SharedArrayBuffer;
+  states: SharedArrayBuffer;
+  width: number;
+  height: number;
+  textures: SharedTexture[];
+  /** The textures let go of since the last draw posted. */
+  drops: number[];
+}
+
+/**
+ * The control words: the next band, with the draw's sequence number above
+ * it; how many bands the threads have finished; and the draw being drawn.
+ */
+const CLAIM = 0;
+export const DONE = 1;
+export const SEQ = 2;
+const CONTROL_WORDS = 4;
+/**
+ * The most bytes of textures' pixels kept shared, and the most a draw may
+ * name and be shared: each such texture is held once more in shared memory
+ * and once in each thread's instance, besides the registry's and the
+ * caller's instance's copies.
+ */
+const SHARED_TEXTURE_BYTES = 32 << 20;
+/** Each band's state, its first row and its rows: drawn by a thread, failed there, drawn by the caller. */
+export const BAND_WORDS = 3;
+export const DRAWN = 1;
+export const FAILED = 2;
+export const MINE = 3;
+/** The most bands a draw shares out: the claim's low half. */
+export const BANDS_MOST = 0xfffe;
+const CLOSED = 0xffff;
+/** How long the caller waits at most for the threads' last bands without one finishing. */
+const STALL_MS = 5000;
+
+/**
+ * The next band of draw `seq` no thread has claimed, claimed; -1 with none
+ * left of `total`, or with another draw begun.
+ */
+export function claimBand(control: Int32Array, seq: number, total: number): number {
+  const tag = tagOf(seq);
+  for (;;) {
+    const word = Atomics.load(control, CLAIM);
+    const next = word & 0xffff;
+    if ((word & ~0xffff) !== tag || next >= total) {
+      return -1;
+    }
+
+    if (Atomics.compareExchange(control, CLAIM, word, word + 1) === word) {
+      return next;
+    }
+  }
+}
+
+/** A draw's sequence number as the claim's high half holds it. */
+function tagOf(seq: number): number {
+  return (seq & 0x7fff) << 16;
+}
+
+/** Whether this realm shares memory between threads: never on a page that is not cross-origin isolated. */
+export function sharesMemory(): boolean {
+  const scope = globalThis as { crossOriginIsolated?: boolean };
+  return typeof SharedArrayBuffer === "function" && scope.crossOriginIsolated !== false;
+}
+
+/** The caller's side: the threads, the shared memory a draw is posted in, and the textures' copies there. */
+export class RasterPool {
+  private readonly threads: RasterThread[] = [];
+  /** The threads that said they can draw, and so are posted draws. */
+  private readonly ready = new Set<RasterThread>();
+  private readonly control = new Int32Array(new SharedArrayBuffer(CONTROL_WORDS * 4));
+  private input = new SharedArrayBuffer(0);
+  /** The output the threads draw their bands into, and the bands' states, as the last draw posted holds them. */
+  output = new Uint32Array(new SharedArrayBuffer(0));
+  states = new Int32Array(new SharedArrayBuffer(0));
+  private readonly shared = new Map<number, SharedTexture>();
+  private drops: number[] = [];
+  private seq = 0;
+  /** Whether a thread kept a band past STALL_MS, after which no draw is shared again. */
+  private stalled = false;
+  /** Whether Atomics.wait may be called here: not on a browser's page. */
+  private waits = true;
+  /** The threads that have neither said they can draw nor failed, and what settles `loaded` then. */
+  private pending: number;
+  private resolveLoaded: () => void = () => {};
+  /** Resolves once every thread started has said it can draw, or failed. */
+  readonly loaded: Promise<void>;
+
+  constructor(host: RasterThreadHost) {
+    const count = Math.max(0, Math.floor(host.threads));
+    this.pending = count;
+    this.loaded = new Promise((resolve) => {
+      this.resolveLoaded = resolve;
+    });
+    if (count === 0) {
+      this.resolveLoaded();
+    }
+
+    for (let i = 0; i < count; i++) {
+      // A host may answer at once, before `start` gives the thread back.
+      let thread: RasterThread | null = null;
+      let ready = false;
+      let lost = false;
+      let counted = false;
+      const settled = () => {
+        if (!counted) {
+          counted = true;
+          this.loadedOne();
+        }
+      };
+      const receive = (message: unknown) => {
+        if (message !== READY) {
+          return;
+        }
+
+        if (thread === null) {
+          ready = true;
+        } else if (this.threads.includes(thread)) {
+          this.ready.add(thread);
+        }
+
+        settled();
+      };
+      const failed = () => {
+        if (thread === null) {
+          lost = true;
+        } else {
+          this.lose(thread);
+        }
+
+        settled();
+      };
+      try {
+        thread = host.start(receive, failed);
+      } catch {
+        // No worker could be made here (none in this scope, or refused by a policy): a thread lost.
+        failed();
+        continue;
+      }
+
+      if (lost) {
+        continue;
+      }
+
+      this.threads.push(thread);
+      if (ready) {
+        this.ready.add(thread);
+      }
+
+      try {
+        thread.post(PING);
+      } catch {
+        failed();
+        try {
+          thread.terminate();
+        } catch {
+          // Ended already.
+        }
+      }
+    }
+  }
+
+  /** How many threads are posted draws: those that said they can draw. */
+  get size(): number {
+    return this.stalled ? 0 : this.ready.size;
+  }
+
+  /** The bytes of shared memory held: the input, output and states, and the textures' copies. */
+  get bytes(): number {
+    let bytes = this.input.byteLength + this.output.byteLength + this.states.byteLength;
+    for (const texture of this.shared.values()) {
+      bytes += texture.pixels ? texture.pixels.byteLength : 0;
+    }
+
+    return bytes;
+  }
+
+  /** The control words, which the caller claims bands through too. */
+  get words(): Int32Array {
+    return this.control;
+  }
+
+  /**
+   * A draw posted to the threads: its input, `bytes` of `memory` from
+   * `at`, which `relocate` makes into a shared draw's; a `width` by
+   * `height` target; the textures it names, by id. Its sequence number.
+   */
+  post(
+    memory: ArrayBuffer,
+    at: number,
+    bytes: number,
+    extra: number,
+    width: number,
+    height: number,
+    textures: Iterable<SharedTextureSource>,
+    relocate: (words: Uint32Array, index: Map<number, number>) => void,
+  ): number {
+    this.seq = (this.seq + 1) & 0x7fff;
+    const seq = this.seq;
+    // Before the input is written over: a thread that copied it meanwhile finds the draw gone.
+    Atomics.store(this.control, SEQ, seq);
+    Atomics.store(this.control, DONE, 0);
+    Atomics.store(this.control, CLAIM, tagOf(seq));
+    this.input = grown(this.input, bytes);
+    const output = grown(this.output.buffer as SharedArrayBuffer, width * height * 4);
+    if (output !== this.output.buffer) {
+      this.output = new Uint32Array(output);
+    }
+
+    // A band a pixel row at most, so as many bands as rows.
+    const states = grown(this.states.buffer as SharedArrayBuffer, height * BAND_WORDS * 4);
+    if (states !== this.states.buffer) {
+      this.states = new Int32Array(states);
+    }
+
+    this.states.fill(0, 0, height * BAND_WORDS);
+    new Uint8Array(this.input).set(new Uint8Array(memory, at, bytes));
+
+    const table: SharedTexture[] = [];
+    const index = new Map<number, number>();
+    for (const texture of textures) {
+      index.set(texture.id, table.length);
+      table.push(this.share(texture));
+    }
+
+    this.trim(index);
+
+    relocate(new Uint32Array(this.input, 0, bytes >> 2), index);
+    const draw: SharedDraw = {
+      seq,
+      control: this.control.buffer as SharedArrayBuffer,
+      input: this.input,
+      bytes,
+      extra,
+      output: this.output.buffer as SharedArrayBuffer,
+      states: this.states.buffer as SharedArrayBuffer,
+      width,
+      height,
+      textures: table,
+      drops: this.drops,
+    };
+    this.drops = [];
+    for (const thread of this.ready) {
+      thread.post(draw);
+    }
+
+    return seq;
+  }
+
+  /**
+   * Draw `seq`'s bands closed to the threads, and those they claimed waited
+   * for, `mine` being those the caller drew. Then `states` say which bands
+   * the threads drew into `output` and which they failed; but where a
+   * thread keeps one past STALL_MS, its band is left undrawn there, and no
+   * draw is shared again (`broken`).
+   */
+  settle(seq: number, mine: number): void {
+    const control = this.control;
+    const claimed = Atomics.exchange(control, CLAIM, tagOf(seq) | CLOSED) & 0xffff;
+    const theirs = claimed - mine;
+    let done = Atomics.load(control, DONE);
+    let since = Date.now();
+    while (done < theirs) {
+      if (this.waits) {
+        try {
+          Atomics.wait(control, DONE, done, 100);
+        } catch {
+          this.waits = false;
+        }
+      }
+
+      const now = Atomics.load(control, DONE);
+      if (now !== done) {
+        done = now;
+        since = Date.now();
+      } else if (Date.now() - since > STALL_MS) {
+        this.stalled = true;
+        return;
+      }
+    }
+  }
+
+  /** Band `band`, drawn by the caller, marked so in `states`. */
+  mine(band: number): void {
+    Atomics.store(this.states, band * BAND_WORDS, MINE);
+  }
+
+  /** Texture `id`'s shared copy let go of, and the threads' copies with the next draw. */
+  drop(id: number): void {
+    if (this.shared.delete(id)) {
+      this.drops.push(id);
+    }
+  }
+
+  /** The threads' instances let go of, as the caller's was, and the shared copies of textures. */
+  release(): void {
+    this.shared.clear();
+    this.drops = [];
+    this.input = new SharedArrayBuffer(0);
+    this.output = new Uint32Array(new SharedArrayBuffer(0));
+    this.states = new Int32Array(new SharedArrayBuffer(0));
+    for (const thread of this.ready) {
+      thread.post(RELEASE);
+    }
+  }
+
+  /** The threads ended. */
+  dispose(): void {
+    this.release();
+    for (const thread of this.threads) {
+      thread.terminate();
+    }
+
+    this.threads.length = 0;
+    this.ready.clear();
+  }
+
+  /** Whether a thread kept a band too long, which ends sharing: the kernel then ends the threads. */
+  get broken(): boolean {
+    return this.stalled;
+  }
+
+  /** One more thread said it can draw, or failed: `loaded` settled after the last. */
+  private loadedOne(): void {
+    this.pending--;
+    if (this.pending === 0) {
+      this.resolveLoaded();
+    }
+  }
+
+  private lose(thread: RasterThread): void {
+    this.ready.delete(thread);
+    const at = this.threads.indexOf(thread);
+    if (at >= 0) {
+      this.threads.splice(at, 1);
+    }
+  }
+
+  /**
+   * Whether a draw naming `textures` should be shared: not where their
+   * pixels together pass SHARED_TEXTURE_BYTES, nor where those to copy
+   * anew (the shared copy, then one into each thread's instance) come to
+   * more than a byte a sample of the draw's.
+   */
+  takes(textures: Iterable<SharedTextureSource>, samples: number): boolean {
+    let all = 0;
+    let fresh = 0;
+    for (const texture of textures) {
+      if (!texture.pixels) {
+        continue;
+      }
+
+      const bytes = texture.width * texture.height * 4;
+      all += bytes;
+      if (!this.current(texture)) {
+        fresh += bytes;
+      }
+    }
+
+    return all <= SHARED_TEXTURE_BYTES && fresh * (this.ready.size + 1) <= samples;
+  }
+
+  /** Whether `texture`'s shared copy is of its generation, version and size. */
+  private current(texture: SharedTextureSource): boolean {
+    const held = this.shared.get(texture.id);
+    const solid = texture.pixels === null;
+    return (
+      held !== undefined &&
+      held.generation === texture.generation &&
+      held.version === texture.version &&
+      held.width === texture.width &&
+      held.height === texture.height &&
+      (held.pixels === null) === solid &&
+      (!solid || held.fill === texture.fill)
+    );
+  }
+
+  /**
+   * The shared copies past SHARED_TEXTURE_BYTES let go of, but those of
+   * `named`: a thread holds a copy of its own once it has drawn with one,
+   * so the shared copy is needed only to copy from again.
+   */
+  private trim(named: Map<number, number>): void {
+    let bytes = 0;
+    for (const texture of this.shared.values()) {
+      bytes += texture.pixels ? texture.pixels.byteLength : 0;
+    }
+
+    for (const [id, texture] of this.shared) {
+      if (bytes <= SHARED_TEXTURE_BYTES) {
+        return;
+      }
+
+      if (!named.has(id) && texture.pixels) {
+        bytes -= texture.pixels.byteLength;
+        this.shared.delete(id);
+      }
+    }
+  }
+
+  /** `texture`'s shared copy, made anew where it is of another generation, version or size. */
+  private share(texture: SharedTextureSource): SharedTexture {
+    const held = this.shared.get(texture.id);
+    const solid = texture.pixels === null;
+    if (held && this.current(texture)) {
+      return held;
+    }
+
+    let pixels: SharedArrayBuffer | null = null;
+    if (texture.pixels) {
+      const bytes = texture.width * texture.height * 4;
+      pixels = new SharedArrayBuffer(bytes);
+      new Uint8Array(pixels).set(texture.pixels.subarray(0, bytes));
+    }
+
+    const copy: SharedTexture = {
+      id: texture.id,
+      generation: texture.generation,
+      version: texture.version,
+      width: texture.width,
+      height: texture.height,
+      fill: solid ? texture.fill : 0,
+      pixels,
+    };
+    this.shared.set(texture.id, copy);
+    return copy;
+  }
+}
+
+/** A texture as the kernel is told of it (RasterTexture). */
+export interface SharedTextureSource {
+  id: number;
+  generation: number;
+  version: number;
+  width: number;
+  height: number;
+  pixels: Uint8Array | null;
+  fill: number;
+}
+
+/** `buffer`, or one of twice the bytes and more where it holds fewer than `bytes`. */
+function grown(buffer: SharedArrayBuffer, bytes: number): SharedArrayBuffer {
+  if (buffer.byteLength >= bytes) {
+    return buffer;
+  }
+
+  return new SharedArrayBuffer(Math.max(bytes, buffer.byteLength * 2, 4096));
+}

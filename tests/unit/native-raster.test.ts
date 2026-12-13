@@ -1310,3 +1310,29 @@ test("layers that do not balance, or lie off the samples, are refused or draw no
   kernel.composite(blendOf(9));
   assert.equal(kernel.finish(out), false);
 });
+
+test("a draw alone too deep in layers for taller bands is drawn in shorter ones", () => {
+  // 200 layers nested over 1024 by 1024 pixels hold 201 bands' samples: past the module's
+  // memory in the bands of 256K samples a draw drawn alone takes, within it in bands of 64K.
+  const side = 1024;
+  const depth = 200;
+  const kernel = new RasterKernel();
+  const out = new Uint32Array(side * side);
+  const whole = rectangle(0, 0, side, side);
+  kernel.begin(target(side, side));
+  for (let i = 0; i < depth; i++) {
+    kernel.layer(
+      { x: 0, y: 0, width: side, height: side },
+      [2 / side, 2 / side, -1, -1],
+      [0, 0, 1, 1],
+    );
+  }
+
+  kernel.fill(whole.positions, new Uint32Array(4).fill(WHITE), whole.indices, row(), 0, 0);
+  for (let i = 0; i < depth; i++) {
+    kernel.composite(blendOf(RASTER_GL_OVER));
+  }
+
+  assert.ok(kernel.finish(out));
+  assert.ok(out[0] === WHITE && out[side * side - 1] === WHITE);
+});
