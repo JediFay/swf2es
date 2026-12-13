@@ -493,6 +493,23 @@ test("a worker draws both outlines of a glyph run, packed across the bands", () 
     kernel.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]),
   );
   const shared = new RasterKernel({ threads: all.host });
+  // Keep a texture on the caller alone. Its input now lies at a different
+  // address from the worker's, so missing relocation cannot pass by chance.
+  const quad = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
+  const texture: RasterTexture = {
+    id: 1,
+    generation: 1,
+    version: 1,
+    width: 8,
+    height: 8,
+    pixels: new Uint8Array(256),
+    fill: 0,
+  };
+  drawScene(shared, { ...target, width: 1, height: 1 }, [
+    (k) =>
+      k.fill(quad, new Uint32Array(4), indices.subarray(0, 6), identityRow(), 0, 0, quad, texture),
+  ]);
+  assert.equal(shared.textureBytes, 256);
   drawScene(shared, target, steps);
   const before = shared.threadBands;
   assert.deepEqual(drawScene(shared, target, steps), expected);
