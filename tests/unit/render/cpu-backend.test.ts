@@ -715,6 +715,53 @@ test("the CPU-only backend leaves pixel ownership with the registry after a draw
   f.backend.destroy();
 });
 
+test("overlapping filtered layers count only the pixels they cover in each draw", () => {
+  const f = frame();
+  let seed = 1207;
+  const pick = (n: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * n);
+  };
+  let total = 0;
+  for (let step = 0; step < 60; step++) {
+    f.scene.reset();
+    f.rows.reset();
+    f.filters.reset();
+    const width = 8 + pick(55);
+    const height = 8 + pick(55);
+    const covered = new Uint8Array(width * height);
+    const n = 1 << (step % 3);
+    const count = step % 12;
+    for (let i = 0; i < count; i++) {
+      const x = pick(width + 16) - 8;
+      const y = pick(height + 16) - 8;
+      const w = 3 + pick(24);
+      const h = 3 + pick(24);
+      const layer = f.scene.layerBegin(3);
+      f.scene.layerRect(layer, x * n, y * n, w * n, h * n);
+      fill(f, rectangle(x, y, x + w, y + h));
+      f.filters.add(BLUR, [2, 2, 1, 1]);
+      f.scene.layerEnd(NORMAL, -1, f.filters.close());
+      for (let j = Math.max(0, y); j < Math.min(y + h, height); j++) {
+        for (let k = Math.max(0, x); k < Math.min(x + w, width); k++) {
+          covered[j * width + k] = 1;
+        }
+      }
+    }
+
+    draw(f, width, height, n);
+    total += covered.reduce((sum, p) => sum + p, 0);
+    assert.equal(f.backend.unsupported + f.backend.refused, 0);
+    assert.equal(f.backend.filteredRects.length, 4 * count);
+    assert.equal(f.backend.filteredPixels, total, `draw ${step}`);
+    if (step === 29) {
+      f.backend.release();
+    }
+  }
+
+  f.backend.destroy();
+});
+
 test("a filtered layer's chain runs at the bitmap's pixels as applyFilter's kernels run it, held or not", () => {
   const kernel = new BitmapKernel();
   const shadow = {

@@ -251,6 +251,9 @@ export class CpuBackend implements Backend {
    * width and height of each, a nested one's within its outer one's.
    */
   readonly filteredRects: number[] = [];
+  /** Scratch for the union of two or more filtered rectangles (coveredPixels). */
+  private readonly filterOrder: number[] = [];
+  private filterRight: Uint32Array | null = null;
   private readonly rect: RasterRect = { x: 0, y: 0, width: 0, height: 0 };
   private readonly blend: RasterBlend = {
     gl: 0,
@@ -355,6 +358,8 @@ export class CpuBackend implements Backend {
     this.outlines = null;
     this.segments = 0;
     this.ramps.length = 0;
+    this.filterOrder.length = 0;
+    this.filterRight = null;
     this.kernel.release();
     this.bitmaps?.dispose();
     this.bitmaps = null;
@@ -827,13 +832,61 @@ export class CpuBackend implements Backend {
       pixels = new Uint32Array(width * height);
       drawn = kernel.finish(pixels);
     }
-    this.filteredPixels += coveredPixels(this.filteredRects, width, height);
+    this.filteredPixels += this.coveredPixels(width, height);
     if (!drawn) {
       this.refused++;
       return null;
     }
 
     return pixels;
+  }
+
+  /** Count the pixels covered by one or more filtered layers, including overlaps only once. */
+  private coveredPixels(width: number, height: number): number {
+    const rects = this.filteredRects;
+    if (rects.length === 0) {
+      return 0;
+    }
+
+    if (rects.length === 4) {
+      const x0 = Math.max(0, rects[0]);
+      const y0 = Math.max(0, rects[1]);
+      const x1 = Math.min(width, rects[0] + rects[2]);
+      const y1 = Math.min(height, rects[1] + rects[3]);
+      return Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+    }
+
+    // Visit the layers by left edge. On each row, any earlier layer
+    // reaching past this one's start covers the whole interval to its
+    // right edge. Only the part past the furthest edge can add pixels.
+    const order = this.filterOrder;
+    order.length = rects.length / 4;
+    for (let i = 0; i < order.length; i++) {
+      order[i] = i * 4;
+    }
+    order.sort((a, b) => rects[a] - rects[b]);
+
+    if (!this.filterRight || this.filterRight.length < height) {
+      this.filterRight = new Uint32Array(height);
+    } else {
+      this.filterRight.fill(0, 0, height);
+    }
+    const right = this.filterRight;
+    let count = 0;
+    for (const r of order) {
+      const x0 = Math.max(0, rects[r]);
+      const x1 = Math.min(width, rects[r] + rects[r + 2]);
+      const y1 = Math.min(height, rects[r + 1] + rects[r + 3]);
+      for (let y = Math.max(0, rects[r + 1]); y < y1; y++) {
+        const start = Math.max(x0, right[y]);
+        if (x1 > start) {
+          count += x1 - start;
+          right[y] = x1;
+        }
+      }
+    }
+
+    return count;
   }
 
   /**
@@ -1968,38 +2021,4 @@ function onPixels(params: Float32Array, from: number, pixel: number): boolean {
       params[from + 2] % pixel === 0 &&
       params[from + 3] % pixel === 0)
   );
-}
-
-/** How many of a `width` by `height` draw's pixels `rects` (x, y, width, height each) cover, once each. */
-function coveredPixels(rects: readonly number[], width: number, height: number): number {
-  if (rects.length === 0) {
-    return 0;
-  }
-
-  if (rects.length === 4) {
-    const x0 = Math.max(0, rects[0]);
-    const y0 = Math.max(0, rects[1]);
-    const x1 = Math.min(width, rects[0] + rects[2]);
-    const y1 = Math.min(height, rects[1] + rects[3]);
-    return Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
-  }
-
-  const covered = new Uint8Array(width * height);
-  let count = 0;
-  for (let r = 0; r < rects.length; r += 4) {
-    const x0 = Math.max(0, rects[r]);
-    const x1 = Math.min(width, rects[r] + rects[r + 2]);
-    for (
-      let y = Math.max(0, rects[r + 1]);
-      y < Math.min(height, rects[r + 1] + rects[r + 3]);
-      y++
-    ) {
-      for (let at = y * width + x0; at < y * width + x1; at++) {
-        count += covered[at] ^ 1;
-        covered[at] = 1;
-      }
-    }
-  }
-
-  return count;
 }

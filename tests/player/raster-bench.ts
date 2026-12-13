@@ -35,6 +35,7 @@ const names = [
   "filtered",
   "filtered4",
   "map",
+  "overlap",
   "into",
   "into4",
   "intoSmall",
@@ -151,6 +152,27 @@ async function measure(dir: string | null): Promise<Result[]> {
           measure(name, n === 2 ? 12 : 3, draw);
           if (cpu.unsupported || cpu.refused) {
             throw new Error("bitmap draw refused");
+          }
+          cpu.destroy();
+        } else if (name === "overlap") {
+          // A stack of six filtered layers with intersecting bounds.
+          const { Container } = await import("/player/display/container.js");
+          const { filterDefaults } = await import("/player/display/filters.js");
+          const cpu = cpuDrawer();
+          const source = new Container();
+          for (const x of [112, 52, 172, 142, 82, 202]) {
+            const shape = new ShapeObject(null);
+            const ink = shape.drawing = new Drawing();
+            ink.beginFill({ type: "solid", color: 0x80208090 });
+            ink.drawRect(x, 128, 256, 256);
+            ink.endFill();
+            shape.invalidate(CONTENT);
+            shape.filters = [{ ...filterDefaults("blur"), blurX: 2, blurY: 2 }];
+            source.addChildAt(shape, 0);
+          }
+          measure(name, 4, () => cpu.snapshot(source, m, 512, 512, 1));
+          if (cpu.refused || cpu.unsupported || cpu.filteredRects.length !== 24) {
+            throw new Error("expected six filtered layers");
           }
           cpu.destroy();
         } else if (name.startsWith("geometry")) {
