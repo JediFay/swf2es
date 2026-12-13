@@ -207,6 +207,11 @@ function isScriptObject(v: Value): boolean {
 /** The name avmplus' getUintProperty looks a number up by: public, at every version. */
 const ELEMENT_NAME = new Multiname(CONSTANT_MultinameL, [publicNs], [255], null, false);
 
+// Both mark a method closure. Only a directly bound method needs the
+// forwarding frame in callValue.
+const DIRECT_CLOSURE = Symbol("direct");
+const CHECKED_CLOSURE = Symbol("checked");
+
 /** Whether prototype `p` has `name` of its own, as protoOwn finds it, with one lookup. */
 function protoHas(p: AsObject, name: string): boolean {
   const a: Value[] | undefined = p.$a;
@@ -1821,7 +1826,7 @@ export class Runtime {
       f.$id = (method as Method & { $id?: number }).$id ?? 0;
       // A checked native already has a wrapper. An extra frame can put
       // its caller beyond the stack that codeDomain sees.
-      f.$closure = checked ? "checked" : "bound";
+      f.$closure = checked ? CHECKED_CLOSURE : DIRECT_CLOSURE;
       // Whose method it is, for moduleOf.
       f.$of = this.receiverTraits(o) ?? traits;
       if (typeof o === "object") {
@@ -2401,7 +2406,7 @@ export class Runtime {
     let r: Value;
     if (f !== null && typeof f === "object") {
       if (f.$f) {
-        if (f.$closure === "bound") {
+        if (f.$closure === DIRECT_CLOSURE) {
           r = this.callClosure(f.$f, args);
           return r;
         }
