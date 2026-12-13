@@ -624,15 +624,18 @@ export class Bytes {
     // Overwriting existing unshared bytes keeps the domain memory's view valid.
     const position = this.position;
     const end = position + count;
-    if (offset === 0 && this.shared === null && end <= this.length && count === source.length) {
+    if (this.shared === null && end <= this.length) {
       this.position = end >>> 0;
-      this.buffer.set(source, position);
-      return;
+      if (offset === 0 && count === source.length) {
+        this.buffer.set(source, position);
+        return;
+      }
+    } else {
+      // Make room before reading the destination buffer, which may change.
+      this.claim(count);
     }
 
-    // Before the buffer is read: making room may replace it.
-    const at = this.claim(count);
-    copyBytes(this, at, source, offset, count, view);
+    copyBytes(this, position, source, offset, count, view);
   }
 
   /**
