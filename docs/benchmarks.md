@@ -93,8 +93,8 @@ draws on the machine's GPU (on a machine with two,
 - `--readback N`: each frame a new BitmapData of 546 by 693, an outline
   of N edges drawn into it, its getColorBoundsRect and those pixels read
   into a ByteArray after a 54-byte header (`--opaque` for an opaque
-  bitmap): a fresh bitmap's texture, the readback after a draw and the
-  scan;
+  bitmap). [The readback measurements](#bitmap-draws-followed-by-a-read)
+  cover the drawer, size and read pattern options.
 - `--timelines N`: N sprites of their own, each 240 frames (`--loop K`)
   of 12 parts moving and a third of them fading, as tweens laid out frame
   by frame are; with `--allocs`, what the timelines hold after a full
@@ -744,6 +744,79 @@ first-use scenes and warmed ticks are measured apart, each scene's value
 is checked, and warmed ticks must compile no further modules.
 `--swf /path/to/movie.swf` measures a local movie's startup and ticks,
 without interaction.
+
+## Bitmap draws followed by a read
+
+A script draws a moving, filled and lined outline into a fresh bitmap,
+finds its bounds and copies those pixels to a ByteArray. The tick
+includes all three operations. Reading the pixels after a WebGL draw
+waits on `readPixels`. A CPU draw pays for rasterization on the calling
+thread. The stage in Chrome stays on WebGL in all three modes.
+
+    node tests/player/bench.ts --readback 500 --frames 101 --drawer auto --json
+    node tests/player/bench.ts --readback 500 --frames 101 --drawer auto --gpu --json
+    node tests/player/bench.ts --readback 500 --frames 81 --node --threads 0 --runs 3 --json
+
+Change `--drawer` to `gpu` (the default) or `cpu` to force either path.
+`--readback-width W` scales both the bitmap and the art from 546 by 693.
+Add `--counts` for `perFrame.bitmapSamples` and the time in
+`readPixels` on frames with a read (`readbackMs`). The extra counters
+cost time. The table uses separate runs without them.
+
+Medians of three runs in ms on a Ryzen 9 9950X3D, Linux, Chrome for
+Testing 159.0.8154.6 with SwiftShader and with a Radeon RX 7900 XTX,
+and Node 24.22.3, on 2026-12-13. Each row has 500 edges. The first three
+Chrome columns use SwiftShader and the next three use the Radeon. They
+time the script tick after ten warm-up frames. Node times the CPU draw
+alone on one thread. The last column times the whole tick in Node.
+
+| Width | SwiftShader | CPU | Auto | Radeon | CPU | Auto | Node draw | Node tick |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 48 | 0.71 | 0.51 | 0.52 | 0.33 | 0.52 | 0.53 | 0.44 | 0.49 |
+| 96 | 1.34 | 0.84 | 0.86 | 0.39 | 0.84 | 0.30 | 0.72 | 0.81 |
+| 256 | 5.22 | 2.33 | 2.34 | 0.86 | 2.34 | 0.72 | 1.92 | 2.24 |
+| 546 | 20.44 | 6.36 | 6.63 | 2.31 | 6.39 | 2.15 | 4.77 | 5.88 |
+| 640 | 26.88 | 8.20 | 26.76 | 2.96 | 8.10 | 2.92 | 6.00 | 7.59 |
+
+The opt-in choice waits for three consecutive readbacks of the same
+display object. Each read allows 384 Ki samples per millisecond beyond
+0.4 ms, with a minimum of 64 Ki samples. The **fastest** of the three sets
+the budget so a slow first shader compile alone cannot trigger a large
+CPU draw. At widths 96, 256 and 546 the measured stalls were 1.16, 4.75
+and 18.36 ms on SwiftShader, 0.26, 0.38 and 0.82 ms on the Radeon. Auto
+took the CPU for 97 of 100 draws on SwiftShader at those sizes and kept
+all 100 on WebGL on the Radeon. The small allowance helps simple art
+on both. At width 48 on the Radeon the 32-edge tick took 0.15 ms on the
+CPU against 0.35 ms on WebGL, the 128-edge one 0.23 against 0.36. The
+500-edge case in the table favours WebGL there.
+
+The ceiling is **6 Mi samples per draw**, counting four samples a side
+as sixteen a pixel. At 546 pixels wide the draw took 5.33 million
+samples and the CPU frame's 90th percentile was 7.33 ms under
+SwiftShader. At 640 it took 7.31 million and 8.96 ms. That puts the
+cut near half a 60 Hz frame for this scene. The sample count cannot
+bound time. At 1,500 edges the 546-pixel CPU tick took 11.9 ms.
+
+For mixed use, `--readback-cycle RRUUUUUUUU` reads twice then shows
+eight results without reading them. At width 96 over 170 draws the
+provisional switch after two reads and eight unread uploads took all 34
+reads on WebGL and uploaded all 136 displays from the CPU. Waiting for
+three reads avoids this. Four consecutive unread uploads send the
+object back to WebGL. In a cycle of eight reads then eight displays on
+SwiftShader, that cut unused CPU uploads from 82 to 42. A long stay on
+the CPU can still be faster there. The median full frame went from
+1.17 to 1.37 ms, against 1.38 with WebGL throughout. On the Radeon the
+same cycle went from 1.09 to 0.37 ms.
+
+With `--readback-fresh` even the drawn object changes every frame.
+The drawer remembers its last 16 GPU writes and unread uploads. A new
+object can start on the CPU if at least 12 of those writes earned the
+budget for this draw. Eight would catch alternating reads and displays.
+Sixteen would miss a cycle of three reads and one display. Counting
+unread uploads lets a stream of new objects age out old reads.
+With 12 reads followed by 20 displays at width 96, repeated over
+170 draws, the old rule uploaded all 100 displays from
+the CPU. The new one uploaded 25 on SwiftShader and none on the Radeon.
 
 ## Reference numbers
 
