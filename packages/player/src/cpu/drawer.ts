@@ -178,20 +178,9 @@ export class CpuDrawer implements Drawer {
     samples: number,
   ): boolean {
     const backend = this.backend;
+    const output = new BitmapOutput(store, x, y);
     if (
-      store.disposed ||
-      store.newerOnGpu ||
-      store.holdsAlpha ||
-      !Number.isInteger(x) ||
-      !Number.isInteger(y) ||
-      !Number.isInteger(width) ||
-      !Number.isInteger(height) ||
-      x < 0 ||
-      y < 0 ||
-      width <= 0 ||
-      height <= 0 ||
-      x + width > store.width ||
-      y + height > store.height ||
+      !output.fits(width, height) ||
       Math.max(width, height) > backend.textureLimit ||
       width * height > 1024 * 1024
     ) {
@@ -202,7 +191,7 @@ export class CpuDrawer implements Drawer {
     this.busy = true;
     // As with snapshot, a refused or unsupported draw is transparent.
     // Count it once, without asking drawObject to retry the same plan.
-    this.view.drawOver(backend, o, m, width, height, samples, new BitmapOutput(store, x, y));
+    this.view.drawOver(backend, o, m, width, height, samples, output);
     if (backend.unsupported !== unsupported || this.view.undrawnTexts !== texts) {
       this.undrawn++;
     }

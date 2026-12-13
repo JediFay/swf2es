@@ -2490,7 +2490,7 @@ export class RenderView implements Drawer {
           width,
           height,
           n,
-          store.newerOnGpu ? undefined : output,
+          output.fits(width, height) ? output : undefined,
         );
         if (pixels) {
           output.complete(pixels, width, height);

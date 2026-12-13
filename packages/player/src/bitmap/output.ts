@@ -15,6 +15,26 @@ export class BitmapOutput {
     this.y = y;
   }
 
+  /** A flat offset would let an overhanging row wrap into the next. */
+  fits(width: number, height: number): boolean {
+    const { store, x, y } = this;
+    return (
+      !store.disposed &&
+      !store.newerOnGpu &&
+      !store.holdsAlpha &&
+      Number.isInteger(x) &&
+      Number.isInteger(y) &&
+      Number.isInteger(width) &&
+      Number.isInteger(height) &&
+      x >= 0 &&
+      y >= 0 &&
+      width > 0 &&
+      height > 0 &&
+      x + width <= store.width &&
+      y + height <= store.height
+    );
+  }
+
   get pixels(): Uint32Array {
     return this.store.pixels;
   }

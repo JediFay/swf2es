@@ -94,6 +94,19 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       const opaque = draw(direct, o, store(false));
       same(opaque, draw(reference, o, store(false)).readable);
       assert(writes === 2, "opaque composition missed the instance");
+      // Flattening (8, 3) or (-1, 3) to a valid offset on this
+      // 10 × 10 store would wrap a 5 × 4 draw across rows.
+      for (const [x, y] of [[8, 3], [-1, 3], [2, 3.5]]) {
+        const clipped = store();
+        assert(direct.drawInto(clipped, o, m, x, y, 5, 4, 2), "clipped draw refused");
+        const old = kernel.tryOver;
+        kernel.tryOver = () => null;
+        const expected = store();
+        assert(direct.drawInto(expected, o, m, x, y, 5, 4, 2), "clipped reference refused");
+        kernel.tryOver = old;
+        same(clipped, expected.readable);
+      }
+      assert(writes === 2, "used direct composition outside whole rows");
       kernel.tryOver = () => null;
       const fallback = draw(direct, o);
       assert(!fallback.newerOnGpu, "failed reservation forced a GPU write");
