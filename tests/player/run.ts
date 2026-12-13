@@ -23,14 +23,15 @@
 // alone, so that the references hold its draws, the cases in CPU_CASES,
 // which must leave none out; under check by both drawers, the GPU's pixels
 // kept and every draw the CPU takes compared with them at check-drawer.ts's
-// tolerance, the cases in CHECK_CASES, each comparing no fewer draws than
+// tolerance. Under auto it is the WebGL view, choosing per draw. Check
+// and auto play CHECK_CASES, check comparing no fewer draws than
 // its floor in check-floors.json (--update-floors raises the floors to what
 // the run compared, and lowers none). Named cases, or --all for every case,
 // are played instead. A draw the two drew apart fails its case, its pixels
 // in out/<case>/draw-<n>.*.
 //
 //   node tests/player/run.ts [--shard i/n] [case...]   check (the i-th of n parts)
-//   node tests/player/run.ts --drawer cpu|check [--threads N] [--all] [--update-floors] [case...]
+//   node tests/player/run.ts --drawer cpu|check|auto [--threads N] [--all] [--update-floors] [case...]
 //   node tests/player/run.ts --update [case...]   draw the references again in Flash
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -55,16 +56,19 @@ if (!(Number.isInteger(shard) && Number.isInteger(shards) && shard >= 1 && shard
 
 const drawerAt = args.indexOf("--drawer");
 const drawerArg = drawerAt < 0 ? undefined : args[drawerAt + 1];
-if (drawerAt >= 0 && drawerArg !== "cpu" && drawerArg !== "check") {
-  throw new Error(`--drawer takes cpu or check, not ${drawerArg}`);
+if (drawerAt >= 0 && drawerArg !== "cpu" && drawerArg !== "check" && drawerArg !== "auto") {
+  throw new Error(`--drawer takes cpu, check or auto, not ${drawerArg}`);
 }
 
-const drawer = drawerArg as "cpu" | "check" | undefined;
+const drawer = drawerArg as "cpu" | "check" | "auto" | undefined;
 // With --threads N, the CPU's drawer draws every draw's bands on N threads besides the page's.
 const threadsAt = args.indexOf("--threads");
 const threads = threadsAt < 0 ? 0 : Number(args[threadsAt + 1]);
-if (threadsAt >= 0 && !(drawer && Number.isInteger(threads) && threads > 0)) {
-  throw new Error("--threads takes a count of threads, with --drawer");
+if (
+  threadsAt >= 0 &&
+  !((drawer === "cpu" || drawer === "check") && Number.isInteger(threads) && threads > 0)
+) {
+  throw new Error("--threads takes a count of threads, with --drawer cpu or check");
 }
 
 const updateFloors = args.includes("--update-floors");
@@ -172,7 +176,7 @@ const CHECK_CASES = [
   "text-snapshot-selection",
   "three-d-mixed",
 ];
-const listed = drawer === "cpu" ? CPU_CASES : drawer === "check" ? CHECK_CASES : [];
+const listed = drawer === "cpu" ? CPU_CASES : drawer ? CHECK_CASES : [];
 
 const valueAt = new Set([shardAt, drawerAt, threadsAt].filter((at) => at >= 0).map((at) => at + 1));
 const names = args.filter((a, i) => !a.startsWith("--") && !valueAt.has(i));
@@ -272,6 +276,7 @@ if (update) {
 
   const results = await runPlayer(jobs, { mounts: [["/files/", files]], drawer, threads });
   let failed = 0;
+  const automatic = { cpu: 0, gpu: 0, readbacks: 0, uploads: 0, checked: 0, fallbacks: 0 };
   const drawn = { compared: 0, unsupported: 0, refused: 0, mismatches: 0, threadBands: 0 };
   // Each case's digest of the CPU's pixels, for runs at other counts of threads to be the same.
   const digests: string[] = [];
@@ -351,6 +356,16 @@ if (update) {
 
     if (r.drawer) {
       problems.push(...drawerProblems(c.name, r.drawer));
+      if (drawer === "auto") {
+        const counts = r.drawer.automatic;
+        if (!counts || (process.env.SWF2ES_CHECKED === "1" && counts.cpu !== counts.checked)) {
+          problems.push("missing automatic drawer or unchecked CPU draws");
+        } else {
+          for (const key of Object.keys(automatic) as (keyof typeof automatic)[]) {
+            automatic[key] += counts[key];
+          }
+        }
+      }
       drawn.compared += r.drawer.compared;
       drawn.unsupported += r.drawer.unsupported;
       drawn.refused += r.drawer.refused;
@@ -408,7 +423,9 @@ if (update) {
     );
   }
 
-  if (drawer) {
+  if (drawer === "auto") {
+    console.log("automatic drawer", automatic);
+  } else if (drawer) {
     const all = createHash("sha256").update(digests.sort().join("\n")).digest("hex");
     console.log(`the CPU's pixels' digest ${all.slice(0, 16)}`);
   }

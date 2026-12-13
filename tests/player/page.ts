@@ -133,15 +133,15 @@ if (new URLSearchParams(location.search).has("checked")) {
 // What draws BitmapData's draws of display objects in runSwf: the stage's WebGL view, as a host
 // has it, by default; under ?drawer=cpu the CPU's drawer (@swf2es/player/cpu), the stage still
 // drawn by WebGL, so that a case's references hold its draws; under ?drawer=check both, each draw
-// compared and the GPU's kept. Whichever draws, a CheckingDrawer around it counts the draws
+// compared and the GPU's kept; under ?drawer=auto the view chooses. Whichever draws, a CheckingDrawer around it counts the draws
 // (check-drawer.ts), passing every call through. chrome.ts's `drawer` option sets it.
 const DRAWER = new URLSearchParams(location.search).get("drawer") ?? "gpu";
 // Under ?threads=N the CPU's drawer draws every draw's bands on N Web Workers besides the page's
 // thread, however small the draw (chrome.ts's `threads`): the pixels must be the same.
 const THREADS = Number(new URLSearchParams(location.search).get("threads") ?? 0);
 let cpuDigest = 0x811c9dc5;
-if (!["gpu", "cpu", "check"].includes(DRAWER)) {
-  throw new Error(`?drawer=${DRAWER}: not gpu, cpu or check`);
+if (!["gpu", "cpu", "check", "auto"].includes(DRAWER)) {
+  throw new Error(`?drawer=${DRAWER}: not gpu, cpu, check or auto`);
 }
 
 /**
@@ -151,7 +151,7 @@ if (!["gpu", "cpu", "check"].includes(DRAWER)) {
 async function drawerFor(
   surface: RenderView,
 ): Promise<{ checking: CheckingDrawer; cpu: CpuCounts | null }> {
-  if (DRAWER === "gpu") {
+  if (DRAWER === "gpu" || DRAWER === "auto") {
     return { checking: new CheckingDrawer(surface), cpu: null };
   }
 
@@ -777,6 +777,11 @@ async function runSwf(
         player.undrawn();
       }
     });
+    const automatic = surface.drawerCounts;
+    if (automatic) {
+      checking.checks.automatic = automatic;
+    }
+
     surface.destroy();
     return { images, trace, gl, drawer: drawerRun(checking, cpu), error: null };
   } catch (e) {
@@ -809,6 +814,7 @@ async function surfaceFor(
   const view = new RenderView({
     canvas,
     bitmapResolution,
+    drawer: DRAWER === "auto" ? "auto" : "gpu",
     width: player.width,
     height: player.height,
     resolution,
@@ -819,6 +825,11 @@ async function surfaceFor(
     // As many samples as a browser's antialiased context takes by default.
     samples: antialias ? 4 : 1,
   });
+  if (DRAWER === "auto" && !(await view.drawerReady)) {
+    view.destroy();
+    throw new Error("the automatic drawer did not load");
+  }
+
   view.quality = player.quality;
   // The SWF's frame, which starts where its header says.
   view.setViewport(player.originX, player.originY, player.width, player.height);
@@ -826,6 +837,14 @@ async function surfaceFor(
   view.screenScale = shownAt;
   view.scale = shownAt / zoom;
   return view;
+}
+
+// Leave the checking drawer and pixel digest out of the timings.
+async function benchCpu(view: RenderView) {
+  const { cpuDrawer } = await import("@swf2es/player/cpu");
+  return cpuDrawer({
+    textureLimit: Math.min(view.gl.getParameter(view.gl.MAX_TEXTURE_SIZE), 32768),
+  });
 }
 
 interface Bench {
@@ -1546,12 +1565,13 @@ async function benchSwf(
     // Its drawing buffer not kept: a bench's frames are read not.
     const view = await surfaceFor(player, 1, 1, 1, antialias, false);
     document.body.replaceChildren(view.canvas);
+    const cpu = DRAWER === "cpu" ? await benchCpu(view) : null;
     if (scripting) {
-      scripting.drawer = view;
+      scripting.drawer = cpu ?? view;
     }
 
     if (player.avm1) {
-      player.avm1.drawer = view;
+      player.avm1.drawer = cpu ?? view;
     }
 
     await player.start();
@@ -1668,7 +1688,11 @@ async function benchSwf(
       (console as Profiling).profileEnd("frames");
     }
 
-    const counts = { ...lineCounts };
+    const counts = {
+      ...lineCounts,
+      ...view.drawerCounts,
+      ...(cpu ? { unsupported: cpu.unsupported, refused: cpu.refused } : {}),
+    };
     const heap: [number, number] = [heapBefore, heapNow()];
     const geometry = geometryTally(view);
     // Everything still held while chrome.ts collects and measures what the frames left (benchHold).
@@ -1678,6 +1702,7 @@ async function benchSwf(
       });
     }
 
+    cpu?.destroy();
     view.destroy();
     return {
       counts,
@@ -1752,6 +1777,7 @@ interface Played {
   census: Record<string, number>[];
   /** The bytes of texture bitmaps at display resolution held at the end (bitmapResolution). */
   displayBytes: number;
+  drawerCounts?: Record<string, number>;
   error: string | null;
 }
 
@@ -1928,12 +1954,13 @@ async function playSwf(
     view.resize(player.width, player.height, resolution);
     view.canvas.style.width = `${player.width}px`;
     document.body.replaceChildren(view.canvas);
+    const cpu = DRAWER === "cpu" ? await benchCpu(view) : null;
     if (scripting) {
-      scripting.drawer = view;
+      scripting.drawer = cpu ?? view;
     }
 
     if (player.avm1) {
-      player.avm1.drawer = view;
+      player.avm1.drawer = cpu ?? view;
     }
 
     const gl = view.gl;
@@ -2045,6 +2072,10 @@ async function playSwf(
     }
 
     const displayBytes = view.displayBitmapBytes;
+    const drawerCounts =
+      view.drawerCounts ??
+      (cpu ? { unsupported: cpu.unsupported, refused: cpu.refused } : undefined);
+    cpu?.destroy();
     view.destroy();
     return {
       steps,
@@ -2059,6 +2090,7 @@ async function playSwf(
       parallel,
       census: censused?.frames ?? [],
       displayBytes,
+      drawerCounts,
       error: null,
     };
   } catch (e) {

@@ -387,8 +387,8 @@ export interface Drawer {
     samples: number,
   ): Uint32Array;
   /**
-   * `o` the same, composited source over into `store` at (x, y) on the GPU,
-   * left there until read; false, having done nothing, where it cannot.
+   * `o` the same, composited source over into `store` at (x, y), left on
+   * the GPU until read where drawn there. False if nothing was drawn.
    */
   drawInto(
     store: BitmapStore,

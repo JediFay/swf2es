@@ -200,9 +200,10 @@ it. The player drives it through `RenderView` (`@swf2es/player/scene`,
 kept off the player's index so that a host that draws nothing loads none
 of it), which owns its canvas and walks the display list into the scene
 list. `@swf2es/player/cpu` is a canvas-less `RenderView` over
-`@swf2es/render/cpu`, for BitmapData's draws in node: the one part of the
-player that imports render's CPU backend, kept off the index and the scene
-entry, so that pages and the workers' tree load none of it.
+`@swf2es/render/cpu` for BitmapData's draws in node. A WebGL view with
+`drawer: "auto"` dynamically imports a companion CPU backend for draws
+likely to be read back. Only these two drawers import the CPU backend.
+The player's index, default scene and workers load neither.
 Flash bindings and validation are an explicit experimental entry,
 `@swf2es/player/context3d`. `installContext3D` must run before loading
 playerglobal, and its returned teardown must run before destroying Scripting.

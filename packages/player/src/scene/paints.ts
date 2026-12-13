@@ -30,6 +30,7 @@ import { sameColor } from "../display/color.js";
 import { rampRecord } from "../display/gradients.js";
 import type { GradientFill } from "../display/shapes.js";
 import { moveLast } from "../display/value-lists.js";
+import type { DrawChoice } from "./choice.js";
 import type { BitmapSampling, PartPaint } from "./shapes.js";
 
 /**
@@ -90,6 +91,7 @@ class StoreCopy implements GpuCopy {
       return this.store.lostOnGpu(this);
     }
 
+    this.paints.choice?.read(this.store);
     this.unpin();
     return argbOf(bytes);
   }
@@ -113,6 +115,8 @@ class StoreCopy implements GpuCopy {
 
 /** Bitmaps' and gradients' textures, made as first drawn and kept while they are. */
 export class Paints {
+  /** Only a WebGL view with the automatic drawer learns from reads and uploads. */
+  choice: DrawChoice | null = null;
   private readonly stores = new WeakMap<BitmapStore, Kept>();
   /**
    * Each gradient's ramps, by the colour transform taken into its stops (null for none), the
@@ -167,6 +171,7 @@ export class Paints {
    * clearing the texture to it, with no pixels made, converted or uploaded.
    */
   storeTexture(store: BitmapStore, idle?: number): TextureHandle {
+    this.choice?.source(store);
     const kept = this.stores.get(store);
     if (kept && this.textures.alive(kept.handle)) {
       const id = kept.handle.id;

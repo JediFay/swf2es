@@ -80,10 +80,10 @@ export interface RunOptions {
   args?: string[];
   /**
    * What draws BitmapData's draws of display objects (page.ts's ?drawer):
-   * the CPU's drawer, or both it and the GPU's, each draw compared; the
-   * stage's WebGL view by default.
+   * the CPU drawer, both draws compared, or the WebGL view choosing per
+   * draw. The stage's WebGL view by default.
    */
-  drawer?: "cpu" | "check";
+  drawer?: "cpu" | "check" | "auto";
   /** Threads the CPU's drawer draws every draw's bands on besides the page's (page.ts's ?threads). */
   threads?: number;
 }
@@ -620,6 +620,7 @@ const HIDE_MULTI_DRAW = `{
 
 /** How benchPlayer plays: see page.ts's benchSwf, and bench.ts's options of the same names. */
 export interface BenchOptions {
+  drawer?: "cpu" | "auto";
   /** Let Chrome use the machine's GPU; software GL otherwise. */
   gpu?: boolean;
   /** Renders after each frame with no tick between. */
@@ -831,7 +832,7 @@ export function benchPlayer(
       );
     },
     gpu,
-    { mounts },
+    { mounts, drawer: options.drawer },
   );
 }
 
@@ -858,6 +859,7 @@ export interface PlayResult {
   parallel: boolean;
   census: Record<string, number>[];
   displayBytes: number;
+  drawerCounts?: Record<string, number>;
   error: string | null;
 }
 
@@ -879,6 +881,7 @@ export function playPlayer(
     census?: boolean;
     /** False hides WEBGL_multi_draw, as BenchOptions.multiDraw. */
     multiDraw?: boolean;
+    drawer?: "cpu" | "auto";
     /** The renderer's bitmapResolution (RenderViewOptions'). */
     bitmapResolution?: "stage" | "display";
   } = {},
@@ -937,7 +940,7 @@ export function playPlayer(
       );
     },
     gpu,
-    { mounts, args: ["--autoplay-policy=no-user-gesture-required"] },
+    { mounts, drawer: options.drawer, args: ["--autoplay-policy=no-user-gesture-required"] },
   );
 }
 
