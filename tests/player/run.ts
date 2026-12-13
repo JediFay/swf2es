@@ -121,6 +121,9 @@ const CPU_CASES = [
   "text-line",
   "text-line-reuse",
   "text-spacing",
+  // Advanced anti-aliased glyphs from embedded fonts.
+  "short-text-field",
+  "text-advanced-draw",
 ];
 
 /**

@@ -586,10 +586,19 @@ each time the record is set, the entries the GPU builds byte for byte. A
 linear gradient's fill reads it at its texels, a radial one's
 (`RADIAL_FILL`, the kernel's `RASTER_RADIAL`) at each sample's place out
 from the row's focal point, as the radial fill program finds it, in the
-same single floats. `supports` says whether a frame's commands ask for no
-more (no mask, layer, filter, kept or held output, mesh, plane, shader
-fill or advanced text, no texture that is a host's image or a kernel's
-floats, and no geometry whose arrays a GPU's copy let go of), and a draw
+same single floats.
+
+Advanced text uses the same quads, outlines and cutoff tables as WebGL.
+`GlyphInput` copies just the outlines the draw uses, once per outline.
+The kernel (`glyph.zig`) fits each pen to its grid, chooses the cutoffs by
+size and transformed colour and finds the signed distance to the outline
+at the centre of each Flash pixel. A stencil counts only covered samples,
+even when the ink is transparent. Masks, blend layers, held layers and
+filters use the same commands as WebGL.
+
+`supports` checks the frame's commands and sources. It excludes meshes
+outside masks, planes, shader fills, a host's image, a kernel's floats,
+and geometry whose arrays a GPU's copy let go of. A draw
 that asks more is drawn as nothing and counted (`unsupported`; one the
 kernel refuses, `refused`), for the caller to draw elsewhere or count. It
 refuses too what no view draws and the lines' texture would answer

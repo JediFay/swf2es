@@ -201,7 +201,7 @@ export interface Backend {
     height: number,
     samples: number,
   ): void;
-  /** Advanced text's outlines, the first `count` floats of `data`, as of `epoch`. */
+  /** Advanced text's outlines, the first `count` four-float segments of `data`, as of `epoch`. */
   uploadOutlines(data: Float32Array, count: number, epoch: number): void;
   /** What it made, let go of. */
   destroy(): void;

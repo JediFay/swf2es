@@ -88,6 +88,7 @@
 //! limitations under the License.
 const std = @import("std");
 const builtin = @import("builtin");
+const glyph = @import("glyph.zig");
 
 /// The input the params and blocks must lie in, and the arena a draw allocates from; the
 /// host's tests, which take none from memory, have neither.
@@ -220,6 +221,9 @@ pub const Stencil = struct {
 /// triangles' coverage alone: its colours, which it may have none of, its
 /// texels and its texture are not read.
 pub const Fill = struct {
+    /// Advanced text supplies its own corners and colours, four vertices per glyph.
+    glyphs: []const glyph.Glyph = &.{},
+
     positions: []const f32,
     colors: []const u32,
     indices: []const u32,
@@ -242,6 +246,10 @@ pub const Fill = struct {
     /// (render's planChain, HALVE_PASS and BACK_PASS); 1, as drawn. Where a layer with a
     /// `texture` begins: the samples a side each of its texels covers (Held).
     coarse: u8 = 1,
+
+    fn vertexCount(f: *const Fill) usize {
+        return if (f.glyphs.len == 0) f.positions.len / 2 else f.glyphs.len * 4;
+    }
 };
 
 /// A layer begun with a texture (Fill.texture) is begun holding it, each texel over a block of
@@ -1065,7 +1073,7 @@ const Poly = struct {
     lanes: bool = false,
     /// What it is: a fill's, one's within masks, or a mask's (Stencil); or where a layer is
     /// pushed or popped (LayerOp), of no triangle, its rows the layer's.
-    kind: enum(u8) { none, tested, mask, push, pop },
+    kind: enum(u8) { none, tested, mask, glyphs, push, pop },
 };
 
 const Error = error{ OutOfMemory, InvalidParams };
@@ -1107,7 +1115,16 @@ fn place(v: *const Viewport, t: *const Target, fill: *const Fill, out: *const Ve
     const m = fill.row;
     const snap = fill.flags & SNAP != 0;
     const quarter = t.unit * 4.0;
-    const most = std.math.floatMax(f32);
+    if (fill.glyphs.len != 0) {
+        for (fill.glyphs, 0..) |*g, k| {
+            for (g.corners, 0..) |p, j| {
+                const x = (p[0] / t.unit) * t.view[0] + t.view[2];
+                const y = (p[1] / t.unit) * t.view[1] + t.view[3];
+                projectCorner(v, out, k * 4 + j, x, y);
+            }
+        }
+        return;
+    }
     for (0..fill.positions.len / 2) |i| {
         const ax = fill.positions[i * 2];
         const ay = fill.positions[i * 2 + 1];
@@ -1120,17 +1137,22 @@ fn place(v: *const Viewport, t: *const Target, fill: *const Fill, out: *const Ve
 
         const x = px * t.view[0] + t.view[2];
         const y = py * t.view[1] + t.view[3];
-        var flags: u8 = 0;
-        if (1.0 < x) flags |= CLIP_RIGHT;
-        if (1.0 < y) flags |= CLIP_TOP;
-        if (!(-1.0 <= x)) flags |= CLIP_LEFT;
-        if (!(-1.0 <= y)) flags |= CLIP_BOTTOM;
-        if (@abs(x) <= most and @abs(y) <= most) flags |= CLIP_FINITE;
-        out.x[i] = x;
-        out.y[i] = y;
-        out.flags[i] = flags;
-        out.at[i] = v.project(x, y, 1.0);
+        projectCorner(v, out, i, x, y);
     }
+}
+
+inline fn projectCorner(v: *const Viewport, out: *const Vertices, i: usize, x: f32, y: f32) void {
+    const most = std.math.floatMax(f32);
+    var flags: u8 = 0;
+    if (1.0 < x) flags |= CLIP_RIGHT;
+    if (1.0 < y) flags |= CLIP_TOP;
+    if (!(-1.0 <= x)) flags |= CLIP_LEFT;
+    if (!(-1.0 <= y)) flags |= CLIP_BOTTOM;
+    if (@abs(x) <= most and @abs(y) <= most) flags |= CLIP_FINITE;
+    out.x[i] = x;
+    out.y[i] = y;
+    out.flags[i] = flags;
+    out.at[i] = v.project(x, y, 1.0);
 }
 
 /// The most vertices a triangle cut by four sides has. A cut keeps the
@@ -1186,7 +1208,7 @@ const Clip = struct {
 
 /// A fill's triangles set up: rejected, clipped, and their polygons kept.
 fn setup(v: *const Viewport, scene: *Scene, fill: *const Fill, index: u32, verts: *const Vertices) Error!void {
-    const count = fill.positions.len / 2;
+    const count = fill.vertexCount();
     const masking = fill.stencil.op != .keep;
     var i: usize = 0;
     while (i + 3 <= fill.indices.len) : (i += 3) {
@@ -1213,8 +1235,8 @@ fn setup(v: *const Viewport, scene: *Scene, fill: *const Fill, index: u32, verts
             .forward = false,
             .first = 0,
             // A textured one's colour is each sample's own; a mask's fill has none.
-            .flat = !masking and fill.texture == null and fill.colors[ia] == fill.colors[ib] and fill.colors[ia] == fill.colors[ic],
-            .kind = if (masking) .mask else if (fill.stencil.depth != 0) .tested else .none,
+            .flat = !masking and fill.glyphs.len == 0 and fill.texture == null and fill.colors[ia] == fill.colors[ib] and fill.colors[ia] == fill.colors[ic],
+            .kind = if (fill.glyphs.len != 0) .glyphs else if (masking) .mask else if (fill.stencil.depth != 0) .tested else .none,
         };
 
         // Which way round, from the triangle's own vertices, in f32 as SwiftShader finds it:
@@ -1906,6 +1928,62 @@ fn fillRows(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
     }
 }
 
+/// A glyph's vPixel interpolated as the fill program's texels, with w's
+/// rounding too. The outline only needs walking again at a new pixel.
+fn glyphPoly(v: *const Viewport, scene: *const Scene, band: *Band, poly: *const Poly, fill: *const Fill) void {
+    const from = @max(poly.y_min, band.top);
+    const to = @min(poly.y_max, band.bottom);
+    if (from >= to) return;
+
+    spans(v, scene, band, poly, from, to);
+    const stencil = fill.stencil;
+    const depth = stencil.depth;
+    const next = if (stencil.op == .push) depth +| 1 else depth -| 1;
+    const indices = fill.indices[poly.tri..][0..3];
+    const g = &fill.glyphs[indices[2] / 4];
+    const F2 = @Vector(2, f32);
+    const s = Setup.of(v, &poly.p0, poly.first);
+    var p: [3]F2 = undefined;
+    inline for (0..3) |i| {
+        const index = indices[(poly.first + i) % 3];
+        p[i] = fill.glyphs[index / 4].corners[index % 4];
+    }
+    const a = p[0] * @as(F2, @splat(s.m[0][0])) + p[1] * @as(F2, @splat(s.m[1][0])) + p[2] * @as(F2, @splat(s.m[2][0]));
+    const b = p[0] * @as(F2, @splat(s.m[0][1])) + p[1] * @as(F2, @splat(s.m[1][1])) + p[2] * @as(F2, @splat(s.m[2][1]));
+    const wa = s.m[0][0] + s.m[1][0] + s.m[2][0];
+    const wb = s.m[0][1] + s.m[1][1] + s.m[2][1];
+    var last: F2 = @splat(std.math.nan(f32));
+    var coverage: f32 = 0;
+    var y = from;
+    while (y < to) : (y += 1) {
+        const offset: usize = @intCast(y - band.top);
+        const row = band.row(y);
+        const counts: []u8 = if (stencil.used()) band.counts(y) else &.{};
+        const yf = @as(f32, @floatFromInt(y)) - s.y0;
+        const dv = p[0] + @as(F2, @splat(yf)) * b;
+        const dw = 1.0 + yf * wb;
+        var x = band.left[offset];
+        while (x < band.right[offset]) : (x += 1) {
+            const i: usize = @intCast(x + band.x);
+            if (stencil.used() and counts[i] != depth) continue;
+            const xf = @as(f32, @floatFromInt(x)) - s.x0;
+            const pos = (a * @as(F2, @splat(xf)) + dv) * @as(F2, @splat(1.0 / (xf * wa + dw)));
+            const pixel = @floor(pos);
+            if (@reduce(.Or, pixel != last)) {
+                last = pixel;
+                coverage = g.coverage(pixel + @as(F2, @splat(0.5)));
+            }
+            if (!(coverage > 0)) continue;
+            if (stencil.op != .keep) {
+                counts[i] = next;
+            } else {
+                const color = g.color * @as(F4, @splat(coverage));
+                row[i] = pack(over(color, @splat(1 - color[3]), row[i]));
+            }
+        }
+    }
+}
+
 /// A mask's polygon's part within the band counted into the samples'
 /// counts, up as the mask is pushed and down as it is popped, where they
 /// hold the count of the masks before it (Stencil): so once a sample
@@ -2228,7 +2306,7 @@ const Drawing = struct {
             }
 
             pushes += @intFromBool(fill.op == .push);
-            most = @max(most, fill.positions.len / 2);
+            most = @max(most, fill.vertexCount());
             stencilled = stencilled or fill.stencil.used();
         }
 
@@ -2546,7 +2624,9 @@ const Drawing = struct {
 
 /// Polygon `poly` of `fill` drawn into `band`: a mask's, a fill blended straight, or a fill.
 inline fn drawPoly(v: *const Viewport, t: *const Target, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly, fill: *const Fill, exact_only: bool) void {
-    if (poly.kind == .mask) {
+    if (poly.kind == .glyphs) {
+        @call(.never_inline, glyphPoly, .{ v, scene, band, poly, fill });
+    } else if (poly.kind == .mask) {
         @call(.never_inline, maskPoly, .{ v, scene, fills, band, poly });
     } else if (fill.blend != null) {
         @call(.never_inline, blendPoly, .{ v, t, scene, fills, band, poly });
@@ -2613,6 +2693,9 @@ const Params = extern struct {
 /// more, in its low four bits, then the mode above them, fresh at bit 12,
 /// solid at 13 and the below at 14; and its colour transform's row, 0 for
 /// none. A pushed layer's row holds its view, then its stage.
+/// Op 3 is a glyph run. Its positions are quads, its colours the mode and
+/// tables, its texels the segments (texture_width of them). All three
+/// blocks travel with the draw, including when a worker draws its bands.
 const FillParams = extern struct {
     positions: u32,
     colors: u32,
@@ -2670,6 +2753,31 @@ fn rasterDraw(address: usize) callconv(.c) usize {
             2 => .pop,
             else => return answer_refused,
         } };
+        if (r.op == 3) {
+            if (r.vertex_count == 0 or r.vertex_count % 4 != 0 or r.texture_width == 0 or r.texture_width > (1 << 20)) return answer_refused;
+            const n = r.vertex_count / 4;
+            if (n > std.math.maxInt(u32) / @sizeOf(glyph.Quad) or !input.holds(r.positions, n * @sizeOf(glyph.Quad), 4)) return answer_refused;
+            if (!input.holds(r.colors, @sizeOf(glyph.Tables), 4) or !input.holds(r.texels, r.texture_width * 16, 4)) return answer_refused;
+            if (r.index_count == 0 or !input.holds(r.indices, r.index_count * 4, 4) or !input.holds(r.row, 64, 4)) return answer_refused;
+            if (r.texture != 0 or r.flags != 0 or r.blend != 0) return answer_refused;
+
+            const row: *const [16]f32 = @ptrFromInt(r.row);
+            const segments = @as([*]const [4]f32, @ptrFromInt(r.texels))[0..r.texture_width];
+            const quads = @as([*]const glyph.Quad, @ptrFromInt(r.positions))[0..n];
+            const glyphs = arena.allocator.alloc(glyph.Glyph, n) catch return answer_no_memory;
+            for (glyphs, quads) |*g, *vertices| {
+                g.* = glyph.Glyph.init(vertices, @ptrFromInt(r.colors), segments, row, p.unit, roundEven) orelse return answer_refused;
+            }
+            fill.* = .{
+                .positions = &.{},
+                .colors = &.{},
+                .indices = @as([*]const u32, @ptrFromInt(r.indices))[0..r.index_count],
+                .row = row,
+                .stencil = stencil,
+                .glyphs = glyphs,
+            };
+            continue;
+        }
         const op: LayerOp = switch (r.op & 0xf) {
             0 => .fill,
             1 => .push,

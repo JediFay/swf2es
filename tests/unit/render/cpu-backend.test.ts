@@ -160,6 +160,108 @@ const BLUE = 0xff0000ff;
 /** Two texels, red and blue: premultiplied RGBA bytes. */
 const RED_BLUE = [255, 0, 0, 255, 0, 0, 255, 255];
 
+/** A two-pixel square with hard cutoffs. Half a pixel back cancels the grid's x offset. */
+function glyphBox(alpha: number): GeometryData {
+  const box = rectangle(0, 0, 4, 4);
+  const vertices = new Float32Array(4 * 18);
+  for (let i = 0; i < 4; i++) {
+    const right = i === 1 || i === 2;
+    const bottom = i >= 2;
+    vertices.set(
+      [
+        0,
+        0,
+        -0.5,
+        0,
+        64,
+        64,
+        right ? 3 : 1,
+        bottom ? 3 : 1,
+        right ? 1 : -1,
+        bottom ? 1 : -1,
+        1,
+        4,
+        1,
+        12,
+        1,
+        0,
+        0,
+        alpha,
+      ],
+      i * 18,
+    );
+  }
+
+  return {
+    ...box,
+    colors: new Uint32Array(0),
+    glyphs: { vertices, mode: new Float32Array(4), table: new Float32Array(48 * 4) },
+  };
+}
+
+test("advanced text draws and masks only its ink, including after the outline store resets", () => {
+  const segments = new Float32Array(5 * 4);
+  segments.set([1, 1, 3, 1, 3, 1, 3, 3, 3, 3, 1, 3, 1, 3, 1, 1], 4);
+  for (const asMask of [false, true]) {
+    const f = frame();
+    const box = glyphBox(asMask ? 0 : 1);
+    const ink = asMask ? WHITE : RED;
+    if (asMask) {
+      const used = mask(f, (f) => fill(f, box));
+      fill(f, rectangle(0, 0, 4, 4));
+      popMask(f, used);
+    } else {
+      fill(f, box);
+    }
+
+    f.backend.uploadOutlines(segments, 5, 1);
+    assert.ok(supports(f));
+    for (const n of [1, 2, 4]) {
+      const expected = new Array(16).fill(0);
+      for (const i of [5, 6, 9, 10]) {
+        expected[i] = ink;
+      }
+
+      assert.deepEqual(draw(f, 4, 4, n), expected);
+    }
+
+    // Same geometry, a new run at the same segment index. The original
+    // vertex buffer keeps its indices even when the draw packs its input.
+    assert.equal(box.glyphs?.vertices[10], 1);
+    const narrow = segments.map((x, i) => (i % 2 === 0 && x === 3 ? 2 : x));
+    f.backend.uploadOutlines(narrow, 5, 2);
+    const expected = new Array(16).fill(0);
+    expected[5] = expected[9] = ink;
+    assert.deepEqual(draw(f, 4, 4, 4), expected);
+    assert.equal(f.backend.unsupported + f.backend.refused, 0);
+    f.backend.destroy();
+  }
+});
+
+test("bad glyph ranges and table indices refuse a draw without poisoning the next", () => {
+  const f = frame();
+  const box = glyphBox(1);
+  const vertices = box.glyphs?.vertices as Float32Array;
+  fill(f, box);
+  f.backend.uploadOutlines(new Float32Array(20), 5, 1);
+  for (const [index, bad] of [
+    [10, 2],
+    [11, Infinity],
+    [5, NaN],
+    [5, 64 + 48],
+  ]) {
+    const value = vertices[index];
+    vertices[index] = bad;
+    const before = f.backend.refused;
+    draw(f, 4, 4);
+    assert.equal(f.backend.refused, before + 1);
+    vertices[index] = value;
+    draw(f, 4, 4);
+    assert.equal(f.backend.refused, before + 1);
+  }
+  f.backend.destroy();
+});
+
 /** A ramp's record (ramps.ts) of `stops`, each a ratio and straight red, green, blue and alpha. */
 function recordOf(stops: number[][], linear = false): Uint8Array {
   const record = new Uint8Array(RAMP_BYTES);
@@ -295,7 +397,7 @@ test("it refuses every other command, flag and kind of fill", () => {
       table: new Float32Array(0),
     };
     fill(f, { ...rectangle(0, 0, 1, 1), glyphs });
-  }, "advanced text");
+  }, "advanced text without outlines");
   refused((f) => {
     const layer = f.scene.layerBegin(-1, -1, 0, true);
     f.scene.layerRect(layer, 0, 0, 2, 2);
@@ -1494,7 +1596,7 @@ test("it supports masks of fills and meshes, whatever their paint, and refuses a
       table: new Float32Array(0),
     };
     fill(f, { ...rectangle(0, 0, 1, 1), glyphs });
-  }, "a mask of advanced text");
+  }, "a mask of advanced text without outlines");
   refused(
     (f) => f.geometries.release(fill(f, rectangle(0, 0, 1, 1))),
     "a mask whose arrays a GPU's copy let go of",

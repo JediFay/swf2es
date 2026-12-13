@@ -54,9 +54,6 @@ const DEVICE_TEXT = "reads the ink of TextLine's device glyphs, which need a can
 
 /** The traced cases node does not play as Chrome does, each with why. */
 const NOT_IN_NODE: Record<string, string> = {
-  "short-text-field":
-    "traces the bounds of advanced anti-aliased text drawn into bitmaps, which the CPU drawer " +
-    "draws as nothing till text (slice 4d)",
   "text-direction": DEVICE_TEXT,
   "text-line": DEVICE_TEXT,
   "text-line-reuse": DEVICE_TEXT,
