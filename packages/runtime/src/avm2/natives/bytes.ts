@@ -222,7 +222,7 @@ export class Bytes {
 
   /** Its buffer replaced by `next`, its runtime's capacity count with it. */
   setBuffer(next: Uint8Array<ArrayBuffer>): void {
-    this.use(next, new DataView(next.buffer));
+    this.use(next, new DataView(next.buffer, next.byteOffset, next.byteLength));
   }
 
   /**
@@ -384,9 +384,11 @@ export class Bytes {
     const rt = this.rt;
     if (
       this.subscribed &&
-      (rt.memory.buffer !== this.buffer.buffer || rt.memoryLength !== this.length)
+      (rt.memory.buffer !== this.buffer.buffer ||
+        rt.memory.byteOffset !== this.buffer.byteOffset ||
+        rt.memoryLength !== this.length)
     ) {
-      rt.memory = new DataView(this.buffer.buffer, 0, this.length);
+      rt.memory = new DataView(this.buffer.buffer, this.buffer.byteOffset, this.length);
     }
   }
 
@@ -706,7 +708,8 @@ export function copyBytes(
   } else if (
     count <= COPY_WORD_LIMIT &&
     view &&
-    to.shared === null &&
+    // Distinct SharedArrayBuffer objects can still name the same bytes.
+    to.view.buffer instanceof ArrayBuffer &&
     view.buffer !== to.view.buffer
   ) {
     copyWords(to.view, at, view, offset, count);

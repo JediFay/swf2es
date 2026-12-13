@@ -110,3 +110,41 @@ test("ByteArray copies preserve unaligned ranges, including overlapping views", 
     }
   }
 });
+
+test("setBuffer keeps a slice's origin in word copies and domain memory", () => {
+  const rt = runtime();
+  const write = byteArrayNatives(rt)["flash.utils::ByteArray#writeBytes"](rt);
+  const from = new Bytes(rt, {});
+  const to = new Bytes(rt, {});
+  const target = new Uint8Array(1100);
+  const source = counting(1100);
+  from.setBuffer(source.subarray(5, 1029));
+  to.setBuffer(target.subarray(9, 1033));
+  from.length = to.length = 1024;
+  write.call({ $bytes: to }, { $bytes: from }, 1, 40);
+  assert.deepEqual(target.subarray(9, 49), source.subarray(6, 46));
+  assert.equal(target[8], 0);
+  assert.equal(to.view.byteLength, 1024);
+  to.subscribe(true);
+  to.notify();
+  assert.equal(rt.memory.getUint8(0), source[6]);
+  to.setBuffer(target.subarray(10, 1034));
+  to.notify();
+  assert.equal(rt.memory.getUint8(0), source[7]);
+});
+
+test("copies between wrappers for the same shared storage preserve overlapping bytes", () => {
+  const rt = runtime();
+  const write = byteArrayNatives(rt)["flash.utils::ByteArray#writeBytes"](rt);
+  for (const count of [32, 40, 80]) {
+    const from = new Bytes(rt, {});
+    const to = new Bytes(rt, {});
+    const memory = new SharedArrayBuffer(100);
+    from.wrap(new Uint8Array(memory));
+    to.wrap(new Uint8Array(structuredClone(memory)));
+    from.buffer.set(counting(100));
+    to.position = 4;
+    write.call({ $bytes: to }, { $bytes: from }, 0, count);
+    assert.deepEqual(to.buffer.slice(4, 4 + count), counting(count));
+  }
+});
