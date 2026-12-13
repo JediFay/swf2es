@@ -88,6 +88,11 @@ export class ComposedLine implements LineDrawing {
   get count(): number {
     return this.starts.length - 1;
   }
+
+  truncate(count: number, width: number): void {
+    this.starts.length = this.edges.length = count + 1;
+    this.width = width;
+  }
 }
 
 /** Find the interval containing a character or pen position. */
@@ -638,6 +643,17 @@ export function compose(
         continuations.set(atom, (continuations.get(atom) ?? "") + text.slice(0, count));
         if (field?.token) {
           field.findDecimal(line, text, 0, count);
+          // Finishing a token can move the field right. Recheck even
+          // when there is no further atom to trigger a soft wrap.
+          if (line.width - field.shift(line.width) - (spaces?.shrink ?? 0) > width) {
+            if (wrap === line.count) {
+              line.truncate(atom, line.edges[atom]);
+            } else {
+              line.truncate(wrap, wrapWidth);
+            }
+
+            break scan;
+          }
         }
 
         at = base + count;
@@ -713,9 +729,7 @@ export function compose(
         )
       ) {
         if (wrap > 0) {
-          line.starts.length = wrap + 1;
-          line.edges.length = wrap + 1;
-          line.width = wrapWidth;
+          line.truncate(wrap, wrapWidth);
           break scan;
         }
 

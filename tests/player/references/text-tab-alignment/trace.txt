@@ -19,3 +19,4 @@ mark false false true true
 mark true true false false
 mark false false true true
 mark true true false false
+tight 2 2 true true

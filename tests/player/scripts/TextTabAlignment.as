@@ -63,6 +63,14 @@ package
 				trace("mark", whole.textWidth == 73, line.textWidth == 73,
 						whole.getAtomBounds(3).contains(73, 0), line.getAtomBounds(3).contains(73, 0));
 			}
+
+			stops[0].decimalAlignmentToken = "a\u0301";
+			block = new TextBlock(new TextElement("A\txa\u0301", format), stops);
+			whole = block.createTextLine(null, 73, 7);
+			block = new TextBlock(new GroupElement(new <ContentElement>[
+							new TextElement("A\txa", format), new TextElement("\u0301", format)]), stops);
+			line = block.createTextLine(null, 73, 7);
+			trace("tight", whole.rawTextLength, line.rawTextLength, whole.textWidth <= 73, line.textWidth <= 73);
 		}
 	}
 }
