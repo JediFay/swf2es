@@ -270,6 +270,12 @@ test("a short pixel view neither reads the preceding band nor commits a partial 
   assert.deepEqual(copy(into.subarray(0, -1), from), none);
   assert.deepEqual(copy(into, from, 511), none);
   assert.deepEqual(copy(into, from, 512, -1), none);
+  // The untyped caller may omit a coordinate. It must not be checked
+  // with a default and then used as supplied.
+  assert.deepEqual(
+    Reflect.apply(kernel.copyBands, kernel, [into, 512, from, 512, region, undefined, 0, true, op]),
+    none,
+  );
   assert.deepEqual(copy(into, from, 512, 0, 1), none);
   assert.equal(kernel.transform(into.subarray(1), 512, region, [0, 0, 0, 0], [0, 0, 0, 0]), false);
   assert.deepEqual(into, original);
