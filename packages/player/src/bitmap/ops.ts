@@ -200,16 +200,26 @@ export function paletteMap(
  * the alphas' difference in every channel (Ruffle's operations.rs).
  */
 export function comparePixels(left: BitmapStore, right: BitmapStore): Uint32Array | null {
-  const out = new Uint32Array(left.width * left.height);
-  let different = false;
-  for (let i = 0; i < out.length; i++) {
-    const p = left.unmultiplied(left.readable[i]);
-    const q = right.unmultiplied(right.readable[i]);
+  const a = left.readable;
+  const b = right.readable;
+  // Equal stored words read alike only when both stores treat alpha the
+  // same way. An opaque store can hold alpha after a draw or a transform.
+  const same = left.transparent === right.transparent;
+  let out: Uint32Array | null = null;
+  const length = left.width * left.height;
+  for (let i = 0; i < length; i++) {
+    if (same && a[i] === b[i]) {
+      continue;
+    }
+
+    const p = left.unmultiplied(a[i]);
+    const q = right.unmultiplied(b[i]);
     if (p === q) {
       continue;
     }
 
-    different = true;
+    // Equal bitmaps need no output. Earlier equal words stay zero.
+    out ??= new Uint32Array(length);
     if ((p & 0xffffff) !== (q & 0xffffff)) {
       out[i] =
         (0xff000000 |
@@ -223,7 +233,7 @@ export function comparePixels(left: BitmapStore, right: BitmapStore): Uint32Arra
     }
   }
 
-  return different ? out : null;
+  return out;
 }
 
 /**
@@ -401,10 +411,6 @@ export function colorBounds(
   color: number,
   find: boolean,
 ): PixelRect {
-  let x0 = store.width;
-  let y0 = store.height;
-  let x1 = -1;
-  let y1 = -1;
   if (!store.transparent) {
     mask |= 0xff000000;
   }
@@ -413,42 +419,54 @@ export function colorBounds(
   const target = store.premultiplied(color) | 0;
   const pixels = store.readable;
   const width = store.width;
-  // A row's first pixel found from the left and its last from the right bound it: what lies
-  // between, often most of it, is never read.
-  for (let y = 0; y < store.height; y++) {
-    const row = y * width;
-    let first = -1;
-    for (let x = 0; x < width; x++) {
-      const pixel = pixels[row + x];
-      if (((pixel & mask) === target) === find) {
-        first = x;
-        break;
-      }
+  const end = width * store.height;
+  let first = 0;
+  if (!find && target === 0) {
+    // Finding the ink in a transparent bitmap can skip entire clear runs.
+    while (
+      first + 4 <= end &&
+      ((pixels[first] | pixels[first + 1] | pixels[first + 2] | pixels[first + 3]) & mask) === 0
+    ) {
+      first += 4;
     }
-
-    if (first < 0) {
-      continue;
-    }
-
-    let last = first;
-    for (let x = width - 1; x > first; x--) {
-      const pixel = pixels[row + x];
-      if (((pixel & mask) === target) === find) {
-        last = x;
-        break;
-      }
-    }
-
-    x0 = Math.min(x0, first);
-    x1 = Math.max(x1, last);
-    y0 = Math.min(y0, y);
-    y1 = y;
   }
 
-  // Flash takes extents that end at the origin for none found: a lone hit at (0, 0) gives an empty rect.
-  return x1 <= 0 && y1 <= 0
-    ? { x: 0, y: 0, width: 0, height: 0 }
-    : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+  while (first < end && ((pixels[first] & mask) === target) !== find) {
+    first++;
+  }
+
+  let last = end - 1;
+  while (last > first && ((pixels[last] & mask) === target) !== find) {
+    last--;
+  }
+
+  // adl gives an empty rect for a lone hit at the origin too.
+  if (first === end || last === 0) {
+    return { x: 0, y: 0, width: 0, height: 0 };
+  }
+
+  // The first and last hits give both vertical limits. Only pixels
+  // outside their horizontal span can now change the answer.
+  const y0 = Math.floor(first / width);
+  const y1 = Math.floor(last / width);
+  let x0 = Math.min(first % width, last % width);
+  let x1 = Math.max(first % width, last % width);
+  for (let y = y0; y <= y1 && (x0 > 0 || x1 < width - 1); y++) {
+    const row = y * width;
+    for (let x = 0; x < x0; x++) {
+      if (((pixels[row + x] & mask) === target) === find) {
+        x0 = x;
+      }
+    }
+
+    for (let x = width - 1; x > x1; x--) {
+      if (((pixels[row + x] & mask) === target) === find) {
+        x1 = x;
+      }
+    }
+  }
+
+  return { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
 }
 
 /** floodFill: the 4-connected region of the start pixel's exact value set to `color`. */
@@ -550,9 +568,11 @@ export function histogram(store: BitmapStore, rect: PixelRect): number[][] {
     return counts;
   }
 
+  const pixels = store.readable;
   for (let y = c.y; y < c.y + c.height; y++) {
+    const row = y * store.width;
     for (let x = c.x; x < c.x + c.width; x++) {
-      const p = unmultiply(store.pixels[y * store.width + x]);
+      const p = unmultiply(pixels[row + x]);
       counts[0][(p >>> 16) & 0xff]++;
       counts[1][(p >>> 8) & 0xff]++;
       counts[2][p & 0xff]++;
@@ -563,13 +583,66 @@ export function histogram(store: BitmapStore, rect: PixelRect): number[][] {
   return counts;
 }
 
-/** The unmultiplied alpha at (x, y), as a hit test reads it: an opaque bitmap's 255; -1 outside. */
-export function alphaAt(store: BitmapStore, x: number, y: number): number {
-  if (x < 0 || y < 0 || x >= store.width || y >= store.height) {
-    return -1;
+/**
+ * Whether a pixel in the overlap meets both alpha thresholds. The first
+ * store is at the origin and the other bitmap or rectangle at (x, y).
+ * Opaque stores always test as 255, even where a draw left a lower alpha.
+ */
+export function hitPixels(
+  store: BitmapStore,
+  least: number,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  other?: BitmapStore,
+  second = 0,
+): boolean {
+  const x0 = Math.max(0, x);
+  const x1 = Math.min(store.width, x + width);
+  const y0 = Math.max(0, y);
+  const y1 = Math.min(store.height, y + height);
+  if (!(x0 < x1 && y0 < y1) || least > 255 || second > 255) {
+    return false;
   }
 
-  return store.transparent ? store.readable[y * store.width + x] >>> 24 : 255;
+  const a = store.transparent ? store.readable : null;
+  if (!other?.transparent) {
+    if (!a) {
+      return true;
+    }
+
+    for (let row = y0; row < y1; row++) {
+      const at = row * store.width;
+      for (let col = x0; col < x1; col++) {
+        if (a[at + col] >>> 24 >= least) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  // Reading the second store may require a GPU readback. A miss on the
+  // first can rule out the whole overlap before we need it.
+  let b: Uint32Array | undefined;
+  for (let row = y0; row < y1; row++) {
+    const at = row * store.width;
+    const from = (row - y) * other.width - x;
+    for (let col = x0; col < x1; col++) {
+      if (a && a[at + col] >>> 24 < least) {
+        continue;
+      }
+
+      b ??= other.readable;
+      if (b[from + col] >>> 24 >= second) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 /**

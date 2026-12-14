@@ -17,7 +17,10 @@ import { drawBitmap } from "../../../../packages/player/dist/bitmap/composite.js
 import {
   colorBounds,
   colorTransform,
+  comparePixels,
   floodFill,
+  histogram,
+  hitPixels,
   merge,
   scroll,
   threshold,
@@ -1299,6 +1302,59 @@ test("fillRect keeps row padding and clips narrow and wide rectangles alike", ()
       assert.deepEqual(pixels, expected);
     }
   }
+});
+
+test("compare skips identical words only when the two stores read them alike", () => {
+  const values = Uint32Array.of(0xff102030, 0x80404040, 0, 0x00123456);
+  const a = new BitmapStore(4, 1, true, 0, values);
+  const b = new BitmapStore(4, 1, true, 0, values.slice());
+  assert.equal(comparePixels(a, b), null);
+  b.pixels[3] = 0;
+  assert.equal(comparePixels(a, b), null, "transparent colours can read the same");
+
+  const c = new BitmapStore(4, 1, false, 0, values);
+  assert.deepEqual(comparePixels(a, c), Uint32Array.of(0, 0xff3f3f3f, 0, 0xffeeccaa));
+  assert.equal(a.readable, values);
+  b.pixels[2] = 0x01000000;
+  assert.deepEqual(comparePixels(a, b), Uint32Array.of(0, 0, 0xffffffff, 0));
+});
+
+test("histogram reads the clipped colours without detaching shared library pixels", () => {
+  const pixels = Uint32Array.of(0x80402010, 0, 0xff123456, 0x80402010);
+  const store = new BitmapStore(2, 2, true, 0, pixels);
+  const bins = histogram(store, { x: 1, y: -1, width: 3, height: 3 });
+  assert.equal(store.readable, pixels);
+  assert.deepEqual(
+    bins.map((row) => row.reduce((a, b) => a + b)),
+    [2, 2, 2, 2],
+  );
+  assert.ok(bins.every((row) => row[0] === 1));
+  assert.equal(bins[0][127], 1);
+  assert.equal(bins[1][64], 1);
+  assert.equal(bins[2][32], 1);
+  assert.equal(bins[3][128], 1);
+});
+
+test("hitTest reads only the overlap and defers the second bitmap until a first hit", () => {
+  const a = new BitmapStore(5, 3, true, 0);
+  const b = new BitmapStore(3, 5, true, 0x40000000);
+  assert.equal(hitPixels(a, 1, -2, 0, 3, 5, b, 64), false);
+  assert.equal(b.lastRead, -1);
+  a.setPixel32(1, 2, 0x80000000);
+  assert.equal(hitPixels(a, 128, -2, 0, 3, 5, b, 64), false);
+  assert.equal(hitPixels(a, 128, -1, 0, 3, 5, b, 64), true);
+  assert.equal(hitPixels(a, 128, -1, 0, 3, 5, b, 65), false);
+  assert.equal(hitPixels(a, 129, -1, 0, 3, 5), false);
+  assert.equal(hitPixels(a, 128, 1, 2, 1, 1), true);
+  assert.equal(hitPixels(a, 0, 5, 0, 1, 1), false);
+  assert.equal(hitPixels(a, 0, -1, -1, 2, 2), true);
+
+  const opaque = new BitmapStore(2, 2, false, 0);
+  opaque.pixels[0] = 0;
+  assert.equal(hitPixels(opaque, 255, 0, 0, 1, 1), true);
+  assert.equal(hitPixels(opaque, 256, 0, 0, 1, 1), false);
+  assert.equal(hitPixels(a, 128, 1, 2, 2, 2, opaque, 255), true);
+  assert.equal(hitPixels(opaque, 255, -1, -2, 5, 3, a, 128), true);
 });
 
 test("threshold compares the stored colour of a transparent source, as adl does", () => {

@@ -16,13 +16,13 @@ import {
 import { encodeJpeg } from "../../../bitmap/jpeg.js";
 import { encodeJpegXr, JPEG_XR_COLOR_SPACES } from "../../../bitmap/jpegxr.js";
 import {
-  alphaAt,
   colorBounds,
   colorTransform,
   comparePixels,
   copyChannel,
   floodFill,
   histogram,
+  hitPixels,
   isThresholdOperation,
   merge,
   noise,
@@ -752,7 +752,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         true,
         0,
       ) as AsObject;
-      (o.$store as BitmapStore).pixels.set(pixels);
+      (o.$store as BitmapStore).pixels = pixels;
       (o.$store as BitmapStore).changed();
       return o;
     }
@@ -907,17 +907,8 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         const y0 = (area ? area.y : py) - fy;
         const w = area ? area.width : 1;
         const h = area ? area.height : 1;
-        for (let y = Math.max(0, y0); y < Math.min(store.height, y0 + h); y++) {
-          for (let x = Math.max(0, x0); x < Math.min(store.width, x0 + w); x++) {
-            // A point or rect hits no pixel of alpha 0, at threshold 0 too (bitmapdata_hittest_threshold).
-            const a = alphaAt(store, x, y);
-            if (a > 0 && a >= a1) {
-              return true;
-            }
-          }
-        }
-
-        return false;
+        // AS3 points and rectangles both miss a clear pixel at threshold zero.
+        return hitPixels(store, Math.max(1, a1), x0, y0, w, h);
       }
 
       if (data) {
@@ -931,15 +922,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         const a2 = secondAlpha === undefined ? 1 : s.rt.toUint(secondAlpha);
         const ox = sx - fx;
         const oy = sy - fy;
-        for (let y = Math.max(0, oy); y < Math.min(store.height, oy + second.height); y++) {
-          for (let x = Math.max(0, ox); x < Math.min(store.width, ox + second.width); x++) {
-            if (alphaAt(store, x, y) >= a1 && alphaAt(second, x - ox, y - oy) >= a2) {
-              return true;
-            }
-          }
-        }
-
-        return false;
+        return hitPixels(store, a1, ox, oy, second.width, second.height, second, a2);
       }
 
       throw s.rt.error("ArgumentError", 2005, 2);

@@ -13,12 +13,12 @@ import { type ColorTransformValues, drawBitmap } from "../../bitmap/composite.js
 import { drawDisplayObject } from "../../bitmap/draw.js";
 import { applyFilter, filterRefusal, GLOWS, generatedRect } from "../../bitmap/filters.js";
 import {
-  alphaAt,
   colorBounds,
   colorTransform,
   comparePixels,
   copyChannel,
   floodFill,
+  hitPixels,
   isThresholdOperation,
   merge,
   noise,
@@ -633,7 +633,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     }
 
     const diff = new BitmapStore(store.width, store.height, true, 0);
-    diff.pixels.set(pixels);
+    diff.pixels = pixels;
     diff.changed();
     const o = new avm1.Avm1Object(avm1.get(self, "__proto__", v));
     stores.set(o, diff);
@@ -665,15 +665,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       const a2 = threshold8(args[4], v);
       const ox = sx - fx;
       const oy = sy - fy;
-      for (let y = Math.max(0, oy); y < Math.min(store.height, oy + other.height); y++) {
-        for (let x = Math.max(0, ox); x < Math.min(store.width, ox + other.width); x++) {
-          if (alphaAt(store, x, y) >= a1 && alphaAt(other, x - ox, y - oy) >= a2) {
-            return true;
-          }
-        }
-      }
-
-      return false;
+      return hitPixels(store, a1, ox, oy, other.width, other.height, other, a2);
     }
 
     // A point or a rectangle, duck-typed by its own fields.
@@ -692,17 +684,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     const y0 = y - fy;
     // A point hits no pixel of alpha 0, at threshold 0 too; a rect does (Ruffle).
     const least = w === null ? Math.max(1, a1) : a1;
-    const x1 = x0 + (w ?? 1);
-    const y1 = y0 + (h ?? 1);
-    for (let py = Math.max(0, y0); py < Math.min(store.height, y1); py++) {
-      for (let px = Math.max(0, x0); px < Math.min(store.width, x1); px++) {
-        if (alphaAt(store, px, py) >= least) {
-          return true;
-        }
-      }
-    }
-
-    return false;
+    return hitPixels(store, least, x0, y0, w ?? 1, h ?? 1);
   });
 
   // Plain properties, enumerable and writable, as Flash has them (the corpus's bitmapdata_channels).
