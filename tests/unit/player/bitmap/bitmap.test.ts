@@ -1351,6 +1351,22 @@ test("a flood follows runs back around a corner and across a growing stack", () 
   assert.deepEqual(store.pixels, expected);
 });
 
+test("scans of a solid store and a flood leave its pixels deferred", () => {
+  const a = new BitmapStore(19, 7, true, 0x80ff0000);
+  const b = new BitmapStore(19, 7, true, 0x40000000);
+  assert.equal(hitPoint(a, 128, 9, 0), true);
+  assert.equal(hitPixels(a, 128, 0, 0, 19, 7, b, 64), true);
+  assert.equal(hitPixels(a, 128, 0, 0, 19, 7, b, 65), false);
+  const bins = histogram(a, { x: 4, y: -3, width: 10, height: 7 });
+  assert.equal(bins[0][255], 40);
+  assert.equal(bins[3][128], 40);
+  assert.equal(a.solidPixel, 0x80800000);
+  assert.equal(b.solidPixel, 0x40000000);
+  floodFill(a, 7, 5, 0xffabcdef);
+  assert.equal(a.solidPixel, 0xffabcdef);
+  assert.equal(a.getPixel32(0, 0), 0xffabcdef);
+});
+
 test("a histogram counts every stored byte and keeps its results across later scans", () => {
   const rect = { x: 0, y: 0, width: 256, height: 256 };
   const b = new BitmapStore(256, 256, true, 0);
@@ -1374,6 +1390,21 @@ test("a histogram counts every stored byte and keeps its results across later sc
   pixels.fill(0);
   assert.equal(histogram(b, rect)[0][0], 65536);
   assert.deepEqual(bins, expected);
+});
+
+test("eight alphas combined can exceed a threshold even when every pixel misses it", () => {
+  const a = new BitmapStore(22, 3, true, 0);
+  const b = new BitmapStore(19, 5, true, 0);
+  for (let x = 0; x < 19; x++) {
+    b.setPixel32(x, 2, x & 1 ? 0x80000000 : 0x40000000);
+  }
+
+  a.setPixel32(20, 1, 0xff555555);
+  assert.equal(hitPixels(b, 192, 0, 0, 19, 5), false);
+  assert.equal(hitPixels(a, 1, 2, -1, 19, 5, b, 192), false);
+  b.setPixel32(18, 2, 0xc0000000);
+  assert.equal(hitPixels(a, 1, 2, -1, 19, 5, b, 192), true);
+  assert.equal(hitPixels(b, 192, -2, 1, 22, 3, a, 1), true);
 });
 
 test("floodFill fills the 4-connected region of the start's value, as a pixel at a time does", () => {

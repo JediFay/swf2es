@@ -693,7 +693,7 @@ export function hitPoint(store: BitmapStore, least: number, x: number, y: number
     y >= 0 &&
     x < store.width &&
     y < store.height &&
-    store.readable[y * store.width + x] > least * 0x1000000
+    (store.solidPixel ?? store.readable[y * store.width + x]) > least * 0x1000000
   );
 }
 
@@ -726,39 +726,82 @@ export function hitPixels(
     return false;
   }
 
-  const a = store.transparent && least > 0 ? store.readable : null;
-  if (!other?.transparent || second === 0) {
-    if (!a) {
-      return true;
-    }
-
-    for (let row = y0; row < y1; row++) {
-      const at = row * store.width;
-      for (let col = x0; col < x1; col++) {
-        if (a[at + col] >>> 24 >= least) {
-          return true;
-        }
-      }
-    }
-
+  const a = store.transparent && least > 0;
+  const b = other?.transparent && second > 0;
+  const firstSolid = a ? store.solidPixel : null;
+  if (firstSolid !== null && firstSolid >>> 24 < least) {
     return false;
   }
 
-  // Reading the second store may require a GPU readback. A miss on the
-  // first can rule out the whole overlap before we need it.
-  let b: Uint32Array | undefined;
-  for (let row = y0; row < y1; row++) {
-    const at = row * store.width;
-    const from = (row - y) * other.width - x;
-    for (let col = x0; col < x1; col++) {
-      if (a && a[at + col] >>> 24 < least) {
-        continue;
+  const secondSolid = b ? other.solidPixel : null;
+  if (secondSolid !== null && secondSolid >>> 24 < second) {
+    return false;
+  }
+
+  const pixels = a && firstSolid === null ? store.readable : null;
+  const w = x1 - x0;
+  const h = y1 - y0;
+  const first = y0 * store.width + x0;
+  // A read of the other bitmap might have to wait for the GPU.
+  // Stop before it if no pixel of the first bitmap qualifies.
+  if (pixels && !hitsRows(pixels, first, store.width, w, h, least)) {
+    return false;
+  }
+
+  if (!b || secondSolid !== null) {
+    return true;
+  }
+
+  const next = (y0 - y) * other.width + x0 - x;
+  return hitsRows(
+    other.readable,
+    next,
+    other.width,
+    w,
+    h,
+    second,
+    pixels,
+    first,
+    store.width,
+    least,
+  );
+}
+
+/**
+ * If even the bits of eight adjacent alphas together miss the threshold,
+ * skip those pixels without reading the other image.
+ */
+function hitsRows(
+  pixels: Uint32Array,
+  start: number,
+  stride: number,
+  width: number,
+  height: number,
+  least: number,
+  other: Uint32Array | null = null,
+  first = 0,
+  step = 0,
+  second = 0,
+): boolean {
+  for (let row = 0; row < height; row++) {
+    let i = start + row * stride;
+    const end = i + width;
+    const delta = first + row * step - i;
+    while (i < end) {
+      if (i + 8 <= end) {
+        const lo = pixels[i] | pixels[i + 1] | pixels[i + 2] | pixels[i + 3];
+        const hi = pixels[i + 4] | pixels[i + 5] | pixels[i + 6] | pixels[i + 7];
+        if ((lo | hi) >>> 24 < least) {
+          i += 8;
+          continue;
+        }
       }
 
-      b ??= other.readable;
-      if (b[from + col] >>> 24 >= second) {
+      if (pixels[i] >>> 24 >= least && (!other || other[i + delta] >>> 24 >= second)) {
         return true;
       }
+
+      i++;
     }
   }
 
