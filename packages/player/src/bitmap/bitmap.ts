@@ -6,6 +6,7 @@
 // opaque bitmap keeps every alpha at 255.
 import {
   type BitmapSource,
+  transferRows,
   WORDS_PLAIN,
   WORDS_PREMULTIPLY,
   WORDS_SOLID,
@@ -777,6 +778,15 @@ export class BitmapStore {
       if (c.width === width) {
         // Rows as wide as the store follow one another: one range.
         pixels.fill(pixel, c.y * width, (c.y + c.height) * width);
+      } else if (c.width <= 64) {
+        // On short rows the call to fill costs more than writing the pixels.
+        for (let y = c.y; y < c.y + c.height; y++) {
+          const start = y * width + c.x;
+          const end = Math.trunc(start + c.width);
+          for (let i = Math.trunc(start); i < end; i++) {
+            pixels[i] = pixel;
+          }
+        }
       } else {
         for (let y = c.y; y < c.y + c.height; y++) {
           pixels.fill(pixel, y * width + c.x, y * width + c.x + c.width);
@@ -874,15 +884,18 @@ export class BitmapStore {
     const maskHeight = alpha?.height ?? 0;
 
     if (replaces && !smears) {
-      // Each row moved whole: in place a memmove, which Flash's order is but for a smear.
-      for (let r = 0; r < d.height; r++) {
-        const row = up ? d.height - 1 - r : r;
-        const to = (d.y + row) * this.width + d.x;
-        const from = (sy + row) * source.width + sx;
-        if (into === pixels) {
-          into.copyWithin(to, from, from + d.width);
-        } else {
-          into.set(pixels.subarray(from, from + d.width), to);
+      const to = d.y * this.width + d.x;
+      const from = sy * source.width + sx;
+      if (into !== pixels) {
+        transferRows(into, to, this.width, pixels, from, source.width, d.width, d.height);
+      } else if (d.width === this.width && d.width === source.width) {
+        // An in-place scroll of whole rows is one memmove.
+        into.copyWithin(to, from, from + d.width * d.height);
+      } else {
+        for (let r = 0; r < d.height; r++) {
+          const row = up ? d.height - 1 - r : r;
+          const start = from + row * source.width;
+          into.copyWithin(to + row * this.width, start, start + d.width);
         }
       }
 

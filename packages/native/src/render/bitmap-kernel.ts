@@ -13,7 +13,13 @@ import {
 } from "./pixel-ops.js";
 
 export type { CopyOp, PerlinSetup, PixelRegion } from "./pixel-ops.js";
-export { WORDS_PLAIN, WORDS_PREMULTIPLY, WORDS_SOLID, WORDS_UNMULTIPLY } from "./pixel-ops.js";
+export {
+  transferRows,
+  WORDS_PLAIN,
+  WORDS_PREMULTIPLY,
+  WORDS_SOLID,
+  WORDS_UNMULTIPLY,
+} from "./pixel-ops.js";
 
 export interface BitmapSource {
   width: number;

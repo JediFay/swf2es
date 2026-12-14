@@ -61,9 +61,9 @@ export type CopyOp =
     };
 
 /**
- * Between a store and the module's private scratch. Full rows form one
- * span on both sides, so they need at most one temporary view per band.
- * Cropped rows skip the padding on each side independently.
+ * Copy a band between pixel buffers, including the module's scratch.
+ * Full rows form one span and need at most one temporary view. Cropped
+ * rows skip each side's padding. Overlapping views keep row order.
  */
 export function transferRows(
   into: Uint32Array,
@@ -75,12 +75,53 @@ export function transferRows(
   width: number,
   rows: number,
 ): void {
-  if (width === dstStride && width === srcStride && rows > 0) {
+  if (width === dstStride && width === srcStride && rows > 0 && into.buffer !== from.buffer) {
     const length = width * rows;
     if (src >= 0 && dst >= 0 && src + length <= from.length && dst + length <= into.length) {
       into.set(src === 0 && length === from.length ? from : from.subarray(src, src + length), dst);
       return;
     }
+  }
+
+  // A fixed typed view of each source row costs less than asking
+  // subarray to clip both ends. Retain its clipping for partial inputs.
+  if (
+    src >= 0 &&
+    Number.isInteger(src) &&
+    srcStride >= width &&
+    Number.isInteger(srcStride) &&
+    width > 0 &&
+    Number.isInteger(width) &&
+    Number.isInteger(rows) &&
+    src + (rows - 1) * srcStride + width <= from.length
+  ) {
+    if (
+      width < 24 &&
+      into.buffer !== from.buffer &&
+      dst >= 0 &&
+      Number.isInteger(dst) &&
+      dstStride >= width &&
+      Number.isInteger(dstStride) &&
+      dst + (rows - 1) * dstStride + width <= into.length
+    ) {
+      // A short row moves more cheaply without making a view.
+      for (let r = 0; r < rows; r++) {
+        const to = dst + r * dstStride;
+        const start = src + r * srcStride;
+        for (let i = 0; i < width; i++) {
+          into[to + i] = from[start + i];
+        }
+      }
+
+      return;
+    }
+
+    const buffer = from.buffer;
+    const offset = from.byteOffset + 4 * src;
+    for (let row = 0; row < rows; row++) {
+      into.set(new Uint32Array(buffer, offset + 4 * row * srcStride, width), dst + row * dstStride);
+    }
+    return;
   }
 
   for (let row = 0; row < rows; row++) {

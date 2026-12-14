@@ -1263,6 +1263,44 @@ test("threshold tests and writes each pixel as the operations a pixel at a time 
   }
 });
 
+test("plain copies respect an offset view, narrow rows, both strides and whole bands", () => {
+  for (const w of [1, 16, 23, 24, 64]) {
+    const h = 7;
+    const from = Uint32Array.from({ length: 11 + w * h }, (_, i) => (0xff000000 | i) >>> 0);
+    const src = new BitmapStore(w, h, false, 0, from.subarray(9, 9 + w * h));
+    for (const padding of [0, 3]) {
+      const dst = new BitmapStore(w + padding, h, true, 0);
+      const region = { x: 0, y: 1, width: w, height: 5 };
+      dst.copyPixels(src, region, padding, 2, false);
+      const expected = new Uint32Array(dst.width * h);
+      for (let y = 0; y < 5; y++) {
+        const first = 9 + (y + 1) * w;
+        expected.set(from.subarray(first, first + w), (y + 2) * dst.width + padding);
+      }
+
+      assert.deepEqual(dst.pixels, expected);
+    }
+  }
+});
+
+test("fillRect keeps row padding and clips narrow and wide rectangles alike", () => {
+  const store = new BitmapStore(71, 5, true, 0);
+  const pixels = store.pixels;
+  const expected = pixels.slice();
+  for (const w of [1, 15, 16, 63, 64, 65, 71]) {
+    for (const x of [-2, 0, 3]) {
+      const color = (0x80801234 + 883 * w + x) >>> 0;
+      store.fillRect({ x, y: 1, width: w, height: 6 }, color);
+      for (let y = 1; y < store.height; y++) {
+        const row = y * store.width;
+        expected.fill(premultiply(color), row + Math.max(0, x), row + Math.min(store.width, x + w));
+      }
+
+      assert.deepEqual(pixels, expected);
+    }
+  }
+});
+
 test("threshold compares the stored colour of a transparent source, as adl does", () => {
   const rect = { x: 0, y: 0, width: 2, height: 1 };
   const src = new BitmapStore(2, 1, true, 0x80700000);

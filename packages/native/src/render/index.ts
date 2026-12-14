@@ -15,6 +15,7 @@ export {
   type LayerFilter,
   type PerlinSetup,
   type PixelRegion,
+  transferRows,
   WORDS_PLAIN,
   WORDS_PREMULTIPLY,
   WORDS_SOLID,
