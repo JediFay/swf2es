@@ -2,9 +2,9 @@
 //! on the CPU, as adl computes them and the player's JS did before this
 //! replaced it: a blur's runs truncated to 8 bits each, a glow's alpha from
 //! the blur so truncated times strength, a bevel's from the difference of
-//! two reads of it. The arithmetic is the JS's, in the same order in f64,
-//! so the pixels are its to the bit; where the JS converted a number to an
-//! int, toInt32 does as it did. A glow or a shadow sums in integers, which
+//! two reads of it. The bitmap blur divides fixed sums in SIMD where it
+//! can do so exactly. The other widths keep f64 as in the JS reference.
+//! Where the JS converted a number to an int, toInt32 does as it did. A glow or a shadow sums in integers, which
 //! give the f64's sums exactly, and its tests hold it to the f64 kernel
 //! (glowReference). bitmap.zig wraps it for Wasm.
 const std = @import("std");
@@ -308,18 +308,114 @@ fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, bl
     }
 }
 
-/// The blur filter over `pixels` (w × h), in place: each channel blurred apart.
-pub fn blurPixels(gpa: std.mem.Allocator, pixels: []u32, p: *const BlurParams) Error!void {
-    if (p.quality == 0 or (Box.of(p.blur_x) == null and Box.of(p.blur_y) == null)) return;
+/// A blur with integral or half-integral taps can divide all four channels
+/// exactly with one reciprocal. With divisor d <= 256, rounding 2^24 / d
+/// up adds less than 255*d / 2^24 < 1/d to the quotient. It cannot reach
+/// the next integer and even the largest product fits in 32 bits.
+const FixedBox = struct {
+    whole: V,
+    edge: V,
 
-    const plane = try gpa.alloc(u8, pixels.len);
-    defer gpa.free(plane);
+    fn of(b: Box) ?FixedBox {
+        for ([_]i32{ 1, 2, 4, 8, 16, 32, 64 }) |unit_weight| {
+            const edge = b.part * float(unit_weight);
+            if (edge != @floor(edge)) continue;
+            const part: i32 = @intFromFloat(edge);
+            const divisor = @as(i32, @intCast(2 * b.full + 1)) * unit_weight + 2 * part;
+            if (divisor > 256) return null;
+            const factor = @divTrunc((1 << 24) + divisor - 1, divisor);
+            return .{ .whole = @splat(unit_weight * factor), .edge = @splat(part * factor) };
+        }
+        return null;
+    }
 
-    inline for (.{ 24, 16, 8, 0 }) |shift| {
-        for (plane, pixels) |*v, px| v.* = @truncate(px >> shift);
-        try blur(gpa, plane, p.w, p.h, p.blur_x, p.blur_y, p.quality);
-        const mask: u32 = ~(@as(u32, 0xff) << shift);
-        for (pixels, plane) |*px, v| px.* = (px.* & mask) | (@as(u32, v) << shift);
+    inline fn pixel(b: FixedBox, sum: V, ends: V) u32 {
+        const products: @Vector(4, u32) = @bitCast(sum *% b.whole +% ends *% b.edge);
+        return @bitCast(@as(B, @truncate(products >> @splat(24))));
+    }
+};
+
+inline fn unpack(px: u32) V {
+    return widen(@bitCast(px));
+}
+
+inline fn fractionalPixel(b: Box, sum: V, ends: V) u32 {
+    const whole: F = @floatFromInt(sum);
+    const outer: F = @floatFromInt(ends);
+    const value = (whole + @as(F, @splat(b.part)) * outer) * @as(F, @splat(b.scale)) + @as(F, @splat(1e-7));
+    return @bitCast(@as(B, @intFromFloat(value)));
+}
+
+/// Read a line between two margins and write it into the other line.
+/// Moving one pixel adds the far tap to the sum and loses the first
+/// whole one, which becomes the near fractional tap.
+fn pass(input: []const u32, output: []u32, full: usize, weights: anytype) void {
+    var sum: V = @splat(0);
+    for (input[1 .. 2 * full + 2]) |px| sum += unpack(px);
+    var near = unpack(input[0]);
+    for (output, 0..) |*px, i| {
+        const far = unpack(input[i + 2 * full + 2]);
+        px.* = if (@TypeOf(weights) == FixedBox) weights.pixel(sum, near + far) else fractionalPixel(weights, sum, near + far);
+        near = unpack(input[i + 1]);
+        sum += far - near;
+    }
+}
+
+/// All runs of one axis together, with the channels of a pixel in four
+/// lanes. A row or column is read and written only once even at high
+/// quality. Only the two lines are scratch, reused across both axes.
+fn axis(pixels: []u32, w: usize, h: usize, b: Box, quality: u32, clamp: bool, scratch: []u32, comptime across: bool) void {
+    const count = if (across) h else w;
+    const length = if (across) w else h;
+    const pad = b.full + 1;
+    const size = length + 2 * pad;
+    const fixed = FixedBox.of(b);
+    var from = scratch[0..size];
+    var into = scratch[size..][0..size];
+    for (0..count) |j| {
+        const line = from[pad..][0..length];
+        if (across) {
+            @memcpy(line, pixels[j * w ..][0..w]);
+        } else {
+            for (line, 0..) |*px, y| px.* = pixels[y * w + j];
+        }
+        for (0..quality) |_| {
+            @memset(from[0..pad], if (clamp) from[pad] else 0);
+            @memset(from[pad + length ..], if (clamp) from[pad + length - 1] else 0);
+            const out = into[pad..][0..length];
+            if (fixed) |weights| {
+                pass(from, out, b.full, weights);
+            } else {
+                pass(from, out, b.full, b);
+            }
+            std.mem.swap([]u32, &from, &into);
+        }
+        const result = from[pad..][0..length];
+        if (across) {
+            @memcpy(pixels[j * w ..][0..w], result);
+        } else {
+            for (result, 0..) |px, y| pixels[y * w + j] = px;
+        }
+    }
+}
+
+pub const BlurMode = enum(u32) { stage, expanded, clamped, _ };
+
+/// The display filter alternates its axes. BitmapData.applyFilter does
+/// all horizontal runs first, truncating between runs even on one axis.
+pub fn blurPixels(gpa: std.mem.Allocator, pixels: []u32, p: *const BlurParams, mode: BlurMode) Error!void {
+    const bx = Box.of(p.blur_x);
+    const by = Box.of(p.blur_y);
+    if (p.quality == 0 or (bx == null and by == null)) return;
+    const nx = if (bx) |b| p.w + 2 * (b.full + 1) else 0;
+    const ny = if (by) |b| p.h + 2 * (b.full + 1) else 0;
+    const scratch = try gpa.alloc(u32, 2 * @max(nx, ny));
+    defer gpa.free(scratch);
+    const groups = if (mode == .stage) p.quality else 1;
+    const runs = if (mode == .stage) 1 else p.quality;
+    for (0..groups) |_| {
+        if (bx) |b| axis(pixels, p.w, p.h, b, runs, mode == .clamped, scratch, true);
+        if (by) |b| axis(pixels, p.w, p.h, b, runs, mode == .clamped, scratch, false);
     }
 }
 
@@ -641,12 +737,45 @@ test "runs along y give what runs along x give the plane turned" {
     for (0..7) |y| for (0..5) |x| try std.testing.expectEqual(rows[y * 5 + x], turned[x * 7 + y]);
 }
 
-test "a bitmap blur needs one channel plane and a few rows of scratch" {
+test "stage blur retains the alternating single-channel runs" {
+    const allocator = std.testing.allocator;
+    const w = 23;
+    const h = 29;
+    var random = std.Random.DefaultPrng.init(117);
+    var input: [w * h]u32 = undefined;
+    for (&input) |*px| px.* = random.random().int(u32);
+
+    for ([_]f64{ 1.09375, 1.3, 2.4, 3.125, 4, 9, 16.125, 64, 254.5 }) |size| {
+        var pixels = input;
+        const params: BlurParams = .{ .w = w, .h = h, .quality = 3, .pixels = 0, .blur_x = size, .blur_y = 5.5 };
+        try blurPixels(allocator, &pixels, &params, .stage);
+        var plane: [w * h]u8 = undefined;
+        inline for (.{ 24, 16, 8, 0 }) |shift| {
+            for (&plane, input) |*value, px| value.* = @truncate(px >> shift);
+            try blur(allocator, &plane, w, h, size, params.blur_y, params.quality);
+            for (plane, pixels) |value, px| try std.testing.expectEqual(value, @as(u8, @truncate(px >> shift)));
+        }
+    }
+}
+
+test "integer box weights retain every quotient including exact multiples" {
+    for (2..257) |d| {
+        const divisor: u32 = @intCast(d);
+        const scale = ((1 << 24) + divisor - 1) / divisor;
+        for (0..256) |i| {
+            const n = divisor * @as(u32, @intCast(i));
+            try std.testing.expectEqual(i, (n * scale) >> 24);
+            if (n > 0) try std.testing.expectEqual(i - 1, ((n - 1) * scale) >> 24);
+        }
+    }
+}
+
+test "a bitmap blur needs two lines of scratch" {
     var pixels: [64 * 128]u32 = @splat(0xff224488);
     const params: BlurParams = .{ .w = 64, .h = 128, .quality = 3, .pixels = 0, .blur_x = 4, .blur_y = 8 };
-    var space: [pixels.len + 2048]u8 = undefined;
+    var space: [2 * (128 + 8) * 4]u8 align(4) = undefined;
     var buffer = std.heap.FixedBufferAllocator.init(&space);
-    try blurPixels(buffer.allocator(), &pixels, &params);
+    try blurPixels(buffer.allocator(), &pixels, &params, .stage);
     try std.testing.expectEqual(@as(u32, 0xff224488), pixels[64 * 64 + 32]);
 }
 
@@ -708,7 +837,7 @@ test "every failed allocation is reported" {
     const p: BlurParams = .{ .w = 4, .h = 4, .quality = 2, .pixels = 0, .blur_x = 3, .blur_y = 3 };
     try std.testing.checkAllAllocationFailures(std.testing.allocator, struct {
         fn run(gpa: std.mem.Allocator, px: []u32, params: *const BlurParams) !void {
-            try blurPixels(gpa, px, params);
+            try blurPixels(gpa, px, params, .clamped);
         }
     }.run, .{ &pixels, &p });
 }

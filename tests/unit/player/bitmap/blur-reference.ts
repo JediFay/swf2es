@@ -6,6 +6,7 @@
 // rect, the gradient's colours) it takes from there.
 import {
   type BitmapStore,
+  over,
   premultiply,
   unmultiply,
 } from "../../../../packages/player/dist/bitmap/bitmap.js";
@@ -66,7 +67,14 @@ function shadowOffset(f: Filter): [number, number] {
  * exact, the two partial ones added to it. Along y the sums run down
  * whole rows at once, which the planes keep together.
  */
-function run(planes: Int32Array[], w: number, h: number, width: number, alongX: boolean): void {
+function run(
+  planes: Int32Array[],
+  w: number,
+  h: number,
+  width: number,
+  alongX: boolean,
+  clamp = false,
+): void {
   if (width <= 1) {
     return;
   }
@@ -83,6 +91,10 @@ function run(planes: Int32Array[], w: number, h: number, width: number, alongX: 
     for (const plane of planes) {
       for (let row = 0; row < h * w; row += w) {
         line.set(plane.subarray(row, row + w), pad);
+        if (clamp) {
+          line.fill(plane[row], 0, pad);
+          line.fill(plane[row + w - 1], pad + w);
+        }
         let sum = 0;
         for (let i = pad - full; i <= pad + full; i++) {
           sum += line[i];
@@ -103,8 +115,10 @@ function run(planes: Int32Array[], w: number, h: number, width: number, alongX: 
 
   // Along y, rows past the plane's ends are zeros.
   const zeros = new Int32Array(w);
-  const rowOf = (plane: Int32Array, y: number) =>
-    y >= 0 && y < h ? plane.subarray(y * w, y * w + w) : zeros;
+  const rowOf = (plane: Int32Array, at: number) => {
+    const y = clamp ? Math.max(0, Math.min(h - 1, at)) : at;
+    return y >= 0 && y < h ? plane.subarray(y * w, y * w + w) : zeros;
+  };
   const sums = new Int32Array(w);
   const out = new Int32Array(w * h);
   for (const plane of planes) {
@@ -180,9 +194,17 @@ export function applyBlurFamily(
   }
 
   if (f.kind === "blur") {
-    // The work: what is shown and as far round it as the blur reaches into
-    // it, which may be past the rect, whose edge cuts what is written alone.
-    const [hx, hy] = blurHalo(f);
+    // When Flash uses the destination to hold the input, position the
+    // source there first. It clears the margins, copies from top to
+    // bottom, then extends the edges on every run.
+    const bx = f.blurX || 0;
+    const by = f.blurY || 0;
+    const clamp =
+      shown.width === dest.width &&
+      shown.height === dest.height &&
+      out.width / 2 >= f.blurX &&
+      out.height / 2 >= f.blurY;
+    const [hx, hy] = clamp ? [0, 0] : blurHalo(f);
     const work = {
       x: shown.x - hx,
       y: shown.y - hy,
@@ -191,13 +213,73 @@ export function applyBlurFamily(
     };
     const planes = channelsOf(source, work);
     const [a, r, g, b] = planes;
-    blur(planes, work.width, work.height, f);
+    if (clamp) {
+      const w = dest.width;
+      const h = dest.height;
+      const original = source === dest ? source.pixels.slice() : source.pixels;
+      const surface = source === dest ? original : dest.pixels.slice();
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (x - mx < 0 || x - mx >= source.width || y - my < 0 || y - my >= source.height) {
+            surface[y * w + x] = 0;
+          }
+        }
+      }
+
+      for (let y = 0; y < h; y++) {
+        if (y - my < 0 || y - my >= source.height) {
+          continue;
+        }
+
+        const row = original.slice((y - my) * source.width, (y - my + 1) * source.width);
+        for (let x = 0; x < w; x++) {
+          if (x - mx < 0 || x - mx >= source.width) {
+            continue;
+          }
+
+          const i = y * w + x;
+          const value = row[x - mx];
+          surface[i] = source.transparent && !dest.transparent ? over(value, surface[i]) : value;
+        }
+      }
+
+      for (const [i, value] of surface.entries()) {
+        a[i] = value >>> 24;
+        r[i] = (value >>> 16) & 255;
+        g[i] = (value >>> 8) & 255;
+        b[i] = value & 255;
+      }
+    }
+
+    const widthOf = (n: number, side: number) => {
+      const v = clamp ? Math.min(n, side / 2) : n;
+      if (v <= 1) {
+        return 0;
+      }
+
+      if (v >= 64) {
+        return 2 * Math.floor((v - 1) / 2) + 1;
+      }
+
+      const scale = 2 ** (5 - Math.floor(Math.log2(v)));
+      return Math.floor(v * scale) / scale;
+    };
+
+    for (let q = 0; q < f.quality; q++) {
+      run(planes, work.width, work.height, widthOf(bx, work.width), true, clamp);
+    }
+
+    for (let q = 0; q < f.quality; q++) {
+      run(planes, work.width, work.height, widthOf(by, work.height), false, clamp);
+    }
+
     const result = new Uint32Array(work.width * work.height);
     for (let i = 0; i < result.length; i++) {
       result[i] = ((a[i] << 24) | (r[i] << 16) | (g[i] << 8) | b[i]) >>> 0;
     }
 
-    write(dest, result, work, shown, mx, my);
+    write(dest, result, work, shown, mx, my, true);
     return true;
   }
 
@@ -644,6 +726,7 @@ function write(
   part: PixelRect,
   mx: number,
   my: number,
+  raw = false,
 ): void {
   const target = dest.pixels;
   const to = intersect(
@@ -651,7 +734,7 @@ function write(
     { x: 0, y: 0, width: dest.width, height: dest.height },
   );
   if (to) {
-    const opaque = dest.transparent ? 0 : 0xff000000;
+    const opaque = dest.transparent || raw ? 0 : 0xff000000;
     for (let ty = to.y; ty < to.y + to.height; ty++) {
       let i = (ty - my - rect.y) * rect.width + to.x - mx - rect.x;
       let t = ty * dest.width + to.x;

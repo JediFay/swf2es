@@ -9,6 +9,7 @@ import {
   type PixelRegion,
   type Progress,
   perlinRows,
+  transferRows,
   transformRows,
   wordRuns,
 } from "./pixel-ops.js";
@@ -100,7 +101,7 @@ interface NativeExports extends PixelExports {
   memory: WebAssembly.Memory;
   resetArena(bytes: number): number;
   convolve(params: number): number;
-  blurFilter(params: number): number;
+  blurFilter(params: number, mode: number): number;
   layerFilter(params: number): number;
   displaceFilter(params: number): number;
 }
@@ -458,8 +459,11 @@ function displacePlaces(
   return places;
 }
 
+/** Map an in-bounds source pixel before blurring, in source coordinates. */
+type BlurInput = (pixel: number, x: number, y: number) => number;
+
 /** `area` of the source into `into`, row by row; 0 past the bitmap. */
-function copy(source: BitmapSource, area: BitmapRect, into: Uint32Array): void {
+function copy(source: BitmapSource, area: BitmapRect, into: Uint32Array, input?: BlurInput): void {
   const { width: sw, height: sh, pixels } = source;
   const x0 = Math.max(0, area.x);
   const y0 = Math.max(0, area.y);
@@ -469,8 +473,24 @@ function copy(source: BitmapSource, area: BitmapRect, into: Uint32Array): void {
     into.fill(0);
   }
 
-  for (let sy = y0; sy < y1 && x1 > x0; sy++) {
-    into.set(pixels.subarray(sy * sw + x0, sy * sw + x1), (sy - area.y) * area.width + x0 - area.x);
+  if (input) {
+    for (let y = y0; y < y1; y++) {
+      let i = (y - area.y) * area.width + x0 - area.x;
+      for (let x = x0; x < x1; x++) {
+        into[i++] = input(pixels[y * sw + x], x, y);
+      }
+    }
+  } else if (x1 > x0 && y1 > y0) {
+    transferRows(
+      into,
+      (y0 - area.y) * area.width + x0 - area.x,
+      area.width,
+      pixels,
+      y0 * sw + x0,
+      sw,
+      x1 - x0,
+      y1 - y0,
+    );
   }
 }
 
@@ -784,9 +804,10 @@ export class BitmapKernel {
   };
 
   /**
-   * The blur filter over `area` of the source, 0 past the bitmap: its
-   * premultiplied channels blurred apart (blur.zig), owned by the caller;
-   * null where the values are not the player's or the pixels would not fit.
+   * The blur filter over `area` of the source, 0 past the bitmap. The
+   * stage alternates axes. BitmapData runs each axis to completion and
+   * either takes its input beyond the area or repeats its edges. Returns
+   * caller-owned pixels, or null for invalid inputs or insufficient space.
    * Large rects are filtered in tiles, each read as far round as the blur
    * reaches. A trap is made again in a new instance once. Never writes to
    * the source.
@@ -797,6 +818,8 @@ export class BitmapKernel {
     blurX: number,
     blurY: number,
     quality: number,
+    mode: "stage" | "expanded" | "clamped" = "stage",
+    input?: BlurInput,
   ): Uint32Array | null => {
     if (
       !sized(area) ||
@@ -812,8 +835,9 @@ export class BitmapKernel {
     // A block is cut to the bitmap and the reach round it.
     const blockBytes = (w: number, h: number) => {
       const bw = Math.min(w, source.width) + 2 * hx;
-      const n = bw * (Math.min(h, source.height) + 2 * hy);
-      return 32 + n * 6 + runBytes(bw, blurX, blurY);
+      const bh = Math.min(h, source.height) + 2 * hy;
+      // Two packed lines, padding each end by at most 128 pixels.
+      return 32 + bw * bh * 4 + 8 * (Math.max(bw, bh) + 256);
     };
     const parts = tiles(area, Math.max(hx, hy), blockBytes);
     if (!parts) {
@@ -823,12 +847,15 @@ export class BitmapKernel {
     const result = new Uint32Array(area.width * area.height);
     return this.call((wasm) => {
       for (const t of parts) {
-        const block = within(
-          { x: t.x - hx, y: t.y - hy, width: t.width + 2 * hx, height: t.height + 2 * hy },
-          source,
-          hx,
-          hy,
-        );
+        // Only a real edge of the destination cuts a clamped run. Keep
+        // all neighbouring taps at internal tile boundaries.
+        const x = mode === "clamped" ? Math.max(area.x, t.x - hx) : t.x - hx;
+        const y = mode === "clamped" ? Math.max(area.y, t.y - hy) : t.y - hy;
+        const endX = t.x + t.width + hx;
+        const endY = t.y + t.height + hy;
+        const width = (mode === "clamped" ? Math.min(area.x + area.width, endX) : endX) - x;
+        const height = (mode === "clamped" ? Math.min(area.y + area.height, endY) : endY) - y;
+        const block = within({ x, y, width, height }, source, hx, hy);
         // Past the blur's reach of the bitmap: nothing.
         if (!block) {
           continue;
@@ -847,8 +874,8 @@ export class BitmapKernel {
           pointer + 32,
         ]);
         new Float64Array(wasm.memory.buffer, pointer + 16, 2).set([blurX, blurY]);
-        copy(source, block, new Uint32Array(wasm.memory.buffer, pointer + 32, n));
-        const out = wasm.blurFilter(pointer);
+        copy(source, block, new Uint32Array(wasm.memory.buffer, pointer + 32, n), input);
+        const out = wasm.blurFilter(pointer, mode === "stage" ? 0 : mode === "expanded" ? 1 : 2);
         if (!out) {
           return null;
         }
@@ -859,11 +886,16 @@ export class BitmapKernel {
         const x1 = Math.min(t.x + t.width, block.x + block.width);
         const y0 = Math.max(t.y, block.y);
         const y1 = Math.min(t.y + t.height, block.y + block.height);
-        for (let y = y0; y < y1 && x1 > x0; y++) {
-          const from = (y - block.y) * block.width + x0 - block.x;
-          result.set(
-            blurred.subarray(from, from + x1 - x0),
-            (y - area.y) * area.width + x0 - area.x,
+        if (x1 > x0 && y1 > y0) {
+          transferRows(
+            result,
+            (y0 - area.y) * area.width + x0 - area.x,
+            area.width,
+            blurred,
+            (y0 - block.y) * block.width + x0 - block.x,
+            block.width,
+            x1 - x0,
+            y1 - y0,
           );
         }
       }

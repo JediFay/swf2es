@@ -161,13 +161,23 @@ test("a filter over a large bitmap is filtered whole, in tiles, as the reference
       [Math.floor(width / 2) - 32, Math.floor(height / 3)],
       [1023, 2047 % height],
     ]) {
-      const window = new BitmapStore(64, 64, true, 0);
-      applyBlurFamily(window, source, rect, -x, -y, f);
+      // A blur reaching every edge of the destination repeats those
+      // edges and caps its widths at half the destination size. Keep
+      // them beyond every sampled tap except at real bitmap edges.
+      const margin =
+        f.kind === "blur" ? Math.max(2 * f.blurX, Math.ceil(f.blurX / 2) * f.quality) : 0;
+      const left = Math.max(0, x - margin);
+      const top = Math.max(0, y - margin);
+      const right = Math.min(width, x + 64 + margin);
+      const bottom = Math.min(height, y + 64 + margin);
+      const window = new BitmapStore(right - left, bottom - top, true, 0);
+      applyBlurFamily(window, source, rect, -left, -top, f);
       for (let row = 0; row < 64; row++) {
         const at = (y + row) * width + x;
+        const start = (y - top + row) * window.width + x - left;
         assert.deepEqual(
           Array.from(dest.pixels.subarray(at, at + 64)),
-          Array.from(window.pixels.subarray(row * 64, row * 64 + 64)),
+          Array.from(window.pixels.subarray(start, start + 64)),
           `${f.kind} ${width}x${height}, window at ${x}, ${y}, row ${row}`,
         );
       }

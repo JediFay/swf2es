@@ -7,6 +7,7 @@
 // straight colour, truncated; the blurs, glows, shadows, bevels,
 // convolutions and displacement maps by the render module.
 
+import { transferRows } from "@swf2es/native/render";
 import type { Filter } from "../display/filters.js";
 import { ramp } from "../display/gradients.js";
 import { type BitmapStore, over } from "./bitmap.js";
@@ -309,6 +310,48 @@ export function blurMisses(
 }
 
 /**
+ * AIR truncates the outer tap in 64ths for a width in [1, 2), 32nds
+ * for [2, 4), and so on. From 64 on, only whole taps remain, e.g.
+ * widths 63 and 64 both use 63 pixels. The filter rect uses the
+ * requested width throughout.
+ */
+function blurBox(width: number): number {
+  if (!(width > 1)) {
+    return 0;
+  }
+
+  let unit = 1;
+  while (width * unit < 64) {
+    unit *= 2;
+  }
+
+  return 1 + (2 * Math.floor(((width - 1) * unit) / 2)) / unit;
+}
+
+/**
+ * The two cases where a blur's initial copy changes a source pixel.
+ * Apply it while loading each tile, keeping the destination intact until
+ * every tile has finished. The common copy needs no per-pixel work.
+ */
+function blurInput(dest: BitmapStore, source: BitmapStore, mx: number, my: number) {
+  if (dest === source && (mx !== 0 || my !== 0)) {
+    // AIR clears uncovered margins, then copies rows from top to bottom.
+    // Moving down propagates the cleared rows through the entire image.
+    const right = mx + source.width;
+    const bottom = my + source.height;
+    return (p: number, x: number, y: number) =>
+      my > 0 || x < mx || y < my || x >= right || y >= bottom ? 0 : p;
+  }
+
+  if (!dest.transparent && source.transparent) {
+    const background = dest.readable;
+    return (p: number, x: number, y: number) => over(p, background[(y + my) * dest.width + x + mx]);
+  }
+
+  return undefined;
+}
+
+/**
  * `f` with what a filter from a SWF's tags may hold past the ranges the
  * player's filter objects keep (passes to 31, blurs signed 16.16, strength
  * signed 8.8, copied as they are: filterOfSwf) brought within them, as the
@@ -420,11 +463,45 @@ export function applyFilter(
       colorMatrix(dest, source, rect, dx, dy, f.matrix);
       return true;
     case "blur": {
-      // What is shown, blurred as far round it as the blur reaches into it, which may be past the
-      // rect, whose edge cuts what is written alone.
-      const pixels = bitmapKernel()?.blur(source, shown, f.blurX, f.blurY, f.quality);
+      // When the whole destination fits inside the filter and each
+      // box fits twice in the expanded rect, AIR first copies onto the
+      // destination. It then repeats the edge of that surface and caps
+      // each box at half its side. Otherwise it reads past the output.
+      // NaN blurs nothing on its axis and fails the size test on both.
+      const bx = f.blurX;
+      const by = f.blurY;
+      const clamp =
+        shown.width === dest.width &&
+        shown.height === dest.height &&
+        out.width >= 2 * bx &&
+        out.height >= 2 * by;
+      const pixels = bitmapKernel()?.blur(
+        source.kernelSource,
+        shown,
+        blurBox(clamp ? Math.min(bx, dest.width / 2) : bx),
+        blurBox(clamp ? Math.min(by, dest.height / 2) : by),
+        f.quality,
+        clamp ? "clamped" : "expanded",
+        clamp ? blurInput(dest, source, mx, my) : undefined,
+      );
       if (pixels) {
-        write(dest, pixels, shown, shown, mx, my);
+        // The blurred words, including their alpha, also go into an opaque bitmap.
+        transferRows(
+          dest.pixels,
+          (shown.y + my) * dest.width + shown.x + mx,
+          dest.width,
+          pixels,
+          0,
+          shown.width,
+          shown.width,
+          shown.height,
+        );
+
+        if (!dest.transparent) {
+          dest.holdsAlpha = true;
+        }
+
+        dest.changed();
       }
 
       return true;
