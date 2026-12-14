@@ -185,8 +185,13 @@ const Span = struct {
                 }
             }
 
-            s.start = minf(s.start, s.left[k]);
-            s.end = maxf(s.end, s.right[k]);
+            // A point at a fractional pixel covers no subpixel. A
+            // clear border can promote partial coverage to full, so
+            // the outer bounds must exclude such empty intervals.
+            if (s.left[k] < s.right[k]) {
+                s.start = minf(s.start, s.left[k]);
+                s.end = maxf(s.end, s.right[k]);
+            }
             s.full_from = maxf(s.full_from, s.left[k]);
             s.full_to = minf(s.full_to, s.right[k]);
         }
@@ -786,6 +791,12 @@ test "half-quarter intersections round to even and partial coverage drops the fr
     try std.testing.expectEqual(3 * 16, s.hits(2, 4));
     try std.testing.expectEqual(@as(u32, 0x7f402010), scaleBy(0xff804020, 128));
     try std.testing.expectEqual(@as(u32, 0), scaleBy(0x01010101, 240));
+}
+
+test "a zero-width outline between pixel boundaries has no covered span" {
+    const s = Span.row(&.{ 2, 0, 2, 0, 2, 12, 2, 12 }, 1, 4);
+    try std.testing.expectEqual(0, s.hits(0, 4));
+    try std.testing.expect(s.start >= s.end);
 }
 
 test "scan bounds keep every partial pixel and the interior never clamps" {
