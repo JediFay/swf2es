@@ -1,7 +1,6 @@
 // The pixel operations of BitmapData that read and write its store alone
-// (bitmap.ts): each on unmultiplied ARGB as Flash's results show it works,
-// the store premultiplying again as it writes. The rules are the ones
-// Flash traces under adl and records in Ruffle's corpus.
+// (bitmap.ts). Most work on unmultiplied ARGB. Some, such as threshold,
+// compare the stored pixels directly, as Flash's traces under adl show.
 import type { CopyOp } from "@swf2es/native/render";
 import { type BitmapStore, premultiply, unmultiply } from "./bitmap.js";
 import { bitmapKernel } from "./kernel.js";
@@ -310,17 +309,15 @@ export function isThresholdOperation(op: string): boolean {
 }
 
 /**
- * threshold: each source pixel, unmultiplied and masked, compared with the
- * masked threshold as unsigned numbers; where the test holds the
- * destination pixel becomes `color`, elsewhere the source pixel if
- * `copySource`; how many held. With `premultiplied`, as AVM1's
- * BitmapData has it (Ruffle's operations.rs), the pixel is compared as it
- * is kept, premultiplied, and `color` and the source pixel are written as
- * a transparent bitmap keeps them, the colour's channels premultiplied by
- * its alpha. Flash leaves an opaque bitmap's alpha as written there too,
- * which its getPixel32 then reads; here an opaque store keeps every alpha
- * at 255, which its drawing, copies and filters take it to have, so its
- * getPixel32 alone differs from Flash's (its getPixel does not).
+ * threshold compares the masked, stored pixel as an unsigned word. For
+ * instance, adl tests 0x80700000 as red 0x38 under a mask of 0x00ff0000,
+ * even though getPixel32 reads red 0x70. Count each match and write the
+ * fill colour. A miss copies the source only with `copySource`.
+ *
+ * AVM1 premultiplies the fill even for an opaque destination. On such a
+ * destination Flash also leaves the written alpha visible to getPixel32.
+ * The player keeps it at 255 for drawing, copying and filtering, so only
+ * getPixel32 differs there.
  */
 export function threshold(
   store: BitmapStore,
@@ -333,7 +330,7 @@ export function threshold(
   color: number,
   mask: number,
   copySource: boolean,
-  premultiplied = false,
+  premultiplyFill = false,
 ): number {
   const code = OPERATIONS[op];
   const target = (value & mask) >>> 0;
@@ -356,21 +353,16 @@ export function threshold(
   const into = store.pixels;
   const pixels = source.readable;
   const opaque = store.transparent ? 0 : 0xff000000;
-  const fill = premultiplied
+  const fill = premultiplyFill
     ? (premultiply(color >>> 0) | opaque) >>> 0
     : store.premultiplied(color >>> 0);
-  // Flash compares an opaque source's stored pixel as it is, not unmultiplied, even where
-  // colorTransform left its alpha below 255 (adl); one that holds alpha from a draw or a readback
-  // is unmultiplied, as a transparent one is. Under a mask of alpha alone, unmultiplying changes
-  // nothing compared.
-  const kept =
-    premultiplied || (!source.transparent && !source.holdsAlpha) || (mask & 0xffffff) === 0;
+
   for (let row = 0; row < d.height; row++) {
     const to = (d.y + row) * store.width + d.x;
     const from = (sy + row) * source.width + sx;
     for (let i = 0; i < d.width; i++) {
       const raw = pixels[from + i];
-      const v = ((kept ? raw : unmultiply(raw)) & mask) >>> 0;
+      const v = (raw & mask) >>> 0;
       // The same test each pixel, which the processor predicts: no call, as through a table.
       if (
         code === 2

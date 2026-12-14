@@ -1192,7 +1192,7 @@ test("threshold tests and writes each pixel as the operations a pixel at a time 
     const copySource = next() % 2 === 0;
     const premultiplied = k % 7 === 0;
 
-    // As the operation was written, on a copy of both.
+    // Work on copies so an overlapping write also changes the following reads.
     const into = new BitmapStore(store.width, store.height, store.transparent, 0);
     into.pixels.set(store.pixels);
     into.holdsAlpha = store.holdsAlpha;
@@ -1219,7 +1219,7 @@ test("threshold tests and writes each pixel as the operations a pixel at a time 
         for (let i = 0; i < d.width; i++) {
           const to = (d.y + row) * into.width + d.x + i;
           const raw = from.pixels[(sy + row) * from.width + sx + i];
-          if (ops[op](((premultiplied ? raw : unmultiply(raw)) & mask) >>> 0, target)) {
+          if (ops[op]((raw & mask) >>> 0, target)) {
             into.pixels[to] = fill;
             count++;
           } else if (copySource) {
@@ -1246,6 +1246,25 @@ test("threshold tests and writes each pixel as the operations a pixel at a time 
     assert.equal(got, count, label);
     assert.deepEqual(store.pixels, into.pixels, label);
   }
+});
+
+test("threshold compares the stored colour of a transparent source, as adl does", () => {
+  const rect = { x: 0, y: 0, width: 2, height: 1 };
+  const src = new BitmapStore(2, 1, true, 0x80700000);
+  src.setPixel32(1, 0, 0x01ffffff);
+  const dst = new BitmapStore(2, 1, true, 0);
+  const fill = 0xff00ff00;
+  assert.equal(src.getPixel32(0, 0), 0x80700000);
+
+  // The stored red channels are 56 and 1. Neither is the value getPixel32 returns.
+  const mask = 0x00ff0000;
+  assert.equal(threshold(dst, src, rect, 0, 0, "==", 56 << 16, fill, mask, true), 1);
+  assert.deepEqual(dst.pixels, Uint32Array.of(fill, 0x01010101));
+  assert.equal(threshold(dst, src, rect, 0, 0, "==", 112 << 16, fill, mask, false), 0);
+  assert.equal(threshold(dst, src, rect, 0, 0, "<", 2 << 16, fill, mask, true), 1);
+  assert.deepEqual(dst.pixels, Uint32Array.of(0x80380000, fill));
+  assert.equal(threshold(dst, src, rect, 0, 0, ">", 0x7fffffff, fill, 0xffffffff, true), 1);
+  assert.deepEqual(dst.pixels, Uint32Array.of(fill, 0x01010101));
 });
 
 test("threshold compares an opaque source's stored pixel, its alpha lowered by colorTransform, as adl does", () => {
