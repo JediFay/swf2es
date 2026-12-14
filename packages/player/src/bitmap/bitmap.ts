@@ -1064,8 +1064,11 @@ export class BitmapStore {
     const length = slots * d.width;
     const saved = length <= SCRATCH.length ? SCRATCH : new Uint32Array(length);
 
+    // Distinct source and destination columns need no scratch, but
+    // writes can still change a mask row the next iteration will read.
+    const bottomUp = up && (!shared || d.y === ay);
     for (let r = copied; r < d.height; r++) {
-      const row = up && !saveRows ? d.height - 1 - r : r;
+      const row = bottomUp ? d.height - 1 - r : r;
       const to = (d.y + row) * this.width + d.x;
       let from = (sy + row) * source.width + sx;
       let read = pixels;
