@@ -228,13 +228,22 @@ in `bitmap/composite.ts`: through the matrix by the inverse of each destination
 pixel's centre, nearest or bilinear as `smoothing` asks, the colour
 transform of the draw, then the blend mode (normal,
 `alpha`, `erase`, `multiply`, `screen`, `lighten`, `darken`,
-`difference`, `add`, `subtract`, `invert`), all clipped to `clipRect` and
-the bitmap. For any other display object the host sets a `drawer`
+`difference`, `add`, `subtract`, `invert`, `overlay`, `hardlight`), all clipped
+to `clipRect` and the bitmap. For any other display object the host sets a
+`drawer`
 before the document class is constructed. It renders the object's
 subtree through the matrix. WebGL can composite directly onto the
 store's texture or read a snapshot back synchronously for the player
 to composite. A CPU drawer (`@swf2es/player/cpu`) produces the same
 premultiplied ARGB layout as the store, including in node.
+
+For a turned or skewed bitmap the native module bounds two spans
+per row. Pixels in the inner span have all 16 samples inside. Pixels
+outside the outer span have none. It tests the rest exactly, falling
+back to the whole row for poorly conditioned matrices. Smoothing
+interpolates four channels in parallel at double precision, clamping
+at the edges of the available source rows. It retains the half bit
+until rounding each channel.
 
 The snapshot renders only the object's bounds through
 the matrix, a pixel wider and as far as its filters and those of what it
@@ -285,8 +294,11 @@ through a Bitmap of itself it goes in plain scan order and smears both
 ways; `alpha` and `erase` do nothing to a bitmap
 drawn, which has no layer; `invert` ignores the source's colour; a fill's
 alpha is a byte floored, 0.5 being 127, on the stage as in a draw. The
-other blend modes follow the W3C's compositing and are judged by the
-frame, within 2 a channel.
+other blend modes combine their products in 255ths and floor just
+once per channel. When overlay or hardlight chooses its high branch,
+an exact multiple of 255 gives the preceding integer. For instance
+overlay of white on white gives 254 in every colour channel. A draw
+of a layer on the stage has its own compositing path.
 
 ## Bitmaps on the GPU
 

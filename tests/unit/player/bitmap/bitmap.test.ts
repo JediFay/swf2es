@@ -673,6 +673,28 @@ test("a drawn bitmap covers each pixel by the samples of its 16 inside it, whate
   }
 });
 
+test("draw rounds blend channels as AIR does for two translucent colours and exact high ties", () => {
+  // Read the stored bytes in adl by copying them to an opaque bitmap
+  // with threshold and copySource. The last two pairs are exact ties.
+  const source = storeOf(3, 1, true, [0x361a3333, 0xffff0000, 0xffffffff]);
+  const matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  const targets: Record<string, number[]> = {
+    multiply: [0x81103878, 0xff330000, 0xffffffff],
+    screen: [0x811a477b, 0xffffbb11, 0xffffffff],
+    lighten: [0x811a4679, 0xffffbb11, 0xffffffff],
+    darken: [0x81103879, 0xff330000, 0xffffffff],
+    difference: [0x811a4166, 0xffccbb11, 0xff000000],
+    invert: [0x81364469, 0xffcc44ee, 0xff000000],
+    overlay: [0x81103d7a, 0xff667600, 0xfffefefe],
+    hardlight: [0x8110467a, 0xfffe0000, 0xfffefefe],
+  };
+  for (const [mode, expected] of Object.entries(targets)) {
+    const dest = storeOf(3, 1, true, [0x6000195a, 0xff33bb11, 0xffffffff]);
+    drawBitmap(dest, source, matrix, null, mode, null, false);
+    assert.deepEqual([...dest.pixels], expected, mode);
+  }
+});
+
 test("a draw by rows puts what a draw a pixel at a time puts, into itself and at whole pixels too", () => {
   let seed = 11;
   const random = () => {
@@ -685,7 +707,19 @@ test("a draw by rows puts what a draw a pixel at a time puts, into itself and at
     const c = () => Math.round((below(256) * a) / 255);
     return ((a << 24) | (c() << 16) | (c() << 8) | c()) >>> 0;
   };
-  const modes = ["normal", "multiply", "screen", "add", "subtract", "invert", "hardlight"];
+  const modes = [
+    "normal",
+    "multiply",
+    "screen",
+    "lighten",
+    "darken",
+    "difference",
+    "add",
+    "subtract",
+    "invert",
+    "overlay",
+    "hardlight",
+  ];
 
   for (let i = 0; i < 400; i++) {
     const width = 1 + below(14);
