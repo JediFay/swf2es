@@ -194,7 +194,7 @@ const borders = new WeakMap<BitmapStore, Border>();
 
 function borderOf(source: BitmapStore, straight: boolean, factor: number): Border {
   const { width, height } = source;
-  if (!source.transparent || width * height > 512 * 512) {
+  if ((!source.transparent && !source.holdsAlpha) || width * height > 512 * 512) {
     return "filled";
   }
 
@@ -355,7 +355,7 @@ export class DrawGrid {
     this.factor = factor;
     this.translation = movedExactly && m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1;
     this.moved = this.translation && !(plain && snapping === "never");
-    if (this.moved) {
+    if (this.translation) {
       // Whole-pixel moves copy rows directly. Projecting a large width
       // or height in single precision can round past the last texel.
       bounds.x = m.tx;

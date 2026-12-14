@@ -14,6 +14,7 @@ import {
   DRAW_SOURCE_OPAQUE,
   DRAW_TRANSFORM,
   type DrawResult,
+  transferRows,
 } from "@swf2es/native/render";
 import { type BitmapStore, over } from "./bitmap.js";
 import { type PreparedColorTransform, prepareColorTransform, transformed } from "./draw-color.js";
@@ -67,7 +68,7 @@ const LAYER = 13;
  * Each blend mode draw takes, by its name; any other draws nothing. Alpha
  * and erase need a layer: a display object drawn has one, and they then
  * scale destination alpha where it covers. Without a layer only
- * partially covered pixels change.
+ * partial coverage and reduced alpha on opaque stores can change.
  */
 const MODES = new Map([
   ["normal", NORMAL],
@@ -151,8 +152,44 @@ export function drawBitmap(
     const plain =
       code === NORMAL && (!transform || (transform.scale === 256 && transform.aMul === 256));
     grid.edges(source, snapping, plain);
+    if (!source.transparent && code === NORMAL && (!transform || transform.straight)) {
+      grid.clearEdge = false;
+    }
+
+    // A Bitmap moved between opaque stores copies all four bytes.
+    // With BitmapData the two whole images must coincide. Rows are
+    // read in drawing order, including for a move over the source.
+    if (
+      source.holdsAlpha &&
+      !store.transparent &&
+      plain &&
+      grid.translation &&
+      grid.factor === 1 &&
+      (layer === "bitmap" ||
+        (area.width === store.width &&
+          area.height === store.height &&
+          area.width === source.width &&
+          area.height === source.height))
+    ) {
+      const { x, y, width, height } = area;
+      const { tx, ty } = grid.matrix;
+      transferRows(
+        store.pixels,
+        y * store.width + x,
+        store.width,
+        source.readable,
+        (y - ty) * source.width + x - tx,
+        source.width,
+        width,
+        height,
+      );
+      store.holdsAlpha = true;
+      store.changed();
+      return;
+    }
+
     const keepClear = code === ALPHA && layer === "drawing";
-    if (drawPlaced(grid, store, source, area, transform, code, keepClear, rows)) {
+    if (drawPlaced(grid, store, source, area, plain ? null : transform, code, keepClear, rows)) {
       store.changed();
     }
   } finally {
@@ -256,7 +293,10 @@ function drawRows(
   const buffers = grid.buffers(area.width);
   const { pixels: row, hits, us, vs } = buffers;
   let into = source === store ? store.pixels : null;
-  const pixels = source === store ? source.readable : source.drawable;
+  // A blend or a translucent tint reads the stored alpha. A direct
+  // draw uses alpha 255. In place it must still see earlier writes.
+  const opaque = direct && source === store && source.holdsAlpha ? 0xff000000 : 0;
+  const pixels = direct && source !== store ? source.drawable : source.readable;
   let wrote = false;
   for (let y = area.y; y < area.y + area.height; y++) {
     if (!buffers.map(grid, area, y, direct)) {
@@ -302,8 +342,12 @@ function drawRows(
             ? 0
             : nearest(pixels, width, height, us[k], vs[k], source.width, offset);
         row[k] = transform
-          ? transformed(p, transform, vectorPixel(k, full, past, direct ? full : firstWhole))
-          : p;
+          ? transformed(
+              p | opaque,
+              transform,
+              vectorPixel(k, full, past, direct ? full : firstWhole),
+            )
+          : p | opaque;
       }
 
       if (block >= deferred) {
@@ -346,7 +390,7 @@ function blendLinear(
     }
     let mix = code;
     if (hit !== 256 && code !== NORMAL) {
-      p = blend(code, p, into[index]);
+      p = blend(code, p, store.transparent ? into[index] : into[index] | 0xff000000);
       mix = NORMAL;
     }
     if (hit !== 256 && p >>> 24) {
@@ -468,7 +512,7 @@ function drawnNatively(
     return "refused";
   }
 
-  job.source = source.drawable;
+  job.source = ct && !ct.straight ? source.readable : source.drawable;
   job.sourceWidth = source.width;
   job.sourceHeight = source.height;
   job.sourceTop = top;
@@ -489,7 +533,7 @@ function drawnNatively(
     (source.transparent ? 0 : DRAW_SOURCE_OPAQUE) |
     (smooth ? DRAW_SMOOTH : 0) |
     (ct ? DRAW_TRANSFORM : 0) |
-    (store.transparent ? 0 : DRAW_OPAQUE) |
+    (store.transparent || store.holdsAlpha ? 0 : DRAW_OPAQUE) |
     (ct ? (ct.snapshot ? DRAW_SKIP_ZERO_ALPHA : DRAW_BITMAP_TRANSFORM) : 0);
   const result = kernel.draw(job);
   if (result === "written") {
@@ -536,7 +580,7 @@ function blendRow(
   }
 
   if (mode === NORMAL) {
-    const opaque = store.transparent ? 0 : 0xff000000;
+    const opaque = store.transparent || store.holdsAlpha ? 0 : 0xff000000;
     for (let k = start; k < n; k++) {
       if (hits[k] === 0) {
         continue;
@@ -556,8 +600,11 @@ function blendRow(
       // At a partially covered pixel Flash first blends with the
       // destination, then composites the covered part over it.
       if (hits[k] < 256) {
-        const mixed = blend(mode, p, into[at + k]);
-        put(store, into, at + k, NORMAL, scaleBy(mixed, hits[k]));
+        const dst = into[at + k];
+        const mixed = blend(mode, p, store.transparent ? dst : dst | 0xff000000);
+        if (mixed !== 0) {
+          put(store, into, at + k, NORMAL, scaleBy(mixed, hits[k]));
+        }
       } else {
         put(store, into, at + k, mode, p);
       }
@@ -576,8 +623,8 @@ function composite(
   keepClear: boolean,
 ): boolean {
   const { tx, ty } = grid.matrix;
-  const from = source.drawable;
-  const opaque = store.transparent ? 0 : 0xff000000;
+  const from = mode === NORMAL && (!ct || ct.straight) ? source.drawable : source.readable;
+  const opaque = store.transparent || store.holdsAlpha ? 0 : 0xff000000;
   // The store's pixels, taken as drawBitmap takes them: at the first pixel put.
   let into: Uint32Array | null = null;
   if (!ct && mode === NORMAL) {
@@ -623,12 +670,13 @@ function composite(
 }
 
 /**
- * A drawn pixel composited into the store by the blend mode, opaque where
- * the store is, but for erase and alpha: an opaque bitmap holds the alpha
- * they leave, as Flash's memory does, and reads it back (getPixel32).
+ * Resolve a blend on a pixel. An opaque bitmap holds the alpha left
+ * by erase or alpha and reads it back through getPixel32.
  */
 function put(store: BitmapStore, into: Uint32Array, i: number, mode: number, p: number): void {
-  const out = blend(mode, p, into[i]);
+  // With a blend mode an opaque target supplies alpha 255 to the
+  // next blend, even after an earlier mask lowered its stored alpha.
+  const out = blend(mode, p, store.transparent ? into[i] : into[i] | 0xff000000);
   if (store.transparent) {
     into[i] = out;
   } else if (mode === ERASE || mode === ALPHA) {
@@ -639,12 +687,14 @@ function put(store: BitmapStore, into: Uint32Array, i: number, mode: number, p: 
   }
 }
 
-// Without a layer, alpha and erase leave each covered sample as it
-// was. Resolving a partial pixel still composites it over the store.
+// Without a layer, alpha and erase leave the covered colour as it
+// was, at full alpha on opaque stores. Resolving a partial pixel
+// still composites it over the store.
 function drawUnlayered(grid: DrawGrid, store: BitmapStore, area: PixelRect): void {
   const { coverage, job } = grid;
   const samples = job.samples;
-  if (samples === 1 || grid.translation) {
+  const opaque = !store.transparent && store.holdsAlpha;
+  if (!opaque && (samples === 1 || grid.translation)) {
     return;
   }
 
@@ -653,16 +703,17 @@ function drawUnlayered(grid: DrawGrid, store: BitmapStore, area: PixelRect): voi
     coverage.scan(job.corners, y, samples);
     for (let x = area.x; x < area.x + area.width; x++) {
       const past = coverage.pastFull(x);
-      if (past > x) {
+      if (!opaque && past > x) {
         x = past - 1;
         continue;
       }
 
       const n = coverage.hits(x, samples);
-      if (n > 0 && n < 256) {
+      if (n > 0 && (opaque || n < 256)) {
         into ??= store.pixels;
         const i = y * store.width + x;
-        put(store, into, i, NORMAL, scaleBy(into[i], n));
+        const p = opaque ? into[i] | 0xff000000 : into[i];
+        put(store, into, i, NORMAL, scaleBy(p, n));
       }
     }
   }

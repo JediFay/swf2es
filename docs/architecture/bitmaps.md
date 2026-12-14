@@ -27,8 +27,8 @@ alpha and value). `getPixel` drops the alpha. On an opaque bitmap
 ordinary writes set alpha to 255. Some operations, including `threshold`,
 `colorTransform` and `applyFilter`, can leave alpha values below 255 there.
 Pixel reads, histogram, clone and a plain copy between opaque bitmaps
-preserve those words. The screen, drawing, comparison and encoding see
-the colour at alpha 255 (`BitmapStore.drawable`). The store keeps a
+preserve those words. The screen, comparison, encoding and direct draws
+see the colour at alpha 255 (`BitmapStore.drawable`). The store keeps a
 versioned copy for that view only when the two can differ.
 
 The constructor accepts a side from 1 through 107,374,182 and at most
@@ -247,9 +247,17 @@ half the length of its step vector and account for a reversed direction.
 A `Bitmap` brings its own `pixelSnapping` and `smoothing`. With automatic
 snapping a near-unit translation can land on whole pixels. With
 `never` the outline can retain a partial edge even when the image
-itself samples whole pixels. A transparent `Bitmap` of up to 262,144
-pixels can cache a clear-border test on its data. A later write
-preserves the decision and a clone gets a fresh test.
+itself samples whole pixels. A `Bitmap` of up to 262,144 pixels can
+cache a clear-border test on its data. A plain move skips the test.
+A blend or tint can trigger it. A later write preserves the decision
+and a clone gets a fresh test.
+
+When an opaque source holds reduced alpha, a blend or translucent tint
+uses the stored value. A blend treats an opaque destination as having
+alpha 255 even after an earlier mask lowered it. A normal draw of a
+`Bitmap` moved by whole pixels between opaque stores copies all four
+bytes. For its `BitmapData` drawn directly, this holds when the two
+whole images coincide.
 
 From SWF 15 on, and for a `Bitmap` even earlier, a reduction can use
 halved images while both dimensions divide evenly and both rows and

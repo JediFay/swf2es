@@ -95,6 +95,74 @@ test("alpha and erase resolve a partial edge after blending the layer", () => {
   assert.deepEqual(sample("erase", true), [0x714f422e, 0x76534630, 0x271b1710, 0x6c4c402c]);
 });
 
+test("a second mask reads stored source alpha but treats an opaque target as opaque", () => {
+  const identity = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  const mask = new BitmapStore(1, 1, true, 0x80000000);
+  const erased = () => {
+    const d = new BitmapStore(1, 1, false, 0xffffffff);
+    drawBitmap(d, mask, identity, null, "erase", null, false, false, "bitmap", 18, 4, "auto");
+    assert.equal(d.getPixel32(0, 0), 0x7f7f7f7f);
+    return d;
+  };
+  for (const [mode, expected] of [
+    ["alpha", 0x7f3f3f3f],
+    ["erase", 0x803f3f3f],
+    ["normal", 0x7f7f7f7f],
+    ["layer", 0xffbebebe],
+  ] as const) {
+    for (const self of [true, false]) {
+      const d = erased();
+      drawBitmap(
+        d,
+        self ? d : d.clone(),
+        identity,
+        null,
+        mode,
+        null,
+        false,
+        false,
+        "bitmap",
+        18,
+        4,
+        "auto",
+      );
+      assert.equal(d.getPixel32(0, 0), expected, mode);
+    }
+  }
+
+  const d = erased();
+  const tint = { rMul: 1, gMul: 1, bMul: 1, aMul: 0.5, rAdd: 0, gAdd: 0, bAdd: 0, aAdd: 0 };
+  drawBitmap(d, d.clone(), identity, tint, "normal", null, false, false, "bitmap", 18, 4, "auto");
+  assert.equal(d.getPixel32(0, 0), 0x9e9e9e9e);
+});
+
+test("a shifted Bitmap carries stored alpha to an opaque destination", () => {
+  const src = new BitmapStore(5, 7, false, 0xffffffff);
+  const m = { a: 1, b: 0, c: 0, d: 1, tx: 1, ty: 0 };
+  src.pixels.fill(0x7f7f7f7f);
+  src.holdsAlpha = true;
+  for (const bitmap of [true, false]) {
+    const dest = new BitmapStore(5, 9, false, 0xffff0000);
+    drawBitmap(
+      dest,
+      src,
+      m,
+      null,
+      "normal",
+      null,
+      false,
+      !bitmap,
+      bitmap ? "bitmap" : null,
+      18,
+      4,
+      bitmap ? "auto" : undefined,
+    );
+    assert.equal(dest.getPixel32(0, 0), 0xffff0000);
+    assert.equal(dest.getPixel32(1, 0), bitmap ? 0x7f7f7f7f : 0xff7f7f7f);
+    assert.equal(dest.drawable[1], 0xff7f7f7f);
+  }
+});
+
 test("a transparent border is remembered across writes on the same data but checked on a clone", () => {
   const sample = (src: BitmapStore) => {
     const out = new BitmapStore(1, 1, true, 0x7f414f88);

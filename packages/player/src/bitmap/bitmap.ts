@@ -434,9 +434,9 @@ export class BitmapStore {
    * Its pixels then read two ways (adl): as they are, by what reads their
    * values (getPixel32, getPixels, getVector, clone, histogram, floodFill,
    * Context3D's upload, a ShaderJob's input, unmultiplied), and opaque,
-   * alpha 255 over the premultiplied colour, by what draws or copies them
-   * (draw, compare, encode, the screen, hitTest's alpha): `drawable`. A
-   * plain copy between opaque stores moves even the stored alpha.
+   * alpha 255 over the premultiplied colour, by the screen, compare,
+   * encode and hitTest's alpha (`drawable`). A plain copy between opaque
+   * stores and some draws also read stored alpha (composite.ts).
    */
   holdsAlpha = false;
   /** `drawable`'s pixels and the version they are of, while the store holds alpha. */
