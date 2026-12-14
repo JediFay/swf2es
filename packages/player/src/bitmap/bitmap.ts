@@ -23,6 +23,31 @@ import type { PixelRect } from "./pixel-rect.js";
 
 /** The pixels of a store that has none yet, shared by every such store. */
 const NO_PIXELS = new Uint32Array(0);
+
+// One private buffer for a repeated size, at most 1 MiB. Take it out of
+// circulation before any write, and overwrite it completely before use.
+let spare: Uint32Array = NO_PIXELS;
+
+function takeSpare(length: number): Uint32Array {
+  if (spare.length !== length) {
+    return NO_PIXELS;
+  }
+
+  const pixels = spare;
+  spare = NO_PIXELS;
+  return pixels;
+}
+
+function copyOf(pixels: Uint32Array): Uint32Array {
+  const copy = takeSpare(pixels.length);
+  if (!copy.length) {
+    return new Uint32Array(pixels);
+  }
+
+  copy.set(pixels);
+  return copy;
+}
+
 /**
  * The most pixels a store made of one colour leaves unmade till they are
  * used: a larger one is allocated as it is made, so that one the browser
@@ -443,7 +468,11 @@ export class BitmapStore {
   /** The pixels made of the one colour the store is, where they were not. */
   private made(): void {
     if (this.solid !== null) {
-      if (this.cpu.length === 0) {
+      if (!this.cpu.length) {
+        this.cpu = takeSpare(this.width * this.height);
+      }
+
+      if (!this.cpu.length) {
         this.cpu = new Uint32Array(this.width * this.height);
         if (this.solid !== 0) {
           this.cpu.fill(this.solid);
@@ -483,7 +512,7 @@ export class BitmapStore {
   }
 
   private detach(pixels: Uint32Array): Uint32Array {
-    this.cpu = pixels.slice();
+    this.cpu = copyOf(pixels);
     this.exposed = false;
     this.own();
     return this.cpu;
@@ -1383,7 +1412,7 @@ export class BitmapStore {
       copy.cpu.set(pixels);
     } else if (this.exposed || this.writers) {
       // A caller or an in-progress write can still change this array.
-      copy.cpu = pixels.slice();
+      copy.cpu = copyOf(pixels);
     } else {
       this.shared = true;
       copy.shared = true;
@@ -1395,6 +1424,16 @@ export class BitmapStore {
   }
 
   dispose(): void {
+    if (
+      !this.shared &&
+      !this.exposed &&
+      !this.writers &&
+      this.cpu.length &&
+      this.cpu.byteLength <= 1 << 20
+    ) {
+      spare = this.cpu;
+    }
+
     this.pixels = new Uint32Array(0);
     for (const copy of this.copies) {
       copy.destroy();

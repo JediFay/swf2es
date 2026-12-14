@@ -1122,6 +1122,76 @@ test("a GPU fill detaches from a clone before it publishes a view", () => {
   }
 });
 
+test("only private buffers can be reused after disposal, always fully overwritten", () => {
+  const size = 257;
+  const backing = (b: BitmapStore) => Reflect.get(b, "cpu") as Uint32Array;
+  const create = (color = 0) => {
+    const b = new BitmapStore(size, size, true, color);
+    b.setPixel32(2, 0, 0xffccbbaa);
+    return b;
+  };
+
+  const a = create(0xff001122);
+  const bytes = backing(a);
+  a.dispose();
+  const b = create();
+  assert.equal(backing(b), bytes);
+  assert.equal(b.getPixel32(0, 0), 0);
+  assert.equal(b.getPixel32(256, 256), 0);
+  b.dispose();
+  const c = create(0xff654321);
+  assert.equal(backing(c), bytes);
+  assert.equal(c.getPixel32(256, 256), 0xff654321);
+  const clone = c.clone();
+  c.dispose();
+  const d = create(0xff123456);
+  assert.notEqual(backing(d), bytes);
+  assert.equal(clone.getPixel32(256, 256), 0xff654321);
+
+  for (const key of ["readable", "pixels", "texels"] as const) {
+    const store = create(0xff123456);
+    const held = store[key].subarray(53, 59);
+    store.dispose();
+    const next = create(0xffabcdef);
+    assert.notEqual(backing(next).buffer, held.buffer);
+    held.fill(0xff0000ff);
+    assert.equal(next.getPixel32(53, 0), 0xffabcdef);
+    next.dispose();
+  }
+
+  const outside = new Uint32Array(size * size);
+  const store = create();
+  store.pixels = outside;
+  store.dispose();
+  const next = create(0xff123456);
+  assert.notEqual(backing(next), outside);
+  assert.equal(outside[2], 0);
+  const tooLarge = new BitmapStore(513, 512, true, 0);
+  tooLarge.setPixel32(0, 0, 1);
+  const large = backing(tooLarge);
+  tooLarge.dispose();
+  const other = new BitmapStore(513, 512, true, 0);
+  other.setPixel32(0, 0, 0xff888888);
+  assert.notEqual(backing(other), large);
+});
+
+test("disposal midway through setVector cannot recycle the array that write is using", () => {
+  const b = new BitmapStore(3, 1, false, 0);
+  const other = new BitmapStore(3, 1, false, 0);
+  const area = { x: 0, y: 0, width: 3, height: 1 };
+  b.setVector(area, {
+    length: 3,
+    0: 0xff101010,
+    get 1() {
+      b.dispose();
+      other.setPixel32(1, 0, 0xff202020);
+      return 0xff303030;
+    },
+    2: 0xff404040,
+  });
+  assert.deepEqual(other.getVector(area), [0xff000000, 0xff202020, 0xff000000]);
+});
+
 test("full fills reuse private pixels and update every view once the array is exposed", () => {
   const full = { x: 0, y: 0, width: 23, height: 17 };
   const partial = { x: 2, y: 1, width: 4, height: 4 };

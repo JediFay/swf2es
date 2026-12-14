@@ -16,6 +16,11 @@ private copy first so a later write still reaches that view. An array
 already given out or being written by a bulk input needs an immediate
 snapshot. Large clones retain the constructor's allocation check.
 
+Disposal can keep one unshared, unpublished buffer of at most 1 MiB
+per module instance. A store of the same size can take it for a fill
+or a copy. Both operations overwrite every word before the next read.
+A store with an active writer cannot contribute a buffer.
+
 `setPixel32` premultiplies RGB by alpha and `getPixel32` divides back,
 with Flash's rounding (Ruffle's `bitmapdata_accuracy` tabulates every
 alpha and value). `getPixel` drops the alpha. On an opaque bitmap
