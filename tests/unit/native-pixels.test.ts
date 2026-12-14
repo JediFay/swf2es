@@ -243,6 +243,57 @@ test("whole rows transfer as bands, including the last partial band and subarray
   );
 });
 
+test("a short pixel view neither reads the preceding band nor commits a partial copy", () => {
+  const kernel = new BitmapKernel();
+  const region = { x: 0, y: 0, width: 512, height: 515 };
+  const n = region.width * region.height;
+  const from = new Uint32Array(n).fill(0xff234567);
+  const into = new Uint32Array(n);
+  const op = {
+    op: "threshold" as const,
+    comparison: 0,
+    mask: 0xffffffff,
+    target: 0,
+    fill: 0,
+    copySource: true,
+  };
+  const copy = (dest: Uint32Array, src: Uint32Array, stride = 512, sx = 0, sy = 0) =>
+    kernel.copyBands(dest, 512, src, stride, region, sx, sy, true, op);
+  assert.deepEqual(copy(into, from), { row: region.height, matches: 0 });
+  assert.deepEqual(into, from);
+
+  const none = { row: 0, matches: 0 };
+  into.fill(0x10203040);
+  const original = into.slice();
+  assert.deepEqual(copy(into, from.subarray(0, 0)), none);
+  assert.deepEqual(copy(into, from.subarray(1)), none);
+  assert.deepEqual(copy(into.subarray(0, -1), from), none);
+  assert.deepEqual(copy(into, from, 511), none);
+  assert.deepEqual(copy(into, from, 512, -1), none);
+  assert.deepEqual(copy(into, from, 512, 0, 1), none);
+  assert.equal(kernel.transform(into.subarray(1), 512, region, [0, 0, 0, 0], [0, 0, 0, 0]), false);
+  assert.deepEqual(into, original);
+});
+
+test("incomplete palette tables cannot use entries from an earlier copy", () => {
+  const kernel = new BitmapKernel();
+  const into = new Uint32Array(1);
+  const from = new Uint32Array([0xff0000ff]);
+  const region = { x: 0, y: 0, width: 1, height: 1 };
+  const table = new Uint32Array(256);
+  const copy = (blue: Uint32Array) =>
+    kernel.copy(into, 1, from, 1, region, 0, 0, true, {
+      op: "palette",
+      tables: [table, table, blue, table],
+    });
+  assert.ok(copy(new Uint32Array(256).fill(0xff123456)));
+  assert.equal(into[0], 0xff123456);
+
+  into[0] = 0;
+  assert.equal(copy(table.subarray(1)), false);
+  assert.equal(into[0], 0);
+});
+
 test("copyPixels with an alpha bitmap matches separate rows across tiles, cropped masks and bands", () => {
   const r = random(57);
   for (const [w, h] of [

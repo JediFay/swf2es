@@ -1391,10 +1391,7 @@ export class BitmapKernel {
     bins: Uint32Array,
   ): boolean {
     if (
-      !whole(region) ||
-      !Number.isSafeInteger(stride) ||
-      region.x + region.width > stride ||
-      (region.y + region.height - 1) * stride + region.x + region.width > pixels.length ||
+      !fits(pixels, stride, region) ||
       bins.length !== 1024 ||
       region.width * region.height > 0xffffffff
     ) {
@@ -1420,7 +1417,13 @@ export class BitmapKernel {
     op: CopyOp,
   ): CopyProgress {
     const progress: CopyProgress = { row: 0, matches: 0 };
-    if (!whole(region) || !Number.isInteger(sx) || !Number.isInteger(sy)) {
+    if (
+      !fits(into, intoWidth, region) ||
+      !fits(from, fromWidth, region, sx, sy) ||
+      (into === from && intoWidth !== fromWidth) ||
+      (op.op === "palette" &&
+        (op.tables.length !== 4 || op.tables.some((table) => table.length !== 256)))
+    ) {
       return progress;
     }
 
@@ -1445,7 +1448,7 @@ export class BitmapKernel {
     adds: readonly number[],
     opaque = false,
   ): boolean {
-    if (!whole(region)) {
+    if (!fits(pixels, width, region)) {
       return false;
     }
 
@@ -1544,13 +1547,29 @@ export class BitmapKernel {
   }
 }
 
-/** Whether `r` is a rect of whole pixels with an area, within a store. */
-function whole(r: PixelRegion): boolean {
+/**
+ * Check both ends of a transfer before committing its first band. A
+ * clipped read would leave the rest of the preceding band in scratch.
+ */
+function fits(
+  pixels: Uint32Array,
+  stride: number,
+  region: PixelRegion,
+  x = region.x,
+  y = region.y,
+): boolean {
+  const { width, height } = region;
   return (
-    [r.x, r.y, r.width, r.height].every(Number.isInteger) &&
-    r.x >= 0 &&
-    r.y >= 0 &&
-    r.width > 0 &&
-    r.height > 0
+    Number.isSafeInteger(stride) &&
+    Number.isInteger(x) &&
+    Number.isInteger(y) &&
+    Number.isInteger(width) &&
+    Number.isInteger(height) &&
+    x >= 0 &&
+    y >= 0 &&
+    width > 0 &&
+    height > 0 &&
+    x + width <= stride &&
+    (y + height - 1) * stride + x + width <= pixels.length
   );
 }
