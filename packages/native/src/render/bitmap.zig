@@ -130,7 +130,7 @@ export fn displaceFilter(address: usize) usize {
 
 /// The destination and source rows a copy's params name, within the input: null where they are not.
 fn copyRows(r: ops.Rows) ?struct { dst: [*]u32, src: [*]u32 } {
-    if (r.transparent > 1 or r.unused != 0) return null;
+    if (r.transparent > 1 or r.source_opaque > 1) return null;
     const dst_bytes = ops.rowsBytes(r.w, r.h, r.dst_stride) orelse return null;
     const src_bytes = ops.rowsBytes(r.w, r.h, r.src_stride) orelse return null;
     if (!holds(r.dst, dst_bytes, 4) or !holds(r.src, src_bytes, 4)) return null;

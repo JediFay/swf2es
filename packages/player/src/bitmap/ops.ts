@@ -81,12 +81,18 @@ export function copyChannel(
 ): void {
   const fromShift = shiftOf(from);
   const toShift = shiftOf(to);
-  if (toShift < 0 || (toShift === 24 && !store.transparent)) {
+  if (toShift < 0 || (toShift === 24 && !store.transparent && !store.holdsAlpha)) {
     return;
   }
 
+  // Writing alpha to an opaque destination restores it to 255.
   // A source of more than one channel, or none, copies 0, as Flash does.
-  copied(store, source, rect, dx, dy, { op: "channel", from: fromShift, to: toShift });
+  copied(store, source, rect, dx, dy, {
+    op: "channel",
+    sourceOpaque: !source.transparent,
+    from: fromShift,
+    to: toShift,
+  });
 }
 
 /**
@@ -143,15 +149,14 @@ export function merge(
   dy: number,
   muls: [number, number, number, number],
 ): void {
-  copied(store, source, rect, dx, dy, { op: "merge", muls });
+  copied(store, source, rect, dx, dy, { op: "merge", sourceOpaque: !source.transparent, muls });
 }
 
 /**
- * The source rect's pixels against the destination's at the point, both
- * clipped and unmultiplied, each destination pixel made by `op` of the
- * pair (pixel-ops.ts). In place, rows down and pixels along, each read as
- * the ones before it left it, as Flash does: a move down or right repeats
- * what it wrote.
+ * Clip both ends before applying `op`. Transparent pixels are read
+ * unmultiplied. An opaque bitmap gives the raw channels, even when
+ * a colour transform has lowered its alpha. In place, each pixel
+ * sees earlier writes on its row and the rows above.
  */
 function copied(
   store: BitmapStore,
@@ -196,7 +201,7 @@ export function paletteMap(
   dy: number,
   tables: readonly [Uint32Array, Uint32Array, Uint32Array, Uint32Array],
 ): void {
-  copied(store, source, rect, dx, dy, { op: "palette", tables });
+  copied(store, source, rect, dx, dy, { op: "palette", sourceOpaque: !source.transparent, tables });
 }
 
 /**

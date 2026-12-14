@@ -76,6 +76,11 @@ inputs. The store saves only the rows still needed. Compositing uses
 
 `merge`, `paletteMap`, `threshold` and `copyChannel` in place visit pixels
 left to right, top to bottom. Each reads what earlier writes left behind.
+The first two and `copyChannel` divide out alpha only on transparent
+stores. They take all four bytes of an opaque store as written and
+restore alpha to 255 on the destination. They process four pixels at a
+time unless a move right by one to three pixels would change what the
+next pixel reads.
 A colour matrix processes groups of four from the start of each row.
 `pixelDissolve` in place operates on the source rect whatever the point.
 
@@ -167,7 +172,7 @@ or a rect a pixel wide or high gives the seed back, and a count past the
 w · h − 1 states a round visits is one round and the remainder, which
 gives Flash's seed without its loop (Flash itself takes seconds over
 2^31 − 1). `paletteMap` makes each copied pixel the sum, wrapping at 32
-bits, of its unpremultiplied channels' entries in the four tables, a
+bits, of its straight channels' entries in the four tables, a
 missing table its channel itself; `compare` is 0 for the same pixels,
 -3 and -4 for another width and height, or a new transparent BitmapData
 of each differing pixel's colour difference, opaque, or where only alpha

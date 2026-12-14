@@ -113,6 +113,90 @@ test("copyChannel, merge and paletteMap copy as the reference does, onto their o
   }
 });
 
+test("copyChannel, merge and paletteMap read reduced alpha on opaque stores as stored", () => {
+  // adl, after setting the two alphas to half plus nine, in an opaque bitmap.
+  const source = new BitmapStore(9, 1, false, 0);
+  source.pixels.fill(0x88506c2f);
+  source.holdsAlpha = true;
+  const area = { x: 0, y: 0, width: 9, height: 1 };
+  const make = () => {
+    const dest = new BitmapStore(9, 1, false, 0);
+    dest.pixels.fill(0x885b6d7f);
+    dest.holdsAlpha = true;
+    return dest;
+  };
+  for (const [from, to, result] of [
+    [1, 1, 0xff506d7f],
+    [8, 1, 0xff886d7f],
+    [8, 2, 0xff5b887f],
+    [1, 8, 0xff5b6d7f],
+  ]) {
+    const dest = make();
+    copyChannel(dest, source, area, 0, 0, from, to);
+    assert.deepEqual(dest.pixels, new Uint32Array(9).fill(result));
+  }
+
+  const merged = make();
+  merge(merged, source, area, 0, 0, [127, 201, 57, 51]);
+  assert.deepEqual(merged.pixels, new Uint32Array(9).fill(0xff556c6d));
+  const mapped = make();
+  paletteMap(mapped, source, area, 0, 0, [
+    Uint32Array.from({ length: 256 }, (_, k) => k * 7919),
+    Uint32Array.from({ length: 256 }, (_, k) => k << 8),
+    Uint32Array.from({ length: 256 }, (_, k) => k),
+    Uint32Array.from({ length: 256 }, (_, k) => k << 24),
+  ]);
+  assert.deepEqual(mapped.pixels, new Uint32Array(9).fill(0xff0a16df));
+});
+
+test("copies read earlier writes across four-pixel groups and partial tails", () => {
+  const rand = random(34902);
+  const word = () => Math.floor(rand() * 2 ** 32);
+  const tables = [0, 1, 2, 3].map(() => Uint32Array.from({ length: 256 }, word)) as [
+    Uint32Array,
+    Uint32Array,
+    Uint32Array,
+    Uint32Array,
+  ];
+  for (const transparent of [false, true]) {
+    for (let shift = -6; shift <= 6; shift++) {
+      for (let width = 1; width <= 21; width++) {
+        const w = width + 12;
+        const original = store(rand, w, 3, transparent);
+        if (!transparent) {
+          original.holdsAlpha = true;
+          original.pixels.set(Uint32Array.from({ length: w * 3 }, word));
+        }
+
+        const area = { x: 6, y: 0, width, height: 3 };
+        const dx = 6 + shift;
+        for (const kind of ["channel", "merge", "palette"]) {
+          const a = original.clone();
+          const b = original.clone();
+          switch (kind) {
+            case "channel":
+              copyChannel(a, a, area, dx, 0, 4, 1);
+              copyChannelReference(b, b, area, dx, 0, 4, 1);
+              break;
+            case "merge": {
+              const muls: [number, number, number, number] = [word(), word(), word(), word()];
+              merge(a, a, area, dx, 0, muls);
+              mergeReference(b, b, area, dx, 0, muls);
+              break;
+            }
+            case "palette":
+              paletteMap(a, a, area, dx, 0, tables);
+              paletteMapReference(b, b, area, dx, 0, tables);
+              break;
+          }
+
+          assert.deepEqual(a.pixels, b.pixels, `${kind} by ${shift} of width ${width}`);
+        }
+      }
+    }
+  }
+});
+
 test("a copy of a large bitmap onto itself, moved, matches the reference across its bands", () => {
   const r = random(7);
   for (const [dx, dy] of [

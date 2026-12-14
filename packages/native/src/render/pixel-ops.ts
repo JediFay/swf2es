@@ -61,13 +61,17 @@ export type CopyOp =
       fill: number;
       copySource: boolean;
     }
-  | { op: "channel"; from: number; to: number }
-  | { op: "merge"; muls: readonly [number, number, number, number] }
+  | { op: "channel"; sourceOpaque?: boolean; from: number; to: number }
+  | { op: "merge"; sourceOpaque?: boolean; muls: readonly [number, number, number, number] }
   | {
       op: "over";
       mask?: { pixels: Uint32Array; width: number; x: number; y: number; replace: boolean };
     }
-  | { op: "palette"; tables: readonly [Uint32Array, Uint32Array, Uint32Array, Uint32Array] }
+  | {
+      op: "palette";
+      sourceOpaque?: boolean;
+      tables: readonly [Uint32Array, Uint32Array, Uint32Array, Uint32Array];
+    }
   | {
       op: "bitmapMatrix";
       sourceTransparent: boolean;
@@ -175,6 +179,7 @@ export function copyRows(
     return false;
   }
 
+  const sourceOpaque = "sourceOpaque" in op && !!op.sourceOpaque;
   const mask = op.op === "over" ? op.mask : undefined;
   if (
     mask &&
@@ -239,7 +244,16 @@ export function copyRows(
     }
 
     const params = new DataView(wasm.memory.buffer, at, HEAD);
-    const words = [w, rows, dst * 4, stride, src * 4, stride, Number(transparent), 0];
+    const words = [
+      w,
+      rows,
+      dst * 4,
+      stride,
+      src * 4,
+      stride,
+      Number(transparent),
+      Number(sourceOpaque),
+    ];
     for (let k = 0; k < 8; k++) {
       params.setUint32(k * 4, words[k], true);
     }

@@ -30,7 +30,8 @@ pub const Rows = extern struct {
     src_stride: u32,
     /// Whether the destination store is transparent: an opaque one keeps an alpha of 255.
     transparent: u32,
-    unused: u32,
+    /// Opaque bitmaps supply their stored colour even with a reduced alpha.
+    source_opaque: u32 = 0,
 };
 
 /// copyChannel: the source's channel at `from` (-1 for none, which copies 0) into the destination's at `to`.
@@ -181,14 +182,30 @@ pub fn bytesOf(count: u64, size: u64) ?usize {
     return if (count > std.math.maxInt(u32) or n > std.math.maxInt(u32)) null else @intCast(n);
 }
 
-/// Each destination pixel of `p` made by `f` of the source's and its own, unmultiplied.
-inline fn copied(dst: [*]u32, src: [*]const u32, p: Rows, comptime f: anytype, ctx: anytype) void {
+/// Read in order. Only a move right by one to three words can make a
+/// pixel depend on another in the same four. Later groups and rows see
+/// preceding writes, as they do in the scalar loop.
+fn copied(dst: [*]u32, src: [*]const u32, p: Rows, comptime reads_dest: bool, ctx: anytype) void {
     const transparent = p.transparent != 0;
     for (0..p.h) |row| {
         const d = dst + row * p.dst_stride;
         const s = src + row * p.src_stride;
-        for (0..p.w) |i| {
-            d[i] = keep(transparent, f(ctx, unmultiply(s[i]), unmultiply(d[i])));
+        var i: usize = 0;
+        if (@intFromPtr(d) <= @intFromPtr(s) or @intFromPtr(d) - @intFromPtr(s) >= @sizeOf(Four)) {
+            while (i + 4 <= p.w) : (i += 4) {
+                const input: Four = s[i..][0..4].*;
+                const current: Four = if (reads_dest) d[i..][0..4].* else @splat(0);
+                const a = if (p.source_opaque != 0) input else unmultiplyFour(input);
+                const b = if (reads_dest and transparent) unmultiplyFour(current) else current;
+                const out = ctx.four(a, b);
+                d[i..][0..4].* = if (transparent) premultiplyFour(out) else out | @as(Four, @splat(0xff000000));
+            }
+        }
+
+        while (i < p.w) : (i += 1) {
+            const a = if (p.source_opaque != 0) s[i] else unmultiply(s[i]);
+            const b = if (!reads_dest) 0 else if (transparent) unmultiply(d[i]) else d[i];
+            d[i] = keep(transparent, ctx.one(a, b));
         }
     }
 }
@@ -197,26 +214,50 @@ pub fn copyChannel(dst: [*]u32, src: [*]const u32, p: *const ChannelParams) void
     const Ctx = struct {
         from: i32,
         to: u5,
-        fn f(c: @This(), s: u32, d: u32) u32 {
+
+        fn one(c: @This(), s: u32, d: u32) u32 {
             const v: u32 = if (c.from < 0) 0 else (s >> @intCast(c.from)) & 0xff;
             return (d & ~(@as(u32, 0xff) << c.to)) | (v << c.to);
         }
+
+        fn four(c: @This(), s: Four, d: Four) Four {
+            const v: Four = if (c.from < 0) @splat(0) else (s >> @splat(@intCast(c.from))) & @as(Four, @splat(255));
+            return (d & @as(Four, @splat(~(@as(u32, 255) << c.to)))) | (v << @splat(c.to));
+        }
     };
-    copied(dst, src, p.rows, Ctx.f, Ctx{ .from = p.from, .to = @intCast(p.to) });
+    copied(dst, src, p.rows, true, Ctx{ .from = p.from, .to = @intCast(p.to) });
 }
 
 pub fn merge(dst: [*]u32, src: [*]const u32, p: *const MergeParams) void {
     const Ctx = struct {
-        muls: [4]i64,
-        fn mix(s: u32, d: u32, shift: u5, m: i64) u32 {
-            const v = @as(i64, (s >> shift) & 0xff) * m + @as(i64, (d >> shift) & 0xff) * (256 - m);
-            return @as(u32, @intCast(@divFloor(v, 256) & 0xff)) << shift;
+        muls: [4]u32,
+
+        /// Only bits 8 to 15 of d × 256 + (s − d) × m survive, even
+        /// for a multiplier outside [0, 256]. A wrapping product suffices.
+        fn one(c: @This(), s: u32, d: u32) u32 {
+            var out: u32 = 0;
+            inline for (.{ 16, 8, 0, 24 }, 0..) |shift, k| {
+                const a = (s >> shift) & 255;
+                const b = (d >> shift) & 255;
+                const v = (b << 8) +% ((a -% b) *% c.muls[k]);
+                out |= ((v >> 8) & 255) << shift;
+            }
+            return out;
         }
-        fn f(c: @This(), s: u32, d: u32) u32 {
-            return mix(s, d, 24, c.muls[3]) | mix(s, d, 16, c.muls[0]) | mix(s, d, 8, c.muls[1]) | mix(s, d, 0, c.muls[2]);
+
+        fn four(c: @This(), s: Four, d: Four) Four {
+            const mask: Four = @splat(255);
+            var out: Four = @splat(0);
+            inline for (.{ 16, 8, 0, 24 }, 0..) |shift, k| {
+                const a = (s >> @splat(shift)) & mask;
+                const b = (d >> @splat(shift)) & mask;
+                const v = (b << @splat(8)) +% ((a -% b) *% @as(Four, @splat(c.muls[k])));
+                out |= ((v >> @splat(8)) & mask) << @splat(shift);
+            }
+            return out;
         }
     };
-    copied(dst, src, p.rows, Ctx.f, Ctx{ .muls = .{ p.muls[0], p.muls[1], p.muls[2], p.muls[3] } });
+    copied(dst, src, p.rows, true, Ctx{ .muls = p.muls });
 }
 
 /// copyPixels' merge, a pixel premultiplied over another as Flash blends them: s + ((d * (256 -
@@ -427,11 +468,17 @@ pub fn words(px: []u32, kind: WordKind, swap: bool) void {
 pub fn paletteMap(dst: [*]u32, src: [*]const u32, p: *const PaletteParams, tables: *const [1024]u32) void {
     const Ctx = struct {
         t: *const [1024]u32,
-        fn f(c: @This(), s: u32, _: u32) u32 {
+        fn one(c: @This(), s: u32, _: u32) u32 {
             return c.t[(s >> 16) & 0xff] +% c.t[256 + ((s >> 8) & 0xff)] +% c.t[512 + (s & 0xff)] +% c.t[768 + (s >> 24)];
         }
+
+        fn four(c: @This(), s: Four, _: Four) Four {
+            var out: Four = undefined;
+            inline for (0..4) |i| out[i] = c.one(s[i], 0);
+            return out;
+        }
     };
-    copied(dst, src, p.rows, Ctx.f, Ctx{ .t = tables });
+    copied(dst, src, p.rows, false, Ctx{ .t = tables });
 }
 
 const V4 = @Vector(4, f64);
@@ -1025,7 +1072,7 @@ pub fn perlin(pixels: []u32, p: *const PerlinParams, lattice: []const i32, gradi
 test "merge mixes each channel by its multiplier, unclamped and wrapped" {
     var dst = [_]u32{0xff000000};
     const src = [_]u32{0xffffffff};
-    const p: MergeParams = .{ .rows = .{ .w = 1, .h = 1, .dst = 0, .dst_stride = 1, .src = 0, .src_stride = 1, .transparent = 1, .unused = 0 }, .muls = .{ 128, 0, 256, 256 } };
+    const p: MergeParams = .{ .rows = .{ .w = 1, .h = 1, .dst = 0, .dst_stride = 1, .src = 0, .src_stride = 1, .transparent = 1 }, .muls = .{ 128, 0, 256, 256 } };
     merge(&dst, &src, &p);
     try std.testing.expectEqual(@as(u32, 0xff7f00ff), dst[0]);
 }
@@ -1055,7 +1102,7 @@ test "over four pixels at a time is over one at a time, for every alpha and odd 
         }
 
         // 67 pixels a row: sixteen of four and three left over.
-        over(&dst, &src, .{ .w = 67, .h = 4, .dst = 0, .dst_stride = 67, .src = 0, .src_stride = 67, .transparent = transparent, .unused = 0 }, null, false);
+        over(&dst, &src, .{ .w = 67, .h = 4, .dst = 0, .dst_stride = 67, .src = 0, .src_stride = 67, .transparent = transparent }, null, false);
         try std.testing.expectEqualSlices(u32, &expected, &dst);
     }
 
@@ -1084,7 +1131,7 @@ test "an alpha mask scales all four channels at each opacity" {
         want[at] = overOne(maskedOne(s, m), want[at]);
     }
 
-    over(&out, &src, .{ .w = 5, .h = 2, .dst = 0, .dst_stride = 6, .src = 0, .src_stride = 5, .transparent = 1, .unused = 0 }, &mask, false);
+    over(&out, &src, .{ .w = 5, .h = 2, .dst = 0, .dst_stride = 6, .src = 0, .src_stride = 5, .transparent = 1 }, &mask, false);
     try std.testing.expectEqualSlices(u32, &want, &out);
 }
 
@@ -1142,7 +1189,7 @@ test "words four at a time are words one at a time, of every kind and in either 
 test "a copy in place reads what the pixels before it wrote" {
     // copyChannel red to blue along a row moved right by one: the second pixel reads the first's new value.
     var px = [_]u32{ 0xff120000, 0xff340000, 0xff560000 };
-    const p: ChannelParams = .{ .rows = .{ .w = 2, .h = 1, .dst = 0, .dst_stride = 3, .src = 0, .src_stride = 3, .transparent = 1, .unused = 0 }, .from = 16, .to = 0 };
+    const p: ChannelParams = .{ .rows = .{ .w = 2, .h = 1, .dst = 0, .dst_stride = 3, .src = 0, .src_stride = 3, .transparent = 1 }, .from = 16, .to = 0 };
     copyChannel(px[1..].ptr, px[0..].ptr, &p);
     try std.testing.expectEqual(@as(u32, 0xff340012), px[1]);
     try std.testing.expectEqual(@as(u32, 0xff560034), px[2]);

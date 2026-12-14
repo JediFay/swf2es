@@ -106,7 +106,7 @@ export function copyChannelReference(
 ): void {
   const fromShift = shiftOf(from);
   const toShift = shiftOf(to);
-  if (toShift < 0 || (toShift === 24 && !store.transparent)) {
+  if (toShift < 0 || (toShift === 24 && !store.transparent && !store.holdsAlpha)) {
     return;
   }
 
@@ -275,8 +275,8 @@ function forEachCopied(
   for (let row = 0; row < d.height; row++) {
     for (let i = 0; i < d.width; i++) {
       const to = (d.y + row) * store.width + d.x + i;
-      const p = unmultiply(pixels[(sy + row) * source.width + sx + i]);
-      into[to] = store.premultiplied(f(p, unmultiply(into[to])));
+      const p = source.unmultiplied(pixels[(sy + row) * source.width + sx + i]);
+      into[to] = store.premultiplied(f(p, store.unmultiplied(into[to])));
     }
   }
 
