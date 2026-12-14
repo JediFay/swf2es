@@ -705,6 +705,7 @@ export class Player {
     }
 
     this.played++;
+    this.drawersFrame();
     // An AVM1 SWF's clips play in its order, the newest first.
     if (this.avm1 && !this.scripting) {
       this.avm1.tick();
@@ -728,6 +729,16 @@ export class Player {
 
     // The fits a set size left pending happen before the frame is drawn, as in Flash.
     settleFits();
+  }
+
+  /** The frame told to the drawers of BitmapData.draw (Drawer.frame), each once. */
+  private drawersFrame(): void {
+    const drawer = this.scripting?.drawer ?? null;
+    drawer?.frame?.();
+    const avm1 = this.avm1?.drawer ?? null;
+    if (avm1 !== drawer) {
+      avm1?.frame?.();
+    }
   }
 
   /**

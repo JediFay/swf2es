@@ -1,11 +1,12 @@
 //! What the bitmap kernels' wrapper (bitmap-kernel.ts) calls: the module's
 //! arena (arena.zig), which resetArena resets before each call, and
-//! convolve.zig's, blur.zig's and pixels.zig's kernels over the input
+//! convolve.zig's, blur.zig's, displace.zig's and pixels.zig's kernels over the input
 //! written into it.
 const std = @import("std");
 const kernel = @import("convolve.zig");
 const filters = @import("blur.zig");
 const ops = @import("pixels.zig");
+const displacement = @import("displace.zig");
 const arena = @import("arena.zig");
 
 const page = 65536;
@@ -98,6 +99,32 @@ export fn layerFilter(address: usize) usize {
     const pixels = @as([*]u32, @ptrFromInt(p.pixels))[0..count];
     filters.layer(arena.allocator, pixels, reads[0..p.reads], p, table) catch return 0;
     return p.pixels;
+}
+
+/// Displaces the tile the displacement Params at `address` describe into
+/// their output, or their sums for a chunk of the block: the output's
+/// address, or 0 where the params are invalid.
+export fn displaceFilter(address: usize) usize {
+    if (!holds(address, @sizeOf(displacement.Params), @alignOf(displacement.Params))) return 0;
+    // A copy, which the output, wherever it lies in the input, leaves be.
+    const params = @as(*const displacement.Params, @ptrFromInt(address)).*;
+    const p = &params;
+    if (!displacement.valid(p)) return 0;
+    const n = displacement.bytes(p);
+    // Sizes past the address space are refused here, not wrapped.
+    const pixel_bytes = std.math.cast(usize, n.pixels) orelse return 0;
+    const map_bytes = std.math.cast(usize, n.map) orelse return 0;
+    const out_bytes = std.math.cast(usize, n.out) orelse return 0;
+    const acc_bytes = std.math.cast(usize, n.acc) orelse return 0;
+    if (!holds(p.pixels, pixel_bytes, @alignOf(u32)) or !holds(p.map, map_bytes, @alignOf(u32)) or !holds(p.out, out_bytes, @alignOf(u32))) return 0;
+    if (acc_bytes > 0 and !holds(p.acc, acc_bytes, @alignOf(@Vector(4, u32)))) return 0;
+    const pixels = @as([*]const u32, @ptrFromInt(p.pixels))[0 .. pixel_bytes / 4];
+    const map = @as([*]const u32, @ptrFromInt(p.map))[0 .. map_bytes / 4];
+    const out = @as([*]u32, @ptrFromInt(p.out))[0 .. out_bytes / 4];
+    const acc: []@Vector(4, u32) = if (acc_bytes > 0) @as([*]@Vector(4, u32), @ptrFromInt(p.acc))[0 .. acc_bytes / 16] else &.{};
+    // Inlined, as it was before the sizes were checked here: out of line it ran 16% slower.
+    @call(.always_inline, displacement.displace, .{ p, pixels, map, out, acc });
+    return p.out;
 }
 
 /// The destination and source rows a copy's params name, within the input: null where they are not.

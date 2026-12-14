@@ -145,6 +145,9 @@ importers:
       '@swf2es/context3d':
         specifier: workspace:*
         version: link:../context3d
+      '@swf2es/native':
+        specifier: workspace:*
+        version: link:../native
 
   packages/runtime:
     dependencies:

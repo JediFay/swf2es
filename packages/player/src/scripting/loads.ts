@@ -1489,6 +1489,7 @@ export class Loads {
         mixer: sharedMixerOf(s),
         captureSession: s.captureSession,
         quality: s,
+        drawing: s,
         storage: s.storage,
         fileHost: s.fileHost,
         decodeImage: s.decodeImage,
@@ -1506,7 +1507,6 @@ export class Loads {
         // As Security.sandboxType asks of a loaded SWF: one from the network is remote.
         sandboxType: loadedSandbox(s, load.url),
       });
-      vm.printing.host = s;
       vm.attach(swf, library, root, load.bytes.length, s.frameRate, this.avm1Stage(), false);
       vm.installImports(library, imports, root);
       this.avm1Movies.set(root, { vm, first: load.url === null ? swf : null });

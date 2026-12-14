@@ -71,12 +71,31 @@ export interface LayerFilter {
   table: Uint32Array | null;
 }
 
+/**
+ * A displacement map's values, as the player's filter objects keep them:
+ * its point in whole pixels, or infinite; each component 1 red, 2 green, 4
+ * blue or 8 alpha, any other none; scales any number, NaN and the
+ * infinities among them; the mode "wrap", "clamp", "ignore" or "color",
+ * any other clamping; and the colour mode's colour and alpha.
+ */
+export interface DisplacementFilter {
+  mapPoint: readonly number[];
+  componentX: number;
+  componentY: number;
+  scaleX: number;
+  scaleY: number;
+  mode: string;
+  color: number;
+  alpha: number;
+}
+
 interface NativeExports extends PixelExports {
   memory: WebAssembly.Memory;
   resetArena(bytes: number): number;
   convolve(params: number): number;
   blurFilter(params: number): number;
   layerFilter(params: number): number;
+  displaceFilter(params: number): number;
 }
 
 // blur.zig's Kind and Flags.
@@ -212,6 +231,226 @@ function tiles(
 /** What a call's input and scratch may take of the module's 128 MiB, the stack's and statics' room left. */
 const MOST_BYTES = 120 * 1024 * 1024;
 
+// displace.zig's Params (184 bytes, the block after it on 16), its Mode and its Channel, from the
+// component's bit.
+const DISPLACE_PARAMS = 192;
+const DISPLACE_MODES = new Map([
+  ["wrap", 0],
+  ["clamp", 1],
+  ["ignore", 2],
+  ["color", 3],
+]);
+const DISPLACE_CHANNELS = new Map([
+  [1, 1],
+  [2, 2],
+  [4, 3],
+  [8, 4],
+]);
+/** How far a rect or an area may lie, so that the kernel's ints hold every place it takes. */
+const DISPLACE_EDGE = 2 ** 30;
+/** A bitmap's longest side displace.zig takes: past the 107,374,182 a BitmapData may have. */
+const DISPLACE_SIDE = 2 ** 27;
+/** What a tile's map block and output take where its block comes whole, and with its sums where in chunks. */
+const DISPLACE_TILE = TILE_BYTES / 2;
+const DISPLACE_CHUNKED_TILE = 40 << 20;
+/** What the module takes before an input, of what retainMemory keeps. */
+const DISPLACE_BASE = 1 << 20;
+
+/** Whether `r` is a rect of whole pixels with an area, within DISPLACE_EDGE. */
+function placedRect(r: BitmapRect): boolean {
+  return (
+    [r.x, r.y, r.width, r.height].every(Number.isInteger) &&
+    r.width > 0 &&
+    r.height > 0 &&
+    r.x >= -DISPLACE_EDGE &&
+    r.y >= -DISPLACE_EDGE &&
+    r.x + r.width <= DISPLACE_EDGE &&
+    r.y + r.height <= DISPLACE_EDGE
+  );
+}
+
+/** Whether `v` is a map point's coordinate as the player keeps one: whole, or infinite. */
+function placed(v: number): boolean {
+  return Number.isInteger(v) || v === Number.POSITIVE_INFINITY || v === Number.NEGATIVE_INFINITY;
+}
+
+/** Whether a bitmap's pixels are its size, of a side displace.zig takes. */
+function bitmapOf(b: BitmapSource): boolean {
+  return (
+    Number.isInteger(b.width) &&
+    Number.isInteger(b.height) &&
+    b.width > 0 &&
+    b.height > 0 &&
+    b.width <= DISPLACE_SIDE &&
+    b.height <= DISPLACE_SIDE &&
+    b.pixels.length === b.width * b.height
+  );
+}
+
+/**
+ * How far a displacement of `scale` reads from a pixel, each way, in whole
+ * pixels and one more, where it reads near it: null where it may read
+ * anywhere, as a place of NaN, Infinity or past an int lands where the
+ * conversion takes it. A place stays within an int for pixels within `far`
+ * of 0.
+ */
+function displaceReach(scale: number, far: number): number | null {
+  const most = 128 * Math.abs(scale);
+  return Number.isFinite(most) && (far + 2) * 256 + most < 2 ** 31
+    ? Math.ceil(most / 256) + 2
+    : null;
+}
+
+/** displace.zig's Axis: the bitmap's places from lo1 (absolute), or a window's from lo1 and lo2. */
+interface DisplaceAxis {
+  absolute: number;
+  lo1: number;
+  n1: number;
+  lo2: number;
+  n2: number;
+}
+
+/**
+ * Whether the block of axes `ax` and `ay`, its chunk (cx, cy, cw, ch) of
+ * them, is the one `last` holds, which it then holds: the numbers compared
+ * one by one, as a key made of them for each tile cost a string. `last`'s
+ * first is 0 until it holds one.
+ */
+function sameBlock(
+  last: Float64Array,
+  ax: DisplaceAxis,
+  ay: DisplaceAxis,
+  cx = 0,
+  cy = 0,
+  cw = 0,
+  ch = 0,
+): boolean {
+  const same =
+    last[0] === 1 &&
+    last[1] === ax.absolute &&
+    last[2] === ax.lo1 &&
+    last[3] === ax.n1 &&
+    last[4] === ax.lo2 &&
+    last[5] === ax.n2 &&
+    last[6] === ay.absolute &&
+    last[7] === ay.lo1 &&
+    last[8] === ay.n1 &&
+    last[9] === ay.lo2 &&
+    last[10] === ay.n2 &&
+    last[11] === cx &&
+    last[12] === cy &&
+    last[13] === cw &&
+    last[14] === ch;
+  last[0] = 1;
+  last[1] = ax.absolute;
+  last[2] = ax.lo1;
+  last[3] = ax.n1;
+  last[4] = ax.lo2;
+  last[5] = ax.n2;
+  last[6] = ay.absolute;
+  last[7] = ay.lo1;
+  last[8] = ay.n1;
+  last[9] = ay.lo2;
+  last[10] = ay.n2;
+  last[11] = cx;
+  last[12] = cy;
+  last[13] = cw;
+  last[14] = ch;
+  return same;
+}
+
+/** One axis of a displacement: the rect along it, the bitmap's length, the scale and the mode. */
+interface DisplaceLine {
+  start: number;
+  extent: number;
+  length: number;
+  scale: number;
+  mode: number;
+}
+
+/**
+ * The window of the places a tile from `at`, `size` long, reads along `l`:
+ * as far round it as the scale reaches; for a scale of NaN or Infinity,
+ * whose places all convert to 0, 0 and 1 and the tile itself (its own
+ * pixels, and ignoring's); null where it may read anywhere.
+ */
+function displaceWindow(l: DisplaceLine, at: number, size: number): DisplaceAxis | null {
+  const reach = displaceReach(l.scale, Math.max(Math.abs(at), Math.abs(at + size)));
+  if (reach !== null) {
+    return { absolute: 0, lo1: at - reach, n1: size + 2 * reach, lo2: 0, n2: 0 };
+  }
+
+  if (Number.isFinite(l.scale)) {
+    return null;
+  }
+
+  return at <= 2 && at + size + 1 >= 0
+    ? {
+        absolute: 0,
+        lo1: Math.min(0, at),
+        n1: Math.max(2, at + size + 1) - Math.min(0, at),
+        lo2: 0,
+        n2: 0,
+      }
+    : { absolute: 0, lo1: 0, n1: 2, lo2: at, n2: size + 1 };
+}
+
+/** A tile's axis along `l`: its window, or the bitmap's places where `absolute` or it has none. */
+function displaceAxis(l: DisplaceLine, at: number, size: number, absolute: boolean): DisplaceAxis {
+  return (absolute ? null : displaceWindow(l, at, size)) ?? displaceAbsolute(l);
+}
+
+/** The bitmap's places along `l` the rect holds, as an absolute Axis. */
+function displaceAbsolute(l: DisplaceLine): DisplaceAxis {
+  const lo = Math.max(0, l.start);
+  const hi = Math.min(l.length, l.start + l.extent);
+  return hi > lo
+    ? { absolute: 1, lo1: lo, n1: hi - lo, lo2: 0, n2: 0 }
+    : { absolute: 1, lo1: 0, n1: 0, lo2: 0, n2: 0 };
+}
+
+/**
+ * The bitmap's place each of `count` entries of `axis` from `from` holds,
+ * -1 for none: a window's place read past the rect as the mode reads it
+ * (wrapped, else clamped; the colour mode's never read), past the bitmap
+ * none.
+ */
+function displacePlaces(
+  l: DisplaceLine,
+  axis: DisplaceAxis,
+  from: number,
+  count: number,
+): Int32Array {
+  const places = new Int32Array(count);
+  for (let k = 0; k < count; k++) {
+    const i = from + k;
+    if (axis.absolute) {
+      places[k] = axis.lo1 + i;
+      continue;
+    }
+
+    const c = i < axis.n1 ? axis.lo1 + i : axis.lo2 + i - axis.n1;
+    const ic = c - l.start;
+    let s = c;
+    if (ic < 0 || ic >= l.extent) {
+      if (l.mode === 3) {
+        places[k] = -1;
+        continue;
+      }
+
+      s =
+        l.start +
+        (l.mode === 0
+          ? ((ic % l.extent) + l.extent) % l.extent
+          : Math.max(0, Math.min(l.extent - 1, ic)));
+    }
+
+    places[k] = s >= 0 && s < l.length ? s : -1;
+  }
+
+  return places;
+}
+
 /** `area` of the source into `into`, row by row; 0 past the bitmap. */
 function copy(source: BitmapSource, area: BitmapRect, into: Uint32Array): void {
   const { width: sw, height: sh, pixels } = source;
@@ -300,6 +539,49 @@ function alphaReads(
   };
 }
 
+/**
+ * The source's pixels at each place of `ys` by each of `xs` into `into`,
+ * row by row, 0 where a place is -1: runs of places one after another
+ * copied whole.
+ */
+function copyPlaces(source: BitmapSource, into: Uint32Array, xs: Int32Array, ys: Int32Array): void {
+  const runs: number[] = [];
+  for (let i = 0; i < xs.length; ) {
+    let n = 1;
+    while (i + n < xs.length && xs[i] >= 0 && xs[i + n] === xs[i] + n) {
+      n++;
+    }
+
+    runs.push(i, n);
+    i += n;
+  }
+
+  const w = xs.length;
+  const pixels = source.pixels;
+  for (let j = 0; j < ys.length; j++) {
+    const row = ys[j];
+    const at = j * w;
+    if (row < 0) {
+      into.fill(0, at, at + w);
+      continue;
+    }
+
+    const base = row * source.width;
+    for (let r = 0; r < runs.length; r += 2) {
+      const i = runs[r];
+      const n = runs[r + 1];
+      const x = xs[i];
+      if (x < 0) {
+        into[at + i] = 0;
+      } else if (n === 1) {
+        into[at + i] = pixels[base + x];
+      } else {
+        into.set(pixels.subarray(base + x, base + x + n), at + i);
+      }
+    }
+  }
+}
+
 export interface BitmapKernelOptions {
   /** Drop instances larger than this after a call; defaults to 8 MiB, at most 128 MiB. */
   retainMemory?: number;
@@ -318,8 +600,9 @@ const BAND_BYTES = 1 << 20;
 
 /**
  * BitmapData's CPU filters in the render module: a convolution
- * (convolve.zig), and a blur, a glow, a drop shadow, a bevel and a gradient
- * glow or bevel (blur.zig), on one instance, its scratch bounded. It
+ * (convolve.zig), a blur, a glow, a drop shadow, a bevel and a gradient
+ * glow or bevel (blur.zig), and a displacement map (displace.zig), on one
+ * instance, its scratch bounded. It
  * compiles the render module as it is made, and throws where the host
  * refuses it. Results own their buffers; rejection leaves the source
  * untouched.
@@ -327,6 +610,8 @@ const BAND_BYTES = 1 << 20;
 export class BitmapKernel {
   private instance: NativeExports | null = null;
   private readonly keep: number;
+  /** What a displacement's call may take of the module: less in tests, to cut blocks into chunks. */
+  private displaceMost = MOST_BYTES;
 
   constructor(options: BitmapKernelOptions = {}) {
     this.keep = options.retainMemory ?? 8 << 20;
@@ -713,6 +998,316 @@ export class BitmapKernel {
       return result;
     }, true);
   };
+
+  /**
+   * A displacement map over `area` of the source (displace.zig), each pixel
+   * reading the source at itself moved by `map`'s channels where the map,
+   * its corner at the rect's moved by the filter's point, lies; past the
+   * rect as the mode says; owned by the caller. Null where the values are
+   * not the player's (`area` within `rect`, as applyFilter's always is) or
+   * the result cannot be allocated. A trap is made again in a new instance
+   * once. Never writes to the source or the map, which may be the same.
+   *
+   * The area goes in tiles, each with the map's pixels it reads and a block
+   * of the source's, each axis of which is the bitmap's places the rect
+   * holds or a window of the places the tile reads, wrapped or clamped as
+   * the mode reads them: whichever copies least, a block the tiles share
+   * copied once, and the instance kept within retainMemory where that costs
+   * no more. A block past the module's memory goes a chunk at a time.
+   */
+  readonly displace = (
+    source: BitmapSource,
+    rect: BitmapRect,
+    area: BitmapRect,
+    f: DisplacementFilter,
+    map: BitmapSource | null,
+  ): Uint32Array | null => {
+    const [pointX, pointY] = f.mapPoint;
+    if (
+      !bitmapOf(source) ||
+      (map !== null && !bitmapOf(map)) ||
+      !placedRect(rect) ||
+      !placedRect(area) ||
+      area.x < rect.x ||
+      area.y < rect.y ||
+      area.x + area.width > rect.x + rect.width ||
+      area.y + area.height > rect.y + rect.height ||
+      !placed(pointX) ||
+      !placed(pointY)
+    ) {
+      return null;
+    }
+
+    let result: Uint32Array;
+    try {
+      result = new Uint32Array(area.width * area.height);
+    } catch {
+      return null;
+    }
+
+    const mode = DISPLACE_MODES.get(f.mode) ?? 1;
+    const componentX = DISPLACE_CHANNELS.get(f.componentX) ?? 0;
+    const componentY = DISPLACE_CHANNELS.get(f.componentY) ?? 0;
+    // The colour as the JS made it, in whole 255ths down, its alpha and colour converted as ints.
+    const a = Math.floor(f.alpha * 255);
+    const colour = ((a << 24) | (f.color & 0xffffff)) >>> 0;
+    // Where the map's corner lies; a point past an int's reach of the rect lies past every pixel.
+    const ox = rect.x + pointX;
+    const oy = rect.y + pointY;
+    const mapped = map !== null && Math.abs(pointX) < 2 ** 32 && Math.abs(pointY) < 2 ** 32;
+    const lx: DisplaceLine = {
+      start: rect.x,
+      extent: rect.width,
+      length: source.width,
+      scale: f.scaleX,
+      mode,
+    };
+    const ly: DisplaceLine = {
+      start: rect.y,
+      extent: rect.height,
+      length: source.height,
+      scale: f.scaleY,
+      mode,
+    };
+
+    const plan = this.displacePlan(area, lx, ly);
+    const { side, absoluteX, absoluteY, chunkBytes, chunked } = plan;
+    const tileWords = Math.min(side, area.width) * Math.min(side, area.height);
+    const blockAt = DISPLACE_PARAMS;
+    const mapAt = blockAt + Math.ceil(chunkBytes / 16) * 16;
+    const outAt = mapAt + tileWords * 4;
+    const accAt = Math.ceil((outAt + tileWords * 4) / 16) * 16;
+    const total = accAt + (chunked ? tileWords * 16 : 0);
+
+    return this.call((wasm) => {
+      const pointer = wasm.resetArena(total);
+      if (!pointer) {
+        return null;
+      }
+
+      // The block last copied, which a tile reading the same block reads again.
+      const copied = new Float64Array(15);
+      for (let ty = area.y; ty < area.y + area.height; ty += side) {
+        for (let tx = area.x; tx < area.x + area.width; tx += side) {
+          const t = {
+            x: tx,
+            y: ty,
+            width: Math.min(side, area.x + area.width - tx),
+            height: Math.min(side, area.y + area.height - ty),
+          };
+          const ax = displaceAxis(lx, t.x, t.width, absoluteX);
+          const ay = displaceAxis(ly, t.y, t.height, absoluteY);
+          const ex = ax.n1 + ax.n2;
+          const ey = ay.n1 + ay.n2;
+          // The map's pixels the tile reads: none where it lies past them.
+          let [mw, mh, mbx, mby, mbw, mbh] = [0, 0, 0, 0, 0, 0];
+          if (map && mapped) {
+            mbx = Math.max(0, t.x - ox);
+            mby = Math.max(0, t.y - oy);
+            mbw = Math.min(map.width, t.x + t.width - ox) - mbx;
+            mbh = Math.min(map.height, t.y + t.height - oy) - mby;
+            if (mbw > 0 && mbh > 0) {
+              mw = map.width;
+              mh = map.height;
+            } else {
+              [mbx, mby, mbw, mbh] = [0, 0, 0, 0];
+            }
+          }
+
+          // The block whole, or in chunks of rows, or of runs of a row, within chunkBytes.
+          const chunks: [number, number, number, number][] = [];
+          const rows = Math.floor(chunkBytes / (4 * Math.max(ex, 1)));
+          if (4 * ex * ey <= chunkBytes) {
+            chunks.push([0, 0, ex, ey]);
+          } else if (rows > 0) {
+            for (let cy = 0; cy < ey; cy += rows) {
+              chunks.push([0, cy, ex, Math.min(rows, ey - cy)]);
+            }
+          } else {
+            const runs = Math.floor(chunkBytes / 4);
+            for (let cy = 0; cy < ey; cy++) {
+              for (let cx = 0; cx < ex; cx += runs) {
+                chunks.push([cx, cy, Math.min(runs, ex - cx), 1]);
+              }
+            }
+          }
+
+          for (const [k, [cx, cy, cw, ch]] of chunks.entries()) {
+            const buffer = wasm.memory.buffer;
+            // An empty block (the rect past the bitmap along an axis) copies nothing, and leaves
+            // the block last copied where it was.
+            if (cw * ch > 0 && !sameBlock(copied, ax, ay, cx, cy, cw, ch)) {
+              copyPlaces(
+                source,
+                new Uint32Array(buffer, pointer + blockAt, cw * ch),
+                displacePlaces(lx, ax, cx, cw),
+                displacePlaces(ly, ay, cy, ch),
+              );
+            }
+
+            const pass = (k === 0 ? 1 : 0) | (k === chunks.length - 1 ? 2 : 0);
+            new Float64Array(buffer, pointer, 2).set([f.scaleX, f.scaleY]);
+            new Int32Array(buffer, pointer + 16, 42).set([
+              t.x,
+              t.y,
+              t.width,
+              t.height,
+              rect.x,
+              rect.y,
+              rect.width,
+              rect.height,
+              source.width,
+              source.height,
+              ax.absolute,
+              ax.lo1,
+              ax.n1,
+              ax.lo2,
+              ax.n2,
+              ay.absolute,
+              ay.lo1,
+              ay.n1,
+              ay.lo2,
+              ay.n2,
+              cx,
+              cy,
+              cw,
+              ch,
+              pointer + blockAt,
+              mw,
+              mh,
+              mw ? ox : 0,
+              mw ? oy : 0,
+              mbx,
+              mby,
+              mbw,
+              mbh,
+              pointer + mapAt,
+              componentX,
+              componentY,
+              mode,
+              colour,
+              pointer + outAt,
+              pointer + accAt,
+              pass,
+              0,
+            ]);
+            if (map && mw) {
+              const into = new Uint32Array(buffer, pointer + mapAt, mbw * mbh);
+              for (let row = 0; row < mbh; row++) {
+                const from = (mby + row) * map.width + mbx;
+                into.set(map.pixels.subarray(from, from + mbw), row * mbw);
+              }
+            }
+
+            if (!wasm.displaceFilter(pointer)) {
+              return null;
+            }
+          }
+
+          const n = t.width * t.height;
+          const tile = new Uint32Array(wasm.memory.buffer, pointer + outAt, n);
+          for (let row = 0; row < t.height; row++) {
+            result.set(
+              tile.subarray(row * t.width, (row + 1) * t.width),
+              (t.y - area.y + row) * area.width + t.x - area.x,
+            );
+          }
+        }
+      }
+
+      return result;
+    }, true);
+  };
+
+  /**
+   * How `displace` goes over `area`: its tiles' side, which axes of the
+   * block are the bitmap's places rather than windows, and the most bytes
+   * a tile's block takes, the block whole unless `chunked`. Of the ways that
+   * take it whole, the one that copies least, counting an instance made
+   * again for one past retainMemory as copying its memory three times; else
+   * the smallest block, in chunks.
+   */
+  private displacePlan(
+    area: BitmapRect,
+    lx: DisplaceLine,
+    ly: DisplaceLine,
+  ): {
+    side: number;
+    absoluteX: boolean;
+    absoluteY: boolean;
+    chunkBytes: number;
+    chunked: boolean;
+  } {
+    const sideWithin = (bytes: number, most: number) => {
+      let side = Math.max(area.width, area.height);
+      while (side > 16 && bytes * Math.min(side, area.width) * Math.min(side, area.height) > most) {
+        side = Math.ceil(side / 2);
+      }
+
+      return side;
+    };
+    // The blocks' bytes, the most one takes and all the copies take, the tiles in order.
+    const blocks = (side: number, absoluteX: boolean, absoluteY: boolean) => {
+      let most = 0;
+      let copies = 0;
+      const last = new Float64Array(15);
+      for (let ty = area.y; ty < area.y + area.height; ty += side) {
+        const ay = displaceAxis(ly, ty, Math.min(side, area.y + area.height - ty), absoluteY);
+        for (let tx = area.x; tx < area.x + area.width; tx += side) {
+          const ax = displaceAxis(lx, tx, Math.min(side, area.x + area.width - tx), absoluteX);
+          const bytes = 4 * (ax.n1 + ax.n2) * (ay.n1 + ay.n2);
+          most = Math.max(most, bytes);
+          copies += sameBlock(last, ax, ay) ? 0 : bytes;
+        }
+      }
+
+      return { most, copies };
+    };
+
+    const side = sideWithin(8, DISPLACE_TILE);
+    const tile = 8 * Math.min(side, area.width) * Math.min(side, area.height);
+    let best: { absoluteX: boolean; absoluteY: boolean; block: number; cost: number } | null = null;
+    // The bitmap's places first, which a window then has to copy less than to be taken: an empty
+    // axis costs nothing either way, and its window's places need not be made.
+    for (const absoluteX of [true, false]) {
+      for (const absoluteY of [true, false]) {
+        const { most, copies } = blocks(side, absoluteX, absoluteY);
+        const peak = DISPLACE_PARAMS + most + tile;
+        if (peak + SLACK > this.displaceMost) {
+          continue;
+        }
+
+        const cost = copies + (peak + DISPLACE_BASE > this.keep ? 3 * peak : 0);
+        if (!best || cost < best.cost) {
+          best = { absoluteX, absoluteY, block: most, cost };
+        }
+      }
+    }
+
+    if (best) {
+      return { side, ...best, chunkBytes: best.block, chunked: false };
+    }
+
+    // In chunks: tiles as large as leave most of the memory to the block's
+    // chunks, as each tile copies the whole block; each axis the shorter.
+    const most = this.displaceMost;
+    const big = Math.max(
+      16,
+      Math.floor(Math.sqrt(Math.min(DISPLACE_CHUNKED_TILE, (most - SLACK) / 3) / 24)),
+    );
+    const window = (l: DisplaceLine, at: number, size: number) => {
+      const w = displaceWindow(l, at, Math.min(big, size));
+      return w ? w.n1 + w.n2 + 2 : Number.POSITIVE_INFINITY;
+    };
+    const tileBytes = 24 * Math.min(big, area.width) * Math.min(big, area.height);
+    return {
+      side: big,
+      absoluteX: displaceAbsolute(lx).n1 <= window(lx, area.x, area.width),
+      absoluteY: displaceAbsolute(ly).n1 <= window(ly, area.y, area.height),
+      chunkBytes: most - SLACK - DISPLACE_PARAMS - 16 - tileBytes,
+      chunked: true,
+    };
+  }
 
   /**
    * `region` of `into` (`intoWidth` wide) made by the copy `op` of `from`'s

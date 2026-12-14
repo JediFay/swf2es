@@ -28,6 +28,18 @@ player.tick(); // the next frame
 player.destroy();
 ```
 
+For `BitmapData.draw` of display objects in node, set `scripting.drawer`
+for AS3 or `player.avm1.drawer` for AVM1 to `cpuDrawer()` from
+`@swf2es/player/cpu` before starting the player. It draws shapes,
+bitmaps, gradients, embedded text, masks, blend layers and filters.
+`unsupported` counts draws missing device text or needing a feature
+such as a shader fill. `refused` counts draws beyond the rasterizer's
+limits. Call `drawer.destroy()` when finished.
+
+A WebGL view uses the GPU by default. With `drawer: "auto"`, the
+view can use the CPU for draws followed by pixel reads. The stage
+stays on WebGL.
+
 `@swf2es/player/libraries` gives the ABCs a SWF's ActionScript 3 links
 against without the rest of the player: `builtinLibrary` (avmplus'
 builtin.abc), `playerglobalLibrary`, swf2es's own playerglobal, and

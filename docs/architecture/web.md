@@ -204,6 +204,11 @@ opt-out is per element only: a module script has no `currentScript` to
 carry an attribute on its tag, and a query on its URL would load a second
 copy of the module beside the one the page imports.
 
+The `drawer` setting defaults to `"gpu"`. With `"auto"` the view
+loads a CPU backend asynchronously for `BitmapData.draw` of display
+objects.
+The stage still needs WebGL 2. See [choosing where to draw](bitmaps.md#choosing-where-to-draw).
+
 ## Player configuration details
 
 The guide keeps setup examples short. These notes describe the timing,

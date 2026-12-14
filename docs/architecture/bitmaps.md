@@ -141,13 +141,14 @@ pixel's centre, nearest or bilinear as `smoothing` asks, the colour
 transform as `colorTransform` applies it, then the blend mode (normal,
 `alpha`, `erase`, `multiply`, `screen`, `lighten`, `darken`,
 `difference`, `add`, `subtract`, `invert`), all clipped to `clipRect` and
-the bitmap. Any other display object is drawn by the renderer: the
-Scripting has a `drawer` the host sets once its renderer exists, before
-the document class is constructed, which renders the object's subtree
-through the matrix into a texture of the bitmap's size and reads it back
-synchronously, as WebGL's readPixels allows, to composite as a bitmap
-source is; without a renderer, as in node, drawing a display object is
-not supported. The snapshot renders only the object's bounds through
+the bitmap. For any other display object the host sets a `drawer`
+before the document class is constructed. It renders the object's
+subtree through the matrix. WebGL can composite directly onto the
+store's texture or read a snapshot back synchronously for the player
+to composite. A CPU drawer (`@swf2es/player/cpu`) produces the same
+premultiplied ARGB layout as the store, including in node.
+
+The snapshot renders only the object's bounds through
 the matrix, a pixel wider and as far as its filters and those of what it
 holds pad them, within the clip and the bitmap, so its cost is
 the object's size, not the bitmap's; at 4 × 4 samples a pixel averaged
@@ -207,7 +208,7 @@ again when the store's version has moved since (`scene/paints.ts`,
 `storeTexture`). Every Bitmap showing a store samples that one texture,
 smoothed or not as each asks.
 
-A `draw` of a display object in the normal blend mode, with no colour
+By default a `draw` of a display object in the normal blend mode, with no colour
 transform, goes on the GPU instead of through a snapshot read back
 (`RenderView.drawInto`): the object is drawn as the snapshot draws it,
 into a layer of its own, as it may show the store itself, and that layer
@@ -227,7 +228,32 @@ a texture draw through the snapshot. A texture not drawn for a while is
 let go of, and made again from the store when shown again, but not one
 that alone holds what was drawn; after a lost context, every texture is
 added again as it is drawn, and what only a lost texture held is lost
-with it. Without a renderer, as in node, a store is the CPU's alone.
+with it. Without WebGL, a store is the CPU's alone.
+
+## Choosing where to draw
+
+A CPU drawer can composite plain source over directly in its wasm
+instance. It reads the clipped destination and finishes sampling all
+sources before writing back to the store. A clear draw leaves the
+store's version and any shared pixels alone. A draw with ink takes
+writable pixels and calls `changed()` once. The [renderer](../renderer.md#drawing-into-a-bitmap-on-the-cpu)
+describes the 4 MiB limit and the snapshot fallback.
+
+With `drawer: "auto"` a view tracks two costs. A script reading
+the GPU's newest pixels waits for a readback. Showing the CPU's newest
+pixels without reading them costs an upload. After three consecutive
+readbacks for the same display object, the fastest sets how many
+samples the CPU may draw. Four successive uploads without a read send the work back to
+WebGL. A history across draws lets the choice work even for a script
+that creates a fresh display object every time. The
+[budget](../cpu-raster.md#2-where-it-plugs-in) caps the work at
+6 Mi samples per draw.
+
+A new texture version invalidates the rasterizer's copy. For a texture
+WebGL has already uploaded, the CPU can borrow the bytes from its owner.
+If the owner is gone or the draw uses a feature the CPU cannot reproduce,
+the view can still run the plan on WebGL. The choice leaves the stage
+and the script's bitmap coordinates unchanged.
 
 ## Bitmaps at the display's resolution
 

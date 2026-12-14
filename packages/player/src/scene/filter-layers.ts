@@ -455,6 +455,10 @@ export class FilterLayers {
           const bytes = this.textures.bytes(pass.colors.length);
           bytes.set(pass.colors);
           pass.texture = this.textures.add(256, 1, bytes, GRADIENT_IDLE_FRAMES);
+          if (this.textures.shared) {
+            const colors = pass.colors;
+            this.textures.provide(pass.texture.id, () => colors);
+          }
         }
 
         texture = pass.texture.id;

@@ -1,7 +1,7 @@
 import { type GlState, linkProgram } from "@swf2es/context3d/device";
 import { BLEND, type Filters } from "../filters.js";
 import { blendKernel, kernelImagesFit } from "../kernel-shaders.js";
-import { ADD, ALPHA_MASK, KERNEL, LAYER, MULTIPLY, NORMAL, SCREEN } from "../scene.js";
+import { ADD, ALPHA_MASK, KERNEL, LAYER, MULTIPLY, NORMAL, readsBelow, SCREEN } from "../scene.js";
 import type { KernelHost, KernelProgram, KernelPrograms } from "./kernels.js";
 import {
   BACK_UNIT,
@@ -16,27 +16,6 @@ import {
   SOLID_FRONT,
 } from "./programs.js";
 import { framebufferOf, LAYER_STEP, type Layer, type Open } from "./targets.js";
-
-/**
- * Whether blend mode `mode` reads what is below, which GL's blending does
- * not compute, onto a target `opaque` throughout or not. Over an opaque
- * one, multiply's src × (1 − da) term is none, and premultiplied it is
- * s × d + d × (1 − sa), alpha as normal's: GL's blending (setModeBlend).
- * An alpha mask reads it too, as Flash's (d × m) >> 8 is no blending's
- * (maskedCompositeFragment). Any mode reads what is below in
- * a layer drawn for its blend mode alone where that reads otherwise than
- * it is stored (`below`, SceneList.below), which GL's blending cannot.
- */
-export function readsBelow(mode: number, opaque = false, below = 0): boolean {
-  return !(
-    below === 0 &&
-    (mode === NORMAL ||
-      mode === LAYER ||
-      mode === ADD ||
-      mode === SCREEN ||
-      (mode === MULTIPLY && opaque))
-  );
-}
 
 /**
  * GL's blending set for `mode` where it computes it (readsBelow false),

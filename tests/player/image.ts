@@ -1,16 +1,10 @@
-// Images for the player tests: PNGs decoded to RGBA, and two compared as
-// Ruffle's image tests compare them, so that its tests' tolerances mean the
-// same here: each channel of each pixel that differs by more than the
-// tolerance is an outlier, and the images match with no more outliers than
-// allowed.
+// Images for the player tests: PNGs decoded to RGBA and encoded, and two
+// compared as Ruffle's image tests compare them (compare.ts), the images
+// matching with no more outliers than allowed.
 import { deflateSync, inflateSync } from "node:zlib";
+import type { Comparison, Image } from "./compare.ts";
 
-export interface Image {
-  width: number;
-  height: number;
-  /** RGBA, 4 bytes a pixel, rows top to bottom. */
-  data: Uint8Array;
-}
+export { type Comparison, compareImages, type Image } from "./compare.ts";
 
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -124,37 +118,6 @@ function unfilter(raw: Uint8Array, stride: number, height: number, bpp: number):
   }
 
   return out;
-}
-
-export interface Comparison {
-  /** Channels that differ by more than the tolerance. */
-  outliers: number;
-  /** The largest difference of any channel. */
-  maxDifference: number;
-  /** Whether the sizes differ, in which case nothing else was compared. */
-  sizeDiffers: boolean;
-}
-
-/** `actual` against `expected`, channel by channel, as Ruffle's calculate_outliers. */
-export function compareImages(actual: Image, expected: Image, tolerance: number): Comparison {
-  if (actual.width !== expected.width || actual.height !== expected.height) {
-    return { outliers: Number.POSITIVE_INFINITY, maxDifference: 255, sizeDiffers: true };
-  }
-
-  let outliers = 0;
-  let maxDifference = 0;
-  for (let i = 0; i < actual.data.length; i++) {
-    const d = Math.abs(actual.data[i] - expected.data[i]);
-    if (d > tolerance) {
-      outliers++;
-    }
-
-    if (d > maxDifference) {
-      maxDifference = d;
-    }
-  }
-
-  return { outliers, maxDifference, sizeDiffers: false };
 }
 
 const CRC_TABLE = (() => {

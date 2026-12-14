@@ -6,7 +6,8 @@ swf2es's WebAssembly modules, built with the repository's pinned Zig:
   wrapper over an instance of its own: double-precision libtess2 fill
   tessellation (`Tessellator`), a shape layer's lines built in one call
   (`LineBuilder`), BitmapData's filters and pixel operations (`BitmapKernel`),
-  and whole-level DXT1/DXT5 texture encoding (`DxtEncoder`).
+  whole-level DXT1/DXT5 texture encoding (`DxtEncoder`), and triangles
+  rasterized as the GPU draws them into a BitmapData (`RasterKernel`).
 - `@swf2es/native/compress`: synchronous zlib and LZMA, and the PNG and
   JPEG encoders' passes over a bitmap.
 - `@swf2es/native/mp3`: synchronous MP3 frame decoding with minimp3.
@@ -76,9 +77,11 @@ libtess2 is under SGI Free Software License B, jxrlib is under the BSD
 License, at the user's choice; lyon, the crates it uses and Rust's core and alloc,
 in the render module through swf2es/tessellate's archive, under the MIT
 License (`src/render/lyon/LICENSE.third-party`, the release's notices); and those of the code derived from FFmpeg's Nellymoser
-decoder (`src/audio/nellymoser.zig`), under the MIT License, and of the code
+decoder (`src/audio/nellymoser.zig`), under the MIT License, of the code
 derived from SVG 1.1's feTurbulence (`src/render/pixels.zig`'s
-perlinNoise), under the W3C Software and Document License.
+perlinNoise), under the W3C Software and Document License, and of the
+clipping and plane setup translated from SwiftShader
+(`src/render/raster.zig`), under the Apache License 2.0.
 
 ## bitmap
 
@@ -172,6 +175,236 @@ and checks ownership, rejection and traps; `native-blur.test.ts` holds
 pixel operations to theirs (`pixels-reference.ts`), bit for bit, onto
 their own bitmaps too and across bands, and a band that traps. The player's references
 (`apply-filter`, `convolution`) hold it to Flash's own pixels.
+
+## raster
+
+`RasterKernel` draws triangles on the CPU as the renderer's WebGL backend
+draws them into a BitmapData: `begin(target)` names the bitmap's size, its
+samples a side of a pixel (1, 2 or 4), the fill program's view and unit, and
+what it is cleared to; `fill(positions, colors, indices, rows, row, flags)`
+names a geometry of the renderer's, in draw order, under a row of its
+`Rows` (the transform and the colour transform), snapped to quarter pixels
+with `RASTER_SNAP`; and `finish(into)` draws them and writes the bitmap's
+pixels, premultiplied ARGB, or returns false where the module could not
+take the draw. Keep the input arrays unchanged until the draw finishes.
+
+For source over, `tryOver(destination)` can replace `finish`. It reads
+the rectangle from `readable`, starting at `offset` with `stride` words
+between rows, and copies a completed draw with ink into `pixels`.
+The two arrays can be the same or the writable one a copy on demand.
+Set `opaque` to force full alpha on the written pixels. The result is
+true if the draw wrote any pixels, false if it was clear, or null if
+unavailable. On null, the caller can still use `finish`. The extra
+destination buffer is limited to 4 MiB. Draws with a thread host
+always use `finish`.
+
+A fill given `texels` and a `RasterTexture` besides is a bitmap fill: its
+texture's premultiplied RGBA bytes (or the one colour of a texture of no
+pixels) read at each sample's texel, made straight, times the vertices'
+colours, as the fill program's fragment shader has it; nearest or, with
+`RASTER_SMOOTH`, the four texels about it mixed, and past its edges
+clamped, or repeated or mirrored with `RASTER_REPEAT` and `RASTER_MIRROR`.
+A gradient's fill is one of its ramp, a texture of 256 texels by 1: a row
+that names a line (the renderer's `Rows.line`) reads the texture on that
+line whatever its texels' second, and with `RASTER_RADIAL` and a focal
+point in the row (`Rows.radial`) the texels are a radial gradient's
+places, a unit its radius, each sample's taken out from the focal point to
+the circle and to the ramp's nearest entry, no lower than the row's least.
+A vertex whose texel is the renderer's `TARGET_TEXEL` samples the stage's
+pixel under each sample, by the target's `stage` (the stage fill program's
+`uStage`).
+
+A mask is fills of its own among the others, in draw order:
+`mask(positions, indices, rows, row, flags, masks, push)` names one,
+pushed before the fills it masks and, the same geometry again, popped
+after them, with `masks` the masks pushed before it and not yet popped;
+and a fill's `masks` argument counts those it lies within, 255 at most. The
+kernel keeps a byte a sample of the band for them, as the GPU keeps its
+stencil, only in a draw that names any: a mask's triangles, read for
+where they lie alone, raise by one the samples they cover that hold
+`masks`, so once however they overlap and only within the masks before,
+and lower them again as it is popped; a fill within masks is drawn on the
+samples that hold their count. The renderer's scroll rectangles and text
+gutters are such masks, of a unit quad under a row.
+
+A layer is fills of its own too: `layer(rect, view, stage)` begins one
+over a rectangle of the target's samples, clear and of no masks, which
+the fills named after it are drawn into, through its own `view` and
+`stage` as the WebGL backend's `drawInto` sets them; and
+`composite(blend, masks, coarse)` ends the last one begun, composited
+onto the target or layer below over its rectangle cut to that one's,
+within `masks` there. A `RasterBlend` selects fixed blending (normal,
+add, screen or multiply), the alpha mask program (`RASTER_GL_ALPHA_MASK`,
+which truncates each masked channel as Flash does), or the composite
+program's mode with its flags (a layer drawn for its mode
+alone, the bitmap of a filter, what is below it read as such a layer
+does) and the row of a colour transform; `coarse` 2 or 4 halves the
+layer to blocks of that many samples a side first, as a filtered layer
+of no filters is at a bitmap's pixels. A fill given a blend and a
+scissor is drawn straight onto what is below in that mode, as
+`blendsDirect` draws a layer of one flat fill. Each depth of layers
+keeps a band of its own. At most 4095 layers can be open at once.
+A layer never composited draws nothing.
+
+The instance keeps a copy of each texture a draw named, by its
+`id`, and a later draw copies its pixels in again only where its
+`generation`, `version` or size is another (`holdsTexture`), until
+`dropTexture(id)` or the instance goes: the copies are a cache, and the
+caller keeps the pixels of whatever it may name again. A texture of one
+colour is held as one texel, which reads the same however it is read, and
+written again where the colour is another. A draw that runs out of memory
+holding other draws' textures lets those go and runs again. One id is one
+texture throughout a draw: a draw that names an id as of two generations,
+versions or sizes is refused. In a single-threaded draw a texture
+can provide `load` to recover missing bytes only if its cached copy
+was lost.
+
+A single-threaded draw can also reuse immutable geometry. Pass an
+object unique to that geometry as the last argument to `fill`. Its positions, colours, indices and
+texels must stay the same as long as that key is used. Each fill still
+provides its own transform and colour row. Blocks from 16 KiB up to
+4 MiB can share a cache of 4 MiB in the instance.
+
+An instance a draw grew past 16 MiB is kept while
+draws as large follow, which would each grow a new one's memory again, and
+let go of as the first draw needing at most 8 MiB, or under a quarter of
+what it holds, begins, or by `release()`. One call into the module sets a
+draw up (`src/render/raster.zig`): the vertices go through the fill
+program's vertex arithmetic, and each triangle is clipped and set up once.
+A call a band then fills the target a band of rows at a time, small enough
+to stay in cache, its samples composited source over in draw order and
+halved to a sample a pixel as each band ends, and each band's pixels are
+taken before the next is drawn. For a snapshot this leaves the
+instance's memory, 128 MiB at most, available for geometry, textures
+and one band at each layer depth. A 4096 by 4096 texture can be drawn
+into a target as large. What it cannot
+take is a draw whose textures do not fit there together: one past some 30
+million texels, or several that large named by one draw; `finish` is then
+false.
+
+Its arithmetic is that of SwiftShader, Chrome's software GL, which the
+tests draw with, sample for sample:
+
+- a vertex is placed in f32 and rounded, ties to even, to a 16th of a
+  sample, SwiftShader's 4 sub-pixel bits (`new RasterKernel({ subpixelBits:
+  8 })` keeps a 256th, as most GPUs do);
+- a triangle that leaves the target is clipped to it in clip space, in
+  f32, and the polygon left is filled, its new vertices rounded as any,
+  which moves its edges by up to a sub-pixel unit;
+- coverage is the top-left rule in integers, so triangles that share an
+  edge cover each sample once. Not so where a side of the target cut
+  them: a sliver between two triangles may turn over as its cut is
+  rounded, and a sample by it is then drawn by both, as SwiftShader draws
+  it (a GPU with a guard band does not);
+- a colour is interpolated between the vertices by the triangle's plane
+  equations in f32, taken through the colour transform, premultiplied and
+  blended source over, and rounded to a byte once, ties to even. Three
+  equal colours do not interpolate to exactly that colour, which shows
+  where a channel lies on a half, as under a colour transform that halves
+  alpha: a fill of one colour is drawn as that colour only where the
+  interpolation's error, bounded for each triangle, cannot reach a
+  rounding, and sample by sample elsewhere (`{ exact: true }` shades every
+  sample so, for tests);
+- a texture is read as SwiftShader's sampler reads an RGBA8 one through
+  `textureLod` (its `SamplerCore.cpp`). Unsmoothed, a coordinate is cut,
+  towards zero, to 16 bits of a turn of the texture, and the texel is that
+  place times the size cut again: a place just below nothing is the first
+  texel, not the last, where it repeats, and one exactly on a texel's edge
+  may be the texel before (a third of the way across three texels is).
+  Smoothed, the coordinate is taken into one turn in f32, kept under 1,
+  and the four texels about it are mixed as `a + f * (b - a)`, across and
+  then down, with `f` the f32 fraction itself, not 8 bits of it, on
+  channels held as `byte * 256` and normalized after the mixing by the
+  float nearest 1/65280. A texel's colour is made straight by a division
+  by its alpha, not by a product with the reciprocal;
+- the stage's pixel under a sample is `floor(f + 1/64) + 0.5` of the
+  sample's centre taken to the stage (`stageFillFragment`), and a triangle
+  samples it or not by its last vertex, GL's provoking one;
+- a radial gradient's place is the fill program's `radialPlace` in f32,
+  operation for operation and with no fused multiply-add, and its entry
+  `place * 256 + 0.5` cut by the sampler; a maximum is `x > y ? x : y`, so
+  one of no number is its second operand and such a place reads the row's
+  least entry; and a triangle with a texel that is not finite at any
+  vertex has texels of no number throughout, its plane's constant being
+  the sum of all three vertices' terms;
+- a mask covers the samples a fill of its triangles covers, by the same
+  rounding, clipping and top-left rule, whatever its colours, texture and
+  flags but `RASTER_SNAP`; its count is the stencil's, kept a sample and
+  compared for equality, so a mask popped by other triangles than pushed
+  it leaves counts behind as the GPU's does, and a count stays within a
+  byte;
+- a layer's composite is the composite program's (`compositeFragment`,
+  `BLEND_FRONT`) in f32, operation for operation: a texel read as
+  `byte * 256` by the float nearest 1/65280, a mix as `a * (y - x) + x`,
+  and the result rounded to a byte, ties to even; GL's blendings take the
+  byte below as `byte * 257 / 65535`. A layer halved to blocks is each
+  block's mean rounded a half up, as a filter's halving pass has it.
+  An alpha mask keeps the byte below at full alpha, and otherwise
+  multiplies by the mask byte and shifts right eight bits;
+- the halving rounds the mean of four samples to nearest, a half up, in
+  whole numbers, as the WebGL backend halves a draw's samples.
+
+`node tests/player/raster-kernel.ts [--gpu] [cases]` holds it to the WebGL
+backend's snapshot in Chrome on random scenes: every sample's bytes the
+GPU's before the halving, and each halved pixel's after it.
+`node tests/player/raster-textures.ts [--gpu] [cases]` does so for
+textured fills: random
+textures of 1 to 756 texels a side read every way, about them, across
+their edges, far past them, a hair either side of an edge, and at the
+stage's pixel on targets moved and zoomed, under colour transforms, with
+textures named again, changed and dropped between draws, some of one
+colour and no bytes; and it draws each scene through `@swf2es/render`'s CPU
+backend too, from registries of its own, to the same bytes.
+`node tests/player/raster-gradients.ts [--gpu] [cases]` does so for
+gradients: ramps built from records of random stops, on the GPU and by
+`rampOf`, ramps of bytes on lines and as textures of their own, refilled
+between draws, read along and about focal points from the centre to the
+circle itself, padded, reflected and repeated, under matrices that turn,
+shrink to a hair, collapse and reach far past the ramp, with places on
+entries' edges and of no number; ramps whose texels name their entries
+count each entry read against the GPU's.
+`node tests/player/raster-masks.ts [--gpu] [cases]` does so for masks:
+scenes as the view makes them, masks of rectangles on whole pixels and off
+them, of the unit quad under a row, of fans, slivers and triangles across
+the target's sides, of several draws that overlap and of none, of draws
+of every paint, a mesh's and a texture's that is gone, one within another
+as deep as a view goes and, some, to the 255 a stencil counts and past
+it, with fills of every paint within and between them; and scenes of
+commands no planner writes, masks never popped, popped by other draws,
+and cleared under; by the kernel driven by hand and through the CPU
+backend. `node tests/player/raster-blends.ts [--gpu] [cases]` does so for
+layers, through the CPU backend: layers as the view makes them, in every
+blend mode and as alpha masks, nested, within masks and holding them,
+under colour transforms, fresh, reading below and solid, over rectangles
+within, across and past the target and over several bands, filtered
+layers of no filters halved to a bitmap's pixels, some held, and layers
+of one flat fill drawn straight; and commands no planner writes; each
+formula mutated in turn, which must change the samples of the scenes that
+hold it. `node tests/player/raster-glyphs.ts [--gpu] [cases]` compares
+advanced text with the glyph program. Its outlines have holes and slanted
+edges. It draws them under rotations, reflections and colour transforms,
+with each grid fit and both cutoff tables, as ink and as stencils.
+`node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
+known without a GPU: meshes whose triangles share edges cover each sample
+once, as the top-left rule read a sample at a time in whole numbers, and
+those a side of the target cuts do but within a sub-pixel unit and a half
+of an edge it cut; flat
+fills blend as whole-number source over; a draw halved is its samples
+halved; every draw is the same shaded sample by sample; a texture of one
+colour draws as its size of that colour's bytes; a draw that names one id
+as two textures is refused; a gradient's fill whose vertices lie at one
+place is that entry's colour, along a ramp and out from a focal point;
+masks and flat fills within the target are what a stencil kept here a
+sample at a time makes of them, to 255 masks deep and at counts that are
+not the masks pushed; opaque fills in layers nested at any depth are
+those fills cut to the layers' rectangles, and a layer never composited
+draws nothing;
+and malformed draws and layers, unbalanced, past the 4095 the kernel takes
+or past the memory, through the wrapper and
+as random words given to the module, are refused or drawn a band at a
+time without a trap. `node --test
+tests/unit/native-raster.test.ts` reads small cases, and `zig build test`
+runs `raster.zig`'s own.
 
 ## DXT encoding
 

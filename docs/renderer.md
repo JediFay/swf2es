@@ -565,6 +565,158 @@ surfaces draw on canvases of their own below the stage's for now; once
 they share the stage's context, the single state cache is what lets them
 compose with the display list without copies.
 
+### The CPU backend
+
+`CpuBackend` (`@swf2es/render/cpu`) executes the
+same commands on the CPU, for BitmapData's draws where there is no GPU or
+the script reads the result back. The [rasterizer design](cpu-raster.md)
+gives the arithmetic, memory limits and measurements.
+Each draw is set up once in native's raster kernel (`RasterKernel`,
+`@swf2es/native/render`) and drawn a band of the target at a time, which
+works SwiftShader's arithmetic: the view
+and unit the WebGL backend's `drawInto` sets for a draw's layer, each
+fill's geometry under its row, snapped where `SNAP` says, and the target
+halved from its samples as `drawSampled` halves it. It draws CLEAR
+and RUN of fills of one colour, of textures of their own, bitmaps and
+bitmap fills, and of gradients, under their rows' transforms and colour
+transforms: a texture read as SwiftShader's sampler reads it, nearest or
+smoothed, clamped, repeated or mirrored, and at the stage's pixel where a
+collapsed repeating fill's vertices say so (`TARGET_TEXEL`), by the
+`uStage` `drawInto` sets. A gradient's ramp, a line of the lines' texture
+on the GPU, is a texture of its own to the kernel, 256 texels by 1: built
+from its record by `rampOf` where it is one (`Textures.addRamp`), once for
+each time the record is set, the entries the GPU builds byte for byte. A
+linear gradient's fill reads it at its texels, a radial one's
+(`RADIAL_FILL`, the kernel's `RASTER_RADIAL`) at each sample's place out
+from the row's focal point, as the radial fill program finds it, in the
+same single floats.
+
+Advanced text uses the same quads, outlines and cutoff tables as WebGL.
+`GlyphInput` copies just the outlines the draw uses, once per outline.
+The kernel (`glyph.zig`) fits each pen to its grid, chooses the cutoffs by
+size and transformed colour and finds the signed distance to the outline
+at the centre of each Flash pixel. A stencil counts only covered samples,
+even when the ink is transparent. Masks, blend layers, held layers and
+filters use the same commands as WebGL.
+
+`supports` checks the frame's commands and sources. It excludes meshes
+outside masks, planes, geometry with depths, shader fills, shader
+filters and blends, a host's image, a kernel's floats and geometry
+whose arrays the GPU let go of after upload. A draw
+that asks more is drawn as nothing and counted (`unsupported`; one the
+kernel refuses, `refused`), for the caller to draw elsewhere or count. It
+refuses too what no view draws and the lines' texture would answer
+otherwise on the GPU: a line read on no line of its row's or on another's,
+smoothed, at the stage's pixel, or set to another size; a ramp's record of
+no stops or more than 16; and a textured entry whose row holds a focal
+point without `RADIAL_FILL`, which its run's other entries would decide
+the program of. An entry whose texture is gone draws nothing, as on the
+GPU.
+
+The CPU checks the size of every filtered layer before reading back any
+pixels. A distant shadow can make a layer much larger than the bitmap.
+The drawer refuses the draw if a layer exceeds 32,768 samples on a
+side, an output exceeds 32,767 pixels on a side, or the outputs held
+together reach 128 MiB, the size of the render arena. The drawer
+converts each output to RGBA in its own buffer and drops it at the end
+of the draw, even if a later layer fails.
+
+In a CPU-only view, the registry keeps a texture's pixels after use.
+Where the CPU shares a view with WebGL, only WebGL takes the registry
+lists. The CPU gets texture removals through `Textures.share` and checks
+the texture's generation and version on each draw. Changes include GPU
+draws, fills and copies. After upload, `Textures.read` borrows the
+texture's pixels from its owner for one CPU draw. `Paints` uses a weak
+reference to a bitmap's store and takes its texels as for an upload,
+including a readback for a newer GPU copy. It can rebuild a ramp from
+its stops and current colour transform. Device text supplies the current
+glyph page or the run's image. Host video frames have no pixel source.
+
+In the single-threaded kernel a matching texture in the wasm instance
+saves making the upload bytes again. The owner supplies them only on
+a cache miss. The instance can also keep up to 4 MiB of immutable
+geometry, keyed by handles that change even when a geometry id is
+reused. The per-draw transform and colour rows always travel with the
+draw. Both caches can give up space when a draw needs it. Texture
+copies and gradient ramps belong to one registry. Changing registries
+invalidates both, even if the ids and version numbers match.
+
+A snapshot that needs geometry released after upload removes all those
+ids, drops stage spans and walks and plans once more. A successful CPU
+draw holds the arrays for `RELEASE_FRAMES` after their last CPU use.
+The atlas retries release once the hold expires. If the CPU cannot take
+a planned draw, `trySnapshotArgb` returns null so the GPU can draw it.
+`tests/player/shared-draws.ts` exercises both directions in the same view.
+
+`snapshot` gives RGBA bytes as the interface says; `snapshotArgb`, which
+`Backend` has as optional and `RenderView.snapshot` takes where a backend
+has it, gives the kernel's premultiplied ARGB words, as BitmapData holds
+its pixels, with no swap there and back. It draws no stage frame (`execute` presents
+nothing), holds no texture a draw could be drawn into or read from, and is
+never lost or stale. Its texture limit
+is the kernel's 32768 samples a side unless its `textureLimit` option names
+a GPU's, as a view that draws on both passes, so that `drawAlone` takes the
+same samples whichever draws. It takes what the registries list as added
+and removed (unless `drainsRegistries` is false, for a view whose GPU
+backend takes them), reading each geometry's arrays from its registry as
+it draws. The kernel's instance is made by a draw and kept till `release`
+(or a draw far smaller than a large one before). `tests/unit/render/cpu-backend.test.ts` draws
+scene lists built by hand through it.
+
+### Drawing into a bitmap on the CPU
+
+A host without a canvas can use `cpuDrawer()` from
+`@swf2es/player/cpu`. It owns a `RenderView` over a `CpuBackend` and
+plans each draw as a WebGL view does. A draw using an unsupported
+command produces clear pixels. Device text needs a canvas, so in
+node the drawer omits it and draws the rest. Both count towards
+`unsupported`. A draw past the texture limit even at one sample a
+pixel, or one the kernel cannot take, counts towards `refused`.
+
+For plain source over, `drawInto` can composite directly in the raster
+instance. The kernel copies the destination rectangle into scratch
+space after setup, resolves each band and composites it with the same
+integer arithmetic as `drawBitmap`. It requests writable pixels only
+after finishing a draw with ink, so an empty draw leaves shared pixels
+shared. A draw of a bitmap into itself sees the store as it was before
+the draw. At most 4 MiB of destination pixels go into the instance.
+When there is no room, or a draw needs clipping at composition time,
+the player composites a snapshot. A colour transform or an outer blend
+mode other than normal also uses the snapshot.
+
+A host can pass `threads` from `nodeRasterThreads` or
+`webRasterThreads` to spread large draws across workers. They share
+the input and take independent bands, returning a snapshot. The
+default runs on the caller's thread. See [the thread measurements](cpu-raster.md#threads)
+for the cost of the extra instances and where the work pays off.
+
+With no stage frames, the player's frames reach it through `Drawer.frame`,
+once each frame played (`Player.tick`): each ends the view's registries'
+frame (`RenderView.endFrame`), so that what no draw used lately is let go
+of, and after 120 frames with no draw (its own `IDLE_FRAMES`, about 5
+seconds at 24 frames a second) its kernel's instance goes. The draw
+kernel's idle count (`bitmap/kernel.ts`) is the same number, but counts a
+host's `advance` calls, which may play several frames each. Calling
+`destroy()` on the CPU drawer stops the workers and releases the view,
+including its registries. A later draw starts a fresh view.
+
+### Automatic choice in WebGL views
+
+`drawer: "gpu"` is the default. With `drawer: "auto"`, the view
+loads a second backend for bitmap draws. The `drawerReady` promise
+reports whether it loaded. WebGL draws until then and handles any
+draw the CPU declines. It always draws the stage, including display-resolution
+copies of bitmaps.
+
+A snapshot already needs the pixels on the CPU. A plain source-over
+draw may keep them on the GPU until a script reads them. For the latter
+the view learns from readbacks and uploads, limiting CPU work by the
+cost of the fastest recent readback. The [choice and budget](cpu-raster.md#2-where-it-plugs-in)
+and [benchmark results](benchmarks.md#bitmap-draws-followed-by-a-read)
+describe when switching helps. The choice is opt-in because hardware
+GPUs vary in both speed and rounding. A checked view compares each CPU
+source to WebGL before composition. Use SwiftShader for this check.
+
 ## Alongside
 
 - **Filters and blend modes** are the passes the planner emits: blur,
@@ -577,7 +729,7 @@ compose with the display list without copies.
 - **Text** stays laid out by the player. The renderer sees glyph runs:
   Saffron's quads, or a device text texture.
 - **`BitmapData.draw`** plans a scene list into a render target with the
-  same planner and backend, so it draws as the stage does.
+  same planner as the stage. A WebGL or CPU backend draws the plan.
 - **Hit testing and bounds** are the player's own maths, never the
   renderer's.
 - **WebAssembly** (`@swf2es/native/render`, [its
@@ -604,15 +756,28 @@ compose with the display list without copies.
 
 ## Package
 
-`@swf2es/render` depends on `context3d` alone and knows nothing about
-AS3, timelines or display objects, as codegen knows nothing about the
-runtime. The player depends on it and feeds it scene lists. Like
-context3d, its core (scene list, registries, planner, command buffer)
-loads no DOM types, and its WebGL backend is a sub-path
-(`@swf2es/render/webgl`); `tests/unit/boundaries.test.ts` and
+`@swf2es/render` depends on `context3d`, and on `native` for its CPU
+backend alone, and knows nothing about AS3, timelines or display objects,
+as codegen knows nothing about the runtime. The player depends on it and
+feeds it scene lists. Like context3d, its core (scene list, registries,
+planner, command buffer) loads no DOM types, and its WebGL backend is a
+sub-path (`@swf2es/render/webgl`); so is its CPU backend
+(`@swf2es/render/cpu`), the only part that imports `native`, which loads
+no DOM or node types either; `tests/unit/boundaries.test.ts` and
 [architecture/overview.md](architecture/overview.md#packages) hold it to that.
 
 ## Measuring
+
+Use `node tests/player/bench.ts --readback 500 --drawer auto` to time
+repeated draws followed by reads. Compare with `--drawer gpu` and
+`--drawer cpu` on the same renderer. `--gpu` selects the machine's
+GPU. Run `node tests/player/bench.ts --readback 500 --node --threads 0,1,3,7 --digest`
+to compare the CPU drawer alone with the same draws on worker threads.
+For individual operations,
+`node tests/player/raster-bench.ts --before DIR --runs 7` alternates
+this checkout with a built checkout in `DIR` and compares pixel hashes.
+Use `filtered filtered4` to time a 512 × 512 square with a blur at one
+and four samples a side.
 
 Each change is judged by frame time, not by counts:
 

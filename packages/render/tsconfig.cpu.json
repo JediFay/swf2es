@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src/cpu",
+    "outDir": "dist/cpu",
+    "tsBuildInfoFile": "dist/cpu/.tsbuildinfo",
+    "types": [],
+    "lib": ["ES2022"]
+  },
+  "include": ["src/cpu"],
+  "references": [{ "path": "./tsconfig.core.json" }, { "path": "../native/tsconfig.json" }]
+}

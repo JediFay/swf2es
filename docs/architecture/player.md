@@ -74,6 +74,11 @@ and the player's paths in this document are relative to it:
   One job holds up to 32 million pixels or 256 sheets, counting copies.
   After `pnpm build`, run `node tests/web/printing.ts --serve` to print
   two sample pages or save them as a PDF.
+- `cpu/`: the CPU drawer (`@swf2es/player/cpu`, `cpuDrawer`): a
+  `RenderView` of no canvas over render's CPU backend, BitmapData's draws
+  of display objects for a host with no GPU. The same directory holds
+  the optional backend that a WebGL view loads with `drawer: "auto"`.
+  Only this directory imports `@swf2es/render/cpu`.
 - `scene/`: the view that drives `@swf2es/render` (`view.ts`,
   `RenderView`, `@swf2es/player/scene`: the display list's walk, its
   passes for `BitmapData.draw` and 3D objects, the canvas and its

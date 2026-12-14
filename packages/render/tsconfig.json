@@ -1,4 +1,8 @@
 {
   "files": [],
-  "references": [{ "path": "./tsconfig.core.json" }, { "path": "./tsconfig.webgl.json" }]
+  "references": [
+    { "path": "./tsconfig.core.json" },
+    { "path": "./tsconfig.webgl.json" },
+    { "path": "./tsconfig.cpu.json" }
+  ]
 }

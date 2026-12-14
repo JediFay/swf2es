@@ -10,6 +10,14 @@ planner and the WebGL 2 backend draw it. What follows is what the view
 works out from Flash's shapes; the layers, passes and draw calls are the
 renderer's.
 
+For `BitmapData.draw`, a view plans the object's subtree with the same
+geometry, rows and masks. The host can give the player a canvas-less
+view through `cpuDrawer()`. A WebGL view with `drawer: "auto"` can run
+a planned draw through a CPU backend of its own. Both backends in that
+view see the same resources. WebGL alone takes the registries' change
+lists. See [the renderer](../renderer.md#the-cpu-backend) for the commands
+the CPU can draw.
+
 A shape layer's fills are geometries of the renderer's, made once for
 the layer and shared by every instance that draws it (`scene/parts.ts`,
 `partsOf`), a
@@ -22,7 +30,10 @@ indices, unless it is small enough to merge (and, if its owner lets it
 go within fewer idle frames, as text's glyph quads, was drawn more than
 once), which keeps its arrays for a run's stream to stage
 (`renderer.md`, "Resources"); a loss found later, as Chrome flags one only a task after,
-rebuilds them. A view with no GPU backend, as in node, never lets go of
+rebuilds them. Each CPU draw renews a hold on the arrays it uses for
+three frames (`Geometries.hold`). A draw that finds released arrays
+rebuilds the missing geometries together and walks again after dropping
+the view's spans. A view with no GPU backend, as in node, never lets go of
 them. A reader that wants arrays let go of, the restore after a lost
 context or a CPU rasterizer alike, asks for them through one entry point,
 `Geometries.rebuild`: the geometry is removed, and its owner adds it

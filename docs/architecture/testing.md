@@ -168,6 +168,44 @@ the SWF is recorded by `--update` beside its frames, and the player's
 must match it line for line, as the conformance cases must match
 avmshell's.
 
+The same traces are checked in node, with no browser and no GPU
+(`tests/player/node.ts`): every traced case is built as `run.ts` builds
+it (`jobs.ts`) and played as the page plays it (`play.ts`, which the page
+shares), each frame left undrawn, its draws into bitmaps drawn on the CPU
+(`@swf2es/player/cpu`), and its trace held to Flash's. The cases whose
+traces need what node lacks are in `NOT_IN_NODE`. Four read device
+glyphs that need a canvas, and one waits for the audio host to report
+the end of a sound. These run too. When one starts passing it must
+come off the list.
+
+In Chrome the stage stays on WebGL. `run.ts --drawer` sets the test
+page's `?drawer` for `BitmapData.draw` of display objects.
+
+- `cpu` runs `CPU_CASES` against the Flash references. Any draw
+  the CPU omits or refuses fails the case.
+- `check` runs `CHECK_CASES`, every case that draws display objects
+  into bitmaps. `check-drawer.ts` takes both snapshots before changing
+  the destination, so a draw that samples its own store sees the same
+  source. The GPU's result is kept. The comparison on SwiftShader is
+  byte for byte outside filtered rectangles, with
+  [measured limits](../cpu-raster.md#5-correctness) inside them.
+  Every mismatch is reported. The first three mismatches of at most
+  262,144 pixels each also write both snapshots and a diff to
+  `out/<case>/draw-<n>.*`. Unsupported draws are counted separately.
+  Each case has a minimum number of comparisons in `check-floors.json`
+  that can only go up (`--update-floors`).
+- `auto` exercises the view's automatic choice. With
+  `SWF2ES_CHECKED=1`, every selected CPU draw is checked against WebGL.
+  `auto-drawer.ts` exercises readbacks, uploads, the budget, fallback
+  and context loss. `shared-draws.ts` draws on the CPU after the GPU
+  has released source arrays.
+
+All three modes run under `pnpm test`. Use `--all` for every case
+except known gaps. In CPU mode only `CPU_CASES` must have no omitted
+draws. Every run, including the default GPU shards, checks that
+membership of `CHECK_CASES` agrees with whether a case drew into a
+bitmap.
+
 CI (`.github/workflows/ci.yml`) runs `pnpm check`, the typecheck and the
 native binaries' rebuild in a job of its own, the compiler's (its Zig
 modules built again and held to their digests, and the generated code held

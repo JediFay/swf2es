@@ -41,7 +41,11 @@ const project = join(work, "project");
 after(() => rmSync(work, { recursive: true, force: true }));
 
 /** What importing them in node cannot show: a binary, and a module that refuses outside a worker. */
-const NOT_IMPORTED = new Set(["@swf2es/codegen/codegen.wasm", "@swf2es/player-hosts/node-worker"]);
+const NOT_IMPORTED = new Set([
+  "@swf2es/codegen/codegen.wasm",
+  "@swf2es/player-hosts/node-worker",
+  "@swf2es/player-hosts/node-raster-thread",
+]);
 
 interface Packed {
   /** Its folder under packages/. */
@@ -216,6 +220,23 @@ console.log(JSON.stringify(failures));`,
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "[]"), []);
   assert.ok(specifiers.length > 20, `${specifiers.length} export paths`);
+});
+
+test("the installed player's CPU drawer is made over render's CPU backend and native's kernels", () => {
+  const r = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { CpuDrawer, cpuDrawer } from "@swf2es/player/cpu";
+const drawer = cpuDrawer();
+console.log(drawer instanceof CpuDrawer, drawer.unsupported, drawer.refused, drawer.held);
+drawer.destroy();`,
+    ],
+    { cwd: project, encoding: "utf8" },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "true 0 0 false");
 });
 
 test("every source map of the installed packages finds its sources", () => {

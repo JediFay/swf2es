@@ -18,6 +18,7 @@
 // worker counts as loaded only once it answers a message the page posted
 // it when it was made.
 import type { WorkerHost } from "@swf2es/player";
+import type { RasterThreadHost } from "@swf2es/player/cpu";
 import type { ThreadStart } from "@swf2es/player/worker";
 
 export interface WebWorkerHostOptions {
@@ -249,6 +250,48 @@ export function webWorkerHost(options: WebWorkerHostOptions): WebWorkerHost {
           worker.terminate();
           return new Promise((resolve) => setTimeout(resolve, STOPPED_GRACE));
         },
+      };
+    },
+  };
+}
+
+/** The most threads webRasterThreads starts by default besides the page's, as nodeRasterThreads in node. */
+const RASTER_THREADS = 3;
+
+export interface WebRasterThreadsOptions {
+  /** The worker script: by default this package's dist/thread/'s web-raster-thread.js, as `url` above. */
+  url?: string | URL;
+  /** How many to start besides the page's thread: by default one fewer than its cores, RASTER_THREADS at most. */
+  threads?: number;
+  /** As RasterThreadHost has it. */
+  minSamples?: number;
+}
+
+/**
+ * Module Web Workers the CPU drawer draws a large draw's bands on, besides
+ * the page's thread (cpuDrawer's `threads`). They share memory with it,
+ * which a page has only where it is cross-origin isolated: elsewhere none
+ * starts, and the drawer draws on the page's thread alone, the same pixels.
+ */
+export function webRasterThreads(options: WebRasterThreadsOptions = {}): RasterThreadHost {
+  const url = options.url ?? new URL("./thread/player-hosts/web-raster-thread.js", import.meta.url);
+  const cores = (globalThis as { navigator?: { hardwareConcurrency?: number } }).navigator
+    ?.hardwareConcurrency;
+  const threads = options.threads ?? Math.min(Math.max((cores ?? 1) - 1, 0), RASTER_THREADS);
+  return {
+    threads,
+    minSamples: options.minSamples,
+    start(receive, failed) {
+      const worker = construct(url);
+      worker.onmessage = (event) => receive(event.data);
+      worker.onerror = (event) => {
+        event.preventDefault();
+        worker.terminate();
+        failed();
+      };
+      return {
+        post: (message) => worker.postMessage(message),
+        terminate: () => worker.terminate(),
       };
     },
   };

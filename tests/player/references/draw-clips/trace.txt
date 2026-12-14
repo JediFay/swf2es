@@ -1,0 +1,20 @@
+bounds (x=10, y=8, w=30, h=22) (x=-2, y=2, w=30, h=22)
+mask low d79a6d20 ffff0000 ffff7f7f ffffdf7f 0 0
+mask high d79a6d20
+mask through 552595a0 ffff0000 ffff7f7f ffffc000 ff204060
+nested low 969a980 0 ffc000c0 ffffdf7f 0 0
+nested high 969a980
+nested through 3be3c180 ff204060 ffc000c0 ff204060 ff204060
+scroll low 89374500 0 ff7fdf7f 0 0 0
+scroll high 89374500
+scroll through 789a3600 ffff0000 ff7fdf7f ff204060 ff204060
+scrolls low a4ec1f98 0 ffff7f7f ff7f7fff 0 0
+scrolls high a4ec1f98
+scrolls through fcb70078 ff204060 ffff7f7f ff204060 ff204060
+slices low 9f9e2000 ffe0e8f0 ffd02010 ffe0e8f0 ff203040 ff203040
+slices high 9f9e2000
+slices through 4bf7b000 ffe0e8f0 ffd02010 ffe0e8f0 ff204060
+sliced low 98b7b000 ffe0e8f0 ffe0e8f0 ffe0e8f0 0 0
+sliced high 98b7b000
+sliced through 56765c00 ffd02010 ffe0e8f0 ff204060 ff204060
+drawn

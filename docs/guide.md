@@ -356,6 +356,26 @@ drawing work; scales are capped at 4× and the default total budget is
 256 MiB. See [bitmap rendering details](architecture/bitmaps.md#bitmaps-at-the-displays-resolution)
 for eligibility, replay and lifetime limits.
 
+### Drawing into bitmaps
+
+A SWF that calls `BitmapData.draw` on a display object and then reads
+the pixels can spend much of its time waiting for WebGL. To let the
+player choose a CPU draw when it sees this pattern, set `drawer` before
+the first load.
+
+```js
+configure({ drawer: "auto" });
+```
+
+The web player waits for the optional module before starting playback.
+It uses WebGL if the module fails to load, if a draw needs a feature
+only WebGL provides, or if the draw is too large for the time saved on
+readback. The stage always uses WebGL. A SWF that mainly displays its
+bitmaps can run faster with the default `"gpu"`. The two paths can
+differ at edges on hardware GPUs. Even with software WebGL, filters
+can amplify rounding differences in nearly transparent pixels. See the
+[readback measurements](benchmarks.md#bitmap-draws-followed-by-a-read).
+
 ### Loading and lifecycle
 
 `load(url | bytes)` starts or replaces a movie. `ready` waits for the
@@ -602,6 +622,7 @@ interface Configuration {
   unmutePrompt?: boolean;
   performanceMeter?: boolean;
   bitmapResolution?: "stage" | "display";
+  drawer?: "gpu" | "auto";
   build?: string;
   fullScreen?: WindowFullScreen | null;
   air?: {
@@ -794,8 +815,8 @@ To draw the player, see `RenderView` (`@swf2es/player/scene`,
 
 `playInNode` (`@swf2es/player-hosts/node-play`) plays a SWF in node as a
 standalone player would: its scripts, timeline, timers, loads, sockets
-and Workers, frames played in real time at the SWF's frame rate, and
-nothing drawn.
+and Workers, frames played in real time at the SWF's frame rate,
+with no stage to display.
 
 ```ts
 import { playInNode } from "@swf2es/player-hosts/node-play";
@@ -928,9 +949,45 @@ for (let frame = 2; frame <= 10; frame++) {
 player.destroy();
 ```
 
-Without a renderer, nothing is drawn, and `BitmapData.draw` of a display
-object is not supported. The display list, scripts, timers, loads and
-sockets all run.
+### Drawing into bitmaps in node
+
+Use `cpuDrawer()` for a SWF that calls `BitmapData.draw` on display
+objects. It draws into the SWF's bitmaps without a browser or GPU.
+There is no stage image. Pass the drawer at startup so the first frame
+and the document class can use it.
+
+```ts
+import { cpuDrawer } from "@swf2es/player/cpu";
+import { playInNode } from "@swf2es/player-hosts/node-play";
+
+const drawer = cpuDrawer();
+try {
+  const play = playInNode("movie.swf", { drawer, frames: 60 });
+  await play.ready;
+  await play.exited;
+  console.log(drawer.unsupported, drawer.refused);
+} finally {
+  drawer.destroy();
+}
+```
+
+With a `Player` of your own, set `scripting.drawer` for ActionScript 3
+and `player.avm1.drawer` for AVM1 before calling `player.start()`.
+One drawer can serve both.
+
+The drawer handles shapes, bitmaps, gradients, embedded fonts including
+advanced text, masks, blend layers and filters. Device text needs a
+canvas and is left out in node. A draw that needs a mesh or shader the
+CPU cannot run gives a transparent image. Both count in `unsupported`.
+A draw beyond the rasterizer's size or memory limits counts in
+`refused`.
+
+For large bitmaps you can pass
+`cpuDrawer({ threads: nodeRasterThreads() })`, importing
+`nodeRasterThreads` from `@swf2es/player-hosts/node`. It divides the
+image into bands and starts up to three additional threads on demand.
+The default uses the calling thread alone. Call `drawer.destroy()`
+when finished to release its memory and threads.
 
 ## Declarations of a SWF's classes
 

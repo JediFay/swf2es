@@ -246,6 +246,8 @@ export interface Avm1Options {
   mixer?: SharedMixer;
   /** What keeps the quality of the AS3 player that loaded the movie, which _quality reads and sets; its own without one. */
   quality?: { quality: string };
+  /** A loaded movie draws and prints with the AS3 player's current renderer. */
+  drawing?: { drawer: Drawer | null };
   /**
    * fscommand's commands, as a plug-in passed them to its page. Without
    * one, "quit" stops the SWF after its frame, as a projector quits and
@@ -453,6 +455,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The quality, where no AS3 player that loaded the movie keeps it. */
   private ownQuality = "HIGH";
   private readonly sharedQuality: { quality: string } | null;
+  private readonly drawing: { drawer: Drawer | null };
   focusRect = true;
   soundBufferTime = 5;
   newInvalidBounds = false;
@@ -545,6 +548,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.parameters = options.parameters ?? {};
     this.localConnections = options.localConnections ?? new LocalConnections();
     this.sharedQuality = options.quality ?? null;
+    // A Loader may attach a movie before its host has a renderer.
+    this.drawing = options.drawing ?? { drawer: null };
     this.deferLocalTo = options.deferLocal ?? null;
     this.storage = options.storage ?? defaultStorage();
     this.net = new Avm1Net(
@@ -2000,8 +2005,14 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.unload(d);
   }
 
-  /** The host's renderer, which BitmapData's draw of a display object draws by; null where there is none. */
-  drawer: Drawer | null = null;
+  /** The host's renderer for BitmapData.draw and printing. */
+  get drawer(): Drawer | null {
+    return this.drawing.drawer;
+  }
+
+  set drawer(value: Drawer | null) {
+    this.drawing.drawer = value;
+  }
 
   /** The one focus of the AS3 host that loaded the movie, which its focus moves (input/avm1.ts). */
   focusHost: FocusHost | null = null;

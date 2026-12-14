@@ -1,9 +1,10 @@
 // Node's TCP and TLS transports for Socket and SecureSocket, each allowed as
 // the server's socket policy allows it and made to the address it was
-// judged at (node-network.ts), threads for
-// flash.system.Worker, and the process's memory for flash.system.System;
+// judged at (node-network.ts), threads for flash.system.Worker and the CPU drawer,
+// and the process's memory for flash.system.System;
 // imported only by hosts that opt in.
 import { connect } from "node:net";
+import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 import type {
   MemoryUsage,
@@ -12,6 +13,7 @@ import type {
   SocketTransport,
   WorkerHost,
 } from "@swf2es/player";
+import type { RasterThreadHost } from "@swf2es/player/cpu";
 import type { ThreadStart } from "@swf2es/player/worker";
 import { NodeNetwork, type NodeNetworkOptions } from "./node-network.js";
 import { tlsSocket, validCertificate } from "./tls.js";
@@ -189,6 +191,60 @@ export function nodeWorkerHost(options: { codegen: WebAssembly.Module }): Worker
       return {
         post: (message) => worker.postMessage(message),
         terminate: () => worker.terminate(),
+      };
+    },
+  };
+}
+
+/**
+ * The most threads nodeRasterThreads starts by default, besides the
+ * caller's: with them a draw of a character's size took 2.6 to 3.6 times
+ * less time for 12 to 23% more CPU, and with 7 3.3 to 5.4 times less for
+ * 37 to 112% more (docs/cpu-raster.md, "Threads").
+ */
+const RASTER_THREADS = 3;
+
+/**
+ * Worker threads the CPU drawer draws a large draw's bands on, besides the
+ * caller's (cpuDrawer's `threads`): by default one fewer than the cores
+ * node may use, RASTER_THREADS at most; `minSamples` as RasterThreadHost
+ * has it. They do not keep node running, and end as the drawer is
+ * destroyed.
+ */
+export function nodeRasterThreads(
+  options: { threads?: number; minSamples?: number } = {},
+): RasterThreadHost {
+  const threads =
+    options.threads ?? Math.min(Math.max(availableParallelism() - 1, 0), RASTER_THREADS);
+  return {
+    threads,
+    minSamples: options.minSamples,
+    start(receive, failed) {
+      // A file worker cannot inherit the input type of stdin or eval. In
+      // that case import the file from a module string, keeping the host's
+      // other options (some, including V8 flags, cannot be passed explicitly).
+      const file = new URL("./node-raster-thread.js", import.meta.url);
+      const typed =
+        process.execArgv.some((arg) => /^--input[-_]type(?:=|$)/.test(arg)) ||
+        /--input[-_]type/.test(process.env.NODE_OPTIONS ?? "");
+      const worker = new Worker(
+        typed
+          ? new URL(`data:text/javascript,import ${encodeURIComponent(JSON.stringify(file.href))}`)
+          : file,
+      );
+      worker.on("message", (message) => {
+        // Listening refs the port. Keep it alive through the answer to PING, even
+        // when awaiting startThreads is all that the caller has left to do.
+        if (message === "ready") {
+          worker.unref();
+        }
+        receive(message);
+      });
+      worker.on("error", failed);
+      worker.on("exit", failed);
+      return {
+        post: (message) => worker.postMessage(message),
+        terminate: () => void worker.terminate(),
       };
     },
   };
