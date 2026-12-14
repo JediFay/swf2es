@@ -70,6 +70,7 @@ export type CopyOp =
   | { op: "palette"; tables: readonly [Uint32Array, Uint32Array, Uint32Array, Uint32Array] }
   | {
       op: "matrix";
+      sourceTransparent?: boolean;
       matrix: readonly number[];
       near: PixelRegion | null;
       empty: number;
@@ -290,9 +291,9 @@ export function copyRows(
         params.setUint32(48, near?.width ?? 0, true);
         params.setUint32(52, near?.height ?? 0, true);
         params.setUint32(56, op.empty >>> 0, true);
-        params.setUint32(60, 0, true);
+        params.setUint32(60, Number(op.sourceTransparent !== false), true);
         for (let k = 0; k < 20; k++) {
-          params.setFloat64(64 + k * 8, op.matrix[k], true);
+          params.setFloat64(64 + k * 8, Math.fround(op.matrix[k] || 0), true);
         }
 
         ok = wasm.matrixPixels(at);

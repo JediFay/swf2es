@@ -466,41 +466,18 @@ function intersect(p: PixelRect, q: PixelRect): PixelRect | null {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
 }
 
-/** The bounds of the pixels of `rect` of the source that are not transparent: null for none. */
-function contentOf(source: BitmapStore, rect: PixelRect): PixelRect | null {
-  const area = intersect(rect, { x: 0, y: 0, width: source.width, height: source.height });
-  if (!area) {
-    return null;
+/** The matrix's offset as a byte. A tie goes to the even integer. */
+function biasByte(x: number): number {
+  const v = Math.fround(x);
+  if (!(v > 0 && v < 2147483648)) {
+    return 0;
   }
 
-  const pixels = source.pixels;
-  let x0 = Number.POSITIVE_INFINITY;
-  let y0 = Number.POSITIVE_INFINITY;
-  let x1 = -1;
-  let y1 = -1;
-  for (let y = area.y; y < area.y + area.height; y++) {
-    for (let x = area.x; x < area.x + area.width; x++) {
-      if (pixels[y * source.width + x] >>> 24) {
-        x0 = Math.min(x0, x);
-        y0 = Math.min(y0, y);
-        x1 = Math.max(x1, x);
-        y1 = Math.max(y1, y);
-      }
-    }
-  }
-
-  return x1 < 0 ? null : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+  const n = Math.round(v);
+  return Math.min(255, v === n - 0.5 ? n & ~1 : n);
 }
 
-/**
- * A colour matrix of each pixel's straight colour, rounded, into `dest`.
- * adl maps the pixels about what the source has, its bounds and one more
- * each way, one by one, their colour premultiplied by the new alpha and
- * truncated; the rest of the rect it fills with the map of a transparent
- * pixel, written as the store premultiplies it. Of the rect, only what
- * lies within the source is written, the point moved with the clip, as a
- * copy's is.
- */
+/** Clip both ends before grouping the row into fours (pixels.zig). */
 function colorMatrix(
   dest: BitmapStore,
   source: BitmapStore,
@@ -517,41 +494,32 @@ function colorMatrix(
     return;
   }
 
-  // The map of a transparent pixel, each channel clamped and rounded.
-  const [er, eg, eb, ea] = [0, 1, 2, 3].map((row) => {
-    const v =
-      m[row * 5] * 0 +
-      m[row * 5 + 1] * 0 +
-      m[row * 5 + 2] * 0 +
-      m[row * 5 + 3] * 0 +
-      m[row * 5 + 4];
-    return Math.max(0, Math.min(255, Math.round(Number.isNaN(v) ? 0 : v)));
-  });
-  const empty = dest.premultiplied(((ea << 24) | (er << 16) | (eg << 8) | eb) >>> 0);
-
-  // What the source has, and one more each way.
-  const content = contentOf(source, area);
-  const near = content && {
-    x: content.x - 1,
-    y: content.y - 1,
-    width: content.width + 2,
-    height: content.height + 2,
-  };
-  // Rows down, each in fours from its start, a four read whole before it is
-  // written, the rest one by one: in place, a move right repeats what the
-  // fours before wrote, as 480 rows under adl show (pixels.zig).
+  // A pair of clear pixels (or one in the tail) takes the constant
+  // fill. adl adds the green offset to red here, leaving green zero.
+  const red = (biasByte(m[4]) + biasByte(m[9])) & 255;
+  const empty = dest.premultiplied((biasByte(m[19]) << 24) | (red << 16) | biasByte(m[14]));
   const into = dest.pixels;
   bitmapKernel()?.copy(
     into,
     dest.width,
-    source.pixels,
+    source.readable,
     source.width,
     { x: shown.x + mx, y: shown.y + my, width: shown.width, height: shown.height },
     shown.x,
     shown.y,
     dest.transparent,
-    { op: "matrix", matrix: m, near, empty },
+    { op: "matrix", matrix: m, sourceTransparent: source.transparent, near: shown, empty },
   );
+
+  // The identity matrix copies the stored alpha, even on an opaque destination.
+  if (
+    !dest.transparent &&
+    (source.transparent || source.holdsAlpha) &&
+    m.every((v, k) => Math.fround(v || 0) === (k % 6 === 0 ? 1 : 0))
+  ) {
+    dest.holdsAlpha = true;
+  }
+
   dest.changed();
 }
 

@@ -422,41 +422,17 @@ function intersect(p: PixelRect, q: PixelRect): PixelRect | null {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
 }
 
-/** The bounds of the pixels of `rect` of the source that are not transparent: null for none. */
-function contentOf(source: BitmapStore, rect: PixelRect): PixelRect | null {
-  const area = intersect(rect, { x: 0, y: 0, width: source.width, height: source.height });
-  if (!area) {
-    return null;
-  }
-
-  const pixels = source.pixels;
-  let x0 = Number.POSITIVE_INFINITY;
-  let y0 = Number.POSITIVE_INFINITY;
-  let x1 = -1;
-  let y1 = -1;
-  for (let y = area.y; y < area.y + area.height; y++) {
-    for (let x = area.x; x < area.x + area.width; x++) {
-      if (pixels[y * source.width + x] >>> 24) {
-        x0 = Math.min(x0, x);
-        y0 = Math.min(y0, y);
-        x1 = Math.max(x1, x);
-        y1 = Math.max(y1, y);
-      }
-    }
-  }
-
-  return x1 < 0 ? null : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+function nearest(value: number): number {
+  const down = Math.floor(value);
+  return value === down + 0.5 && down % 2 === 0 ? down : Math.round(value);
 }
 
-/**
- * A colour matrix of each pixel's straight colour, rounded, into `dest`.
- * adl maps the pixels about what the source has, its bounds and one more
- * each way, one by one, their colour premultiplied by the new alpha and
- * truncated; the rest of the rect it fills with the map of a transparent
- * pixel, written as the store premultiplies it. Of the rect, only what
- * lies within the source is written, the point moved with the clip, as a
- * copy's is.
- */
+function matrixByte(value: number): number {
+  const n = nearest(value);
+  return n > 0 && n < 2147483648 ? Math.min(255, n) : 0;
+}
+
+/** Scalar model of the three precisions in adl's ColorMatrixFilter. */
 export function colorMatrixReference(
   dest: BitmapStore,
   source: BitmapStore,
@@ -473,80 +449,80 @@ export function colorMatrixReference(
     return;
   }
 
-  // The map of straight (r, g, b, a) into `mapped`, each clamped and rounded.
-  const mapped = [0, 0, 0, 0];
-  const map = (cr: number, cg: number, cb: number, ca: number) => {
-    for (let row = 0; row < 4; row++) {
-      const v =
-        m[row * 5] * cr +
-        m[row * 5 + 1] * cg +
-        m[row * 5 + 2] * cb +
-        m[row * 5 + 3] * ca +
-        m[row * 5 + 4];
-      mapped[row] = Math.max(0, Math.min(255, Math.round(Number.isNaN(v) ? 0 : v)));
+  const values = m.map((x) => Math.fround(x || 0));
+  const identity = values.every((v, k) => v === (k % 6 === 0 ? 1 : 0));
+  const rows = [0, 5, 10, 15].map((k) => values.slice(k, k + 5));
+  const fixed = rows.every((row) =>
+    [1, -1].every(
+      (sign) =>
+        row.reduce(
+          (sum, v, k) => Math.fround(sum + Math.max(0, v * sign) * (k === 4 ? 4 : 2048)),
+          0,
+        ) <= 32000,
+    ),
+  );
+  const offsets = rows.map((r) => matrixByte(r[4]));
+  const empty = dest.premultiplied(
+    (offsets[3] << 24) | (((offsets[0] + offsets[1]) & 255) << 16) | offsets[2],
+  );
+
+  const pixel = (p: number, paired: number): number => {
+    if (identity) {
+      return p;
     }
 
-    return mapped;
-  };
-  const [er, eg, eb, ea] = map(0, 0, 0, 0);
-  const empty = dest.premultiplied(((ea << 24) | (er << 16) | (eg << 8) | eb) >>> 0);
-
-  // What the source has, and one more each way.
-  const content = contentOf(source, area);
-  const near = content && {
-    x: content.x - 1,
-    y: content.y - 1,
-    width: content.width + 2,
-    height: content.height + 2,
-  };
-  const from = source.pixels;
-  const into = dest.pixels;
-  const opaque = dest.transparent ? 0 : 0xff000000;
-  const pixel = (x: number, y: number): number => {
-    if (
-      !near ||
-      x < near.x ||
-      y < near.y ||
-      x >= near.x + near.width ||
-      y >= near.y + near.height
-    ) {
+    const a = p >>> 24;
+    if (source.transparent && a === 0 && paired <= 0) {
       return empty;
     }
 
-    const p = from[y * source.width + x];
-    const a = p >>> 24;
-    const s = a > 0 ? 255 / a : 0;
-    const [nr, ng, nb, na] = map(
-      ((p >>> 16) & 0xff) * s,
-      ((p >>> 8) & 0xff) * s,
-      (p & 0xff) * s,
-      a,
-    );
-    return (
-      ((na << 24) |
-        (Math.floor((nr * na) / 255) << 16) |
-        (Math.floor((ng * na) / 255) << 8) |
-        Math.floor((nb * na) / 255)) >>>
-      0
-    );
+    // Only the four-wide path keeps fractions of a straight channel.
+    const extra = source.transparent && paired !== -1 && (paired < 255 || a < 255);
+    const straight = source.transparent && !extra ? unmultiply(p) : p;
+    const channels = [16, 8, 0, 24].map((shift) => {
+      const c = (straight >>> shift) & 255;
+      if (!extra) {
+        return c;
+      }
+
+      const scale = shift === 24 ? 256 : a === 0 ? 0 : Math.floor(65280 / a);
+      return Math.floor((c * scale + 127) / 2) / 128;
+    });
+    const [r, g, b, na] = rows.map((row) => {
+      if (!fixed) {
+        return matrixByte(channels.reduce((n, c, k) => n + c * row[k], row[4]));
+      }
+
+      let quarters = nearest(row[4] * 4);
+      for (let k = 0; k < channels.length; k++) {
+        quarters += Math.floor((channels[k] * nearest(row[k] * 2048)) / 512);
+      }
+
+      return Math.max(0, Math.min(255, Math.round(quarters / 4)));
+    });
+    if (!fixed) {
+      return dest.premultiplied((na << 24) | (r << 16) | (g << 8) | b);
+    }
+
+    const alpha = dest.transparent ? na : 255;
+    const scale = (c: number) => Math.floor((c * alpha) / 255);
+    return ((alpha << 24) | (scale(r) << 16) | (scale(g) << 8) | scale(b)) >>> 0;
   };
 
-  // Rows down, each in fours from its start, a four read whole before it is
-  // written, the rest one by one: in place, a move right repeats what the
-  // fours before wrote, as 480 rows under adl show.
-  const four = [0, 0, 0, 0];
+  const into = dest.pixels;
+  const from = source.readable;
   const end = shown.x + shown.width;
   for (let y = shown.y; y < shown.y + shown.height; y++) {
-    const row = (y + my) * dest.width + mx;
     for (let x = shown.x; x < end; ) {
-      const n = end - x >= 4 ? 4 : 1;
+      const n = fixed && end - x >= 4 ? 4 : 1;
+      const i = y * source.width + x;
+      const group = from.slice(i, i + n);
       for (let k = 0; k < n; k++) {
-        four[k] = pixel(x + k, y);
+        const partner = n === 4 ? group[k ^ 1] >>> 24 : -1;
+        into[(y + my) * dest.width + x + mx + k] = pixel(group[k], partner);
       }
 
-      for (let k = 0; k < n; k++, x++) {
-        into[row + x] = (four[k] | opaque) >>> 0;
-      }
+      x += n;
     }
   }
 

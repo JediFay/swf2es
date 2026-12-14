@@ -461,6 +461,34 @@ test("colorTransform transforms as the reference does, whatever the multipliers"
   }
 });
 
+test("a colour matrix rounds pairs and a row's tail as adl does", () => {
+  const src = new BitmapStore(5, 1, true, 0x809a35bb);
+  const rect = { x: 0, y: 0, width: 5, height: 1 };
+  const filter = {
+    ...filterDefaults("colorMatrix"),
+    matrix: [0.7, 0, 0, 0, 2, 0, 0.6, 0, 0, 4, 0, 0, 1, 0, 5, 0, 0, 0, 0.4, 71],
+  };
+  const dest = new BitmapStore(5, 1, true, 0);
+  applyFilter(dest, src, rect, 0, 0, filter);
+  assert.deepEqual(dest.pixels, new Uint32Array(5).fill(0x7a34115c).fill(0x7a34115b, 4));
+
+  const opaque = new BitmapStore(5, 1, false, 0);
+  applyFilter(opaque, src, rect, 0, 0, filter);
+  assert.deepEqual(opaque.pixels, new Uint32Array(5).fill(0xff6e25c1).fill(0xff6d24c0, 4));
+  applyFilter(opaque, src, rect, 0, 0, filterDefaults("colorMatrix"));
+  assert.deepEqual(opaque.pixels, src.readable);
+  assert.equal(opaque.holdsAlpha, true);
+
+  // The second pixel is clear but paired with colour. Only the next
+  // pair and the last pixel take the matrix's constant fill.
+  src.fillRect({ x: 1, y: 0, width: 4, height: 1 }, 0);
+  applyFilter(dest, src, rect, 0, 0, filter);
+  assert.deepEqual(
+    dest.pixels,
+    Uint32Array.of(0x7a34115c, 0x47000101, 0x47020001, 0x47020001, 0x47020001),
+  );
+});
+
 test("a colour matrix filter maps as the reference does, onto its own bitmap too", () => {
   const r = random(9);
   for (let k = 0; k < 800; k++) {
@@ -468,7 +496,7 @@ test("a colour matrix filter maps as the reference does, onto its own bitmap too
     const h = 1 + Math.floor(r() * 24);
     const same = r() < 0.4;
     const { source, dest, source2, dest2 } = pairs(r, w, h, same);
-    // Mostly clear pixels round some content, as near and empty matter there.
+    // Mix clear pairs, clear pixels beside colour, and short row tails.
     if (r() < 0.5) {
       for (let i = 0; i < source.pixels.length; i++) {
         if (r() < 0.7) {
