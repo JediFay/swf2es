@@ -222,28 +222,55 @@ empty source. An invalid quality raises ArgumentError 2004 and an
 invalid blend mode raises 2008. A BitmapData draw has no blend shader,
 so `shader` draws like `normal`.
 
-`draw` and `drawWithQuality` take one of two paths. A
-BitmapData or a Bitmap drawn is composited on the CPU, by `drawBitmap`
-in `bitmap/composite.ts`: through the matrix by the inverse of each destination
-pixel's centre, nearest or bilinear as `smoothing` asks, the colour
-transform of the draw, then the blend mode (normal,
-`alpha`, `erase`, `multiply`, `screen`, `lighten`, `darken`,
-`difference`, `add`, `subtract`, `invert`, `overlay`, `hardlight`), all clipped
-to `clipRect` and the bitmap. For any other display object the host sets a
-`drawer`
-before the document class is constructed. It renders the object's
-subtree through the matrix. WebGL can composite directly onto the
-store's texture or read a snapshot back synchronously for the player
-to composite. A CPU drawer (`@swf2es/player/cpu`) produces the same
-premultiplied ARGB layout as the store, including in node.
+A `BitmapData` or `Bitmap` source goes straight to `drawBitmap` in
+`bitmap/composite.ts`. It uses the CPU and clips the projected outline
+to the destination and `clipRect`. Other display objects use the
+host's `drawer` to render the subtree through the matrix. WebGL can
+composite onto the store's texture or return a snapshot for the player
+to composite. A CPU drawer (`@swf2es/player/cpu`) can supply the same
+premultiplied ARGB layout, including in node.
 
-For a turned or skewed bitmap the native module bounds two spans
-per row. Pixels in the inner span have all 16 samples inside. Pixels
-outside the outer span have none. It tests the rest exactly, falling
-back to the whole row for poorly conditioned matrices. Smoothing
-interpolates four channels in parallel at double precision, clamping
-at the edges of the available source rows. It retains the half bit
-until rounding each channel.
+### Bitmap sampling
+
+The outline and the image use different grids. `bitmap/draw-grid.ts`
+projects the corners through twips and rounds them to subpixels.
+The number of samples per side is 1 at low quality, 2 at medium,
+4 at high and best, and 8 or 16 for the corresponding explicit grids.
+Each subpixel scanline intersects the outline at its upper edge.
+Intersections round to the nearest subpixel with ties going to even.
+A row has a span of covered pixels and, within it, a span where every
+sample lies inside and every tap is available. The interior needs no
+per-pixel coverage or clamp checks.
+
+The inverse uses 16.16 steps. For each axis, offset the first sample by
+half the length of its step vector and account for a reversed direction.
+A `Bitmap` brings its own `pixelSnapping` and `smoothing`. With automatic
+snapping a near-unit translation can land on whole pixels. With
+`never` the outline can retain a partial edge even when the image
+itself samples whole pixels. A transparent `Bitmap` of up to 262,144
+pixels can cache a clear-border test on its data. A later write
+preserves the decision and a clone gets a fresh test.
+
+From SWF 15 on, and for a `Bitmap` even earlier, a reduction can use
+halved images while both dimensions divide evenly and both rows and
+columns of the inverse span at least two source pixels. A small clip
+can build only the window it needs. Smoothing uses fixed-point weights.
+Complete groups can interpolate in two passes, with a different
+rounding order for the tail. At best quality a reduction can average
+more than four taps. Edge samples discard missing taps. Interior samples
+can repeat the final row or column, so the sampler counts repeated
+texels together even for a very large footprint.
+
+For normal blending between separate stores the native `DrawKernel`
+stages only the source rows it needs and the destination area.
+`draw.zig` interpolates pairs of pixels together. The JS path handles
+overlap, other blends, linear-light edges and cases the kernel declines.
+Both paths use the same subpixel outline, inverse and colour arithmetic.
+The player retains up to 8,192 columns of numeric scratch between draws
+and clears references to both stores on return. A nested draw during a
+texture read gets its own scratch.
+
+### Display object snapshots
 
 The snapshot renders only the object's bounds through
 the matrix, a pixel wider and as far as its filters and those of what it
@@ -279,26 +306,34 @@ pixel covered in part, 24 off; and a convolution, whose taps are texels,
 read samples for pixels, 120 off. A draw followed at the display's
 resolution (below) filters as the stage shown that much larger does.
 
-Each rule of a draw is Flash's
-as the `draw-bitmaps` and `draw-objects` cases trace and draw it under
-adl: a destination pixel takes the source pixel under its centre,
-clamped to the source's edges; the translation is snapped down to
-quarter pixels before rasterising, which the 4 × 4 coverage reads exactly
-(a move of 0.49 covers three quarters of the left edge pixels); `normal`
-is the store's source-over; a Bitmap draws as its data, its own transform
-ignored, as any source's is, and its own colour transform too, though
-not its filters (`filtered-colors`); a BitmapData drawn into itself goes a row
-at a time, top down, every pixel of the row read before one is written,
-so a move right keeps the pixels and a move down smears rows, while
-through a Bitmap of itself it goes in plain scan order and smears both
-ways; `alpha` and `erase` do nothing to a bitmap
-drawn, which has no layer; `invert` ignores the source's colour; a fill's
-alpha is a byte floored, 0.5 being 127, on the stage as in a draw. The
-other blend modes combine their products in 255ths and floor just
-once per channel. When overlay or hardlight chooses its high branch,
-an exact multiple of 255 gives the preceding integer. For instance
-overlay of white on white gives 254 in every colour channel. A draw
-of a layer on the stage has its own compositing path.
+### Compositing and overlap
+
+A bitmap draw applies the colour transform to the sampled row,
+including the distinction between complete groups and scalar tails in
+`colorTransform`. A snapshot of a display object takes a layer tint
+instead. At a partial edge `normal` scales the source by coverage and
+composites it over the destination. Other modes blend at full coverage
+first, then composite the covered part of that result. The linear
+quality modes of a `Bitmap` resolve partial coverage in linear light.
+`alpha` and `erase` use the source layer as a mask. With bare
+`BitmapData` there is no such layer. A fully covered pixel stays as it
+was, while the partially covered edge still resolves over the destination.
+
+When a bitmap draws into its own data, a later read can see an earlier
+write. Rows advance from top to bottom. Within a row the amount read in
+advance depends on the source, blend, smoothing and alignment. For
+example, a small opaque `BitmapData` shifted right one pixel can repeat
+its leftmost pixel across the row. On a longer row an aligned block of
+sixteen source pixels can move together. `bitmap/draw-row.ts` keeps this
+order separate from the actual sampling. Some transformed self-draws
+still differ from AIR.
+
+`invert` ignores the source's colour. The other blend modes combine
+their products in 255ths and floor once per channel. When overlay or
+hardlight chooses its high branch, an exact multiple of 255 gives the
+preceding integer. For instance overlay of white on white gives 254
+in every colour channel. A draw of a layer on the stage has its own
+compositing path.
 
 ## Bitmaps on the GPU
 

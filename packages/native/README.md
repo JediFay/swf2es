@@ -6,7 +6,7 @@ swf2es's WebAssembly modules, built with the repository's pinned Zig:
   wrapper over an instance of its own: double-precision libtess2 fill
   tessellation (`Tessellator`), a shape layer's lines built in one call
   (`LineBuilder`), BitmapData's filters and pixel operations (`BitmapKernel`),
-  whole-level DXT1/DXT5 texture encoding (`DxtEncoder`), and triangles
+  normal-mode bitmap draws (`DrawKernel`), whole-level DXT1/DXT5 texture encoding (`DxtEncoder`), and triangles
   rasterized as the GPU draws them into a BitmapData (`RasterKernel`).
 - `@swf2es/native/compress`: synchronous zlib and LZMA, and the PNG and
   JPEG encoders' passes over a bitmap.
@@ -84,6 +84,16 @@ clipping and plane setup translated from SwiftShader
 (`src/render/raster.zig`), under the Apache License 2.0.
 
 ## bitmap
+
+`DrawKernel` composites one bitmap into another in normal mode. Fill
+the object returned by `DrawKernel.job()` for each draw. Whole-pixel
+moves take `tx` and `ty`. Other draws need the four projected corners
+in subpixels, the number of samples per side and the 16.16 inverse from
+integer destination coordinates to source samples. `draw()` stages the
+input rows and the destination rectangle. On `"written"`, call
+`writeBack()` before the next draw to copy the result. On `"refused"`,
+the caller can draw the entire rectangle itself. Neither a refusal nor
+`"untouched"` changes the destination.
 
 `BitmapKernel` is BitmapData's CPU filters: `convolve()` a convolution
 (`src/render/convolve.zig`), `blur()` a blur, and `layer()` a glow, a
