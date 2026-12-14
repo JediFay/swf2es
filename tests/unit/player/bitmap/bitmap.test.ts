@@ -797,7 +797,7 @@ function randomStore(next: () => number, w: number, h: number, transparent: bool
   return store;
 }
 
-test("a store made of one colour makes its pixels only as they are first read or written", () => {
+test("a store of one colour makes its array only when it needs individual pixels", () => {
   for (const [transparent, fill, pixel] of [
     [true, 0x80402010, 0x80201008],
     [true, 0, 0],
@@ -815,8 +815,10 @@ test("a store made of one colour makes its pixels only as they are first read or
     const value = transparent ? unmultiply(pixel) : pixel;
     assert.equal(store.getPixel32(2, 1), value, label);
     assert.equal(store.getPixel(0, 0), value & 0xffffff, label);
-    assert.equal(store.solidPixel, null, label);
+    assert.equal(store.solidPixel, pixel, label);
+    assert.equal(store.lastRead, store.version, label);
     assert.deepEqual(store.pixels, all(pixel), label);
+    assert.equal(store.solidPixel, null, label);
 
     // Written.
     store = fresh();
@@ -881,6 +883,33 @@ test("a store made of one colour makes its pixels only as they are first read or
     const clone = store.clone();
     assert.deepEqual([clone.solidPixel, clone.pixels], [null, gpu], label);
     assert.deepEqual([store.solidPixel, store.pixels], [null, gpu], label);
+  }
+});
+
+test("full fills stay lazy across pixel reads and update an array already given out", () => {
+  const full = { x: -1, y: -2, width: 4, height: 5 };
+  for (const transparent of [true, false]) {
+    const store = new BitmapStore(3, 2, transparent, 0xff123456);
+    const partial = { x: 1, y: 1, width: 2, height: 1 };
+    for (const color of [0, 0x80402010, 0x00ffffff, 0xff336699]) {
+      const before = store.version;
+      store.fillRect(full, color);
+      const pixel = store.premultiplied(color);
+      assert.equal(store.version, before + 1);
+      assert.equal(store.getPixel32(2, 1), store.unmultiplied(pixel));
+      assert.equal(store.getPixel32(3, 1), 0);
+      assert.equal(store.lastRead, store.version);
+      assert.equal(store.solidPixel, pixel);
+      assert.equal(store.clone().solidPixel, pixel);
+    }
+
+    store.fillRect(partial, 0xffabcdef);
+    const pixels = store.readable;
+    assert.deepEqual(pixels, new Uint32Array(6).fill(0xff336699).fill(0xffabcdef, 4));
+    store.fillRect(full, 0x80336699);
+    assert.equal(store.solidPixel, null);
+    assert.equal(store.readable, pixels);
+    assert.deepEqual(pixels, new Uint32Array(6).fill(store.premultiplied(0x80336699)));
   }
 });
 

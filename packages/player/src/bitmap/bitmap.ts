@@ -352,11 +352,9 @@ export class BitmapStore {
     | null = null;
   private cpu: Uint32Array;
   /**
-   * The premultiplied pixel every pixel of a store is as made of one colour,
-   * while nothing wrote or read its pixels, which are not made till then
-   * (`readable`): its texture is cleared to it rather than uploaded, and a
-   * store drawn into on the GPU and read back never makes them. Null once
-   * they are made.
+   * A new store's premultiplied colour until something needs its pixel array.
+   * A full fill can replace the colour and a single pixel can be read from it.
+   * Once the array is made, a caller may keep it across a fill.
    */
   private solid: number | null = null;
   /**
@@ -453,10 +451,9 @@ export class BitmapStore {
   }
 
   /**
-   * The premultiplied pixel every pixel is, for a store made of one colour
-   * whose pixels nothing has made since (`solid`); else null. Null too
-   * while a GPU copy is newer: a renderer that made no texture of it yet
-   * must take the drawing, not the fill.
+   * The current premultiplied colour while the pixels are still unmade.
+   * A newer GPU copy takes precedence over that colour, even for a renderer
+   * that has yet to make a texture of its own.
    */
   get solidPixel(): number | null {
     return this.gpuNewer ? null : this.solid;
@@ -691,6 +688,12 @@ export class BitmapStore {
       return 0;
     }
 
+    const solid = this.solidPixel;
+    if (solid !== null) {
+      this.lastRead = this.version;
+      return this.unmultiplied(solid);
+    }
+
     return this.unmultiplied(this.readable[y * this.width + x]);
   }
 
@@ -765,8 +768,10 @@ export class BitmapStore {
     const pixel = this.premultiplied(argb);
     const before = this.version;
     const fullFill = c.width === this.width && c.height === this.height ? pixel : null;
-    // The GPU's copy filled only where it is newer: no closure made for a fill on the CPU.
-    if (!this.gpuNewer || !this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
+    if (fullFill !== null && this.solidPixel !== null) {
+      this.solid = pixel;
+      this.changed();
+    } else if (!this.gpuNewer || !this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
       const pixels = this.pixels;
       const width = this.width;
       if (c.width === width) {
