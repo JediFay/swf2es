@@ -108,6 +108,32 @@ test("a transparent border is remembered across writes on the same data but chec
   assert.equal(sample(src.clone()), 0x9e1b264c);
 });
 
+test("whole-pixel moves clip to the exact width and height even past single precision", (t) => {
+  const red = new BitmapStore(1, 1, true, 0xffff0000);
+  const side = 2 ** 24 + 1;
+  const pixels = new Uint32Array(side);
+  const move = (src: BitmapStore, tx: number, ty: number) => {
+    const dest = new BitmapStore(1, 1, true, 0xff123456);
+    const m = { a: 1, b: 0, c: 0, d: 1, tx, ty };
+    drawBitmap(dest, src, m, null, "layer", null, false, true, null, 18);
+
+    return dest;
+  };
+  // The earlier draw leaves a red pixel in the reusable row.
+  assert.equal(move(red, 0, 0).readable[0], 0xffff0000);
+  for (const [w, h] of [
+    [side, 1],
+    [1, side],
+  ]) {
+    const src = new BitmapStore(w, h, true, 0, pixels);
+    const read = t.mock.getter(src, "drawable");
+    const dest = move(src, w === side ? -w : 0, h === side ? -h : 0);
+    assert.equal(dest.version, 0);
+    assert.equal(dest.readable[0], 0xff123456);
+    assert.equal(read.mock.callCount(), 0);
+  }
+});
+
 test("a direct shift over itself reads ahead from the first aligned source column", () => {
   const src = new BitmapStore(21, 4, false, 0);
   const m = { a: 1, b: 0, c: 0, d: 1, tx: 1, ty: 0 };

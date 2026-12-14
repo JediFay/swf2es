@@ -113,7 +113,7 @@ export function drawBitmap(
 ): void {
   const code = MODES.get(mode);
 
-  if (code === undefined) {
+  if (code === undefined || source.disposed || store.disposed) {
     return;
   }
 

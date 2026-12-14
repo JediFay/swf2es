@@ -357,6 +357,14 @@ export class DrawGrid {
     this.factor = factor;
     this.translation = movedExactly && m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1;
     this.moved = this.translation && !(plain && snapping === "never");
+    if (this.moved) {
+      // Whole-pixel moves copy rows directly. Projecting a large width
+      // or height in single precision can round past the last texel.
+      bounds.x = m.tx;
+      bounds.y = m.ty;
+      bounds.width = width;
+      bounds.height = height;
+    }
 
     const inverse = job.inverse;
     sampleAxis(inverse, 0, m.d / det, -m.c / det, m.tx, m.ty, factor);
