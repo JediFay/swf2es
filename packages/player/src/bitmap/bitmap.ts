@@ -2,7 +2,7 @@
 // so that setPixel32 premultiplies and getPixel32 divides back, with the
 // arithmetic Flash's does (Ruffle's bitmapdata_accuracy tabulates every
 // alpha and value): premultiplied c' = (c * a + 127) / 255, and back
-// c = min(255, (c' * floor(0xFF00 / a) + 127) >> 8), 0 for alpha 0. An
+// c = (c' * floor(0xFF00 / a) + 127) >> 8, 0 for alpha 0. An
 // opaque bitmap can hold lower alphas too (BitmapStore.holdsAlpha).
 import {
   type BitmapSource,
@@ -141,10 +141,6 @@ export function unmultiply(pixel: number): number {
  */
 export function readColor(pixel: number): number {
   const a = pixel >>> 24;
-  if (a === 255) {
-    return pixel >>> 0;
-  }
-
   const k = RECIPROCAL[a];
   const r = (((pixel >>> 16) & 255) * k + 127) >> 8;
   const g = (((pixel >>> 8) & 255) * k + 127) >> 8;
@@ -764,9 +760,16 @@ export class BitmapStore {
       return 0;
     }
 
+    // Keep an ordinary read to one test of the store and one load.
+    // The slow path can still read a solid without materializing it.
+    if (!this.gpuNewer && this.solid === null && !this.released) {
+      this.lastRead = this.version;
+      return this.unmultiplied(this.cpu[y * this.width + x]);
+    }
+
+    const solid = this.solidPixel;
     this.lastRead = this.version;
-    const pixel = this.solidPixel ?? this.current[y * this.width + x];
-    return this.unmultiplied(pixel);
+    return this.unmultiplied(solid ?? this.read(true)[y * this.width + x]);
   }
 
   /** A straight colour for channel operations. Opaque stores keep their alpha here. */
