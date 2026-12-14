@@ -390,35 +390,27 @@ export function threshold(
 }
 
 /**
- * getColorBoundsRect: the smallest rect holding every pixel whose
- * unmultiplied value, masked, is `color` (or is not, without findColor);
- * empty where none is, and where the one found is the pixel at the
- * origin alone, as Flash has it (Ruffle's bitmap_data). With
- * `premultiplied`, as AVM1's BitmapData has it (Ruffle's operations.rs),
- * the pixel is compared as it is kept, premultiplied, masked, with the
- * colour premultiplied and not masked, and an opaque bitmap's alpha is
- * in the mask.
+ * getColorBoundsRect masks the stored pixel, never the premultiplied
+ * search colour. An opaque bitmap includes alpha in both, even when the
+ * supplied mask omits it. The two VMs agree on this in adl.
  */
 export function colorBounds(
   store: BitmapStore,
   mask: number,
   color: number,
   find: boolean,
-  premultiplied = false,
 ): PixelRect {
   let x0 = store.width;
   let y0 = store.height;
   let x1 = -1;
   let y1 = -1;
-  if (premultiplied && !store.transparent) {
-    mask = (mask | 0xff000000) >>> 0;
+  if (!store.transparent) {
+    mask |= 0xff000000;
   }
 
-  const target = premultiplied ? store.premultiplied(color >>> 0) : (color & mask) >>> 0;
-  // Read once, as they are, which never copies shared pixels: each read checks for a newer GPU
-  // copy. A mask of alpha alone needs no unmultiply, which keeps alpha.
+  // Compare signed words on both sides of the bitwise AND.
+  const target = store.premultiplied(color) | 0;
   const pixels = store.readable;
-  const raw = premultiplied || (mask & 0xffffff) === 0;
   const width = store.width;
   // A row's first pixel found from the left and its last from the right bound it: what lies
   // between, often most of it, is never read.
@@ -427,7 +419,7 @@ export function colorBounds(
     let first = -1;
     for (let x = 0; x < width; x++) {
       const pixel = pixels[row + x];
-      if ((((raw ? pixel : unmultiply(pixel)) & mask) >>> 0 === target) === find) {
+      if (((pixel & mask) === target) === find) {
         first = x;
         break;
       }
@@ -440,7 +432,7 @@ export function colorBounds(
     let last = first;
     for (let x = width - 1; x > first; x--) {
       const pixel = pixels[row + x];
-      if ((((raw ? pixel : unmultiply(pixel)) & mask) >>> 0 === target) === find) {
+      if (((pixel & mask) === target) === find) {
         last = x;
         break;
       }

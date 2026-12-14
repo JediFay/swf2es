@@ -920,24 +920,18 @@ test("a large store made of one colour makes its pixels as it is made", () => {
   assert.equal(new BitmapStore(4096, 4096, true, 0).solidPixel, 0);
 });
 
-/** getColorBoundsRect as it was, every pixel unmultiplied unless `premultiplied`. */
-function referenceBounds(
-  store: BitmapStore,
-  mask: number,
-  color: number,
-  find: boolean,
-  premultiplied: boolean,
-) {
+/** Compare every stored pixel, including the ones within the bounds already found. */
+function referenceBounds(store: BitmapStore, mask: number, color: number, find: boolean) {
   let x0 = store.width;
   let y0 = store.height;
   let x1 = -1;
   let y1 = -1;
-  const m = premultiplied && !store.transparent ? (mask | 0xff000000) >>> 0 : mask;
-  const target = premultiplied ? store.premultiplied(color >>> 0) : (color & m) >>> 0;
+  const m = !store.transparent ? (mask | 0xff000000) >>> 0 : mask;
+  const target = premultiply(store.transparent ? color : (color | 0xff000000) >>> 0);
   for (let y = 0; y < store.height; y++) {
     for (let x = 0; x < store.width; x++) {
       const pixel = store.pixels[y * store.width + x];
-      if ((((premultiplied ? pixel : unmultiply(pixel)) & m) >>> 0 === target) === find) {
+      if (((pixel & m) >>> 0 === target) === find) {
         x0 = Math.min(x0, x);
         y0 = Math.min(y0, y);
         x1 = Math.max(x1, x);
@@ -951,7 +945,30 @@ function referenceBounds(
     : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
 }
 
-test("colour bounds by any mask find what unmultiplying each pixel found", () => {
+test("colour bounds mask the stored pixel alone, as in adl", () => {
+  const b = new BitmapStore(3, 2, true, 0x80e04020);
+  const none = { x: 0, y: 0, width: 0, height: 0 };
+  const full = { x: 0, y: 0, width: 3, height: 2 };
+  assert.deepEqual(colorBounds(b, 0xffffffff, 0x80e04020, true), full);
+  // A non-zero alpha in the target cannot match a mask that omits it.
+  assert.deepEqual(colorBounds(b, 0x00ffffff, 0x80e04020, true), none);
+  // The target premultiplies to zero. Only the clear pixel matches it.
+  b.setPixel32(2, 1, 0);
+  assert.deepEqual(colorBounds(b, 0x00ffffff, 0x00e04020, true), {
+    x: 2,
+    y: 1,
+    width: 1,
+    height: 1,
+  });
+  assert.deepEqual(colorBounds(b, 0x00ffffff, 0x00e04020, false), full);
+
+  const opaque = new BitmapStore(3, 2, false, 0xffe04020);
+  assert.deepEqual(colorBounds(opaque, 0x00ffffff, 0x80e04020, true), full);
+  assert.deepEqual(colorBounds(opaque, 0x00ff0000, 0x00e04020, true), none);
+  assert.deepEqual(colorBounds(opaque, 0x00ff0000, 0x00e00000, true), full);
+});
+
+test("colour bounds by any mask find the same extents as a full scan", () => {
   const next = lcg(21);
   for (let round = 0; round < 40; round++) {
     const transparent = round % 2 === 0;
@@ -968,13 +985,11 @@ test("colour bounds by any mask find what unmultiplying each pixel found", () =>
     ]) {
       for (const color of [0, some, 0xff000000, next()]) {
         for (const find of [true, false]) {
-          for (const premultiplied of [false, true]) {
-            assert.deepEqual(
-              colorBounds(store, mask, color, find, premultiplied),
-              referenceBounds(store, mask, color, find, premultiplied),
-              JSON.stringify({ round, transparent, mask, color, find, premultiplied }),
-            );
-          }
+          assert.deepEqual(
+            colorBounds(store, mask, color, find),
+            referenceBounds(store, mask, color, find),
+            JSON.stringify({ round, transparent, mask, color, find }),
+          );
         }
       }
     }

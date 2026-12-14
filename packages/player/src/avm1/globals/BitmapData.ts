@@ -608,7 +608,6 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       avm1.toNumber(args[0], v) >>> 0,
       avm1.toNumber(args[1], v) >>> 0,
       !given(args, 2) || avm1.toBoolean(args[2], v),
-      true,
     );
     return makeGeom(realm, "Rectangle", [r.x, r.y, r.width, r.height], v);
   });
