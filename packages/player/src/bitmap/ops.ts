@@ -504,28 +504,29 @@ export function colorBounds(
   return { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
 }
 
-/** floodFill: the 4-connected region of the start pixel's exact value set to `color`. */
-export function floodFill(store: BitmapStore, x: number, y: number, color: number): void {
+/** Fill the 4-connected region of the start pixel. AVM1 asks whether anything changed. */
+export function floodFill(store: BitmapStore, x: number, y: number, color: number): boolean {
   const { width, height } = store;
-  if (x < 0 || y < 0 || x >= width || y >= height) {
-    return;
+  if (store.disposed || x < 0 || y < 0 || x >= width || y >= height) {
+    return false;
   }
 
   const to = store.premultiplied(color >>> 0);
   const solid = store.solidPixel;
   if (solid !== null) {
-    if (solid !== to) {
-      store.fillRect({ x: 0, y: 0, width, height }, color);
+    if (solid === to) {
+      return false;
     }
 
-    return;
+    store.fillRect({ x: 0, y: 0, width, height }, color);
+    return true;
   }
 
   const pixels = store.pixels;
   const seed = y * width + x;
   const from = pixels[seed];
   if (from === to) {
-    return;
+    return false;
   }
 
   // Each span [start, end) has neighbours in the row we came from.
@@ -594,6 +595,7 @@ export function floodFill(store: BitmapStore, x: number, y: number, color: numbe
   }
 
   store.changed();
+  return true;
 }
 
 /** The longest stack floodFill keeps between fills. */

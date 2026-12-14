@@ -376,16 +376,8 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     const x = avm1.toNumber(args[0], v) >>> 0;
     const y = avm1.toNumber(args[1], v) >>> 0;
     const color = avm1.toNumber(args[2], v) >>> 0;
-    if (
-      x >= store.width ||
-      y >= store.height ||
-      store.pixels[y * store.width + x] === store.premultiplied(color)
-    ) {
-      return 0;
-    }
 
-    floodFill(store, x, y, color);
-    return 1;
+    return Number(floodFill(store, x, y, color));
   });
   method("scroll", 2, (store, args, v) => {
     scroll(store, avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0);

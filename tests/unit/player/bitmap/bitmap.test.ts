@@ -1610,7 +1610,9 @@ test("scans of a solid store and a flood leave its pixels deferred", () => {
   assert.equal(bins[3][128], 40);
   assert.equal(a.solidPixel, 0x80800000);
   assert.equal(b.solidPixel, 0x40000000);
-  floodFill(a, 7, 5, 0xffabcdef);
+  assert.equal(floodFill(a, 7, 5, 0xffabcdef), true);
+  assert.equal(floodFill(a, 7, 5, 0xffabcdef), false);
+  assert.equal(floodFill(a, -1, 5, 0xffabcdef), false);
   assert.equal(a.solidPixel, 0xffabcdef);
   assert.equal(a.getPixel32(0, 0), 0xffabcdef);
 });
