@@ -545,7 +545,6 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       avm1.toNumber(args[5], v) >>> 0,
       given(args, 6) ? avm1.toNumber(args[6], v) >>> 0 : 0xffffffff,
       avm1.toBoolean(args[7], v),
-      true,
     );
   });
   // Four arguments are enough by the documentation, but without numPixels it does nothing.

@@ -51,9 +51,7 @@ trace(made(true).threshold(s, rect, point, "=="));`),
   );
 });
 
-test("threshold keeps an opaque bitmap opaque: its getPixel is Flash's, its copies stay opaque", async () => {
-  // Flash's getPixel32 reads 12040608 at (2, 1), the source's translucent pixel as kept, and
-  // aa717171 for the fill; an opaque store here keeps alpha 255, which drawing and copies rely on.
+test("threshold writes the stored alpha on opaque bitmaps, but copyPixels still draws them opaque", async () => {
   const source = `var s = new BitmapData(3, 3, true, 0x12345678);
 s.setPixel32(0, 0, 0xFFFFFFFF); s.setPixel32(1, 1, 0xFFFFFFFF);
 s.setPixel32(2, 1, 0); s.setPixel32(1, 2, 0);
@@ -68,10 +66,10 @@ var t = new BitmapData(3, 3, true, 0); t.copyPixels(b, b.rectangle, new flash.ge
 trace(row(t, 1));`),
     [
       "0",
-      row("ffbbccdd ffffffff ff040608"),
+      row("ffbbccdd ffffffff 12040608"),
       String(0x040608),
       "2",
-      row("ffbbccdd ffbbccdd ff717171"),
+      row("ffbbccdd ffbbccdd aa717171"),
       row("ffbbccdd ffffffff ff040608"),
     ],
   );

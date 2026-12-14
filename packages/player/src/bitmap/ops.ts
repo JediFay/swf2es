@@ -2,7 +2,7 @@
 // (bitmap.ts). Most work on unmultiplied ARGB. Some, such as threshold,
 // compare the stored pixels directly, as Flash's traces under adl show.
 import type { CopyOp } from "@swf2es/native/render";
-import { type BitmapStore, premultiply, unmultiply } from "./bitmap.js";
+import { type BitmapStore, premultiply } from "./bitmap.js";
 import { bitmapKernel } from "./kernel.js";
 import type { PixelRect } from "./pixel-rect.js";
 import { perlinSetup } from "./turbulence.js";
@@ -115,6 +115,11 @@ export function colorTransform(
   const muls = [ct.rMul, ct.gMul, ct.bMul, ct.aMul].map((m) => coefficient(m * 256));
   const adds = [ct.rAdd, ct.gAdd, ct.bAdd, ct.aAdd].map(coefficient);
   bitmapKernel()?.transform(store.pixels, store.width, c, muls, adds, !store.transparent);
+  // A transform can lower stored alpha even on an opaque bitmap.
+  if (!store.transparent && (muls[3] < 256 || adds[3] < 0)) {
+    store.holdsAlpha = true;
+  }
+
   store.changed();
 }
 
@@ -205,6 +210,8 @@ export function comparePixels(left: BitmapStore, right: BitmapStore): Uint32Arra
   // Equal stored words read alike only when both stores treat alpha the
   // same way. An opaque store can hold alpha after a draw or a transform.
   const same = left.transparent === right.transparent;
+  const leftAlpha = left.transparent ? 0 : 0xff000000;
+  const rightAlpha = right.transparent ? 0 : 0xff000000;
   let out: Uint32Array | null = null;
   const length = left.width * left.height;
   for (let i = 0; i < length; i++) {
@@ -212,8 +219,8 @@ export function comparePixels(left: BitmapStore, right: BitmapStore): Uint32Arra
       continue;
     }
 
-    const p = left.unmultiplied(a[i]);
-    const q = right.unmultiplied(b[i]);
+    const p = left.unmultiplied(a[i]) | leftAlpha;
+    const q = right.unmultiplied(b[i]) | rightAlpha;
     if (p === q) {
       continue;
     }
@@ -325,10 +332,9 @@ export function isThresholdOperation(op: string): boolean {
  * even though getPixel32 reads red 0x70. Count each match and write the
  * fill colour. A miss copies the source only with `copySource`.
  *
- * AVM1 premultiplies the fill even for an opaque destination. On such a
- * destination Flash also leaves the written alpha visible to getPixel32.
- * The player keeps it at 255 for drawing, copying and filtering, so only
- * getPixel32 differs there.
+ * Both VMs store the fill premultiplied and copy source words unchanged,
+ * even into opaque bitmaps. These read back with their stored alpha but
+ * draw and copy as opaque (BitmapStore.holdsAlpha).
  */
 export function threshold(
   store: BitmapStore,
@@ -341,7 +347,6 @@ export function threshold(
   color: number,
   mask: number,
   copySource: boolean,
-  premultiplyFill = false,
 ): number {
   const code = OPERATIONS[op];
   const target = (value & mask) >>> 0;
@@ -363,10 +368,7 @@ export function threshold(
   // In place, each pixel read as the ones before it left it (copied).
   const into = store.pixels;
   const pixels = source.readable;
-  const opaque = store.transparent ? 0 : 0xff000000;
-  const fill = premultiplyFill
-    ? (premultiply(color >>> 0) | opaque) >>> 0
-    : store.premultiplied(color >>> 0);
+  const fill = premultiply(color >>> 0);
 
   for (let row = 0; row < d.height; row++) {
     const to = (d.y + row) * store.width + d.x;
@@ -391,9 +393,15 @@ export function threshold(
         into[to + i] = fill;
         count++;
       } else if (copySource) {
-        into[to + i] = (raw | opaque) >>> 0;
+        into[to + i] = raw;
       }
     }
+  }
+
+  if (!store.transparent) {
+    const canCopyAlpha =
+      copySource && count < d.width * d.height && (source.transparent || source.holdsAlpha);
+    store.holdsAlpha ||= (count > 0 && fill >>> 24 !== 255) || canCopyAlpha;
   }
 
   store.changed();
@@ -572,7 +580,7 @@ export function histogram(store: BitmapStore, rect: PixelRect): number[][] {
   for (let y = c.y; y < c.y + c.height; y++) {
     const row = y * store.width;
     for (let x = c.x; x < c.x + c.width; x++) {
-      const p = unmultiply(pixels[row + x]);
+      const p = store.unmultiplied(pixels[row + x]);
       counts[0][(p >>> 16) & 0xff]++;
       counts[1][(p >>> 8) & 0xff]++;
       counts[2][p & 0xff]++;

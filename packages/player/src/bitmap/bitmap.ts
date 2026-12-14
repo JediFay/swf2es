@@ -3,7 +3,7 @@
 // arithmetic Flash's does (Ruffle's bitmapdata_accuracy tabulates every
 // alpha and value): premultiplied c' = (c * a + 127) / 255, and back
 // c = min(255, (c' * floor(0xFF00 / a) + 127) >> 8), 0 for alpha 0. An
-// opaque bitmap keeps every alpha at 255.
+// opaque bitmap can hold lower alphas too (BitmapStore.holdsAlpha).
 import {
   type BitmapSource,
   transferRows,
@@ -391,12 +391,12 @@ export class BitmapStore {
   lastRead = -1;
   /**
    * Whether the store is opaque but holds pixels below alpha 255, which
-   * erase and alpha leave in one (drawBitmap), as Flash's memory does.
+   * as erase, alpha, colorTransform and threshold can leave it.
    * Its pixels then read two ways (adl): as they are, by what reads their
-   * values (getPixel32, getPixels, getVector, clone, compare, floodFill,
+   * values (getPixel32, getPixels, getVector, clone, histogram, floodFill,
    * Context3D's upload, a ShaderJob's input, unmultiplied), and opaque,
    * alpha 255 over the premultiplied colour, by what draws or copies them
-   * (draw, copyPixels, encode, the screen, hitTest's alpha): `drawable`.
+   * (draw, copyPixels, compare, encode, the screen, hitTest's alpha): `drawable`.
    */
   holdsAlpha = false;
   /** `drawable`'s pixels and the version they are of, while the store holds alpha. */

@@ -92,7 +92,7 @@
   "avm1/bitmap_data_thorough/scroll": {"matched":387,"lines":387,"traced":387,"error":null},
   "avm1/bitmap_data_thorough/setPixel": {"matched":534,"lines":534,"traced":534,"error":null},
   "avm1/bitmap_data_thorough/setPixel32": {"matched":534,"lines":534,"traced":534,"error":null},
-  "avm1/bitmap_data_thorough/threshold": {"matched":568,"lines":1311,"traced":1311,"error":null},
+  "avm1/bitmap_data_thorough/threshold": {"matched":1311,"lines":1311,"traced":1311,"error":null},
   "avm1/bitmap_data_threshold": {"matched":176,"lines":176,"traced":176,"error":null},
   "avm1/bitmap_filters": {"matched":548,"lines":548,"traced":548,"error":null},
   "avm1/bitmapdata_applyfilter_colormatrix": {"matched":0,"lines":0,"traced":0,"error":null},

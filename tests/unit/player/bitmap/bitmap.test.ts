@@ -1208,7 +1208,6 @@ test("threshold tests and writes each pixel as the operations a pixel at a time 
     const value = k % 5 === 0 ? source.getPixel32(0, 0) : next();
     const color = next();
     const copySource = next() % 2 === 0;
-    const premultiplied = k % 7 === 0;
 
     // Work on copies so an overlapping write also changes the following reads.
     const into = new BitmapStore(store.width, store.height, store.transparent, 0);
@@ -1229,10 +1228,7 @@ test("threshold tests and writes each pixel as the operations a pixel at a time 
       const sx = s.x + (d.x - (dx + s.x - rect.x));
       const sy = s.y + (d.y - (dy + s.y - rect.y));
       const target = (value & mask) >>> 0;
-      const opaque = into.transparent ? 0 : 0xff000000;
-      const fill = premultiplied
-        ? (premultiply(color >>> 0) | opaque) >>> 0
-        : into.premultiplied(color >>> 0);
+      const fill = premultiply(color >>> 0);
       for (let row = 0; row < d.height; row++) {
         for (let i = 0; i < d.width; i++) {
           const to = (d.y + row) * into.width + d.x + i;
@@ -1241,26 +1237,14 @@ test("threshold tests and writes each pixel as the operations a pixel at a time 
             into.pixels[to] = fill;
             count++;
           } else if (copySource) {
-            into.pixels[to] = (raw | opaque) >>> 0;
+            into.pixels[to] = raw;
           }
         }
       }
     }
 
-    const got = threshold(
-      store,
-      source,
-      rect,
-      dx,
-      dy,
-      op,
-      value,
-      color,
-      mask,
-      copySource,
-      premultiplied,
-    );
-    const label = `${op} ${mask.toString(16)} ${premultiplied}`;
+    const got = threshold(store, source, rect, dx, dy, op, value, color, mask, copySource);
+    const label = `${op} ${mask.toString(16)}`;
     assert.equal(got, count, label);
     assert.deepEqual(store.pixels, into.pixels, label);
   }
@@ -1313,10 +1297,34 @@ test("compare skips identical words only when the two stores read them alike", (
   assert.equal(comparePixels(a, b), null, "transparent colours can read the same");
 
   const c = new BitmapStore(4, 1, false, 0, values);
-  assert.deepEqual(comparePixels(a, c), Uint32Array.of(0, 0xff3f3f3f, 0, 0xffeeccaa));
+  assert.deepEqual(comparePixels(a, c), Uint32Array.of(0, 0xff3f3f3f, 0x01010101, 0xffeeccaa));
   assert.equal(a.readable, values);
   b.pixels[2] = 0x01000000;
   assert.deepEqual(comparePixels(a, b), Uint32Array.of(0, 0, 0xffffffff, 0));
+});
+
+test("compare treats alpha as 255 on opaque stores, even after colorTransform", () => {
+  const b = new BitmapStore(2, 1, false, 0xff123456);
+  const area = { x: 0, y: 0, width: 2, height: 1 };
+  colorTransform(b, area, {
+    rMul: 1,
+    gMul: 1,
+    bMul: 1,
+    aMul: 0.5,
+    rAdd: 0,
+    gAdd: 0,
+    bAdd: 0,
+    aAdd: 0,
+  });
+
+  assert.equal(b.getPixel32(1, 0), 0x7f091a2b);
+  assert.equal(b.drawable[1], 0xff091a2b);
+  assert.equal(comparePixels(b, new BitmapStore(2, 1, false, 0xff091a2b)), null);
+  const t = new BitmapStore(2, 1, true, 0xff091a2b);
+  assert.equal(comparePixels(t, b), null);
+  t.setPixel32(0, 0, 0x7f123456);
+  assert.equal(comparePixels(t, b)?.[0], 0xff091a2b);
+  assert.equal(comparePixels(b, t)?.[0], 0xfff7e6d5);
 });
 
 test("histogram reads the clipped colours without detaching shared library pixels", () => {
@@ -1355,6 +1363,29 @@ test("hitTest reads only the overlap and defers the second bitmap until a first 
   assert.equal(hitPixels(opaque, 256, 0, 0, 1, 1), false);
   assert.equal(hitPixels(a, 128, 1, 2, 2, 2, opaque, 255), true);
   assert.equal(hitPixels(opaque, 255, -1, -2, 5, 3, a, 128), true);
+});
+
+test("threshold writes alpha on opaque stores, which histogram reads but copyPixels ignores", () => {
+  const rect = { x: 0, y: 0, width: 2, height: 1 };
+  const src = new BitmapStore(2, 1, true, 0x80123456);
+  src.setPixel32(1, 0, 0);
+  const dst = new BitmapStore(2, 1, false, 0xff112233);
+  const fill = 0x7f112233;
+  assert.equal(threshold(dst, src, rect, 0, 0, "==", 0, fill, 0xffffffff, true), 1);
+  assert.deepEqual(dst.pixels, Uint32Array.of(0x80091a2b, 0x7f081119));
+  assert.equal(dst.getPixel32(0, 0), 0x80091a2b);
+  assert.equal(dst.getPixel32(1, 0), 0x7f081119);
+  const bins = histogram(dst, rect);
+  assert.equal(bins[0][9], 1);
+  assert.equal(bins[0][8], 1);
+  assert.equal(bins[3][127], 1);
+  assert.equal(bins[3][128], 1);
+
+  const copy = new BitmapStore(2, 1, true, 0);
+  copy.copyPixels(dst, rect, 0, 0, false);
+  assert.deepEqual(copy.pixels, Uint32Array.of(0xff091a2b, 0xff081119));
+  assert.equal(threshold(copy, dst, rect, 0, 0, "!=", 0, 0, 0, true), 0);
+  assert.deepEqual(copy.pixels, dst.pixels);
 });
 
 test("threshold compares the stored colour of a transparent source, as adl does", () => {
