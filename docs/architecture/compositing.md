@@ -206,57 +206,95 @@ set changes nothing. BitmapFilter is abstract, and restricted: a script's
 class extending it is refused, while one extending a filter of
 playerglobal's is made.
 
-BitmapData's `applyFilter` filters on the CPU, as adl computes
-(`bitmap/filters.ts`; the blurs, glows, shadows, bevels and convolutions
-in `@swf2es/native/render`, below): the source's premultiplied channels, past the
-source rect too as far as the bitmap goes, filtered, and the filter's
-rect of them written whole into the destination, moved to its point and
-clipped; an opaque destination keeps its alpha, and refuses a glow, a
-shadow, a bevel and the gradient filters with
-IllegalOperationError #2077. `generateFilterRect` grows a rect each way by the passes' spread
-times the blur, a blur below 1 counting as 1: Ruffle's per-quality
-spreads (1.0, 2.1, 2.7, 3.1 … 7.0) as floats, halved, rounded up from a
-quarter for a blur and half to even from a half for the others, as x87
-rounds, which the `rect` lines of `apply-filter` pin; a shadow's, inner
-too, by its offset in whole pixels (to the nearest 256th, then down) on
-the side it moves to, less it on the other, never inward; a bevel's by
-the offset's size both ways. At high qualities the rect is less than the
-passes' reach, and cuts what they spread. A blur is a box of fractional width, its end pixels weighted by their
-part, run along x and then y `quality` times, each value truncated to
-8 bits. A glow's alpha is that blur of the source's alpha (of 255 less
-it, for an inner one), truncated, times strength to 255, truncated, and
-alpha, rounded, over or under the source as the display's are; inner,
-the source keeps its alpha and the glow lies on its straight colour by
-its own alpha, not that times the source's, the glow's colour times that
-alpha in 255ths rounded and the source's times what is left in 256ths
-truncated, premultiplied again rounding, so that a full glow over a
-half-transparent source is the glow's colour alone
-(`inner-glow-transparent`); knocked out the glow's alpha is times the
-source's, rounded; a shadow samples it from its
-offset between pixels, linearly with weights in 256ths. A colour matrix
-maps straight colour, rounded, the pixels about what the source has
-premultiplied truncated and the rest of the rect the map of a
-transparent pixel. A bevel is the source's alpha so blurred, read from
-its offset on and back between pixels, as a shadow reads; their
-difference times strength, to 255, times the colour's alpha, rounded, in
-the highlight colour where on is more and the shadow colour where it is
-less. Inner, it lies atop the source, which keeps its alpha, on its
-straight colour as an inner glow does; outer,
-behind it; full, over it; knocked out, alone, masked to where the source
-is (inner) or is not (outer); each over another as the store draws it,
-s + d × (256 − sa) / 256 truncated. Off the axes adl reads the offset
-about a 256th further out, which swf2es does not find a rule for: there
-a channel may be 2 off, so the `bevel` case, to the bit, keeps to the
-axes, and `bevel-draw` has the angles between. A gradient glow is a
-glow's alpha (from its offset back, as a shadow's) times strength, to
-255, picking its colour and alpha from a 256-entry table of its stops,
-built as a gradient fill's ramp; a gradient bevel's difference, times
-strength, picks entry (d + 256) / 2, so where on and back agree, outside
-the source too, it takes the middle. With no stops either draws nothing
-but the source. Both place their layer as the bevel does, masked by
-rounding, (c × m + 127) / 255; a gradient glow's rect is a shadow's, a
-gradient bevel's a bevel's, and as the table may have colour at 0 they
-fill it. A displacement map moves each pixel of the source rect by the
+`BitmapData.applyFilter` runs on the CPU. The player
+(`bitmap/filters.ts`) clips the output and passes bounded regions to
+`@swf2es/native/render`. A filter can read beyond the source rectangle
+up to the bitmap edge. An opaque destination refuses glows, shadows,
+bevels and gradient filters with IllegalOperationError 2077.
+
+`generateFilterRect` scales each blur width by half of the spread for
+its quality, using Ruffle's single-precision factors (1.0, 2.1, 2.7,
+3.1 … 7.0). Values below one count as one. A blur rounds up from a
+quarter and the other filters round to the nearest with ties to even
+(the `rect` lines of `apply-filter`). A shadow, including an inner one,
+extends the rectangle by its whole-pixel offset, rounded down after
+conversion to 256ths. The opposite edge moves by at most the added
+spread. A bevel adds the magnitude of the offset on both sides.
+At high qualities the rect is less than the
+passes' reach, and cuts what they spread.
+
+`BitmapData.applyFilter` with a `BlurFilter` uses a box with fractional
+weights at the ends. It does all horizontal runs before any vertical run,
+truncating to bytes after each one. The outer tap is truncated to 64ths
+for widths below 2. Doubling the width halves the precision until only
+whole taps remain at 64. A width of 64 therefore averages 63 pixels.
+The filter rectangle still uses the requested width. The input depends
+on the destination.
+
+- If the expanded rectangle covers the destination and each box fits at
+  least twice in its expanded dimension, AIR first positions the source
+  on the destination. A transparent source composites onto an opaque
+  destination in this copy. The uncovered margins clear before it copies
+  rows from top to bottom, observable on a shifted in-place blur. Each
+  run repeats the destination's edge and caps its box width at half the
+  dimension it crosses.
+- Otherwise the blur reads beyond the output by the reach of all its
+  runs, with clear pixels beyond the source bitmap. A gap between the
+  expanded rectangle and the destination causes IllegalOperationError
+  2077 in AS3 or a return of −6 in AVM1. Touching an edge succeeds.
+
+Either way, the blurred words keep their alpha on an opaque bitmap.
+The stage's own blur still alternates its axes. The native bitmap
+kernel (`blur.zig`) keeps two lines of scratch and sums the four
+channels in parallel. For small integer divisors, multiplying by a
+rounded-up reciprocal gives exactly the truncated quotient. Other
+weights use double precision. Internal tile edges have the full
+neighbourhood of samples so they cannot affect an output pixel.
+
+A glow blurs the source's alpha, or 255 minus that alpha for an inner
+glow. A drop shadow samples the result at an offset. AIR rounds each
+coordinate to the nearest 256th of a pixel, with halfway values going
+to the even integer. Of the four bilinear weights it truncates three
+to 256ths, leaving the rest for the upper left sample. For example, a
+white pixel casting an unblurred black shadow four pixels away at 45°
+leaves alphas 6, 35, 35 and 176 across four pixels.
+
+The blurred value times strength, truncated and capped at 255, masks
+the already premultiplied filter colour. Each byte, including alpha,
+is rounded after masking. An outer glow lies behind the source.
+An inner glow lies over the source's straight colour, retaining the
+source's alpha when premultiplied again (`inner-glow-transparent`).
+Both blend as `copyPixels` does. Knockout masks the glow again with
+the source alpha for inner, its complement for outer. A shadow with
+`hideObject` leaves the masked shadow alone for inner, the entire
+shadow for outer.
+
+A colour matrix maps straight channels. Within AIR's fixed-point range,
+its coefficients are in 2048ths and offsets in quarters, rounded to
+even at ties. Each row starts with groups of four. In each pair, a
+partially covered pixel keeps seven fractional bits in its straight
+channels, and two clear pixels use the constant fill. The tail uses
+whole bytes. Outside the fixed range the mapping and premultiplication
+round separately. The identity matrix copies the stored words.
+
+A bevel takes two samples of blurred alpha at opposite offsets. The
+forward sample uses the same four weights reflected about the centre,
+so its lower right receives the remainder. The sign of the difference
+selects the highlight or the shadow. Its magnitude times strength
+masks that colour as for a glow. An inner bevel lies atop the source's
+straight colour, an outer one behind the source and a full one over it.
+Knockout leaves the layer alone, masked to the source for inner or to
+its complement for outer.
+
+A gradient glow uses the shifted blur times strength, capped at 255,
+to select a colour from a 256-entry gradient ramp. A gradient bevel
+uses the signed difference times strength, clamped to ±255. It selects
+entry `floor((d + 256) / 2)`, so two equal samples select the middle
+even beyond the source. Both filters place their layer as a bevel
+does. The ramp can contain colour at zero, so the filter can fill
+its entire output rectangle.
+
+A displacement map moves each pixel of the source rect by the
 map's channels there, read unmultiplied, the map placed at the rect's
 corner and its point, the one named channel less 128 times scale, in
 256ths toward 0 (none named, or several, moves nothing); it reads the
@@ -465,9 +503,9 @@ bitmap Flash allows. It takes values only within the ranges the player's
 filter objects keep, and refuses others; the player brings a filter from
 a SWF's tags (filterOfSwf), whose passes, blurs and strength may lie past
 them, within them first: passes to 15, blurs to 0 through 255, a negative
-strength none. The colour matrix runs in the module too (pixels.zig); the
-displacement map stays in JS, as it may read anywhere in its rect, which
-no band of rows bounds. The JS the player had is kept as the kernels'
+strength none. The colour matrix also runs in the module (`pixels.zig`).
+Displacement maps gather the source pixels each tile needs, including
+distant samples, for the kernel in `displace.zig`. The JS the player had is kept as the kernels'
 reference in the unit tests (`tests/unit/player/bitmap/convolution-reference.ts`,
 `blur-reference.ts`, `pixels-reference.ts`), which hold the kernels to it
 bit for bit (`native-bitmap.test.ts`, `native-blur.test.ts`,
