@@ -129,10 +129,10 @@ test("the kernel draws what a draw a pixel at a time draws, every pixel", () => 
   assert.ok(kernel.drawn - before > 400 && skipped + kernel.drawn - before === 600);
 });
 
-test("a clear border cannot fill a Bitmap whose projected width rounded to zero", (t) => {
+test("a plain move skips the border check and a sampled Bitmap remembers it", (t) => {
   const kernel = drawKernel();
   assert.ok(kernel);
-  const src = new BitmapStore(3, 3, true, 0);
+  let src = new BitmapStore(3, 3, true, 0);
   const draw = (a: number, tx: number) => {
     const dest = new BitmapStore(2, 3, true, 0);
     const m = { a, b: 0, c: 0, d: 1, tx, ty: 0 };
@@ -140,7 +140,7 @@ test("a clear border cannot fill a Bitmap whose projected width rounded to zero"
 
     return dest.readable;
   };
-  // Let the wrapper remember the border before painting the first column.
+  // A plain move skips the border check. The next draw sees the red edge.
   draw(1, 0);
   src.setPixel32(0, 1, 0xffff0000);
   const native = t.mock.method(kernel, "draw");
@@ -150,8 +150,19 @@ test("a clear border cannot fill a Bitmap whose projected width rounded to zero"
   native.mock.restore();
   assert.deepEqual(actual, new Uint32Array(6));
 
-  t.mock.method(kernel, "draw", () => "refused" as const);
+  const fallback = t.mock.method(kernel, "draw", () => "refused" as const);
   assert.deepEqual(draw(0.02, 0.5), actual);
+  fallback.mock.restore();
+
+  // With the clear border remembered the sampler visits the bounding
+  // rectangle even when both edges hit the centre of one pixel.
+  src = new BitmapStore(3, 3, true, 0);
+  draw(1.02, 0);
+  src.setPixel32(0, 1, 0xffff0000);
+  const sampled = draw(0.02, 0.5);
+  assert.equal(sampled[2], 0xffff0000);
+  t.mock.method(kernel, "draw", () => "refused" as const);
+  assert.deepEqual(draw(0.02, 0.5), sampled);
 });
 
 test("smoothed minification draws the bilinear interior natively and composites every edge once", (t) => {

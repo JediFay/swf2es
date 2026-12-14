@@ -145,10 +145,12 @@ export function drawBitmap(
       return;
     }
 
-    grid.edges(source, snapping);
     const transform = ct
       ? prepareColorTransform(ct, !source.transparent, layer === "drawing")
       : null;
+    const plain =
+      code === NORMAL && (!transform || (transform.scale === 256 && transform.aMul === 256));
+    grid.edges(source, snapping, plain);
     const keepClear = code === ALPHA && layer === "drawing";
     if (drawPlaced(grid, store, source, area, transform, code, keepClear, rows)) {
       store.changed();

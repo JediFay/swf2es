@@ -238,7 +238,6 @@ export class DrawGrid {
   private readonly bounds: PixelRect = { x: 0, y: 0, width: 0, height: 0 };
   private row = new DrawRow(0);
 
-  private snapped = false;
   width = 0;
   height = 0;
   factor = 1;
@@ -328,7 +327,6 @@ export class DrawGrid {
     }
 
     this.smooth = smooth;
-    this.snapped = plain;
     // Flash takes another level while a destination pixel spans at least two source pixels
     // on both axes and both dimensions halve exactly. Translation and coverage stay in place.
     let width = source.width;
@@ -375,10 +373,12 @@ export class DrawGrid {
 
   /** Only a Bitmap has pixel snapping and a border decision. Check
    * the pixels after clipping, so a missed draw cannot force a read. */
-  edges(source: BitmapStore, snapping: string | undefined): void {
+  edges(source: BitmapStore, snapping: string | undefined, plain: boolean): void {
     const { matrix: m, smooth, factor } = this;
     const straight = m.b === 0 && m.c === 0;
-    const inspect = snapping !== undefined && (!this.snapped || snapping === "never");
+    // A plain move can bypass the sampler. It does not prime the
+    // decision for a subsequent draw, even with snapping disabled.
+    const inspect = snapping !== undefined && !(plain && this.translation && factor === 1);
     const border = inspect ? borderOf(source, straight, factor) : "filled";
     this.clearEdge = border === "clear" || (factor === 1 && border === "reduced");
 
@@ -394,6 +394,23 @@ export class DrawGrid {
           m.a < 1 &&
           m.d > 0 &&
           m.d < 1));
+
+    // With no antialiasing of the outline AIR samples the bounding
+    // rectangle. It can contain a column or row even when both edges
+    // round to the same subpixel.
+    if (this.fullEdge) {
+      const { bounds, job } = this;
+      const { corners, samples } = job;
+      if (corners[0] === corners[2]) {
+        corners[0] = corners[6] = bounds.x * samples;
+        corners[2] = corners[4] = (bounds.x + bounds.width) * samples;
+      }
+
+      if (corners[1] === corners[7]) {
+        corners[1] = corners[3] = bounds.y * samples;
+        corners[5] = corners[7] = (bounds.y + bounds.height) * samples;
+      }
+    }
   }
 
   /** A two-texel margin keeps crop boundaries out of bilinear sampling. */
