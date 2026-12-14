@@ -1323,6 +1323,34 @@ test("scroll moves the pixels as a pixel at a time does, leaving what nothing mo
   }
 });
 
+test("a flood follows runs back around a corner and across a growing stack", () => {
+  const width = 2053;
+  const store = new BitmapStore(width, 5, true, 0xff00ff00);
+  const wall = 0xff0000ff;
+  for (let x = 1; x < width; x += 2) {
+    store.setPixel32(x, 1, wall);
+  }
+
+  // The bottom row is reached through just one gap. Its two wings
+  // then reach back up, stopping at an isolated pocket of green.
+  const pixels = store.pixels;
+  pixels.fill(wall, width * 3, width * 4);
+  pixels[width * 3 + 1026] = 0xff00ff00;
+  pixels[width * 4 - 1] = 0xff00ff00;
+  pixels[width * 3 - 1] = wall;
+  pixels[width * 5 - 1] = wall;
+  const expected = pixels.slice();
+  for (let i = 0; i < expected.length; i++) {
+    if (expected[i] !== wall && i !== width * 4 - 1) {
+      expected[i] = 0xffff0000;
+    }
+  }
+
+  // Start in the middle so the span extending back reaches both ends.
+  floodFill(store, 1026, 1, 0xffff0000);
+  assert.deepEqual(store.pixels, expected);
+});
+
 test("floodFill fills the 4-connected region of the start's value, as a pixel at a time does", () => {
   const next = generator(11);
   for (let k = 0; k < 400; k++) {

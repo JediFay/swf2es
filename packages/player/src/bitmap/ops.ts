@@ -506,61 +506,79 @@ export function floodFill(store: BitmapStore, x: number, y: number, color: numbe
     return;
   }
 
-  const pixels = store.pixels;
-  const from = pixels[y * width + x];
   const to = store.premultiplied(color >>> 0);
+  const solid = store.solidPixel;
+  if (solid !== null) {
+    if (solid !== to) {
+      store.fillRect({ x: 0, y: 0, width, height }, color);
+    }
+
+    return;
+  }
+
+  const pixels = store.pixels;
+  const seed = y * width + x;
+  const from = pixels[seed];
   if (from === to) {
     return;
   }
 
-  // A scanline fill: each run of the start's value found from a pixel of it is filled whole,
-  // and the rows above and below it searched for the runs it touches, whose first pixels are
-  // pushed as (x, y). The same region as a pixel at a time, as `to` is not `from`.
+  // Each span [start, end) has neighbours in the row we came from.
+  // Search that row again only where a run extends past the span.
   let stack = fillStack;
   let top = 0;
-  stack[top++] = x;
-  stack[top++] = y;
+  stack[top++] = seed;
+  stack[top++] = seed + 1;
+  stack[top++] = 0;
   while (top > 0) {
-    const sy = stack[--top];
-    const sx = stack[--top];
-    const row = sy * width;
-    if (pixels[row + sx] !== from) {
-      continue;
-    }
-
-    let left = sx;
-    while (left > 0 && pixels[row + left - 1] === from) {
-      left--;
-    }
-
-    let right = sx + 1;
-    while (right < width && pixels[row + right] === from) {
-      right++;
-    }
-
-    pixels.fill(to, row + left, row + right);
-    // At most a run start for every other pixel of the span, in each of two rows.
-    if (top + (right - left + 1) * 2 > stack.length) {
-      stack = growFillStack(top + (right - left + 1) * 2);
-    }
-
-    for (let ny = sy - 1; ny <= sy + 1; ny += 2) {
-      if (ny < 0 || ny >= height) {
+    const step = stack[--top];
+    const end = stack[--top];
+    const start = stack[--top];
+    const row = start - (start % width);
+    const limit = row + width;
+    let i = start;
+    while (i < end) {
+      if (pixels[i] !== from) {
+        i++;
         continue;
       }
 
-      const next = ny * width;
-      let inRun = false;
-      for (let nx = left; nx < right; nx++) {
-        if (pixels[next + nx] === from) {
-          if (!inRun) {
-            stack[top++] = nx;
-            stack[top++] = ny;
-            inRun = true;
-          }
-        } else {
-          inRun = false;
-        }
+      let left = i;
+      while (left > row && pixels[left - 1] === from) {
+        pixels[--left] = to;
+      }
+
+      do {
+        pixels[i++] = to;
+      } while (i < limit && pixels[i] === from);
+
+      // At most one span ahead and two ends reaching back.
+      if (top + 9 > stack.length) {
+        stack = growFillStack(top + 9);
+      }
+
+      if (step <= 0 && row !== 0) {
+        stack[top++] = left - width;
+        stack[top++] = i - width;
+        stack[top++] = -width;
+      }
+
+      if (step >= 0 && limit < pixels.length) {
+        stack[top++] = left + width;
+        stack[top++] = i + width;
+        stack[top++] = width;
+      }
+
+      if (step !== 0 && left < start) {
+        stack[top++] = left - step;
+        stack[top++] = start - step;
+        stack[top++] = -step;
+      }
+
+      if (step !== 0 && end < i) {
+        stack[top++] = end - step;
+        stack[top++] = i - step;
+        stack[top++] = -step;
       }
     }
   }
@@ -575,7 +593,7 @@ export function floodFill(store: BitmapStore, x: number, y: number, color: numbe
 
 /** The longest stack floodFill keeps between fills. */
 const KEPT_FILL_STACK = 1 << 16;
-/** floodFill's stack of (x, y) pairs, kept for the next fill; grown as a fill needs. */
+/** floodFill's stack of spans, kept for the next fill; grown as a fill needs. */
 let fillStack: Int32Array = new Int32Array(1024);
 
 function growFillStack(needed: number): Int32Array {
