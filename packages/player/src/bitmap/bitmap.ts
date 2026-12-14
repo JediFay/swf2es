@@ -685,7 +685,7 @@ export class BitmapStore {
     return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   }
 
-  getPixel32(x: number, y: number): number {
+  private pixelAt(x: number, y: number): number {
     if (x < 0 || y < 0 || x >= this.width || y >= this.height) {
       return 0;
     }
@@ -693,10 +693,33 @@ export class BitmapStore {
     const solid = this.solidPixel;
     if (solid !== null) {
       this.lastRead = this.version;
-      return this.unmultiplied(solid);
+      return solid;
     }
 
-    return this.unmultiplied(this.readable[y * this.width + x]);
+    return this.readable[y * this.width + x];
+  }
+
+  getPixel32(x: number, y: number): number {
+    return this.unmultiplied(this.pixelAt(x, y));
+  }
+
+  /**
+   * AVM1 can write unmultiplied colours through pixelDissolve and SWF 8
+   * threshold. It divides by alpha and ORs the channels without clipping
+   * them first, so that a channel above alpha spills into its neighbour.
+   */
+  avm1Pixel(x: number, y: number): number {
+    const p = this.pixelAt(x, y);
+    const a = p >>> 24;
+    if (!this.transparent || a === 255) {
+      return p;
+    }
+
+    const k = RECIPROCAL[a];
+    const r = (((p >>> 16) & 255) * k + 127) >> 8;
+    const g = (((p >>> 8) & 255) * k + 127) >> 8;
+    const b = ((p & 255) * k + 127) >> 8;
+    return (a << 24) | (r << 16) | (g << 8) | b;
   }
 
   /**

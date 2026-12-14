@@ -35,6 +35,23 @@ var gone = made(true); gone.dispose(); trace(b.compare(gone));`),
   );
 });
 
+test("threshold premultiplies its colour from SWF 9 on, pixelDissolve keeps it raw", async () => {
+  // adl, the same actions at both versions. A blue greater than alpha
+  // even carries into green as getPixel32 divides it back out.
+  const source = `${setup}
+var a = made(true);
+var b = made(false);
+a.threshold(b, rect, point, "==", 0, 0x807D01F6, 0, false);
+b.threshold(a, rect, point, "==", 0, 0x807D01F6, 0, false);
+trace(px(a, 1, 1)); trace(px(b, 1, 1));
+a.pixelDissolve(a, rect, point, 2, 4, 0x807D01F6);
+b.pixelDissolve(b, rect, point, 2, 4, 0x807D01F6);
+trace(px(a, 0, 0)); trace(a.getPixel(0, 0)); trace(px(b, 0, 0));`;
+  const dissolve = [0x80f903ea, 0xf903ea, 0xff7d01f6];
+  assert.deepEqual(await traces([source], 8), [0x80f903ea, 0x807d01f6, ...dissolve].map(String));
+  assert.deepEqual(await traces([source], 9), [0x807e02f5, 0x803f017b, ...dissolve].map(String));
+});
+
 test("threshold compares premultiplied pixels, takes an unknown operation as <, and counts", async () => {
   // The source's translucent pixels premultiply to a red under the threshold's.
   const source = `var s = new BitmapData(3, 3, true, 0x12345678);
@@ -47,7 +64,7 @@ trace(b.threshold(s, rect, point, null, 0x33333333, 0xAAAAAAAA, 0x00FF0000, true
 trace(row(b, 1)); trace(row(b, 2));
 trace(made(true).threshold(s, rect, point, "==", 0x33333333, 0xAAAAAAAA, 0x00FF0000, true));
 trace(made(true).threshold(s, rect, point, "=="));`),
-    ["2", row("aabbccdc ffffffff aaa9a9a9"), row("aabbccdc aaa9a9a9 ffffffff"), "0", "-1"],
+    ["2", row("aabbccdc ffffffff aaffffff"), row("aabbccdc aaffffff ffffffff"), "0", "-1"],
   );
 });
 
@@ -69,7 +86,7 @@ trace(row(t, 1));`),
       row("ffbbccdd ffffffff 12040608"),
       String(0x040608),
       "2",
-      row("ffbbccdd ffbbccdd aa717171"),
+      row("ffbbccdd ffbbccdd aaaaaaaa"),
       row("ffbbccdd ffffffff ff040608"),
     ],
   );
@@ -185,12 +202,11 @@ test("pixelDissolve steps a seed past its states down, and gives one it does not
   );
 });
 
-test("pixelDissolve keeps an opaque bitmap opaque, its getPixel Flash's", async () => {
-  // Flash's getPixel32 reads 12040608, the translucent pixel as kept, which an opaque store here does not keep.
+test("pixelDissolve keeps a source's stored alpha in an opaque bitmap, as getPixel32 reads it", async () => {
   assert.deepEqual(
     await run(`var b = made(false); b.pixelDissolve(new BitmapData(3, 3, true, 0x12345678), rect, point, 100, 40);
 trace(row(b, 1)); trace(b.getPixel(1, 1).toString(16));`),
-    [row("ffbbccdd ff040608 ff040608"), "40608"],
+    [row("ffbbccdd 12040608 12040608"), "40608"],
   );
 });
 

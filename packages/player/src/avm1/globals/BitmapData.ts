@@ -256,13 +256,13 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     "getPixel",
     2,
     (store, args, v) =>
-      store.getPixel(avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0) | 0,
+      store.avm1Pixel(avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0) & 0xffffff,
   );
   method(
     "getPixel32",
     2,
     (store, args, v) =>
-      store.getPixel32(avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0) | 0,
+      store.avm1Pixel(avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0) | 0,
   );
   method("setPixel", 3, (store, args, v) => {
     store.setPixel(
@@ -546,6 +546,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       avm1.toNumber(args[5], v) >>> 0,
       given(args, 6) ? avm1.toNumber(args[6], v) >>> 0 : 0xffffffff,
       avm1.toBoolean(args[7], v),
+      v < 9,
     );
   });
   // Four arguments are enough by the documentation, but without numPixels it does nothing.
@@ -565,6 +566,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       // A negative count is a uint's, which comes round the rect as any other.
       avm1.toNumber(args[4], v) >>> 0,
       given(args, 5) ? avm1.toNumber(args[5], v) >>> 0 : 0,
+      true,
     );
   });
   method("noise", 1, (store, args, v) => {

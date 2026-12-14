@@ -107,6 +107,27 @@ test("a store tells its Bitmaps of its first change till a render or a draw read
   assert.equal(told, 3);
 });
 
+test("pixelDissolve fills with premultiplied colour and copies stored alpha into opaque stores", async () => {
+  const { pixelDissolve } = await import("../../../../packages/player/dist/bitmap/ops.js");
+  const rect = { x: 0, y: 0, width: 3, height: 3 };
+  const rgba = new BitmapStore(3, 3, true, 0x80123456);
+  const opaque = new BitmapStore(4, 4, false, 0);
+  pixelDissolve(opaque, rgba, rect, 1, 1, 7, 8, 0);
+  assert.equal(opaque.getPixel32(1, 1), 0x80091a2b);
+  assert.equal(opaque.drawable[5], 0xff091a2b);
+
+  const copy = new BitmapStore(4, 4, false, 0);
+  pixelDissolve(copy, opaque, rect, 0, 0, 7, 8, 0);
+  assert.equal(copy.getPixel32(1, 1), 0x80091a2b);
+  assert.equal(copy.drawable[5], 0xff091a2b);
+  pixelDissolve(rgba, opaque, rect, 0, 0, 7, 8, 0);
+  assert.equal(rgba.getPixel32(1, 1), 0xff091a2b);
+
+  pixelDissolve(opaque, opaque, rect, 1, 1, 7, 8, 0x80123456);
+  assert.equal(opaque.getPixel32(0, 0), 0xff091a2b);
+  assert.equal(opaque.getPixel32(3, 3), 0x80091a2b);
+});
+
 test("pixelDissolve visits pixels in Flash's order and returns its seeds", async () => {
   const { pixelDissolve } = await import("../../../../packages/player/dist/bitmap/ops.js");
   // What Flash writes and returns call by call under adl, numPixels 1 from seed 0.

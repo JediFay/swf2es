@@ -332,9 +332,9 @@ export function isThresholdOperation(op: string): boolean {
  * even though getPixel32 reads red 0x70. Count each match and write the
  * fill colour. A miss copies the source only with `copySource`.
  *
- * Both VMs store the fill premultiplied and copy source words unchanged,
- * even into opaque bitmaps. These read back with their stored alpha but
- * draw and copy as opaque (BitmapStore.holdsAlpha).
+ * From SWF 9 on, both VMs store the fill premultiplied. SWF 8 writes
+ * it as given. Both copy source words unchanged even into opaque bitmaps
+ * (BitmapStore.holdsAlpha).
  */
 export function threshold(
   store: BitmapStore,
@@ -347,6 +347,7 @@ export function threshold(
   color: number,
   mask: number,
   copySource: boolean,
+  rawFill = false,
 ): number {
   const code = OPERATIONS[op];
   const target = (value & mask) >>> 0;
@@ -368,7 +369,7 @@ export function threshold(
   // In place, each pixel read as the ones before it left it (copied).
   const into = store.pixels;
   const pixels = source.readable;
-  const fill = premultiply(color >>> 0);
+  const fill = rawFill ? color >>> 0 : premultiply(color >>> 0);
 
   // The result of an in-place operation can depend on the very last
   // write. Independent large copies can compare four words at a time.
@@ -740,6 +741,7 @@ export function pixelDissolve(
   seed: number,
   count: number,
   fill: number,
+  rawFill = false,
 ): number {
   // Over the rect clipped to the source and then to the destination, as the copies are.
   const sc = source.clip(rect);
@@ -767,41 +769,29 @@ export function pixelDissolve(
   const bits = bw + bitsFor(h);
   const tap = DISSOLVE_TAPS[bits] ?? 0;
   const xMask = (1 << bw) - 1;
-  const color = store.premultiplied(fill >>> 0);
-  // An opaque store keeps every alpha at 255, as threshold's copies have it.
-  const opaque = store.transparent ? 0 : 0xff000000;
-  const next = (s: number) => (s & 1 ? (s >>> 1) ^ tap : s >>> 1);
+  // AS3 premultiplies the fill even for an opaque bitmap. AVM1 takes
+  // it as given at every SWF version. A copy to an opaque destination
+  // writes whole words, while one to a transparent destination sees an
+  // opaque source at alpha 255.
+  const into = store.pixels;
+  const from = source === store ? null : source.readable;
+  const color = (rawFill ? fill : premultiply(fill)) | (store.transparent ? 0 : 0xff000000);
+  const opaque = store.transparent && !source.transparent ? 0xff000000 : 0;
+  if (!store.transparent && from && (source.transparent || source.holdsAlpha)) {
+    store.holdsAlpha = true;
+  }
 
-  // A position of the rect, written where it lies in both bitmaps.
-  const write = (state: number) => {
-    const px = state & xMask;
-    const py = Math.floor(state / 2 ** bw);
-    const sx = rx + px;
-    const sy = ry + py;
-    // In place, Flash fills the source rect's pixels, wherever the point is.
-    const tx = source === store ? sx : dx + px;
-    const ty = source === store ? sy : dy + py;
-    if (
-      sx < 0 ||
-      sy < 0 ||
-      sx >= source.width ||
-      sy >= source.height ||
-      tx < 0 ||
-      ty < 0 ||
-      tx >= store.width ||
-      ty >= store.height
-    ) {
-      return;
-    }
-
-    store.pixels[ty * store.width + tx] =
-      source === store ? color : (source.pixels[sy * source.width + sx] | opaque) >>> 0;
+  // The two clips above put every state inside the rect in both stores.
+  // In place, Flash fills the source rect, wherever the point is.
+  const src = ry * source.width + rx;
+  const dst = from ? dy * store.width + dx : src;
+  const write = (x: number, y: number) => {
+    into[dst + y * store.width + x] = from ? from[src + y * source.width + x] | opaque : color;
   };
-  const inside = (state: number) => (state & xMask) < w && Math.floor(state / 2 ** bw) < h;
 
   // The origin is written on every call; 0, which no state within the
   // generator's steps to (a seed past them may), starts at the tap.
-  write(0);
+  write(0, 0);
   if (seed === 0) {
     seed = tap;
   }
@@ -820,15 +810,17 @@ export function pixelDissolve(
   // without its seconds-long loop.
   const round = w * h - 1;
   const steps = count > round ? round + (count % round) : count;
-  for (let k = 0; k < steps; k++) {
-    // A seed's bits past the states shift out, and every state then comes
-    // round within 2^bits steps, so this ends.
-    while (!inside(s)) {
-      s = next(s);
+  // A seed's bits past the states shift out, and every state then comes
+  // round within 2^bits steps, so this ends.
+  for (let k = 0; k < steps; ) {
+    const x = s & xMask;
+    const y = s >>> bw;
+    if (x < w && y < h) {
+      write(x, y);
+      k++;
     }
 
-    write(s);
-    s = next(s);
+    s = s & 1 ? (s >>> 1) ^ tap : s >>> 1;
   }
 
   store.changed();
