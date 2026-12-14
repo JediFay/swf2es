@@ -2,7 +2,7 @@
 // (bitmap.ts). Most work on unmultiplied ARGB. Some, such as threshold,
 // compare the stored pixels directly, as Flash's traces under adl show.
 import type { CopyOp } from "@swf2es/native/render";
-import { type BitmapStore, premultiply } from "./bitmap.js";
+import { type BitmapStore, premultiply, unmultiply } from "./bitmap.js";
 import { bitmapKernel } from "./kernel.js";
 import type { PixelRect } from "./pixel-rect.js";
 import { perlinSetup } from "./turbulence.js";
@@ -608,6 +608,27 @@ function growFillStack(needed: number): Int32Array {
   return grown;
 }
 
+// A histogram reads all three straight channels of every pixel. Build
+// the 64 KiB table once, on the first scan, using getPixel32's arithmetic.
+let histogramChannels: Uint8Array | undefined;
+
+function straightChannels(): Uint8Array {
+  if (!histogramChannels) {
+    const table = new Uint8Array(256 * 256);
+    for (let i = 0; i < table.length; i++) {
+      table[i] = (unmultiply(i << 16) >>> 16) & 255;
+    }
+
+    histogramChannels = table;
+  }
+
+  return histogramChannels;
+}
+
+// Fill after the GPU read, so no callbacks can reuse the scratch
+// before the results have been copied to the four returned Vectors.
+const histogramBins = new Uint32Array(4 * 256);
+
 /** histogram: four arrays of 256 counts, red, green, blue and alpha, of the rect's unmultiplied pixels. */
 export function histogram(store: BitmapStore, rect: PixelRect): number[][] {
   const counts = [0, 1, 2, 3].map(() => new Array<number>(256).fill(0));
@@ -616,16 +637,42 @@ export function histogram(store: BitmapStore, rect: PixelRect): number[][] {
     return counts;
   }
 
+  const [red, green, blue, alpha] = counts;
+  if (store.solidPixel !== null) {
+    const p = store.getPixel32(0, 0);
+    const n = c.width * c.height;
+    red[(p >>> 16) & 255] = n;
+    green[(p >>> 8) & 255] = n;
+    blue[p & 255] = n;
+    alpha[p >>> 24] = n;
+    return counts;
+  }
+
   const pixels = store.readable;
+  const bins = histogramBins;
+  bins.fill(0);
+  // Opaque RGB is already straight, even where stored alpha is lower.
+  const table = straightChannels();
+  const mask = store.transparent ? 0 : 0xff00;
   for (let y = c.y; y < c.y + c.height; y++) {
-    const row = y * store.width;
-    for (let x = c.x; x < c.x + c.width; x++) {
-      const p = store.unmultiplied(pixels[row + x]);
-      counts[0][(p >>> 16) & 0xff]++;
-      counts[1][(p >>> 8) & 0xff]++;
-      counts[2][p & 0xff]++;
-      counts[3][p >>> 24]++;
+    const start = y * store.width + c.x;
+    const end = start + c.width;
+    for (let i = start; i < end; i++) {
+      const p = pixels[i];
+      const high = (p >>> 16) | mask;
+      const base = high & 0xff00;
+      bins[table[high]]++;
+      bins[256 + table[base | ((p >>> 8) & 255)]]++;
+      bins[512 + table[base | (p & 255)]]++;
+      bins[768 + (p >>> 24)]++;
     }
+  }
+
+  for (let k = 0; k < 256; k++) {
+    red[k] = bins[k];
+    green[k] = bins[256 + k];
+    blue[k] = bins[512 + k];
+    alpha[k] = bins[768 + k];
   }
 
   return counts;

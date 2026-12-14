@@ -1351,6 +1351,31 @@ test("a flood follows runs back around a corner and across a growing stack", () 
   assert.deepEqual(store.pixels, expected);
 });
 
+test("a histogram counts every stored byte and keeps its results across later scans", () => {
+  const rect = { x: 0, y: 0, width: 256, height: 256 };
+  const b = new BitmapStore(256, 256, true, 0);
+  const pixels = b.pixels;
+  // Include colours above alpha. Some AVM1 operations leave them in the store.
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = ((i << 16) | (((i * 13 + 19) & 255) << 8) | ((i >>> 8) ^ (i & 255))) >>> 0;
+  }
+
+  const bins = histogram(b, rect);
+  const expected = Array.from({ length: 4 }, () => new Array<number>(256).fill(0));
+  for (const word of pixels) {
+    const p = b.unmultiplied(word);
+    expected[0][(p >>> 16) & 255]++;
+    expected[1][(p >>> 8) & 255]++;
+    expected[2][p & 255]++;
+    expected[3][p >>> 24]++;
+  }
+
+  assert.deepEqual(bins, expected);
+  pixels.fill(0);
+  assert.equal(histogram(b, rect)[0][0], 65536);
+  assert.deepEqual(bins, expected);
+});
+
 test("floodFill fills the 4-connected region of the start's value, as a pixel at a time does", () => {
   const next = generator(11);
   for (let k = 0; k < 400; k++) {
