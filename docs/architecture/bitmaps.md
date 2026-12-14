@@ -339,12 +339,13 @@ write. Rows advance from top to bottom. Within a row the amount read in
 advance depends on the source, blend, smoothing and alignment. For
 example, a small opaque `BitmapData` shifted right one pixel can repeat
 its leftmost pixel across the row. On a longer row an aligned block of
-sixteen source pixels can move together. On a rotated or sheared blend,
-AIR can hold a pixel cut partway across a scanline until it samples the
-next such pixel. The runs in between can already be visible. The player
-keeps the pending sample in the same row scratch. `bitmap/draw-row.ts`
-tracks how far each run reads. Some transformed self-draws still differ
-from AIR.
+sixteen source pixels can move together. For an opaque source, AIR can
+sample the clamped ends from the outside in before it reads the middle.
+On a rotated or sheared blend, it can hold a pixel cut partway across a
+scanline until it samples the next such pixel. The runs in between can
+already be visible. The player keeps the pending sample in the same row
+scratch. `bitmap/draw-row.ts` tracks how far each run reads. Some
+transformed self-draws still differ from AIR.
 
 `invert` ignores the source's colour. The other blend modes combine
 their products in 255ths and floor once per channel. When overlay or

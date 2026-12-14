@@ -287,7 +287,6 @@ function drawRows(
   const stepX = Math.max(Math.abs(inverse[0]), Math.abs(inverse[2]));
   const stepY = Math.max(Math.abs(inverse[1]), Math.abs(inverse[3]));
   const aligned = inverse[1] === 0;
-  const buffered = order === "buffer" && (!aligned || inverse[2] !== 0);
   const { coverage } = grid;
   const buffers = grid.buffers(area.width);
   const { pixels: row, hits, us, vs } = buffers;
@@ -305,20 +304,24 @@ function drawRows(
     const { first, end, firstWhole, wholeEnd, full, past } = buffers;
     const at = y * store.width + area.x;
     const pos = store.width * (store.height - 1 - y) + area.x;
-    // The full span still sees the original left edge of an opaque
-    // source. Sample it now and commit it after the rest of the row.
-    const deferred = source === store && direct && wholeEnd ? firstWhole : first;
     into ??= store.pixels;
 
-    // A buffered self-draw holds one horizontally split pixel
-    // until the next split has been sampled. Intervening runs
-    // can already be visible to subsequent samples.
+    // An opaque draw visits both clamped ends from the
+    // outside in before the interior. Only a self-draw can see it.
+    const inward = source === store && direct && full < past;
+    let right = inward ? wholeEnd : past;
     let pending = -1;
-    let stop: number;
-    for (let block = first; block < end; block = stop) {
+    let next: number;
+    for (let cursor = first; cursor < end; cursor = next) {
+      const back = cursor === full && right > past;
+      const block = back ? --right : cursor;
       const x = area.x + block;
-      const split = buffered && coverage.split(x, samples);
-      stop = split ? block + 1 : buffers.next(grid, order, block, area.x, pos);
+      const split = source === store && hits[block] !== 256 && coverage.split(x, samples);
+      const stop = split || back ? block + 1 : buffers.next(grid, order, block, area.x, pos);
+      next = back ? cursor : inward && stop === past ? wholeEnd : stop;
+
+      // A split pixel stays pending until the next split is sampled.
+      // Runs in between may already be visible to subsequent samples.
       let resolve = -1;
       if (pending >= 0) {
         if (split) {
@@ -377,17 +380,13 @@ function drawRows(
 
       if (split) {
         pending = block;
-      } else if (block >= deferred) {
+      } else {
         blendRow(store, into, at, row, hits, stop, code, keepClear, block, grid, area.x);
       }
     }
 
     if (pending >= 0) {
       blendRow(store, into, at, row, hits, pending + 1, code, keepClear, pending, grid, area.x);
-    }
-
-    if (first < deferred) {
-      blendRow(store, into, at, row, hits, deferred, code, keepClear, first, grid, area.x);
     }
 
     wrote = true;

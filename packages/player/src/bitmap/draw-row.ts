@@ -134,17 +134,21 @@ export class DrawRow {
       return k + ((pos + k) % 4 === 0 && k + 4 <= end ? 4 : 1);
     }
 
-    if (grid.smooth) {
-      const tint = order === "tint";
-      if (k < this.full || k >= (tint ? this.past : this.fullEnd)) {
-        return k + 1;
-      }
-
-      return tint ? Math.min(this.past, k + 256) : k + (aligned ? 2 : 4);
+    // The ends that need clamping write one pixel at a time.
+    if (k < this.full || k >= this.past) {
+      return k + 1;
     }
 
-    const band = firstWhole + ((k - firstWhole) & ~255);
-    const stop = Math.min(wholeEnd, band + 256);
+    if (grid.smooth) {
+      if (order === "tint" || grid.best) {
+        return Math.min(this.past, k + 256);
+      }
+
+      return k < this.fullEnd ? k + (aligned ? 2 : 4) : k + 1;
+    }
+
+    const band = this.full + ((k - this.full) & ~255);
+    const stop = Math.min(this.past, band + 256);
     if (order === "tint") {
       return stop;
     }

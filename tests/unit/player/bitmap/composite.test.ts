@@ -330,3 +330,27 @@ test("a sheared self-draw can sample before the preceding partial pixel is resol
     [0xff33bbcc, 0xffc5387b, 0xff32bbcd, 0xffc6367a, 0xff32bbce],
   );
 });
+
+test("an opaque self-draw samples clamped ends inward before reading the middle", () => {
+  const src = new BitmapStore(19, 9, false, 0);
+  const pixels = src.pixels;
+  const draw = (b: number, ty: number, quality: BitmapQuality) => {
+    for (let i = 0; i < pixels.length; i++) {
+      pixels[i] = (i % 2 === 0 ? 0xff33bbcc : 0xffcc3377) + i;
+    }
+
+    const m = { a: 1, b, c: -0.5 * b, d: 1, tx: 1, ty };
+    drawBitmap(src, src, m, null, "normal", null, true, true, null, 18, quality);
+
+    return src.readable;
+  };
+
+  const last = [0xffba421b, 0xff678c4a, 0xffc03d1b];
+  assert.deepEqual([...draw(-0.125, 0, 4).subarray(157, 160)], last);
+  assert.deepEqual([...draw(-0.125, 0, "best").subarray(157, 160)], last);
+  // Best quality reads the whole interior before writing the first group.
+  assert.deepEqual(
+    [...draw(0, 0.25, "best").subarray(42, 47)],
+    [0xffbe3e9f, 0xff47a7e1, 0xffbc40a1, 0xff46a9e3, 0xffbb41a3],
+  );
+});

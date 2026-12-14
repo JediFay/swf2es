@@ -175,7 +175,6 @@ export function referenceDraw(
       return { sx, sy, hits, inside, pair: false, wide: false };
     });
 
-    const deferred: number[] = [];
     let prior = -1;
     let value = 0;
     const first = samples.findIndex((p) => p.hits === 16);
@@ -205,7 +204,20 @@ export function referenceDraw(
       }
     }
 
-    for (const [k, { sx, sy, hits, inside, pair, wide }] of samples.entries()) {
+    const order = [...samples.keys()];
+    if (direct && source === store) {
+      // Write the clamped texels, starting at each end, before the middle.
+      const begin = samples.findIndex((s) => s.inside);
+      if (begin >= 0) {
+        const last = samples.findLastIndex((s) => s.inside);
+        const end = samples.findLastIndex((s) => s.hits === 16);
+        const right = order.splice(last + 1, end - last);
+        order.splice(begin, 0, ...right.reverse());
+      }
+    }
+
+    for (const k of order) {
+      const { sx, sy, hits, inside, pair, wide } = samples[k];
       if (!hits) {
         continue;
       }
@@ -246,7 +258,7 @@ export function referenceDraw(
         out |= 0xff000000;
       }
 
-      if (!direct && turned && edge & 2) {
+      if (source === store && edge & 2) {
         if (prior >= 0) {
           into[prior] = value;
         }
@@ -256,13 +268,8 @@ export function referenceDraw(
         continue;
       }
 
-      if (direct && k < first) {
-        deferred.push(i, out);
-        continue;
-      }
-
       row.push(i, out);
-      if (direct && !smooth && !ct && !horizontal && hits === 16) {
+      if (direct && !smooth && (!inside || (!ct && !horizontal)) && hits === 16) {
         flush();
       }
 
@@ -279,10 +286,6 @@ export function referenceDraw(
     flush();
     if (prior >= 0) {
       into[prior] = value;
-    }
-
-    for (let k = 0; k < deferred.length; k += 2) {
-      into[deferred[k]] = deferred[k + 1];
     }
   }
 }
