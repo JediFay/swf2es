@@ -836,10 +836,13 @@ export class BitmapKernel {
 
     const hx = reach(blurX, quality);
     const hy = reach(blurY, quality);
-    // A block is cut to the bitmap and the reach round it.
+    // A clamped run stops at the destination edges. Counting the halo
+    // beyond them can reject a small enough block at high quality.
+    const maxW = mode === "clamped" ? area.width : Infinity;
+    const maxH = mode === "clamped" ? area.height : Infinity;
     const blockBytes = (w: number, h: number) => {
-      const bw = Math.min(w, source.width) + 2 * hx;
-      const bh = Math.min(h, source.height) + 2 * hy;
+      const bw = Math.min(maxW, Math.min(w, source.width) + 2 * hx);
+      const bh = Math.min(maxH, Math.min(h, source.height) + 2 * hy);
       // Two packed lines, padding each end by at most 128 pixels.
       return 32 + bw * bh * 4 + 8 * (Math.max(bw, bh) + 256);
     };

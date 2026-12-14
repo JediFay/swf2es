@@ -296,6 +296,23 @@ test("values a SWF's filter tags hold past the player's ranges filter as their n
   }
 });
 
+test("a clamped blur counts only the taps within the destination against the memory limit", () => {
+  // At quality 15 charging another 1,920 pixels on each side would
+  // exceed 120 MiB. The clamped block itself takes under 13 MiB.
+  const side = 1800;
+  const source = new BitmapStore(side, side, true, 0xffffffff);
+  const dest = new BitmapStore(side, side, true, 0);
+  const rect = { x: 0, y: 0, width: side, height: side };
+  applyFilter(dest, source, rect, 0, 0, {
+    ...filterDefaults("blur"),
+    blurX: 255,
+    blurY: 255,
+    quality: 15,
+  });
+
+  assert.ok(dest.readable.every((p) => p === 0xffffffff));
+});
+
 test("a blur reaching far past a small bitmap is filtered in about the time of one block", () => {
   // 15 passes of a box 255 wide truncate a shape this size to nothing; what is timed is the work.
   const source = new BitmapStore(200, 200, true, 0);
