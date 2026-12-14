@@ -393,6 +393,10 @@ function blendLinear(
     let mix = code;
     if (hit !== 256 && code !== NORMAL) {
       p = blend(code, p, store.transparent ? into[index] : into[index] | 0xff000000);
+      if (p === 0 && store.holdsAlpha && coverage.split(x + k, samples)) {
+        continue;
+      }
+
       mix = NORMAL;
     }
     if (hit !== 256 && p >>> 24) {
@@ -407,7 +411,7 @@ function blendLinear(
       if (out === 0 && mix === NORMAL) {
         // With no resolved alpha, Flash adds the linear sums.
         // A scanline cut horizontally wraps each byte.
-        const dst = into[index];
+        const dst = code !== NORMAL && !store.transparent ? into[index] | 0xff000000 : into[index];
         into[index] = splitX
           ? (((dst & RB) + (src & RB)) & RB) | (((dst & AG) + (src & AG)) & AG)
           : blend(ADD, src, dst);
@@ -604,7 +608,13 @@ function blendRow(
       if (hits[k] < 256) {
         const dst = into[at + k];
         const mixed = blend(mode, p, store.transparent ? dst : dst | 0xff000000);
-        if (mixed !== 0) {
+        // Resolving whole scanlines restores the destination's
+        // opaque alpha even for a clear result. The horizontal
+        // edge path instead skips that pixel.
+        if (
+          mixed !== 0 ||
+          (store.holdsAlpha && grid && !grid.coverage.split(x + k, grid.job.samples))
+        ) {
           put(store, into, at + k, NORMAL, scaleBy(mixed, hits[k]));
         }
       } else {

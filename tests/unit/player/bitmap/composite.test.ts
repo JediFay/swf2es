@@ -150,6 +150,37 @@ test("a second mask reads stored source alpha but treats an opaque target as opa
   assert.equal(d.getPixel32(0, 0), 0x9e9e9e9e);
 });
 
+test("erasing a masked opaque bitmap distinguishes whole and split scanlines", () => {
+  const half = new BitmapStore(9, 8, true, 0x80000000);
+  const identity = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  const mask = new BitmapStore(5, 3, true, 0xff223344);
+  const origin = { ...identity, tx: 1.5, ty: 1.5 };
+  for (const quality of [4, "8x8linear"] as const) {
+    const dest = new BitmapStore(9, 8, false, 0xffffffff);
+    drawBitmap(dest, half, identity, null, "erase", null, false, false, "bitmap", 18, 4, "auto");
+    drawBitmap(
+      dest,
+      mask,
+      origin,
+      null,
+      "erase",
+      null,
+      false,
+      false,
+      "bitmap",
+      18,
+      quality,
+      "never",
+    );
+
+    const pixels = dest.readable;
+    assert.equal(pixels[10], 0x7f7f7f7f);
+    assert.equal(pixels[11], 0xff7f7f7f);
+    assert.equal(pixels[19], 0x7f7f7f7f);
+    assert.equal(pixels[20], 0);
+  }
+});
+
 test("a shifted Bitmap carries stored alpha to an opaque destination", () => {
   const src = new BitmapStore(5, 7, false, 0xffffffff);
   const m = { a: 1, b: 0, c: 0, d: 1, tx: 1, ty: 0 };
