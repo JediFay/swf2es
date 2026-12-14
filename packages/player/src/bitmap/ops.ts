@@ -1,9 +1,8 @@
 // The pixel operations of BitmapData that read and write its store alone
-// (bitmap.ts): each on unmultiplied ARGB as Flash's results show it works,
-// the store premultiplying again as it writes. The rules are the ones
-// Flash traces under adl and records in Ruffle's corpus.
+// (bitmap.ts). Most work on unmultiplied ARGB. Some, such as threshold,
+// compare the stored pixels directly, as Flash's traces under adl show.
 import type { CopyOp } from "@swf2es/native/render";
-import { type BitmapStore, premultiply, unmultiply } from "./bitmap.js";
+import { type BitmapStore, premultiply, readColor } from "./bitmap.js";
 import { bitmapKernel } from "./kernel.js";
 import type { PixelRect } from "./pixel-rect.js";
 import { perlinSetup } from "./turbulence.js";
@@ -82,21 +81,23 @@ export function copyChannel(
 ): void {
   const fromShift = shiftOf(from);
   const toShift = shiftOf(to);
-  if (toShift < 0 || (toShift === 24 && !store.transparent)) {
+  if (toShift < 0 || (toShift === 24 && !store.transparent && !store.holdsAlpha)) {
     return;
   }
 
+  // Writing alpha to an opaque destination restores it to 255.
   // A source of more than one channel, or none, copies 0, as Flash does.
-  copied(store, source, rect, dx, dy, { op: "channel", from: fromShift, to: toShift });
+  copied(store, source, rect, dx, dy, {
+    op: "channel",
+    sourceOpaque: !source.transparent,
+    from: fromShift,
+    to: toShift,
+  });
 }
 
 /**
- * colorTransform as Flash computes it, fitted under adl: each channel read
- * back as p * 255 / a, floored; then (c * floor(mul * 256) >> 8) +
- * trunc(offset), clamped to 0..255, the alpha alike; and written
- * premultiplied as c * (a + 1) >> 8, not as setPixel32 rounds. A pixel
- * of alpha 0 is left as it is; an opaque bitmap's alpha is transformed
- * like a transparent one's.
+ * Flash takes signed 16-bit coefficients, the multipliers in 256ths
+ * and the offsets in whole units. For how adl rounds see pixels.zig.
  */
 export function colorTransform(
   store: BitmapStore,
@@ -117,11 +118,21 @@ export function colorTransform(
     return;
   }
 
-  const fixed = (m: number) => Math.trunc(m * 256);
-  const muls = [ct.rMul, ct.gMul, ct.bMul, ct.aMul].map(fixed);
-  const adds = [ct.rAdd, ct.gAdd, ct.bAdd, ct.aAdd].map(Math.trunc);
-  bitmapKernel()?.transform(store.pixels, store.width, c, muls, adds);
+  const muls = [ct.rMul, ct.gMul, ct.bMul, ct.aMul].map((m) => coefficient(m * 256));
+  const adds = [ct.rAdd, ct.gAdd, ct.bAdd, ct.aAdd].map(coefficient);
+  bitmapKernel()?.transform(store.pixels, store.width, c, muls, adds, !store.transparent);
+  // A transform can lower stored alpha even on an opaque bitmap.
+  if (!store.transparent && (muls[3] < 256 || adds[3] < 0)) {
+    store.holdsAlpha = true;
+  }
+
   store.changed();
+}
+
+// adl narrows through a signed int. Values outside its range (including
+// infinities) and NaN leave the low 16 bits zero.
+function coefficient(n: number): number {
+  return n >= -0x80000000 && n < 0x80000000 ? (n << 16) >> 16 : 0;
 }
 
 /**
@@ -138,15 +149,14 @@ export function merge(
   dy: number,
   muls: [number, number, number, number],
 ): void {
-  copied(store, source, rect, dx, dy, { op: "merge", muls });
+  copied(store, source, rect, dx, dy, { op: "merge", sourceOpaque: !source.transparent, muls });
 }
 
 /**
- * The source rect's pixels against the destination's at the point, both
- * clipped and unmultiplied, each destination pixel made by `op` of the
- * pair (pixel-ops.ts). In place, rows down and pixels along, each read as
- * the ones before it left it, as Flash does: a move down or right repeats
- * what it wrote.
+ * Clip both ends before applying `op`. Transparent pixels are read
+ * unmultiplied. An opaque bitmap gives the raw channels, even when
+ * a colour transform has lowered its alpha. In place, each pixel
+ * sees earlier writes on its row and the rows above.
  */
 function copied(
   store: BitmapStore,
@@ -191,7 +201,7 @@ export function paletteMap(
   dy: number,
   tables: readonly [Uint32Array, Uint32Array, Uint32Array, Uint32Array],
 ): void {
-  copied(store, source, rect, dx, dy, { op: "palette", tables });
+  copied(store, source, rect, dx, dy, { op: "palette", sourceOpaque: !source.transparent, tables });
 }
 
 /**
@@ -200,16 +210,28 @@ export function paletteMap(
  * the alphas' difference in every channel (Ruffle's operations.rs).
  */
 export function comparePixels(left: BitmapStore, right: BitmapStore): Uint32Array | null {
-  const out = new Uint32Array(left.width * left.height);
-  let different = false;
-  for (let i = 0; i < out.length; i++) {
-    const p = left.unmultiplied(left.readable[i]);
-    const q = right.unmultiplied(right.readable[i]);
+  const a = left.readable;
+  const b = right.readable;
+  // Equal stored words read alike only when both stores treat alpha the
+  // same way. An opaque store can hold alpha after a draw or a transform.
+  const same = left.transparent === right.transparent;
+  const leftAlpha = left.transparent ? 0 : 0xff000000;
+  const rightAlpha = right.transparent ? 0 : 0xff000000;
+  let out: Uint32Array | null = null;
+  const length = left.width * left.height;
+  for (let i = 0; i < length; i++) {
+    if (same && a[i] === b[i]) {
+      continue;
+    }
+
+    const p = left.unmultiplied(a[i]) | leftAlpha;
+    const q = right.unmultiplied(b[i]) | rightAlpha;
     if (p === q) {
       continue;
     }
 
-    different = true;
+    // Equal bitmaps need no output. Earlier equal words stay zero.
+    out ??= new Uint32Array(length);
     if ((p & 0xffffff) !== (q & 0xffffff)) {
       out[i] =
         (0xff000000 |
@@ -223,14 +245,14 @@ export function comparePixels(left: BitmapStore, right: BitmapStore): Uint32Arra
     }
   }
 
-  return different ? out : null;
+  return out;
 }
 
 /**
  * perlinNoise: each pixel's channels from turbulence.ts, a channel left
- * out its least, alpha left out opaque, written as they come, not
- * premultiplied, as Flash writes them (Ruffle's operations.rs, whose
- * conversion to a byte is Flash's). A channel's noise is drawn from the
+ * out its least, alpha left out opaque. Each colour is capped at alpha
+ * after conversion to a byte (Ruffle's operations.rs for the conversion,
+ * adl's threshold for the stored bits). A channel's noise is drawn from the
  * next of the generator's four only for the channels asked for.
  */
 export function perlinNoise(
@@ -310,17 +332,14 @@ export function isThresholdOperation(op: string): boolean {
 }
 
 /**
- * threshold: each source pixel, unmultiplied and masked, compared with the
- * masked threshold as unsigned numbers; where the test holds the
- * destination pixel becomes `color`, elsewhere the source pixel if
- * `copySource`; how many held. With `premultiplied`, as AVM1's
- * BitmapData has it (Ruffle's operations.rs), the pixel is compared as it
- * is kept, premultiplied, and `color` and the source pixel are written as
- * a transparent bitmap keeps them, the colour's channels premultiplied by
- * its alpha. Flash leaves an opaque bitmap's alpha as written there too,
- * which its getPixel32 then reads; here an opaque store keeps every alpha
- * at 255, which its drawing, copies and filters take it to have, so its
- * getPixel32 alone differs from Flash's (its getPixel does not).
+ * threshold compares the masked, stored pixel as an unsigned word. For
+ * instance, adl tests 0x80700000 as red 0x38 under a mask of 0x00ff0000,
+ * even though getPixel32 reads red 0x70. Count each match and write the
+ * fill colour. A miss copies the source only with `copySource`.
+ *
+ * From SWF 9 on, both VMs store the fill premultiplied. SWF 8 writes
+ * it as given. Both copy source words unchanged even into opaque bitmaps
+ * (BitmapStore.holdsAlpha).
  */
 export function threshold(
   store: BitmapStore,
@@ -333,7 +352,7 @@ export function threshold(
   color: number,
   mask: number,
   copySource: boolean,
-  premultiplied = false,
+  rawFill = false,
 ): number {
   const code = OPERATIONS[op];
   const target = (value & mask) >>> 0;
@@ -355,22 +374,35 @@ export function threshold(
   // In place, each pixel read as the ones before it left it (copied).
   const into = store.pixels;
   const pixels = source.readable;
-  const opaque = store.transparent ? 0 : 0xff000000;
-  const fill = premultiplied
-    ? (premultiply(color >>> 0) | opaque) >>> 0
-    : store.premultiplied(color >>> 0);
-  // Flash compares an opaque source's stored pixel as it is, not unmultiplied, even where
-  // colorTransform left its alpha below 255 (adl); one that holds alpha from a draw or a readback
-  // is unmultiplied, as a transparent one is. Under a mask of alpha alone, unmultiplying changes
-  // nothing compared.
-  const kept =
-    premultiplied || (!source.transparent && !source.holdsAlpha) || (mask & 0xffffff) === 0;
-  for (let row = 0; row < d.height; row++) {
+  const fill = rawFill ? color >>> 0 : premultiply(color >>> 0);
+
+  // The result of an in-place operation can depend on the very last
+  // write. Independent large copies can compare four words at a time.
+  let start = 0;
+  if (store !== source && d.width * d.height >= 4096) {
+    const done = bitmapKernel()?.copyBands(
+      into,
+      store.width,
+      pixels,
+      source.width,
+      d,
+      sx,
+      sy,
+      store.transparent,
+      { op: "threshold", comparison: code, mask, target, fill, copySource },
+    );
+    if (done) {
+      count = done.matches;
+      start = done.row;
+    }
+  }
+
+  for (let row = start; row < d.height; row++) {
     const to = (d.y + row) * store.width + d.x;
     const from = (sy + row) * source.width + sx;
     for (let i = 0; i < d.width; i++) {
       const raw = pixels[from + i];
-      const v = ((kept ? raw : unmultiply(raw)) & mask) >>> 0;
+      const v = (raw & mask) >>> 0;
       // The same test each pixel, which the processor predicts: no call, as through a table.
       if (
         code === 2
@@ -388,9 +420,15 @@ export function threshold(
         into[to + i] = fill;
         count++;
       } else if (copySource) {
-        into[to + i] = (raw | opaque) >>> 0;
+        into[to + i] = raw;
       }
     }
+  }
+
+  if (!store.transparent) {
+    const canCopyAlpha =
+      copySource && count < d.width * d.height && (source.transparent || source.holdsAlpha);
+    store.holdsAlpha ||= (count > 0 && fill >>> 24 !== 255) || canCopyAlpha;
   }
 
   store.changed();
@@ -398,136 +436,155 @@ export function threshold(
 }
 
 /**
- * getColorBoundsRect: the smallest rect holding every pixel whose
- * unmultiplied value, masked, is `color` (or is not, without findColor);
- * empty where none is, and where the one found is the pixel at the
- * origin alone, as Flash has it (Ruffle's bitmap_data). With
- * `premultiplied`, as AVM1's BitmapData has it (Ruffle's operations.rs),
- * the pixel is compared as it is kept, premultiplied, masked, with the
- * colour premultiplied and not masked, and an opaque bitmap's alpha is
- * in the mask.
+ * getColorBoundsRect masks the stored pixel, never the premultiplied
+ * search colour. An opaque bitmap includes alpha in both, even when the
+ * supplied mask omits it. The two VMs agree on this in adl.
  */
 export function colorBounds(
   store: BitmapStore,
   mask: number,
   color: number,
   find: boolean,
-  premultiplied = false,
 ): PixelRect {
-  let x0 = store.width;
-  let y0 = store.height;
-  let x1 = -1;
-  let y1 = -1;
-  if (premultiplied && !store.transparent) {
-    mask = (mask | 0xff000000) >>> 0;
+  if (!store.transparent) {
+    mask |= 0xff000000;
   }
 
-  const target = premultiplied ? store.premultiplied(color >>> 0) : (color & mask) >>> 0;
-  // Read once, as they are, which never copies shared pixels: each read checks for a newer GPU
-  // copy. A mask of alpha alone needs no unmultiply, which keeps alpha.
+  // Compare signed words on both sides of the bitwise AND.
+  const target = store.premultiplied(color) | 0;
   const pixels = store.readable;
-  const raw = premultiplied || (mask & 0xffffff) === 0;
   const width = store.width;
-  // A row's first pixel found from the left and its last from the right bound it: what lies
-  // between, often most of it, is never read.
-  for (let y = 0; y < store.height; y++) {
-    const row = y * width;
-    let first = -1;
-    for (let x = 0; x < width; x++) {
-      const pixel = pixels[row + x];
-      if ((((raw ? pixel : unmultiply(pixel)) & mask) >>> 0 === target) === find) {
-        first = x;
-        break;
-      }
+  const end = width * store.height;
+  let first = 0;
+  if (!find && target === 0) {
+    // Finding the ink in a transparent bitmap can skip entire clear runs.
+    while (
+      first + 4 <= end &&
+      ((pixels[first] | pixels[first + 1] | pixels[first + 2] | pixels[first + 3]) & mask) === 0
+    ) {
+      first += 4;
     }
-
-    if (first < 0) {
-      continue;
-    }
-
-    let last = first;
-    for (let x = width - 1; x > first; x--) {
-      const pixel = pixels[row + x];
-      if ((((raw ? pixel : unmultiply(pixel)) & mask) >>> 0 === target) === find) {
-        last = x;
-        break;
-      }
-    }
-
-    x0 = Math.min(x0, first);
-    x1 = Math.max(x1, last);
-    y0 = Math.min(y0, y);
-    y1 = y;
   }
 
-  // Flash takes extents that end at the origin for none found: a lone hit at (0, 0) gives an empty rect.
-  return x1 <= 0 && y1 <= 0
-    ? { x: 0, y: 0, width: 0, height: 0 }
-    : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+  while (first < end && ((pixels[first] & mask) === target) !== find) {
+    first++;
+  }
+
+  let last = end - 1;
+  while (last > first && ((pixels[last] & mask) === target) !== find) {
+    last--;
+  }
+
+  // adl gives an empty rect for a lone hit at the origin too.
+  if (first === end || last === 0) {
+    return { x: 0, y: 0, width: 0, height: 0 };
+  }
+
+  // The first and last hits give both vertical limits. Only pixels
+  // outside their horizontal span can now change the answer.
+  const y0 = Math.floor(first / width);
+  const y1 = Math.floor(last / width);
+  let x0 = Math.min(first % width, last % width);
+  let x1 = Math.max(first % width, last % width);
+  for (let y = y0; y <= y1 && (x0 > 0 || x1 < width - 1); y++) {
+    const row = y * width;
+    for (let x = 0; x < x0; x++) {
+      if (((pixels[row + x] & mask) === target) === find) {
+        x0 = x;
+      }
+    }
+
+    for (let x = width - 1; x > x1; x--) {
+      if (((pixels[row + x] & mask) === target) === find) {
+        x1 = x;
+      }
+    }
+  }
+
+  return { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
 }
 
-/** floodFill: the 4-connected region of the start pixel's exact value set to `color`. */
-export function floodFill(store: BitmapStore, x: number, y: number, color: number): void {
+/** Fill the 4-connected region of the start pixel. AVM1 asks whether anything changed. */
+export function floodFill(store: BitmapStore, x: number, y: number, color: number): boolean {
   const { width, height } = store;
-  if (x < 0 || y < 0 || x >= width || y >= height) {
-    return;
+  if (store.disposed || x < 0 || y < 0 || x >= width || y >= height) {
+    return false;
+  }
+
+  const to = store.premultiplied(color >>> 0);
+  const solid = store.solidPixel;
+  if (solid !== null) {
+    if (solid === to) {
+      return false;
+    }
+
+    store.fillRect({ x: 0, y: 0, width, height }, color);
+    return true;
   }
 
   const pixels = store.pixels;
-  const from = pixels[y * width + x];
-  const to = store.premultiplied(color >>> 0);
+  const seed = y * width + x;
+  const from = pixels[seed];
   if (from === to) {
-    return;
+    return false;
   }
 
-  // A scanline fill: each run of the start's value found from a pixel of it is filled whole,
-  // and the rows above and below it searched for the runs it touches, whose first pixels are
-  // pushed as (x, y). The same region as a pixel at a time, as `to` is not `from`.
+  // Each span [start, end) has neighbours in the row we came from.
+  // Search that row again only where a run extends past the span.
   let stack = fillStack;
   let top = 0;
-  stack[top++] = x;
-  stack[top++] = y;
+  stack[top++] = seed;
+  stack[top++] = seed + 1;
+  stack[top++] = 0;
   while (top > 0) {
-    const sy = stack[--top];
-    const sx = stack[--top];
-    const row = sy * width;
-    if (pixels[row + sx] !== from) {
-      continue;
-    }
-
-    let left = sx;
-    while (left > 0 && pixels[row + left - 1] === from) {
-      left--;
-    }
-
-    let right = sx + 1;
-    while (right < width && pixels[row + right] === from) {
-      right++;
-    }
-
-    pixels.fill(to, row + left, row + right);
-    // At most a run start for every other pixel of the span, in each of two rows.
-    if (top + (right - left + 1) * 2 > stack.length) {
-      stack = growFillStack(top + (right - left + 1) * 2);
-    }
-
-    for (let ny = sy - 1; ny <= sy + 1; ny += 2) {
-      if (ny < 0 || ny >= height) {
+    const step = stack[--top];
+    const end = stack[--top];
+    const start = stack[--top];
+    const row = start - (start % width);
+    const limit = row + width;
+    let i = start;
+    while (i < end) {
+      if (pixels[i] !== from) {
+        i++;
         continue;
       }
 
-      const next = ny * width;
-      let inRun = false;
-      for (let nx = left; nx < right; nx++) {
-        if (pixels[next + nx] === from) {
-          if (!inRun) {
-            stack[top++] = nx;
-            stack[top++] = ny;
-            inRun = true;
-          }
-        } else {
-          inRun = false;
-        }
+      let left = i;
+      while (left > row && pixels[left - 1] === from) {
+        pixels[--left] = to;
+      }
+
+      do {
+        pixels[i++] = to;
+      } while (i < limit && pixels[i] === from);
+
+      // At most one span ahead and two ends reaching back.
+      if (top + 9 > stack.length) {
+        stack = growFillStack(top + 9);
+      }
+
+      if (step <= 0 && row !== 0) {
+        stack[top++] = left - width;
+        stack[top++] = i - width;
+        stack[top++] = -width;
+      }
+
+      if (step >= 0 && limit < pixels.length) {
+        stack[top++] = left + width;
+        stack[top++] = i + width;
+        stack[top++] = width;
+      }
+
+      if (step !== 0 && left < start) {
+        stack[top++] = left - step;
+        stack[top++] = start - step;
+        stack[top++] = -step;
+      }
+
+      if (step !== 0 && end < i) {
+        stack[top++] = end - step;
+        stack[top++] = i - step;
+        stack[top++] = -step;
       }
     }
   }
@@ -538,11 +595,12 @@ export function floodFill(store: BitmapStore, x: number, y: number, color: numbe
   }
 
   store.changed();
+  return true;
 }
 
 /** The longest stack floodFill keeps between fills. */
 const KEPT_FILL_STACK = 1 << 16;
-/** floodFill's stack of (x, y) pairs, kept for the next fill; grown as a fill needs. */
+/** floodFill's stack of spans, kept for the next fill; grown as a fill needs. */
 let fillStack: Int32Array = new Int32Array(1024);
 
 function growFillStack(needed: number): Int32Array {
@@ -557,6 +615,9 @@ function growFillStack(needed: number): Int32Array {
   return grown;
 }
 
+// Only the returned arrays need to outlive the scan.
+const histogramBins = new Uint32Array(4 * 256);
+
 /** histogram: four arrays of 256 counts, red, green, blue and alpha, of the rect's unmultiplied pixels. */
 export function histogram(store: BitmapStore, rect: PixelRect): number[][] {
   const counts = [0, 1, 2, 3].map(() => new Array<number>(256).fill(0));
@@ -565,26 +626,178 @@ export function histogram(store: BitmapStore, rect: PixelRect): number[][] {
     return counts;
   }
 
-  for (let y = c.y; y < c.y + c.height; y++) {
-    for (let x = c.x; x < c.x + c.width; x++) {
-      const p = unmultiply(store.pixels[y * store.width + x]);
-      counts[0][(p >>> 16) & 0xff]++;
-      counts[1][(p >>> 8) & 0xff]++;
-      counts[2][p & 0xff]++;
-      counts[3][p >>> 24]++;
+  const [red, green, blue, alpha] = counts;
+  if (store.solidPixel !== null) {
+    const p = store.getPixel32(0, 0);
+    const n = c.width * c.height;
+    red[(p >>> 16) & 255] = n;
+    green[(p >>> 8) & 255] = n;
+    blue[p & 255] = n;
+    alpha[p >>> 24] = n;
+    return counts;
+  }
+
+  const pixels = store.readable;
+  const bins = histogramBins;
+  // Staging tiny or narrow crops costs more than counting them here.
+  const native =
+    c.width >= 32 &&
+    c.width * c.height >= 4096 &&
+    bitmapKernel()?.histogram(pixels, store.width, c, store.transparent, bins);
+  if (!native) {
+    bins.fill(0);
+    const transparent = store.transparent;
+    for (let y = c.y; y < c.y + c.height; y++) {
+      const start = y * store.width + c.x;
+      const end = start + c.width;
+      for (let i = start; i < end; i++) {
+        const p = transparent ? readColor(pixels[i]) : pixels[i];
+        bins[(p >>> 16) & 255]++;
+        bins[256 + ((p >>> 8) & 255)]++;
+        bins[512 + (p & 255)]++;
+        bins[768 + (p >>> 24)]++;
+      }
     }
+  }
+
+  for (let k = 0; k < 256; k++) {
+    red[k] = bins[k];
+    green[k] = bins[256 + k];
+    blue[k] = bins[512 + k];
+    alpha[k] = bins[768 + k];
   }
 
   return counts;
 }
 
-/** The unmultiplied alpha at (x, y), as a hit test reads it: an opaque bitmap's 255; -1 outside. */
-export function alphaAt(store: BitmapStore, x: number, y: number): number {
-  if (x < 0 || y < 0 || x >= store.width || y >= store.height) {
-    return -1;
+/**
+ * A point tests the whole unsigned pixel against the threshold in its
+ * high byte, strictly. At equal alpha, only black misses. On an opaque
+ * bitmap adl tests just the bounds, including the far edges.
+ */
+export function hitPoint(store: BitmapStore, least: number, x: number, y: number): boolean {
+  if (!store.transparent) {
+    return x >= 0 && y >= 0 && x <= store.width && y <= store.height;
   }
 
-  return store.transparent ? store.readable[y * store.width + x] >>> 24 : 255;
+  return (
+    x >= 0 &&
+    y >= 0 &&
+    x < store.width &&
+    y < store.height &&
+    (store.solidPixel ?? store.readable[y * store.width + x]) > least * 0x1000000
+  );
+}
+
+/**
+ * Whether a pixel in the overlap meets both alpha thresholds. The first
+ * store is at the origin and the other bitmap or rectangle at (x, y).
+ * Opaque stores always test as 255, even where a draw left a lower alpha.
+ */
+export function hitPixels(
+  store: BitmapStore,
+  least: number,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  other?: BitmapStore,
+  second = 0,
+): boolean {
+  const x0 = Math.max(0, x);
+  const x1 = Math.min(store.width, x + width);
+  const y0 = Math.max(0, y);
+  const y1 = Math.min(store.height, y + height);
+  // Two opaque bitmaps test only their bounds, like a point against
+  // an opaque bitmap. Touching edges count even without a shared pixel.
+  if (!store.transparent && other && !other.transparent) {
+    return x0 <= x1 && y0 <= y1;
+  }
+
+  if (!(x0 < x1 && y0 < y1)) {
+    return false;
+  }
+
+  const a = store.transparent && least > 0;
+  const b = other?.transparent && second > 0;
+  const firstSolid = a ? store.solidPixel : null;
+  if (firstSolid !== null && firstSolid >>> 24 < least) {
+    return false;
+  }
+
+  const secondSolid = b ? other.solidPixel : null;
+  if (secondSolid !== null && secondSolid >>> 24 < second) {
+    return false;
+  }
+
+  const pixels = a && firstSolid === null ? store.readable : null;
+  const w = x1 - x0;
+  const h = y1 - y0;
+  const first = y0 * store.width + x0;
+  // A read of the other bitmap might have to wait for the GPU.
+  // Stop before it if no pixel of the first bitmap qualifies.
+  if (pixels && !hitsRows(pixels, first, store.width, w, h, least)) {
+    return false;
+  }
+
+  if (!b || secondSolid !== null) {
+    return true;
+  }
+
+  const next = (y0 - y) * other.width + x0 - x;
+  return hitsRows(
+    other.readable,
+    next,
+    other.width,
+    w,
+    h,
+    second,
+    pixels,
+    first,
+    store.width,
+    least,
+  );
+}
+
+/**
+ * If even the bits of eight adjacent alphas together miss the threshold,
+ * skip those pixels without reading the other image.
+ */
+function hitsRows(
+  pixels: Uint32Array,
+  start: number,
+  stride: number,
+  width: number,
+  height: number,
+  least: number,
+  other: Uint32Array | null = null,
+  first = 0,
+  step = 0,
+  second = 0,
+): boolean {
+  for (let row = 0; row < height; row++) {
+    let i = start + row * stride;
+    const end = i + width;
+    const delta = first + row * step - i;
+    while (i < end) {
+      if (i + 8 <= end) {
+        const lo = pixels[i] | pixels[i + 1] | pixels[i + 2] | pixels[i + 3];
+        const hi = pixels[i + 4] | pixels[i + 5] | pixels[i + 6] | pixels[i + 7];
+        if ((lo | hi) >>> 24 < least) {
+          i += 8;
+          continue;
+        }
+      }
+
+      if (pixels[i] >>> 24 >= least && (!other || other[i + delta] >>> 24 >= second)) {
+        return true;
+      }
+
+      i++;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -628,6 +841,7 @@ export function pixelDissolve(
   seed: number,
   count: number,
   fill: number,
+  rawFill = false,
 ): number {
   // Over the rect clipped to the source and then to the destination, as the copies are.
   const sc = source.clip(rect);
@@ -655,41 +869,29 @@ export function pixelDissolve(
   const bits = bw + bitsFor(h);
   const tap = DISSOLVE_TAPS[bits] ?? 0;
   const xMask = (1 << bw) - 1;
-  const color = store.premultiplied(fill >>> 0);
-  // An opaque store keeps every alpha at 255, as threshold's copies have it.
-  const opaque = store.transparent ? 0 : 0xff000000;
-  const next = (s: number) => (s & 1 ? (s >>> 1) ^ tap : s >>> 1);
+  // AS3 premultiplies the fill even for an opaque bitmap. AVM1 takes
+  // it as given at every SWF version. A copy to an opaque destination
+  // writes whole words, while one to a transparent destination sees an
+  // opaque source at alpha 255.
+  const into = store.pixels;
+  const from = source === store ? null : source.readable;
+  const color = (rawFill ? fill : premultiply(fill)) | (store.transparent ? 0 : 0xff000000);
+  const opaque = store.transparent && !source.transparent ? 0xff000000 : 0;
+  if (!store.transparent && from && (source.transparent || source.holdsAlpha)) {
+    store.holdsAlpha = true;
+  }
 
-  // A position of the rect, written where it lies in both bitmaps.
-  const write = (state: number) => {
-    const px = state & xMask;
-    const py = Math.floor(state / 2 ** bw);
-    const sx = rx + px;
-    const sy = ry + py;
-    // In place, Flash fills the source rect's pixels, wherever the point is.
-    const tx = source === store ? sx : dx + px;
-    const ty = source === store ? sy : dy + py;
-    if (
-      sx < 0 ||
-      sy < 0 ||
-      sx >= source.width ||
-      sy >= source.height ||
-      tx < 0 ||
-      ty < 0 ||
-      tx >= store.width ||
-      ty >= store.height
-    ) {
-      return;
-    }
-
-    store.pixels[ty * store.width + tx] =
-      source === store ? color : (source.pixels[sy * source.width + sx] | opaque) >>> 0;
+  // The two clips above put every state inside the rect in both stores.
+  // In place, Flash fills the source rect, wherever the point is.
+  const src = ry * source.width + rx;
+  const dst = from ? dy * store.width + dx : src;
+  const write = (x: number, y: number) => {
+    into[dst + y * store.width + x] = from ? from[src + y * source.width + x] | opaque : color;
   };
-  const inside = (state: number) => (state & xMask) < w && Math.floor(state / 2 ** bw) < h;
 
   // The origin is written on every call; 0, which no state within the
   // generator's steps to (a seed past them may), starts at the tap.
-  write(0);
+  write(0, 0);
   if (seed === 0) {
     seed = tap;
   }
@@ -708,15 +910,17 @@ export function pixelDissolve(
   // without its seconds-long loop.
   const round = w * h - 1;
   const steps = count > round ? round + (count % round) : count;
-  for (let k = 0; k < steps; k++) {
-    // A seed's bits past the states shift out, and every state then comes
-    // round within 2^bits steps, so this ends.
-    while (!inside(s)) {
-      s = next(s);
+  // A seed's bits past the states shift out, and every state then comes
+  // round within 2^bits steps, so this ends.
+  for (let k = 0; k < steps; ) {
+    const x = s & xMask;
+    const y = s >>> bw;
+    if (x < w && y < h) {
+      write(x, y);
+      k++;
     }
 
-    write(s);
-    s = next(s);
+    s = s & 1 ? (s >>> 1) ^ tap : s >>> 1;
   }
 
   store.changed();

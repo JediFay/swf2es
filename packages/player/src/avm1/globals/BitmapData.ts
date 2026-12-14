@@ -11,14 +11,21 @@ import { avm1 } from "@swf2es/runtime";
 import { BitmapStore } from "../../bitmap/bitmap.js";
 import { type ColorTransformValues, drawBitmap } from "../../bitmap/composite.js";
 import { drawDisplayObject } from "../../bitmap/draw.js";
-import { applyFilter, filterRefusal, GLOWS, generatedRect } from "../../bitmap/filters.js";
 import {
-  alphaAt,
+  applyFilter,
+  blurMisses,
+  filterRefusal,
+  GLOWS,
+  generatedRect,
+} from "../../bitmap/filters.js";
+import {
   colorBounds,
   colorTransform,
   comparePixels,
   copyChannel,
   floodFill,
+  hitPixels,
+  hitPoint,
   isThresholdOperation,
   merge,
   noise,
@@ -255,7 +262,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     "getPixel",
     2,
     (store, args, v) =>
-      store.getPixel(avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0) | 0,
+      store.getPixel32(avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0) & 0xffffff,
   );
   method(
     "getPixel32",
@@ -369,16 +376,8 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     const x = avm1.toNumber(args[0], v) >>> 0;
     const y = avm1.toNumber(args[1], v) >>> 0;
     const color = avm1.toNumber(args[2], v) >>> 0;
-    if (
-      x >= store.width ||
-      y >= store.height ||
-      store.pixels[y * store.width + x] === store.premultiplied(color)
-    ) {
-      return 0;
-    }
 
-    floodFill(store, x, y, color);
-    return 1;
+    return Number(floodFill(store, x, y, color));
   });
   method("scroll", 2, (store, args, v) => {
     scroll(store, avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0);
@@ -433,6 +432,10 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     }
 
     const [dx, dy] = pointOf(args[2], v);
+    if (blurMisses(store, r, dx, dy, f)) {
+      return -6;
+    }
+
     const map = (f.mapBitmap as { $store?: BitmapStore } | null)?.$store ?? null;
     applyFilter(store, source, r, dx, dy, f, map);
     return 0;
@@ -545,7 +548,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       avm1.toNumber(args[5], v) >>> 0,
       given(args, 6) ? avm1.toNumber(args[6], v) >>> 0 : 0xffffffff,
       avm1.toBoolean(args[7], v),
-      true,
+      v < 9,
     );
   });
   // Four arguments are enough by the documentation, but without numPixels it does nothing.
@@ -565,6 +568,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       // A negative count is a uint's, which comes round the rect as any other.
       avm1.toNumber(args[4], v) >>> 0,
       given(args, 5) ? avm1.toNumber(args[5], v) >>> 0 : 0,
+      true,
     );
   });
   method("noise", 1, (store, args, v) => {
@@ -608,7 +612,6 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       avm1.toNumber(args[0], v) >>> 0,
       avm1.toNumber(args[1], v) >>> 0,
       !given(args, 2) || avm1.toBoolean(args[2], v),
-      true,
     );
     return makeGeom(realm, "Rectangle", [r.x, r.y, r.width, r.height], v);
   });
@@ -634,7 +637,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     }
 
     const diff = new BitmapStore(store.width, store.height, true, 0);
-    diff.pixels.set(pixels);
+    diff.pixels = pixels;
     diff.changed();
     const o = new avm1.Avm1Object(avm1.get(self, "__proto__", v));
     stores.set(o, diff);
@@ -666,15 +669,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       const a2 = threshold8(args[4], v);
       const ox = sx - fx;
       const oy = sy - fy;
-      for (let y = Math.max(0, oy); y < Math.min(store.height, oy + other.height); y++) {
-        for (let x = Math.max(0, ox); x < Math.min(store.width, ox + other.width); x++) {
-          if (alphaAt(store, x, y) >= a1 && alphaAt(other, x - ox, y - oy) >= a2) {
-            return true;
-          }
-        }
-      }
-
-      return false;
+      return hitPixels(store, a1, ox, oy, other.width, other.height, other, a2);
     }
 
     // A point or a rectangle, duck-typed by its own fields.
@@ -691,19 +686,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
 
     const x0 = x - fx;
     const y0 = y - fy;
-    // A point hits no pixel of alpha 0, at threshold 0 too; a rect does (Ruffle).
-    const least = w === null ? Math.max(1, a1) : a1;
-    const x1 = x0 + (w ?? 1);
-    const y1 = y0 + (h ?? 1);
-    for (let py = Math.max(0, y0); py < Math.min(store.height, y1); py++) {
-      for (let px = Math.max(0, x0); px < Math.min(store.width, x1); px++) {
-        if (alphaAt(store, px, py) >= least) {
-          return true;
-        }
-      }
-    }
-
-    return false;
+    return w === null ? hitPoint(store, a1, x0, y0) : hitPixels(store, a1, x0, y0, w, h ?? 1);
   });
 
   // Plain properties, enumerable and writable, as Flash has them (the corpus's bitmapdata_channels).

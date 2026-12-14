@@ -2,10 +2,12 @@
 // (blur.zig) took it, kept as the kernels' reference: applyFilter for a
 // blur, a glow, a drop shadow, a bevel and a gradient glow or bevel, as adl
 // computes them, which native-blur.test.ts holds the kernels to, bit for
-// bit. What it shares with the player (the filter's rect, its offset's
+// bit. A display layer keeps the alternate pass order, offset sampling
+// and ink rounding checked by cpu-filters.test.ts. What it shares with the player (the filter's rect, its offset's
 // rect, the gradient's colours) it takes from there.
 import {
   type BitmapStore,
+  over,
   premultiply,
   unmultiply,
 } from "../../../../packages/player/dist/bitmap/bitmap.js";
@@ -29,15 +31,11 @@ const FAR = -(2 ** 23 + 256);
 const SKEW = -6.79e-9;
 
 /**
- * A shadow's or a bevel's offset, down: [x, y], unrounded. adl keeps each
- * part in 256ths in an int, so one of 2^23 - 1 or more wraps round and one
- * below FAR stops there, both at FAR (generateFilterRect's -8388866 past
- * a reach of 2), as Infinity does; its angle is off by SKEW, which this
- * takes where it comes to a 512th, from a distance of some 288,000, and
- * leaves out nearer, where it would only move a sample between pixels by
- * a hair. A distance of NaN is FAR both ways for an outer shadow or
- * gradient glow, none for the rest; an angle of NaN or Infinity is 0 (an
- * outer shadow refuses either NaN: filterRefusal).
+ * AIR stores each projected offset in 256ths, biased by 256 pixels.
+ * A value outside the signed 32-bit range becomes the low endpoint
+ * on either side. The angle correction matters once it moves the
+ * sample by half a 256th of a pixel. An outer shadow or gradient glow
+ * with a NaN distance uses FAR for both axes.
  */
 function shadowOffset(f: Filter): [number, number] {
   const d = f.distance;
@@ -49,12 +47,13 @@ function shadowOffset(f: Filter): [number, number] {
 
   const skew = Math.abs(d * SKEW) >= 1 / 512 ? SKEW : 0;
   const radians = ((f.angle || 0) * Math.PI) / 180 + skew;
-  // A part a whisker off whole is whole, as adl's 256ths have it: 3 at
-  // 180° is -3 across and 0 down, not 3.7e-16, which would read between rows.
   const part = (v: number) => {
-    const whole = Math.round(v);
-    return !(v < 2 ** 23 - 1 && v >= FAR) ? FAR : Math.abs(v - whole) < 1e-9 ? whole : v;
+    const n = Math.floor(v * 256);
+    const fixed = v * 256 - n === 0.5 ? n + (n & 1) : Math.round(v * 256);
+    const biased = fixed + 65536;
+    return biased < 0x80000000 && biased >= -0x80000000 ? fixed / 256 : FAR;
   };
+
   return [part(d * Math.cos(radians)), part(d * Math.sin(radians))];
 }
 
@@ -66,7 +65,14 @@ function shadowOffset(f: Filter): [number, number] {
  * exact, the two partial ones added to it. Along y the sums run down
  * whole rows at once, which the planes keep together.
  */
-function run(planes: Int32Array[], w: number, h: number, width: number, alongX: boolean): void {
+function run(
+  planes: Int32Array[],
+  w: number,
+  h: number,
+  width: number,
+  alongX: boolean,
+  clamp = false,
+): void {
   if (width <= 1) {
     return;
   }
@@ -83,6 +89,10 @@ function run(planes: Int32Array[], w: number, h: number, width: number, alongX: 
     for (const plane of planes) {
       for (let row = 0; row < h * w; row += w) {
         line.set(plane.subarray(row, row + w), pad);
+        if (clamp) {
+          line.fill(plane[row], 0, pad);
+          line.fill(plane[row + w - 1], pad + w);
+        }
         let sum = 0;
         for (let i = pad - full; i <= pad + full; i++) {
           sum += line[i];
@@ -103,8 +113,10 @@ function run(planes: Int32Array[], w: number, h: number, width: number, alongX: 
 
   // Along y, rows past the plane's ends are zeros.
   const zeros = new Int32Array(w);
-  const rowOf = (plane: Int32Array, y: number) =>
-    y >= 0 && y < h ? plane.subarray(y * w, y * w + w) : zeros;
+  const rowOf = (plane: Int32Array, at: number) => {
+    const y = clamp ? Math.max(0, Math.min(h - 1, at)) : at;
+    return y >= 0 && y < h ? plane.subarray(y * w, y * w + w) : zeros;
+  };
   const sums = new Int32Array(w);
   const out = new Int32Array(w * h);
   for (const plane of planes) {
@@ -132,11 +144,26 @@ function run(planes: Int32Array[], w: number, h: number, width: number, alongX: 
   }
 }
 
-/** The blur's runs: each quality's run along x, then along y. */
+function widthOf(v: number): number {
+  if (!(v > 1)) {
+    return 0;
+  }
+
+  if (v >= 64) {
+    return 2 * Math.floor((v - 1) / 2) + 1;
+  }
+
+  const scale = 2 ** (5 - Math.floor(Math.log2(v)));
+  return Math.floor(v * scale) / scale;
+}
+
 function blur(planes: Int32Array[], w: number, h: number, f: Filter): void {
   for (let q = 0; q < f.quality; q++) {
-    run(planes, w, h, f.blurX || 0, true);
-    run(planes, w, h, f.blurY || 0, false);
+    run(planes, w, h, widthOf(f.blurX), true);
+  }
+
+  for (let q = 0; q < f.quality; q++) {
+    run(planes, w, h, widthOf(f.blurY), false);
   }
 }
 
@@ -180,9 +207,17 @@ export function applyBlurFamily(
   }
 
   if (f.kind === "blur") {
-    // The work: what is shown and as far round it as the blur reaches into
-    // it, which may be past the rect, whose edge cuts what is written alone.
-    const [hx, hy] = blurHalo(f);
+    // When Flash uses the destination to hold the input, position the
+    // source there first. It clears the margins, copies from top to
+    // bottom, then extends the edges on every run.
+    const bx = f.blurX || 0;
+    const by = f.blurY || 0;
+    const clamp =
+      shown.width === dest.width &&
+      shown.height === dest.height &&
+      out.width / 2 >= f.blurX &&
+      out.height / 2 >= f.blurY;
+    const [hx, hy] = clamp ? [0, 0] : blurHalo(f);
     const work = {
       x: shown.x - hx,
       y: shown.y - hy,
@@ -191,13 +226,73 @@ export function applyBlurFamily(
     };
     const planes = channelsOf(source, work);
     const [a, r, g, b] = planes;
-    blur(planes, work.width, work.height, f);
+    if (clamp) {
+      const w = dest.width;
+      const h = dest.height;
+      const original = source === dest ? source.pixels.slice() : source.pixels;
+      const surface = source === dest ? original : dest.pixels.slice();
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (x - mx < 0 || x - mx >= source.width || y - my < 0 || y - my >= source.height) {
+            surface[y * w + x] = 0;
+          }
+        }
+      }
+
+      for (let y = 0; y < h; y++) {
+        if (y - my < 0 || y - my >= source.height) {
+          continue;
+        }
+
+        const row = original.slice((y - my) * source.width, (y - my + 1) * source.width);
+        for (let x = 0; x < w; x++) {
+          if (x - mx < 0 || x - mx >= source.width) {
+            continue;
+          }
+
+          const i = y * w + x;
+          const value = row[x - mx];
+          surface[i] = source.transparent && !dest.transparent ? over(value, surface[i]) : value;
+        }
+      }
+
+      for (const [i, value] of surface.entries()) {
+        a[i] = value >>> 24;
+        r[i] = (value >>> 16) & 255;
+        g[i] = (value >>> 8) & 255;
+        b[i] = value & 255;
+      }
+    }
+
+    for (let q = 0; q < f.quality; q++) {
+      run(
+        planes,
+        work.width,
+        work.height,
+        widthOf(clamp ? Math.min(bx, work.width / 2) : bx),
+        true,
+        clamp,
+      );
+    }
+
+    for (let q = 0; q < f.quality; q++) {
+      run(
+        planes,
+        work.width,
+        work.height,
+        widthOf(clamp ? Math.min(by, work.height / 2) : by),
+        false,
+        clamp,
+      );
+    }
+
     const result = new Uint32Array(work.width * work.height);
     for (let i = 0; i < result.length; i++) {
       result[i] = ((a[i] << 24) | (r[i] << 16) | (g[i] << 8) | b[i]) >>> 0;
     }
 
-    write(dest, result, work, shown, mx, my);
+    write(dest, result, work, shown, mx, my, true);
     return true;
   }
 
@@ -299,6 +394,8 @@ function alphasFrom(
   f: Filter,
   moves: readonly (readonly [number, number])[],
   invert = false,
+  mode: "stage" | "bitmap" = "bitmap",
+  forward = moves.length === 2,
 ): Int32Array[] {
   const kxs = moves.map(([dx]) => Math.floor(dx));
   const kys = moves.map(([, dy]) => Math.floor(dy));
@@ -307,7 +404,7 @@ function alphasFrom(
   const spanX = Math.max(...kxs) - x0;
   const spanY = Math.max(...kys) - y0;
   if (moves.length > 1 && (spanX > area.width || spanY > area.height)) {
-    return moves.map((move) => alphasFrom(source, area, f, [move], invert)[0]);
+    return moves.map((move, i) => alphasFrom(source, area, f, [move], invert, mode, i === 0)[0]);
   }
 
   const [hx, hy] = blurHalo(f);
@@ -324,7 +421,8 @@ function alphasFrom(
     }
   }
 
-  blur([plane], read.width, read.height, f);
+  const passes = mode === "stage" ? stageBlur : blur;
+  passes([plane], read.width, read.height, f);
   return moves.map(([dx, dy], i) =>
     shifted(
       plane,
@@ -333,6 +431,7 @@ function alphasFrom(
       hx + (kxs[i] - x0) + (dx - kxs[i]),
       hy + (kys[i] - y0) + (dy - kys[i]),
       invert ? 255 : 0,
+      mode === "stage" ? "stage" : forward && i === 0 ? "forward" : "back",
       area.width,
       area.height,
     ),
@@ -365,6 +464,7 @@ function shifted(
   ox: number,
   oy: number,
   outside: number,
+  direction: "forward" | "back" | "stage",
   ow = w,
   oh = h,
 ): Int32Array {
@@ -391,9 +491,30 @@ function shifted(
         continue;
       }
 
-      const top = value(x0, y0) * (1 - fx) + value(x0 + 1, y0) * fx;
-      const bottom = value(x0, y0 + 1) * (1 - fx) + value(x0 + 1, y0 + 1) * fx;
-      out[y * ow + x] = Math.floor(top * (1 - fy) + bottom * fy + 1e-7);
+      if (direction === "stage") {
+        const top = value(x0, y0) * (1 - fx) + value(x0 + 1, y0) * fx;
+        const bottom = value(x0, y0 + 1) * (1 - fx) + value(x0 + 1, y0 + 1) * fx;
+        out[y * ow + x] = Math.floor(top * (1 - fy) + bottom * fy + 1e-7);
+        continue;
+      }
+
+      let tl = Math.floor((1 - fx) * (1 - fy) * 256);
+      const tr = Math.floor(fx * (1 - fy) * 256);
+      const bl = Math.floor((1 - fx) * fy * 256);
+      let br = Math.floor(fx * fy * 256);
+      const rest = 256 - tl - tr - bl - br;
+      if (direction === "forward") {
+        br += rest;
+      } else {
+        tl += rest;
+      }
+
+      out[y * ow + x] =
+        (value(x0, y0) * tl +
+          value(x0 + 1, y0) * tr +
+          value(x0, y0 + 1) * bl +
+          value(x0 + 1, y0 + 1) * br) >>>
+        8;
     }
   }
 
@@ -416,32 +537,15 @@ function bevel(
   back: Int32Array,
   f: Filter,
 ): void {
-  // Read as a shadow's. Off the axes adl reads about a 256th further out,
-  // which this does not: within 2 a channel there.
-  const channels = (c: number) => [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff];
-  const [hr, hg, hb] = channels(f.highlightColor);
-  const [sr, sg, sb] = channels(f.shadowColor);
-  const highlightAlpha = f.highlightAlpha;
-  const shadowAlpha = f.shadowAlpha;
-  const strength = f.strength;
+  const light = premultiply((Math.round(f.highlightAlpha * 255) << 24) | f.highlightColor);
+  const dark = premultiply((Math.round(f.shadowAlpha * 255) << 24) | f.shadowColor);
   const place = placer(f);
   for (let i = 0; i < result.length; i++) {
     const d = on[i] - back[i];
-    const lit = d > 0;
-    // Its alpha rounds, where a glow's truncates.
-    const la = Math.round(
-      Math.min(255, Math.floor(Math.abs(d) * strength)) * (lit ? highlightAlpha : shadowAlpha),
-    );
-    result[i] = place(
-      a[i],
-      r[i],
-      g[i],
-      b[i],
-      la,
-      Math.floor(((lit ? hr : sr) * la) / 255),
-      Math.floor(((lit ? hg : sg) * la) / 255),
-      Math.floor(((lit ? hb : sb) * la) / 255),
-    );
+    const ink = d > 0 ? light : dark;
+    const alpha = Math.min(255, Math.floor(Math.abs(d) * f.strength));
+    const mask = (shift: number) => Math.round((((ink >>> shift) & 255) * alpha) / 255);
+    result[i] = place(a[i], r[i], g[i], b[i], mask(24), mask(16), mask(8), mask(0));
   }
 }
 
@@ -576,6 +680,162 @@ function gradientBevel(
  * for a shadow; behind the source, or atop it for an inner one, or alone.
  */
 function glow(result: Uint32Array, [a, r, g, b]: Int32Array[], moved: Int32Array, f: Filter): void {
+  const hide = f.kind === "dropShadow" && f.hideObject;
+  const ink = premultiply((Math.round(f.alpha * 255) << 24) | f.color);
+  const mask = (word: number, alpha: number) => {
+    const part = (n: number) => Math.round((((word >>> n) & 255) * alpha) / 255) << n;
+    return (part(24) | part(16) | part(8) | part(0)) >>> 0;
+  };
+
+  for (let i = 0; i < result.length; i++) {
+    const pixel = ((a[i] << 24) | (r[i] << 16) | (g[i] << 8) | b[i]) >>> 0;
+    const shade = mask(ink, Math.min(255, Math.floor(moved[i] * f.strength)));
+    if (f.knockout || (hide && f.inner)) {
+      result[i] = mask(shade, f.inner ? a[i] : 255 - a[i]);
+    } else if (hide) {
+      result[i] = shade;
+    } else if (f.inner) {
+      const colour = over(shade, unmultiply(pixel));
+      result[i] = premultiply((a[i] << 24) | (colour & 0xffffff));
+    } else {
+      result[i] = over(pixel, shade);
+    }
+  }
+}
+
+/** `part` of `pixels`, which cover `rect`, into `dest`, moved by (mx, my), clipped; an opaque store keeps its alpha. */
+function write(
+  dest: BitmapStore,
+  pixels: Uint32Array,
+  rect: PixelRect,
+  part: PixelRect,
+  mx: number,
+  my: number,
+  raw = false,
+): void {
+  const target = dest.pixels;
+  const to = intersect(
+    { x: part.x + mx, y: part.y + my, width: part.width, height: part.height },
+    { x: 0, y: 0, width: dest.width, height: dest.height },
+  );
+  if (to) {
+    const opaque = dest.transparent || raw ? 0 : 0xff000000;
+    for (let ty = to.y; ty < to.y + to.height; ty++) {
+      let i = (ty - my - rect.y) * rect.width + to.x - mx - rect.x;
+      let t = ty * dest.width + to.x;
+      for (let n = 0; n < to.width; n++) {
+        target[t++] = (pixels[i++] | opaque) >>> 0;
+      }
+    }
+  }
+
+  dest.changed();
+}
+
+/** On a display layer each pass goes both ways before the next starts. */
+function stageBlur(planes: Int32Array[], w: number, h: number, f: Filter): void {
+  for (let q = 0; q < f.quality; q++) {
+    run(planes, w, h, f.blurX, true);
+    run(planes, w, h, f.blurY, false);
+  }
+}
+
+/** The layer at one unit per pixel, directly from the filter, independent of the frame records. */
+export function layerReference(dest: BitmapStore, source: BitmapStore, f: Filter): void {
+  const { width, height } = source;
+  const result = dest.pixels;
+  if (f.kind === "blur") {
+    const [hx, hy] = blurHalo(f);
+    const w = width + 2 * hx;
+    const h = height + 2 * hy;
+    const planes = channelsOf(source, { x: -hx, y: -hy, width: w, height: h });
+    stageBlur(planes, w, h, f);
+    const [a, r, g, b] = planes;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y + hy) * w + x + hx;
+        result[y * width + x] = (a[i] << 24) | (r[i] << 16) | (g[i] << 8) | b[i];
+      }
+    }
+
+    return;
+  }
+
+  const whole = { x: 0, y: 0, width, height };
+  const planes = channelsOf(source, whole);
+  const radians = (f.angle * Math.PI) / 180;
+  const part = (v: number) => (Math.abs(v - Math.round(v)) < 1e-9 ? Math.round(v) : v);
+  const ox = f.kind === "glow" ? 0 : part(f.distance * Math.cos(radians));
+  const oy = f.kind === "glow" ? 0 : part(f.distance * Math.sin(radians));
+  switch (f.kind) {
+    case "bevel":
+    case "gradientBevel": {
+      const [on, back] = alphasFrom(
+        source,
+        whole,
+        f,
+        [
+          [ox, oy],
+          [-ox, -oy],
+        ],
+        false,
+        "stage",
+      );
+      (f.kind === "bevel" ? stageBevel : gradientBevel)(result, planes, on, back, f);
+      break;
+    }
+    case "gradientGlow":
+      gradientGlow(
+        result,
+        planes,
+        alphasFrom(source, whole, f, [[-ox, -oy]], false, "stage")[0],
+        f,
+      );
+      break;
+    default:
+      stageGlow(result, planes, alphasFrom(source, whole, f, [[-ox, -oy]], f.inner, "stage")[0], f);
+  }
+}
+
+function stageBevel(
+  result: Uint32Array,
+  [a, r, g, b]: Int32Array[],
+  on: Int32Array,
+  back: Int32Array,
+  f: Filter,
+): void {
+  const channels = (c: number) => [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff];
+  const [hr, hg, hb] = channels(f.highlightColor);
+  const [sr, sg, sb] = channels(f.shadowColor);
+  const highlightAlpha = f.highlightAlpha;
+  const shadowAlpha = f.shadowAlpha;
+  const strength = f.strength;
+  const place = placer(f);
+  for (let i = 0; i < result.length; i++) {
+    const d = on[i] - back[i];
+    const lit = d > 0;
+    const la = Math.round(
+      Math.min(255, Math.floor(Math.abs(d) * strength)) * (lit ? highlightAlpha : shadowAlpha),
+    );
+    result[i] = place(
+      a[i],
+      r[i],
+      g[i],
+      b[i],
+      la,
+      Math.floor(((lit ? hr : sr) * la) / 255),
+      Math.floor(((lit ? hg : sg) * la) / 255),
+      Math.floor(((lit ? hb : sb) * la) / 255),
+    );
+  }
+}
+
+function stageGlow(
+  result: Uint32Array,
+  [a, r, g, b]: Int32Array[],
+  moved: Int32Array,
+  f: Filter,
+): void {
   const shadow = f.kind === "dropShadow";
   const cr = (f.color >> 16) & 0xff;
   const cg = (f.color >> 8) & 0xff;
@@ -634,32 +894,4 @@ function glow(result: Uint32Array, [a, r, g, b]: Int32Array[], moved: Int32Array
         Math.min(round(ob), ka)) >>>
       0;
   }
-}
-
-/** `part` of `pixels`, which cover `rect`, into `dest`, moved by (mx, my), clipped; an opaque store keeps its alpha. */
-function write(
-  dest: BitmapStore,
-  pixels: Uint32Array,
-  rect: PixelRect,
-  part: PixelRect,
-  mx: number,
-  my: number,
-): void {
-  const target = dest.pixels;
-  const to = intersect(
-    { x: part.x + mx, y: part.y + my, width: part.width, height: part.height },
-    { x: 0, y: 0, width: dest.width, height: dest.height },
-  );
-  if (to) {
-    const opaque = dest.transparent ? 0 : 0xff000000;
-    for (let ty = to.y; ty < to.y + to.height; ty++) {
-      let i = (ty - my - rect.y) * rect.width + to.x - mx - rect.x;
-      let t = ty * dest.width + to.x;
-      for (let n = 0; n < to.width; n++) {
-        target[t++] = (pixels[i++] | opaque) >>> 0;
-      }
-    }
-  }
-
-  dest.changed();
 }

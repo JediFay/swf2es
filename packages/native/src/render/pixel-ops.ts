@@ -14,10 +14,12 @@ export interface PixelExports {
   resetArena(bytes: number): number;
   channelPixels(params: number): number;
   mergePixels(params: number): number;
-  overPixels(params: number): number;
+  thresholdPixels(params: number): number;
+  histogramPixels(address: number, count: number, transparent: number): number;
+  overPixels(params: number, mask: number, replace: number): number;
   palettePixels(params: number): number;
   matrixPixels(params: number): number;
-  transformPixels(params: number): number;
+  transformPixels(params: number, opaque: number): number;
   noisePixels(params: number): number;
   perlinPixels(params: number): number;
   wordsPixels(params: number): number;
@@ -44,18 +46,235 @@ export interface Progress {
   state: number;
 }
 
+/** Rows written and, for threshold, hits in those rows alone. */
+export interface CopyProgress {
+  row: number;
+  matches: number;
+}
+
 /** Which copy, and what it writes into the params after pixels.zig's Rows. */
 export type CopyOp =
-  | { op: "channel"; from: number; to: number }
-  | { op: "merge"; muls: readonly [number, number, number, number] }
-  | { op: "over" }
-  | { op: "palette"; tables: readonly [Uint32Array, Uint32Array, Uint32Array, Uint32Array] }
+  | {
+      op: "threshold";
+      comparison: number;
+      mask: number;
+      target: number;
+      fill: number;
+      copySource: boolean;
+    }
+  | { op: "channel"; sourceOpaque?: boolean; from: number; to: number }
+  | { op: "merge"; sourceOpaque?: boolean; muls: readonly [number, number, number, number] }
+  | {
+      op: "over";
+      mask?: { pixels: Uint32Array; width: number; x: number; y: number; replace: boolean };
+    }
+  | {
+      op: "palette";
+      sourceOpaque?: boolean;
+      tables: readonly [Uint32Array, Uint32Array, Uint32Array, Uint32Array];
+    }
+  | {
+      op: "bitmapMatrix";
+      sourceTransparent: boolean;
+      matrix: readonly number[];
+      empty: number;
+    }
   | {
       op: "matrix";
       matrix: readonly number[];
       near: PixelRegion | null;
       empty: number;
     };
+
+// Enough for a pair of tile sheets and the scratch they share. Keep
+// each table under its buffer's weak key so neither outlives that buffer.
+const SHEET_ROWS = 4096;
+const SCRATCH_ROWS = 256;
+const ROW_BUDGET = 2 * SHEET_ROWS + SCRATCH_ROWS;
+
+interface Sheet {
+  start: number;
+  width: number;
+  slots: number;
+  seen: number;
+  views: Uint32Array[] | null;
+}
+
+let sheets = new WeakMap<ArrayBufferLike, Sheet>();
+let room = ROW_BUDGET;
+
+/**
+ * Repeated crops of a tile sheet or consecutive rows from the same
+ * scratch address. Key by the byte address in that particular buffer.
+ * Wasm growth can replace the buffer. Writing new pixels at the same
+ * address, including in recycled scratch, changes what these views see.
+ */
+function rowViews(
+  from: Uint32Array,
+  src: number,
+  stride: number,
+  width: number,
+  rows: number,
+): Uint32Array[] | null {
+  const packed = stride === width;
+  const slots = packed ? rows : from.length / width;
+  if (
+    rows < 8 ||
+    width < 24 ||
+    slots > (packed ? SCRATCH_ROWS : SHEET_ROWS) ||
+    (!packed && (!Number.isInteger(slots) || src % width !== 0 || stride % width !== 0))
+  ) {
+    return null;
+  }
+
+  const buffer = from.buffer;
+  const start = from.byteOffset + (packed ? 4 * src : 0);
+
+  const known = sheets.get(buffer);
+  if (!known || known.start !== start || known.width !== width || known.slots !== slots) {
+    sheets.set(buffer, { start, width, slots, seen: rows, views: null });
+    return null;
+  }
+
+  if (known.views !== null) {
+    return known.views;
+  }
+
+  // Wait for this much reuse before reserving a table. Sheets passed
+  // through only once and crops of changing widths need none.
+  known.seen += rows;
+  if (known.seen < Math.max(24, 2 * slots)) {
+    return null;
+  }
+
+  if (room < slots) {
+    sheets = new WeakMap();
+    sheets.set(buffer, known);
+    room = ROW_BUDGET;
+  }
+
+  room -= slots;
+  known.views = new Array<Uint32Array>(slots);
+  return known.views;
+}
+
+/**
+ * Copy a band between pixel buffers, including the module's scratch.
+ * Full rows form one span and need at most one temporary view. Cropped
+ * rows skip each side's padding. Overlapping views keep row order.
+ */
+export function transferRows(
+  into: Uint32Array,
+  dst: number,
+  dstStride: number,
+  from: Uint32Array,
+  src: number,
+  srcStride: number,
+  width: number,
+  rows: number,
+): void {
+  if (width === dstStride && width === srcStride && rows > 0 && into.buffer !== from.buffer) {
+    const length = width * rows;
+    if (src >= 0 && dst >= 0 && src + length <= from.length && dst + length <= into.length) {
+      into.set(src === 0 && length === from.length ? from : from.subarray(src, src + length), dst);
+      return;
+    }
+  }
+
+  // A fixed typed view of each source row costs less than asking
+  // subarray to clip both ends. Retain its clipping for partial inputs.
+  if (
+    src >= 0 &&
+    Number.isInteger(src) &&
+    srcStride >= width &&
+    Number.isInteger(srcStride) &&
+    width > 0 &&
+    Number.isInteger(width) &&
+    Number.isInteger(rows) &&
+    src + (rows - 1) * srcStride + width <= from.length
+  ) {
+    if (
+      width < 24 &&
+      into.buffer !== from.buffer &&
+      dst >= 0 &&
+      Number.isInteger(dst) &&
+      dstStride >= width &&
+      Number.isInteger(dstStride) &&
+      dst + (rows - 1) * dstStride + width <= into.length
+    ) {
+      // A short row moves more cheaply without making a view.
+      for (let r = 0; r < rows; r++) {
+        const to = dst + r * dstStride;
+        const start = src + r * srcStride;
+        for (let i = 0; i < width; i++) {
+          into[to + i] = from[start + i];
+        }
+      }
+
+      return;
+    }
+
+    const buffer = from.buffer;
+    const offset = from.byteOffset + 4 * src;
+    const cache = rowViews(from, src, srcStride, width, rows);
+    if (cache) {
+      let i = srcStride === width ? 0 : src / width;
+      const step = srcStride / width;
+      for (let row = 0; row < rows; row++, i += step) {
+        cache[i] ??= new Uint32Array(buffer, offset + 4 * row * srcStride, width);
+        into.set(cache[i], dst + row * dstStride);
+      }
+
+      return;
+    }
+
+    for (let row = 0; row < rows; row++) {
+      into.set(new Uint32Array(buffer, offset + 4 * row * srcStride, width), dst + row * dstStride);
+    }
+    return;
+  }
+
+  for (let row = 0; row < rows; row++) {
+    const at = src + row * srcStride;
+    into.set(from.subarray(at, at + width), dst + row * dstStride);
+  }
+}
+
+/** Keep the counts in the arena until the last band succeeds. A retry or
+ * a scan in JS after a trap must count every pixel exactly once. */
+export function histogramRows(
+  wasm: PixelExports,
+  pixels: Uint32Array,
+  stride: number,
+  region: PixelRegion,
+  transparent: boolean,
+  bins: Uint32Array,
+): boolean {
+  const { x, y, width, height } = region;
+  const rows = Math.min(height, Math.floor(BAND_BYTES / (4 * width)));
+  if (!rows) {
+    return false;
+  }
+
+  const at = wasm.resetArena(4 * (1024 + rows * width));
+  if (!at) {
+    return false;
+  }
+
+  const memory = new Uint32Array(wasm.memory.buffer, at, 1024 + rows * width);
+  const counts = memory.subarray(0, 1024);
+  counts.fill(0);
+  for (let r = 0; r < height; r += rows) {
+    const n = Math.min(rows, height - r);
+    transferRows(memory, 1024, width, pixels, (y + r) * stride + x, stride, width, n);
+    if (!wasm.histogramPixels(at, n * width, Number(transparent))) {
+      return false;
+    }
+  }
+
+  bins.set(counts);
+  return true;
+}
 
 /**
  * `region` of `into` (`intoWidth` wide) made by the copy `op` of the rows of
@@ -73,13 +292,34 @@ export function copyRows(
   sy: number,
   transparent: boolean,
   op: CopyOp,
-  progress: Progress,
+  progress: CopyProgress,
 ): boolean {
   const { x: dx, y: dy, width: w, height: h } = region;
   const same = into === from;
+  if (op.op === "threshold" && into.buffer === from.buffer) {
+    return false;
+  }
+
+  const sourceOpaque = "sourceOpaque" in op && !!op.sourceOpaque;
+  const mask = op.op === "over" ? op.mask : undefined;
+  if (
+    mask &&
+    (into.buffer === from.buffer ||
+      into.buffer === mask.pixels.buffer ||
+      !Number.isInteger(mask.x) ||
+      !Number.isInteger(mask.y) ||
+      !Number.isInteger(mask.width) ||
+      mask.x < 0 ||
+      mask.y < 0 ||
+      mask.x + w > mask.width ||
+      (mask.y + h) * mask.width > mask.pixels.length)
+  ) {
+    return false;
+  }
+
   // A band's blocks: where the source is the destination, both in one block as wide as their union.
   const wide = same ? w + Math.abs(sx - dx) : w;
-  const band = Math.max(1, Math.floor(BAND_BYTES / (wide * 8)));
+  const band = Math.max(1, Math.floor(BAND_BYTES / (wide * (mask ? 12 : 8))));
   for (; progress.row < h; progress.row += band) {
     const r0 = progress.row;
     const rows = Math.min(band, h - r0);
@@ -90,7 +330,7 @@ export function copyRows(
     const uy = joined ? Math.min(dy0, sy0) : 0;
     const uw = joined ? Math.max(dx, sx) + w - ux : w;
     const uh = joined ? Math.max(dy0, sy0) + rows - uy : rows;
-    const blocks = joined ? uw * uh : 2 * rows * w;
+    const blocks = joined ? uw * uh : (mask ? 3 : 2) * rows * w;
     const at = wasm.resetArena(HEAD + TABLES + blocks * 4);
     if (!at) {
       return false;
@@ -102,10 +342,7 @@ export function copyRows(
     let src: number;
     let stride: number;
     if (joined) {
-      for (let row = 0; row < uh; row++) {
-        const start = (uy + row) * intoWidth + ux;
-        memory.set(into.subarray(start, start + uw), base + row * uw);
-      }
+      transferRows(memory, base, uw, into, uy * intoWidth + ux, intoWidth, uw, uh);
 
       dst = base + (dy0 - uy) * uw + (dx - ux);
       src = base + (sy0 - uy) * uw + (sx - ux);
@@ -115,26 +352,43 @@ export function copyRows(
       src = base + rows * w;
       stride = w;
       // paletteMap's and a colour matrix's pixels are the source's alone: the destination's are not read.
-      const reads = op.op === "channel" || op.op === "merge" || op.op === "over";
-      for (let row = 0; row < rows; row++) {
-        if (reads) {
-          const to = (dy0 + row) * intoWidth + dx;
-          memory.set(into.subarray(to, to + w), dst + row * w);
-        }
-
-        const fromAt = (sy0 + row) * fromWidth + sx;
-        memory.set(from.subarray(fromAt, fromAt + w), src + row * w);
+      const reads =
+        op.op === "channel" ||
+        op.op === "merge" ||
+        (op.op === "over" && !mask?.replace) ||
+        (op.op === "threshold" && !op.copySource);
+      if (reads) {
+        transferRows(memory, dst, w, into, dy0 * intoWidth + dx, intoWidth, w, rows);
       }
+
+      transferRows(memory, src, w, from, sy0 * fromWidth + sx, fromWidth, w, rows);
     }
 
     const params = new DataView(wasm.memory.buffer, at, HEAD);
-    const words = [w, rows, dst * 4, stride, src * 4, stride, Number(transparent), 0];
+    const words = [
+      w,
+      rows,
+      dst * 4,
+      stride,
+      src * 4,
+      stride,
+      Number(transparent),
+      Number(sourceOpaque),
+    ];
     for (let k = 0; k < 8; k++) {
       params.setUint32(k * 4, words[k], true);
     }
 
     let ok = 0;
     switch (op.op) {
+      case "threshold":
+        params.setUint32(32, op.comparison, true);
+        params.setUint32(36, op.mask, true);
+        params.setUint32(40, op.target, true);
+        params.setUint32(44, op.fill, true);
+        params.setUint32(48, Number(op.copySource), true);
+        ok = wasm.thresholdPixels(at);
+        break;
       case "channel":
         params.setInt32(32, op.from, true);
         params.setUint32(36, op.to, true);
@@ -147,9 +401,16 @@ export function copyRows(
 
         ok = wasm.mergePixels(at);
         break;
-      case "over":
-        ok = wasm.overPixels(at);
+      case "over": {
+        const offset = src + rows * w;
+        if (mask) {
+          const start = (mask.y + r0) * mask.width + mask.x;
+          transferRows(memory, offset, w, mask.pixels, start, mask.width, w, rows);
+        }
+
+        ok = wasm.overPixels(at, mask ? offset * 4 : 0, mask?.replace ? 1 : 0);
         break;
+      }
       case "palette": {
         params.setUint32(32, at + HEAD, true);
         params.setUint32(36, 0, true);
@@ -161,18 +422,25 @@ export function copyRows(
         ok = wasm.palettePixels(at);
         break;
       }
+      case "bitmapMatrix":
       case "matrix": {
-        const near = op.near;
-        params.setInt32(32, sx, true);
-        params.setInt32(36, sy0, true);
-        params.setInt32(40, near?.x ?? 0, true);
-        params.setInt32(44, near?.y ?? 0, true);
-        params.setUint32(48, near?.width ?? 0, true);
-        params.setUint32(52, near?.height ?? 0, true);
+        // Only a display layer takes the clear colour outside its content.
+        const layer = op.op === "matrix";
+        if (layer) {
+          const near = op.near;
+          params.setInt32(32, sx, true);
+          params.setInt32(36, sy0, true);
+          params.setInt32(40, near?.x ?? 0, true);
+          params.setInt32(44, near?.y ?? 0, true);
+          params.setUint32(48, near?.width ?? 0, true);
+          params.setUint32(52, near?.height ?? 0, true);
+        }
+
         params.setUint32(56, op.empty >>> 0, true);
-        params.setUint32(60, 0, true);
+        params.setUint32(60, layer ? 0 : op.sourceTransparent ? 2 : 1, true);
         for (let k = 0; k < 20; k++) {
-          params.setFloat64(64 + k * 8, op.matrix[k], true);
+          const v = op.matrix[k];
+          params.setFloat64(64 + k * 8, layer ? v : Math.fround(v || 0), true);
         }
 
         ok = wasm.matrixPixels(at);
@@ -186,9 +454,9 @@ export function copyRows(
 
     // Read again: the call may have grown the memory.
     const out = new Uint32Array(wasm.memory.buffer);
-    for (let row = 0; row < rows; row++) {
-      const to = (dy0 + row) * intoWidth + dx;
-      into.set(out.subarray(dst + row * stride, dst + row * stride + w), to);
+    transferRows(into, dy0 * intoWidth + dx, intoWidth, out, dst, stride, w, rows);
+    if (op.op === "threshold") {
+      progress.matches += ok - 1;
     }
   }
 
@@ -207,6 +475,7 @@ export function transformRows(
   region: PixelRegion,
   muls: readonly number[],
   adds: readonly number[],
+  opaque: boolean,
   progress: Progress,
 ): boolean {
   const { x, y, width: w, height: h } = region;
@@ -220,10 +489,8 @@ export function transformRows(
 
     const block = (at + HEAD) >> 2;
     const memory = new Uint32Array(wasm.memory.buffer);
-    for (let row = 0; row < rows; row++) {
-      const from = (y + progress.row + row) * width + x;
-      memory.set(pixels.subarray(from, from + w), block + row * w);
-    }
+    const atPixel = (y + progress.row) * width + x;
+    transferRows(memory, block, w, pixels, atPixel, width, w, rows);
 
     const params = new DataView(wasm.memory.buffer, at, HEAD);
     const words = [w, rows, block * 4, w];
@@ -236,15 +503,12 @@ export function transformRows(
       params.setFloat64(48 + k * 8, adds[k], true);
     }
 
-    if (!wasm.transformPixels(at)) {
+    if (!wasm.transformPixels(at, Number(opaque))) {
       return false;
     }
 
     const out = new Uint32Array(wasm.memory.buffer);
-    for (let row = 0; row < rows; row++) {
-      const to = (y + progress.row + row) * width + x;
-      pixels.set(out.subarray(block + row * w, block + (row + 1) * w), to);
-    }
+    transferRows(pixels, atPixel, width, out, block, w, w, rows);
   }
 
   return true;

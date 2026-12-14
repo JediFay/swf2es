@@ -562,6 +562,95 @@ const errorOf = (f: () => unknown): number => {
   return 0;
 };
 
+test("a disposed BitmapData as the receiver, a draw source or a hit target", () => {
+  const live = make("flash.display::BitmapData", 4, 4, false, 0xff102030);
+  const disposed = make("flash.display::BitmapData", 4, 4, true, 0xff506070);
+  const shown = make("flash.display::Bitmap", disposed);
+  const origin = make("flash.geom::Point", 0, 0);
+  call(disposed, "dispose");
+
+  // adl checks compare's receiver first, even before a null argument.
+  for (const other of [null, live, disposed]) {
+    assert.equal(
+      errorOf(() => call(disposed, "compare", other)),
+      2015,
+    );
+  }
+  assert.equal(
+    errorOf(() => call(live, "compare", null)),
+    2007,
+  );
+  assert.equal(
+    errorOf(() => call(live, "compare", disposed)),
+    2015,
+  );
+
+  for (const method of ["draw", "drawWithQuality"]) {
+    assert.equal(
+      errorOf(() => call(disposed, method, live)),
+      2015,
+    );
+    assert.equal(
+      errorOf(() => call(live, method, disposed)),
+      2005,
+    );
+    call(live, method, shown);
+    assert.equal(call(live, "getPixel32", 0, 0), 0xff102030);
+  }
+
+  for (const other of [disposed, shown]) {
+    assert.equal(
+      errorOf(() => call(live, "hitTest", origin, 1, other, origin)),
+      2005,
+    );
+    assert.equal(
+      errorOf(() => call(live, "hitTest", origin, 1, other)),
+      2005,
+    );
+  }
+});
+
+test("draw checks the source, quality and blend mode, in that order", () => {
+  const b = make("flash.display::BitmapData", 2, 2, true, 0);
+  const src = make("flash.display::BitmapData", 1, 1, true, 0xffff0000);
+  const empty = make("flash.display::Bitmap");
+  const check = (v: unknown, mode: string | null, quality: string | null) =>
+    errorOf(() => call(b, "drawWithQuality", v, null, null, mode, null, false, quality));
+  assert.equal(check(null, "bogus", "bad"), 2005);
+  assert.equal(check(src, "shader", null), 0);
+  assert.equal(call(b, "getPixel32", 0, 0), 0xffff0000);
+
+  for (const target of [src, empty]) {
+    for (const q of ["", "HIGH", "8x8Linear", "4x4"]) {
+      assert.equal(check(target, "NORMAL", q), 2004);
+    }
+
+    for (const q of [
+      null,
+      "low",
+      "medium",
+      "high",
+      "best",
+      "8x8",
+      "8x8linear",
+      "16x16",
+      "16x16linear",
+    ]) {
+      assert.equal(check(target, "normal", q), 0);
+      assert.equal(check(target, "NORMAL", q), 2008);
+    }
+
+    assert.equal(
+      errorOf(() => call(b, "draw", target, null, null, "")),
+      2008,
+    );
+    assert.equal(
+      errorOf(() => call(b, "draw", target, null, null, "shader")),
+      0,
+    );
+  }
+});
+
 /** Values of every alpha, clear and solid ones among them, from a seed of their own. */
 const values = (n: number, from: number): number[] => {
   let x = from >>> 0;
@@ -670,7 +759,29 @@ test("setPixels and setVector set what setPixel32 does a pixel at a time, whatev
   }
 });
 
-test("setPixels of bytes that run out sets the pixels they hold, moves past those alone, then throws EOFError", () => {
+test("reading a short setPixels row can carry one channel into the next", () => {
+  const box = make("flash.geom::Rectangle", 0, 0, 2, 1);
+  for (const transparent of [true, false]) {
+    const b = make("flash.display::BitmapData", 2, 1, transparent, 0);
+    const input = wordBytes([0x41b06a43], true, 3);
+    assert.equal(
+      errorOf(() => call(b, "setPixels", box, input)),
+      2030,
+    );
+    assert.equal(get(input, "position"), 7);
+    assert.equal(pixelsOf(b)[0], 0x41b06a43);
+    const value = transparent ? 0x43b3a107 : 0x41b06a43;
+    assert.equal(call(b, "getPixel32", 0, 0), value);
+    assert.equal(call(b, "getPixel", 0, 0), value & 0xffffff);
+    const out = call(b, "getPixels", box);
+    set(out, "position", 0);
+    assert.equal(call(out, "readUnsignedInt"), value);
+    const v = call(b, "getVector", box) as { $a: number[] };
+    assert.equal(v.$a[0], value);
+  }
+});
+
+test("setPixels converts only complete rows before EOFError and consumes whole words", () => {
   let seed = 100;
   for (const [w, h, rects] of SHAPES) {
     for (const transparent of [true, false]) {
@@ -693,8 +804,14 @@ test("setPixels of bytes that run out sets the pixels they hold, moves past thos
           const words = all.slice(0, held);
           const set32 = cut === 0 ? held : held - 1;
           const expected = make("flash.display::BitmapData", w, h, transparent, 0x80402010);
-          for (let i = 0; i < set32; i++) {
+          const complete = set32 - (set32 % cw);
+          for (let i = 0; i < complete; i++) {
             call(expected, "setPixel32", x0 + (i % cw), y0 + Math.floor(i / cw), words[i]);
+          }
+
+          // adl leaves these words straight, even their alpha on an opaque store.
+          for (let i = complete; i < set32; i++) {
+            pixelsOf(expected)[(y0 + Math.floor(i / cw)) * w + x0 + (i % cw)] = words[i];
           }
 
           for (const [little, junk] of [

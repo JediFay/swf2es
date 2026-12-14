@@ -65,6 +65,16 @@ const BLEND_MODES = new Set([
   "shader",
 ]);
 
+/** The same blend-mode names on display objects and BitmapData draws. */
+export function blendModeOf(s: Scripting, v: Value): string {
+  const mode = s.rt.toString(v);
+  if (!BLEND_MODES.has(mode)) {
+    throw s.rt.error("ArgumentError", 2008, "blendMode");
+  }
+
+  return mode;
+}
+
 function point(s: Scripting, x: number, y: number): Value {
   return s.rt.construct(s.rt.classNamed("flash.geom::Point"), x, y);
 }
@@ -621,11 +631,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     }
 
     set blendMode(v: Value) {
-      const mode = s.rt.toString(v);
-      if (!BLEND_MODES.has(mode)) {
-        throw s.rt.error("ArgumentError", 2008, "blendMode");
-      }
-
+      const mode = blendModeOf(s, v);
       this.$display.touch();
       this.$display.setBlendMode(mode);
     }

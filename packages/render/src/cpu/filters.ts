@@ -1,12 +1,10 @@
 // A filtered layer's chain on the CPU (docs/cpu-raster.md, "Filters"): the
 // frame's filter records (../filters.ts), which the player writes for the
 // WebGL backend's passes, translated into the parameters of native's
-// kernels, which BitmapData.applyFilter runs, and run over the layer at a
-// unit a pixel, as adl filters what it draws into a bitmap. The records keep
-// floats, so a value is what the GPU's passes read: a colour in 255ths is
-// its byte again, an offset a whisker off whole is whole, as the player's
-// applyFilter has it, and what applyFilter brings within its kernels'
-// ranges (its `kept`) is brought within them here.
+// kernels at a unit a pixel. The records keep the floats the GPU reads.
+// A layer keeps that precision for a colour matrix and alternates blur
+// axes between passes. BitmapData.applyFilter uses different rounding
+// and pass order, even when both filters see the same pixels.
 import type { BitmapKernel, BitmapRect, BitmapSource, LayerFilter } from "@swf2es/native/render";
 import {
   BEVEL,
@@ -168,9 +166,8 @@ export function runChain(
 }
 
 /**
- * Filter `i` of `filters` over `pixels` (runChain), as the player's
- * applyFilter runs it over a bitmap of the layer: its output, or `pixels`
- * where it changes nothing.
+ * Filter `i` of `filters` over `pixels` (runChain), or `pixels` where it
+ * changes nothing.
  */
 function runFilter(
   kernel: BitmapKernel,
@@ -303,10 +300,9 @@ function layerOf(v: Float32Array, at: number, kind: LayerFilter["kind"]): LayerF
 }
 
 /**
- * A shadow's, a bevel's or a gradient filter's offset (x, y) as applyFilter
- * reads it, from the record's: a part a whisker off whole is whole, one
- * past an int's 256ths or no number FAR; both no number, its distance was
- * none, FAR for an outer shadow and nothing for the rest.
+ * A shadow, bevel or gradient offset snaps to an integer only within
+ * 1e-9 of it. An invalid distance gives NaN on both axes. Outer shadows
+ * put it at FAR, and the other kinds use zero.
  */
 function offsetOf(x: number, y: number, outerShadow: boolean): [number, number] {
   if (Number.isNaN(x) && Number.isNaN(y)) {
@@ -387,12 +383,10 @@ function gradient(
 }
 
 /**
- * A colour matrix (COLOR_MATRIX) of each pixel's straight colour, as
- * applyFilter maps a bitmap's: the pixels about what the layer holds, its
- * bounds and one more each way, one by one, the rest the map of a clear
- * pixel, premultiplied as a store premultiplies a colour; over the record's
- * box alone, the object grown by the filters before it, past which adl
- * leaves the layer clear.
+ * A colour matrix (COLOR_MATRIX) maps straight colour within the
+ * layer's content and a one-pixel ring around it. The rest of the
+ * record's box takes the premultiplied map of a clear pixel. Outside
+ * that box, the object grown by the preceding filters, adl draws nothing.
  */
 function colorMatrix(
   kernel: BitmapKernel,

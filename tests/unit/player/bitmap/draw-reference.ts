@@ -209,47 +209,50 @@ function scaleBy(p: number, f: number): number {
 function blend(mode: string, s: number, d: number): number {
   const sa = s >>> 24;
   const da = d >>> 24;
-  const mul = (x: number, y: number) => (x * y + 127) / 255;
   const channel = (shift: number) => {
     const cs = (s >>> shift) & 0xff;
     const cd = (d >>> shift) & 0xff;
-    let b: number;
+    const sum = (cs + cd) * 255;
+    const x = cs * da;
+    const y = cd * sa;
+    const product = cs * cd;
+    let v: number;
     switch (mode) {
       case "multiply":
-        b = mul(cs, cd);
+        v = sum - x - y + product;
         break;
       case "screen":
-        b = (cs * da) / 255 + (cd * sa) / 255 - mul(cs, cd);
+        v = sum - product;
         break;
       case "lighten":
-        b = Math.max(mul(cs, da), mul(cd, sa));
+        v = sum - Math.min(x, y);
         break;
       case "darken":
-        b = Math.min(mul(cs, da), mul(cd, sa));
+        v = sum - Math.max(x, y);
         break;
       case "difference":
-        b = Math.abs(mul(cs, da) - mul(cd, sa));
+        v = sum - 2 * Math.min(x, y);
         break;
       case "add":
         return Math.min(255, cs + cd);
       case "subtract":
         return Math.max(0, cd - cs);
       case "invert":
-        return Math.max(0, Math.min(255, Math.floor(mul(255 - cd, sa) + mul(cd, 255 - sa))));
-      case "overlay":
-        b = 2 * cd <= da ? 2 * mul(cs, cd) : mul(sa, da) - 2 * mul(da - cd, sa - cs);
+        v = 255 * sa + cd * (255 - 2 * sa);
         break;
-      default:
-        b = 2 * cs <= sa ? 2 * mul(cs, cd) : mul(sa, da) - 2 * mul(da - cd, sa - cs);
+      default: {
+        const high = mode === "overlay" ? cd > da / 2 : cs > sa / 2;
+        v = high ? sum + x + y - sa * da - 2 * product - 1 : sum - x - y + 2 * product;
         break;
+      }
     }
 
-    return Math.max(0, Math.min(255, Math.floor(b + mul(cs, 255 - da) + mul(cd, 255 - sa))));
+    return Math.max(0, Math.min(255, Math.floor(v / 255)));
   };
   const a =
     mode === "add" || mode === "subtract"
       ? Math.min(255, sa + da)
-      : Math.min(255, Math.round(sa + da - mul(sa, da)));
+      : sa + da - Math.ceil((sa * da) / 255);
   return ((a << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0)) >>> 0;
 }
 

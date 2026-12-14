@@ -1127,11 +1127,6 @@ function scaleFloored(d: number, k: number): number {
   return ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
 }
 
-/** x * y / 255, rounded as the blend modes' arithmetic has it. */
-function mul(x: number, y: number): number {
-  return (x * y + 127) / 255;
-}
-
 /**
  * Premultiplied s over d by a blend mode, the W3C's compositing with each
  * mode's mix. Every helper takes its operands as arguments, so a pixel
@@ -1151,7 +1146,7 @@ function blend(mode: number, s: number, d: number): number {
   const a =
     mode === ADD || mode === SUBTRACT
       ? Math.min(255, sa + da)
-      : Math.min(255, Math.round(sa + da - mul(sa, da)));
+      : Math.floor((sa * 255 + da * (255 - sa)) / 255);
   return (
     ((a << 24) |
       (blendChannel(mode, (s >>> 16) & 0xff, (d >>> 16) & 0xff, sa, da) << 16) |
@@ -1161,39 +1156,40 @@ function blend(mode: number, s: number, d: number): number {
   );
 }
 
-/** A colour channel of blend: source cs and destination cd under alphas sa and da. */
+/**
+ * Keep every product in 255ths. Flash floors once, after adding the
+ * non-overlapping colours. The high half of overlay and hardlight takes
+ * the lower byte at an exact multiple too, even over opaque white.
+ */
 function blendChannel(mode: number, cs: number, cd: number, sa: number, da: number): number {
   let b: number;
   switch (mode) {
     case MULTIPLY:
-      b = mul(cs, cd);
+      b = cs * cd;
       break;
     case SCREEN:
-      b = (cs * da) / 255 + (cd * sa) / 255 - mul(cs, cd);
-      break;
+      return Math.floor(((cs + cd) * 255 - cs * cd) / 255);
     case LIGHTEN:
-      b = Math.max(mul(cs, da), mul(cd, sa));
+      b = Math.max(cs * da, cd * sa);
       break;
     case DARKEN:
-      b = Math.min(mul(cs, da), mul(cd, sa));
+      b = Math.min(cs * da, cd * sa);
       break;
     case DIFFERENCE:
-      b = Math.abs(mul(cs, da) - mul(cd, sa));
+      b = Math.abs(cs * da - cd * sa);
       break;
     case ADD:
       return Math.min(255, cs + cd);
     case SUBTRACT:
       return Math.max(0, cd - cs);
     case INVERT:
-      // The destination inverted, the source's colour unused.
-      return Math.max(0, Math.min(255, Math.floor(mul(255 - cd, sa) + mul(cd, 255 - sa))));
-    case OVERLAY:
-      b = 2 * cd <= da ? 2 * mul(cs, cd) : mul(sa, da) - 2 * mul(da - cd, sa - cs);
+      return Math.floor(((255 - cd) * sa + cd * (255 - sa)) / 255);
+    default: {
+      const low = mode === OVERLAY ? 2 * cd <= da : 2 * cs <= sa;
+      b = low ? 2 * cs * cd : sa * da - 2 * (da - cd) * (sa - cs) - 1;
       break;
-    default:
-      b = 2 * cs <= sa ? 2 * mul(cs, cd) : mul(sa, da) - 2 * mul(da - cd, sa - cs);
-      break;
+    }
   }
 
-  return Math.max(0, Math.min(255, Math.floor(b + mul(cs, 255 - da) + mul(cd, 255 - sa))));
+  return Math.max(0, Math.min(255, Math.floor((b + cs * (255 - da) + cd * (255 - sa)) / 255)));
 }

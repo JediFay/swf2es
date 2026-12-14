@@ -7,11 +7,12 @@
 // straight colour, truncated; the blurs, glows, shadows, bevels,
 // convolutions and displacement maps by the render module.
 
+import { transferRows } from "@swf2es/native/render";
 import type { Filter } from "../display/filters.js";
 import { ramp } from "../display/gradients.js";
 import { type BitmapStore, over } from "./bitmap.js";
 import { bitmapKernel } from "./kernel.js";
-import { EDGE_LIMIT, NAN_EDGE, type PixelRect } from "./pixel-rect.js";
+import { EDGE_LIMIT, NAN_EDGE, nearest, type PixelRect } from "./pixel-rect.js";
 
 /** The filters with a glow, a shadow or a bevel, which an opaque destination refuses. */
 export const GLOWS: ReadonlySet<string> = new Set([
@@ -99,15 +100,11 @@ const FAR = -(2 ** 23 + 256);
 const SKEW = -6.79e-9;
 
 /**
- * A shadow's or a bevel's offset, down: [x, y], unrounded. adl keeps each
- * part in 256ths in an int, so one of 2^23 - 1 or more wraps round and one
- * below FAR stops there, both at FAR (generateFilterRect's -8388866 past
- * a reach of 2), as Infinity does; its angle is off by SKEW, which this
- * takes where it comes to a 512th, from a distance of some 288,000, and
- * leaves out nearer, where it would only move a sample between pixels by
- * a hair. A distance of NaN is FAR both ways for an outer shadow or
- * gradient glow, none for the rest; an angle of NaN or Infinity is 0 (an
- * outer shadow refuses either NaN: filterRefusal).
+ * AIR stores each projected offset in 256ths, biased by 256 pixels.
+ * A value outside the signed 32-bit range becomes the low endpoint
+ * on either side. The angle correction matters once it moves the
+ * sample by half a 256th of a pixel. An outer shadow or gradient glow
+ * with a NaN distance uses FAR for both axes.
  */
 function shadowOffset(f: Filter): [number, number] {
   const d = f.distance;
@@ -119,24 +116,20 @@ function shadowOffset(f: Filter): [number, number] {
 
   const skew = Math.abs(d * SKEW) >= 1 / 512 ? SKEW : 0;
   const radians = ((f.angle || 0) * Math.PI) / 180 + skew;
-  // A part a whisker off whole is whole, as adl's 256ths have it: 3 at
-  // 180° is -3 across and 0 down, not 3.7e-16, which would read between rows.
+  // A half of a 256th goes to the even integer, including negative offsets.
   const part = (v: number) => {
-    const whole = Math.round(v);
-    return !(v < 2 ** 23 - 1 && v >= FAR) ? FAR : Math.abs(v - whole) < 1e-9 ? whole : v;
+    const rounded = nearest(v * 256) / 256;
+    return rounded >= FAR && rounded < 2 ** 23 - 256 ? rounded : FAR;
   };
+
   return [part(d * Math.cos(radians)), part(d * Math.sin(radians))];
 }
 
-/**
- * A shadow's or a bevel's offset in whole pixels, down: [x, y]. adl has it
- * in 256ths, to the nearest, so the cosine of 90° is 0, not just under it,
- * and 6 × sin 30° is 3, not just under.
- */
+/** A filter's rect takes the whole part before removing the bias.
+ * At -256 the rounding direction changes, visible at e.g. -257.5. */
 function offsetOf(f: Filter): [number, number] {
-  const whole = (v: number) => Math.floor(Math.round(v * 256) / 256);
   const [ox, oy] = shadowOffset(f);
-  return [whole(ox), whole(oy)];
+  return [Math.trunc(ox + 256) - 256, Math.trunc(oy + 256) - 256];
 }
 
 /** Whether `f` is drawn within what it filters: an inner glow, shadow, bevel or gradient one. */
@@ -283,6 +276,74 @@ export function filterRefusal(rect: PixelRect, f: Filter, source: PixelRect): nu
 }
 
 /**
+ * Only BlurFilter refuses a destination apart from its expanded rect
+ * (AS3 #2077, AVM1 -6). Touching an edge still succeeds. The destination
+ * point is where the unexpanded rect starts, even for an off-bitmap source.
+ */
+export function blurMisses(
+  dest: Pick<BitmapStore, "width" | "height">,
+  rect: PixelRect,
+  dx: number,
+  dy: number,
+  f: Filter,
+): boolean {
+  if (f.kind !== "blur") {
+    return false;
+  }
+
+  const x = spreadOf(f.blurX, f.quality, f.kind, false);
+  const y = spreadOf(f.blurY, f.quality, f.kind, false);
+  return (
+    dx - x > dest.width ||
+    dy - y > dest.height ||
+    dx + rect.width + x < 0 ||
+    dy + rect.height + y < 0
+  );
+}
+
+/**
+ * AIR truncates the outer tap in 64ths for a width in [1, 2), 32nds
+ * for [2, 4), and so on. From 64 on, only whole taps remain, e.g.
+ * widths 63 and 64 both use 63 pixels. The filter rect uses the
+ * requested width throughout.
+ */
+function blurBox(width: number): number {
+  if (!(width > 1)) {
+    return 0;
+  }
+
+  let unit = 1;
+  while (width * unit < 64) {
+    unit *= 2;
+  }
+
+  return 1 + (2 * Math.floor(((width - 1) * unit) / 2)) / unit;
+}
+
+/**
+ * The two cases where a blur's initial copy changes a source pixel.
+ * Apply it while loading each tile, keeping the destination intact until
+ * every tile has finished. The common copy needs no per-pixel work.
+ */
+function blurInput(dest: BitmapStore, source: BitmapStore, mx: number, my: number) {
+  if (dest === source && (mx !== 0 || my !== 0)) {
+    // AIR clears uncovered margins, then copies rows from top to bottom.
+    // Moving down propagates the cleared rows through the entire image.
+    const right = mx + source.width;
+    const bottom = my + source.height;
+    return (p: number, x: number, y: number) =>
+      my > 0 || x < mx || y < my || x >= right || y >= bottom ? 0 : p;
+  }
+
+  if (!dest.transparent && source.transparent) {
+    const background = dest.readable;
+    return (p: number, x: number, y: number) => over(p, background[(y + my) * dest.width + x + mx]);
+  }
+
+  return undefined;
+}
+
+/**
  * `f` with what a filter from a SWF's tags may hold past the ranges the
  * player's filter objects keep (passes to 31, blurs signed 16.16, strength
  * signed 8.8, copied as they are: filterOfSwf) brought within them, as the
@@ -370,7 +431,7 @@ export function applyFilter(
       used ? map.kernelSource : null,
     );
     if (pixels) {
-      write(dest, pixels, shown, shown, mx, my);
+      write(dest, pixels, shown, mx, my);
     }
 
     return true;
@@ -385,7 +446,7 @@ export function applyFilter(
 
       const pixels = convolve(source, shown, f, dest.transparent);
       if (pixels) {
-        write(dest, pixels, shown, shown, mx, my);
+        write(dest, pixels, shown, mx, my);
       }
 
       return true;
@@ -394,11 +455,29 @@ export function applyFilter(
       colorMatrix(dest, source, rect, dx, dy, f.matrix);
       return true;
     case "blur": {
-      // What is shown, blurred as far round it as the blur reaches into it, which may be past the
-      // rect, whose edge cuts what is written alone.
-      const pixels = bitmapKernel()?.blur(source, shown, f.blurX, f.blurY, f.quality);
+      // When the whole destination fits inside the filter and each
+      // box fits twice in the expanded rect, AIR first copies onto the
+      // destination. It then repeats the edge of that surface and caps
+      // each box at half its side. Otherwise it reads past the output.
+      // NaN blurs nothing on its axis and fails the size test on both.
+      const bx = f.blurX;
+      const by = f.blurY;
+      const clamp =
+        shown.width === dest.width &&
+        shown.height === dest.height &&
+        out.width >= 2 * bx &&
+        out.height >= 2 * by;
+      const pixels = bitmapKernel()?.blur(
+        source.kernelSource,
+        shown,
+        blurBox(clamp ? Math.min(bx, dest.width / 2) : bx),
+        blurBox(clamp ? Math.min(by, dest.height / 2) : by),
+        f.quality,
+        clamp ? "clamped" : "expanded",
+        clamp ? blurInput(dest, source, mx, my) : undefined,
+      );
       if (pixels) {
-        write(dest, pixels, shown, shown, mx, my);
+        write(dest, pixels, shown, mx, my, true);
       }
 
       return true;
@@ -413,7 +492,7 @@ export function applyFilter(
   // source's own pixels too.
   const outer = (f.kind === "dropShadow" || f.kind === "gradientGlow") && !isInner(f);
   if (outer && (ox === FAR || oy === FAR)) {
-    write(dest, new Uint32Array(shown.width * shown.height), shown, shown, mx, my);
+    write(dest, new Uint32Array(shown.width * shown.height), shown, mx, my);
     return true;
   }
 
@@ -430,9 +509,10 @@ export function applyFilter(
       type: f.type,
       // An inner glow blurs what the source leaves.
       invert: glowing && f.inner,
+      bitmap: true,
       quality: f.quality,
-      blurX: f.blurX,
-      blurY: f.blurY,
+      blurX: blurBox(f.blurX),
+      blurY: blurBox(f.blurY),
       strength: f.strength,
       // What the kind does not have, 0, as the kernel takes only values the player's filters hold.
       alpha: glowing ? f.alpha : 0,
@@ -452,7 +532,7 @@ export function applyFilter(
       : [[-ox, -oy]],
   );
   if (pixels) {
-    write(dest, pixels, shown, shown, mx, my);
+    write(dest, pixels, shown, mx, my);
   }
 
   return true;
@@ -466,41 +546,18 @@ function intersect(p: PixelRect, q: PixelRect): PixelRect | null {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
 }
 
-/** The bounds of the pixels of `rect` of the source that are not transparent: null for none. */
-function contentOf(source: BitmapStore, rect: PixelRect): PixelRect | null {
-  const area = intersect(rect, { x: 0, y: 0, width: source.width, height: source.height });
-  if (!area) {
-    return null;
+/** The matrix's offset as a byte. A tie goes to the even integer. */
+function biasByte(x: number): number {
+  const v = Math.fround(x);
+  if (!(v > 0 && v < 2147483648)) {
+    return 0;
   }
 
-  const pixels = source.pixels;
-  let x0 = Number.POSITIVE_INFINITY;
-  let y0 = Number.POSITIVE_INFINITY;
-  let x1 = -1;
-  let y1 = -1;
-  for (let y = area.y; y < area.y + area.height; y++) {
-    for (let x = area.x; x < area.x + area.width; x++) {
-      if (pixels[y * source.width + x] >>> 24) {
-        x0 = Math.min(x0, x);
-        y0 = Math.min(y0, y);
-        x1 = Math.max(x1, x);
-        y1 = Math.max(y1, y);
-      }
-    }
-  }
-
-  return x1 < 0 ? null : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+  const n = Math.round(v);
+  return Math.min(255, v === n - 0.5 ? n & ~1 : n);
 }
 
-/**
- * A colour matrix of each pixel's straight colour, rounded, into `dest`.
- * adl maps the pixels about what the source has, its bounds and one more
- * each way, one by one, their colour premultiplied by the new alpha and
- * truncated; the rest of the rect it fills with the map of a transparent
- * pixel, written as the store premultiplies it. Of the rect, only what
- * lies within the source is written, the point moved with the clip, as a
- * copy's is.
- */
+/** Clip both ends before grouping the row into fours (pixels.zig). */
 function colorMatrix(
   dest: BitmapStore,
   source: BitmapStore,
@@ -517,41 +574,32 @@ function colorMatrix(
     return;
   }
 
-  // The map of a transparent pixel, each channel clamped and rounded.
-  const [er, eg, eb, ea] = [0, 1, 2, 3].map((row) => {
-    const v =
-      m[row * 5] * 0 +
-      m[row * 5 + 1] * 0 +
-      m[row * 5 + 2] * 0 +
-      m[row * 5 + 3] * 0 +
-      m[row * 5 + 4];
-    return Math.max(0, Math.min(255, Math.round(Number.isNaN(v) ? 0 : v)));
-  });
-  const empty = dest.premultiplied(((ea << 24) | (er << 16) | (eg << 8) | eb) >>> 0);
-
-  // What the source has, and one more each way.
-  const content = contentOf(source, area);
-  const near = content && {
-    x: content.x - 1,
-    y: content.y - 1,
-    width: content.width + 2,
-    height: content.height + 2,
-  };
-  // Rows down, each in fours from its start, a four read whole before it is
-  // written, the rest one by one: in place, a move right repeats what the
-  // fours before wrote, as 480 rows under adl show (pixels.zig).
+  // A pair of clear pixels (or one in the tail) takes the constant
+  // fill. adl adds the green offset to red here, leaving green zero.
+  const red = (biasByte(m[4]) + biasByte(m[9])) & 255;
+  const empty = dest.premultiplied((biasByte(m[19]) << 24) | (red << 16) | biasByte(m[14]));
   const into = dest.pixels;
   bitmapKernel()?.copy(
     into,
     dest.width,
-    source.pixels,
+    source.readable,
     source.width,
     { x: shown.x + mx, y: shown.y + my, width: shown.width, height: shown.height },
     shown.x,
     shown.y,
     dest.transparent,
-    { op: "matrix", matrix: m, near, empty },
+    { op: "bitmapMatrix", matrix: m, sourceTransparent: source.transparent, empty },
   );
+
+  // The identity matrix copies the stored alpha, even on an opaque destination.
+  if (
+    !dest.transparent &&
+    (source.transparent || source.holdsAlpha) &&
+    m.every((v, k) => Math.fround(v || 0) === (k % 6 === 0 ? 1 : 0))
+  ) {
+    dest.holdsAlpha = true;
+  }
+
   dest.changed();
 }
 
@@ -649,27 +697,32 @@ export function gradientTable(f: Filter): Uint32Array {
   return ramp(stops, false);
 }
 
-/** `part` of `pixels`, which cover `rect`, into `dest`, moved by (mx, my), clipped; an opaque store keeps its alpha. */
+/**
+ * The result covers exactly the region already clipped against the
+ * destination. A blur alone also writes an opaque bitmap's stored alpha.
+ */
 function write(
   dest: BitmapStore,
   pixels: Uint32Array,
-  rect: PixelRect,
-  part: PixelRect,
+  shown: PixelRect,
   mx: number,
   my: number,
+  keepAlpha = false,
 ): void {
   const target = dest.pixels;
-  const to = intersect(
-    { x: part.x + mx, y: part.y + my, width: part.width, height: part.height },
-    { x: 0, y: 0, width: dest.width, height: dest.height },
-  );
-  if (to) {
-    const opaque = dest.transparent ? 0 : 0xff000000;
-    for (let ty = to.y; ty < to.y + to.height; ty++) {
-      let i = (ty - my - rect.y) * rect.width + to.x - mx - rect.x;
-      let t = ty * dest.width + to.x;
-      for (let n = 0; n < to.width; n++) {
-        target[t++] = (pixels[i++] | opaque) >>> 0;
+  const start = (shown.y + my) * dest.width + shown.x + mx;
+  if (dest.transparent || keepAlpha) {
+    transferRows(target, start, dest.width, pixels, 0, shown.width, shown.width, shown.height);
+    if (!dest.transparent) {
+      dest.holdsAlpha = true;
+    }
+  } else {
+    let i = 0;
+    for (let y = 0; y < shown.height; y++) {
+      let at = start + y * dest.width;
+      const end = at + shown.width;
+      while (at < end) {
+        target[at++] = pixels[i++] | 0xff000000;
       }
     }
   }

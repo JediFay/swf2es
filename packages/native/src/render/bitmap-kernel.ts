@@ -1,19 +1,28 @@
 import { measureInstance, renderInstance, renderModule } from "./module.js";
 import {
   type CopyOp,
+  type CopyProgress,
   copyRows,
+  histogramRows,
   noiseRows,
   type PerlinSetup,
   type PixelExports,
   type PixelRegion,
   type Progress,
   perlinRows,
+  transferRows,
   transformRows,
   wordRuns,
 } from "./pixel-ops.js";
 
-export type { CopyOp, PerlinSetup, PixelRegion } from "./pixel-ops.js";
-export { WORDS_PLAIN, WORDS_PREMULTIPLY, WORDS_SOLID, WORDS_UNMULTIPLY } from "./pixel-ops.js";
+export type { CopyOp, CopyProgress, PerlinSetup, PixelRegion } from "./pixel-ops.js";
+export {
+  transferRows,
+  WORDS_PLAIN,
+  WORDS_PREMULTIPLY,
+  WORDS_SOLID,
+  WORDS_UNMULTIPLY,
+} from "./pixel-ops.js";
 
 export interface BitmapSource {
   width: number;
@@ -58,6 +67,8 @@ export interface LayerFilter {
   /** A bevel's or a gradient filter's: "inner", "outer" or "full". */
   type: string;
   invert: boolean;
+  /** Apply BitmapData's colour mask, leaving display filters at stage precision. */
+  bitmap?: boolean;
   quality: number;
   blurX: number;
   blurY: number;
@@ -93,7 +104,7 @@ interface NativeExports extends PixelExports {
   memory: WebAssembly.Memory;
   resetArena(bytes: number): number;
   convolve(params: number): number;
-  blurFilter(params: number): number;
+  blurFilter(params: number, mode: number): number;
   layerFilter(params: number): number;
   displaceFilter(params: number): number;
 }
@@ -106,6 +117,7 @@ const LAYER_HIDE_OBJECT = 4;
 const LAYER_TYPE_INNER = 8;
 const LAYER_TYPE_OUTER = 16;
 const LAYER_INVERT = 32;
+const LAYER_BITMAP = 64;
 /** blur.zig's LayerParams, and a gradient's table after it. */
 const LAYER_PARAMS = 192;
 const TABLE_BYTES = 1024;
@@ -451,8 +463,11 @@ function displacePlaces(
   return places;
 }
 
+/** Map an in-bounds source pixel before blurring, in source coordinates. */
+type BlurInput = (pixel: number, x: number, y: number) => number;
+
 /** `area` of the source into `into`, row by row; 0 past the bitmap. */
-function copy(source: BitmapSource, area: BitmapRect, into: Uint32Array): void {
+function copy(source: BitmapSource, area: BitmapRect, into: Uint32Array, input?: BlurInput): void {
   const { width: sw, height: sh, pixels } = source;
   const x0 = Math.max(0, area.x);
   const y0 = Math.max(0, area.y);
@@ -462,8 +477,24 @@ function copy(source: BitmapSource, area: BitmapRect, into: Uint32Array): void {
     into.fill(0);
   }
 
-  for (let sy = y0; sy < y1 && x1 > x0; sy++) {
-    into.set(pixels.subarray(sy * sw + x0, sy * sw + x1), (sy - area.y) * area.width + x0 - area.x);
+  if (input) {
+    for (let y = y0; y < y1; y++) {
+      let i = (y - area.y) * area.width + x0 - area.x;
+      for (let x = x0; x < x1; x++) {
+        into[i++] = input(pixels[y * sw + x], x, y);
+      }
+    }
+  } else if (x1 > x0 && y1 > y0) {
+    transferRows(
+      into,
+      (y0 - area.y) * area.width + x0 - area.x,
+      area.width,
+      pixels,
+      y0 * sw + x0,
+      sw,
+      x1 - x0,
+      y1 - y0,
+    );
   }
 }
 
@@ -610,6 +641,7 @@ const BAND_BYTES = 1 << 20;
 export class BitmapKernel {
   private instance: NativeExports | null = null;
   private readonly keep: number;
+  private active = false;
   /** What a displacement's call may take of the module: less in tests, to cut blocks into chunks. */
   private displaceMost = MOST_BYTES;
 
@@ -777,9 +809,10 @@ export class BitmapKernel {
   };
 
   /**
-   * The blur filter over `area` of the source, 0 past the bitmap: its
-   * premultiplied channels blurred apart (blur.zig), owned by the caller;
-   * null where the values are not the player's or the pixels would not fit.
+   * The blur filter over `area` of the source, 0 past the bitmap. The
+   * stage alternates axes. BitmapData runs each axis to completion and
+   * either takes its input beyond the area or repeats its edges. Returns
+   * caller-owned pixels, or null for invalid inputs or insufficient space.
    * Large rects are filtered in tiles, each read as far round as the blur
    * reaches. A trap is made again in a new instance once. Never writes to
    * the source.
@@ -790,9 +823,12 @@ export class BitmapKernel {
     blurX: number,
     blurY: number,
     quality: number,
+    mode: "stage" | "expanded" | "clamped" = "stage",
+    input?: BlurInput,
   ): Uint32Array | null => {
     if (
       !sized(area) ||
+      !bitmapOf(source) ||
       !blurry(blurX) ||
       !blurry(blurY) ||
       !(Number.isInteger(quality) && quality >= 0 && quality <= 15)
@@ -802,11 +838,15 @@ export class BitmapKernel {
 
     const hx = reach(blurX, quality);
     const hy = reach(blurY, quality);
-    // A block is cut to the bitmap and the reach round it.
+    // A clamped run stops at the destination edges. Counting the halo
+    // beyond them can reject a small enough block at high quality.
+    const maxW = mode === "clamped" ? area.width : Infinity;
+    const maxH = mode === "clamped" ? area.height : Infinity;
     const blockBytes = (w: number, h: number) => {
-      const bw = Math.min(w, source.width) + 2 * hx;
-      const n = bw * (Math.min(h, source.height) + 2 * hy);
-      return 32 + n * 6 + runBytes(bw, blurX, blurY);
+      const bw = Math.min(maxW, Math.min(w, source.width) + 2 * hx);
+      const bh = Math.min(maxH, Math.min(h, source.height) + 2 * hy);
+      // Two packed lines, padding each end by at most 128 pixels.
+      return 32 + bw * bh * 4 + 8 * (Math.max(bw, bh) + 256);
     };
     const parts = tiles(area, Math.max(hx, hy), blockBytes);
     if (!parts) {
@@ -816,12 +856,15 @@ export class BitmapKernel {
     const result = new Uint32Array(area.width * area.height);
     return this.call((wasm) => {
       for (const t of parts) {
-        const block = within(
-          { x: t.x - hx, y: t.y - hy, width: t.width + 2 * hx, height: t.height + 2 * hy },
-          source,
-          hx,
-          hy,
-        );
+        // Only a real edge of the destination cuts a clamped run. Keep
+        // all neighbouring taps at internal tile boundaries.
+        const x = mode === "clamped" ? Math.max(area.x, t.x - hx) : t.x - hx;
+        const y = mode === "clamped" ? Math.max(area.y, t.y - hy) : t.y - hy;
+        const endX = t.x + t.width + hx;
+        const endY = t.y + t.height + hy;
+        const width = (mode === "clamped" ? Math.min(area.x + area.width, endX) : endX) - x;
+        const height = (mode === "clamped" ? Math.min(area.y + area.height, endY) : endY) - y;
+        const block = within({ x, y, width, height }, source, hx, hy);
         // Past the blur's reach of the bitmap: nothing.
         if (!block) {
           continue;
@@ -840,8 +883,8 @@ export class BitmapKernel {
           pointer + 32,
         ]);
         new Float64Array(wasm.memory.buffer, pointer + 16, 2).set([blurX, blurY]);
-        copy(source, block, new Uint32Array(wasm.memory.buffer, pointer + 32, n));
-        const out = wasm.blurFilter(pointer);
+        copy(source, block, new Uint32Array(wasm.memory.buffer, pointer + 32, n), input);
+        const out = wasm.blurFilter(pointer, mode === "stage" ? 0 : mode === "expanded" ? 1 : 2);
         if (!out) {
           return null;
         }
@@ -852,11 +895,16 @@ export class BitmapKernel {
         const x1 = Math.min(t.x + t.width, block.x + block.width);
         const y0 = Math.max(t.y, block.y);
         const y1 = Math.min(t.y + t.height, block.y + block.height);
-        for (let y = y0; y < y1 && x1 > x0; y++) {
-          const from = (y - block.y) * block.width + x0 - block.x;
-          result.set(
-            blurred.subarray(from, from + x1 - x0),
-            (y - area.y) * area.width + x0 - area.x,
+        if (x1 > x0 && y1 > y0) {
+          transferRows(
+            result,
+            (y0 - area.y) * area.width + x0 - area.x,
+            area.width,
+            blurred,
+            (y0 - block.y) * block.width + x0 - block.x,
+            block.width,
+            x1 - x0,
+            y1 - y0,
           );
         }
       }
@@ -885,6 +933,7 @@ export class BitmapKernel {
     if (
       kind < 0 ||
       !sized(area) ||
+      !bitmapOf(source) ||
       offsets.length !== (bevel ? 2 : 1) ||
       !offsets.every(([x, y]) => Math.abs(x) < 2 ** 31 && Math.abs(y) < 2 ** 31) ||
       !(Number.isInteger(f.quality) && f.quality >= 0 && f.quality <= 15) ||
@@ -932,7 +981,8 @@ export class BitmapKernel {
       (f.hideObject ? LAYER_HIDE_OBJECT : 0) |
       (f.type === "inner" ? LAYER_TYPE_INNER : 0) |
       (f.type === "outer" ? LAYER_TYPE_OUTER : 0) |
-      (f.invert ? LAYER_INVERT : 0);
+      (f.invert ? LAYER_INVERT : 0) |
+      (f.bitmap ? LAYER_BITMAP : 0);
     const result = new Uint32Array(area.width * area.height);
     return this.call((wasm) => {
       for (const t of parts) {
@@ -987,12 +1037,16 @@ export class BitmapKernel {
         }
 
         const placed = new Uint32Array(wasm.memory.buffer, out, n);
-        for (let row = 0; row < t.height; row++) {
-          result.set(
-            placed.subarray(row * t.width, (row + 1) * t.width),
-            (t.y - area.y + row) * area.width + t.x - area.x,
-          );
-        }
+        transferRows(
+          result,
+          (t.y - area.y) * area.width + t.x - area.x,
+          area.width,
+          placed,
+          0,
+          t.width,
+          t.width,
+          t.height,
+        );
       }
 
       return result;
@@ -1327,32 +1381,68 @@ export class BitmapKernel {
     transparent: boolean,
     op: CopyOp,
   ): boolean {
-    if (!whole(region) || !Number.isInteger(sx) || !Number.isInteger(sy)) {
+    return (
+      region.height > 0 &&
+      this.copyBands(into, intoWidth, from, fromWidth, region, sx, sy, transparent, op).row ===
+        region.height
+    );
+  }
+
+  /** Replace the four sets of 256 counts, or leave them alone on failure. */
+  histogram(
+    pixels: Uint32Array,
+    stride: number,
+    region: PixelRegion,
+    transparent: boolean,
+    bins: Uint32Array,
+  ): boolean {
+    if (
+      !fits(pixels, stride, region, region.x, region.y) ||
+      bins.length !== 1024 ||
+      region.width * region.height > 0xffffffff
+    ) {
       return false;
     }
 
-    const progress: Progress = { row: 0, state: 0 };
     return (
-      this.call(
-        (wasm) =>
-          copyRows(
-            wasm,
-            into,
-            intoWidth,
-            from,
-            fromWidth,
-            region,
-            sx,
-            sy,
-            transparent,
-            op,
-            progress,
-          )
-            ? true
-            : null,
-        true,
-      ) ?? false
+      this.call((wasm) => histogramRows(wasm, pixels, stride, region, transparent, bins), true) ??
+      false
     );
+  }
+
+  /** Only rows committed to the destination count toward a fallback. */
+  copyBands(
+    into: Uint32Array,
+    intoWidth: number,
+    from: Uint32Array,
+    fromWidth: number,
+    region: PixelRegion,
+    sx: number,
+    sy: number,
+    transparent: boolean,
+    op: CopyOp,
+  ): CopyProgress {
+    const progress: CopyProgress = { row: 0, matches: 0 };
+    if (
+      !fits(into, intoWidth, region, region.x, region.y) ||
+      !fits(from, fromWidth, region, sx, sy) ||
+      (into === from && intoWidth !== fromWidth) ||
+      (op.op === "palette" &&
+        (op.tables.length !== 4 || op.tables.some((table) => table.length !== 256)))
+    ) {
+      return progress;
+    }
+
+    this.call(
+      (wasm) =>
+        copyRows(wasm, into, intoWidth, from, fromWidth, region, sx, sy, transparent, op, progress)
+          ? true
+          : null,
+      true,
+    );
+
+    progress.row = Math.min(region.height, progress.row);
+    return progress;
   }
 
   /** colorTransform over `region` of `pixels` (`width` wide), in place: false where the module refused it. */
@@ -1362,15 +1452,17 @@ export class BitmapKernel {
     region: PixelRegion,
     muls: readonly number[],
     adds: readonly number[],
+    opaque = false,
   ): boolean {
-    if (!whole(region)) {
+    if (!fits(pixels, width, region, region.x, region.y)) {
       return false;
     }
 
     const progress: Progress = { row: 0, state: 0 };
     return (
       this.call(
-        (wasm) => (transformRows(wasm, pixels, width, region, muls, adds, progress) ? true : null),
+        (wasm) =>
+          transformRows(wasm, pixels, width, region, muls, adds, opaque, progress) ? true : null,
         true,
       ) ?? false
     );
@@ -1436,6 +1528,12 @@ export class BitmapKernel {
 
   /** `body` on the instance, made where there is none: made again in a new one where it traps if `again`. */
   private call<T>(body: (wasm: NativeExports) => T | null, again: boolean): T | null {
+    // A blur can map pixels as it copies them into the arena. A nested
+    // call through that callback must not reset or grow the same arena.
+    if (this.active) {
+      return null;
+    }
+
     try {
       if (!this.instance) {
         try {
@@ -1447,7 +1545,12 @@ export class BitmapKernel {
         }
       }
 
-      return body(this.instance);
+      this.active = true;
+      try {
+        return body(this.instance);
+      } finally {
+        this.active = false;
+      }
     } catch {
       // A trap: never resume that instance.
       this.dispose();
@@ -1461,13 +1564,29 @@ export class BitmapKernel {
   }
 }
 
-/** Whether `r` is a rect of whole pixels with an area, within a store. */
-function whole(r: PixelRegion): boolean {
+/**
+ * Check both ends of a transfer before committing its first band. A
+ * clipped read would leave the rest of the preceding band in scratch.
+ */
+function fits(
+  pixels: Uint32Array,
+  stride: number,
+  region: PixelRegion,
+  x: number,
+  y: number,
+): boolean {
+  const { width, height } = region;
   return (
-    [r.x, r.y, r.width, r.height].every(Number.isInteger) &&
-    r.x >= 0 &&
-    r.y >= 0 &&
-    r.width > 0 &&
-    r.height > 0
+    Number.isSafeInteger(stride) &&
+    Number.isInteger(x) &&
+    Number.isInteger(y) &&
+    Number.isInteger(width) &&
+    Number.isInteger(height) &&
+    x >= 0 &&
+    y >= 0 &&
+    width > 0 &&
+    height > 0 &&
+    x + width <= stride &&
+    (y + height - 1) * stride + x + width <= pixels.length
   );
 }

@@ -2,10 +2,11 @@
 // so that setPixel32 premultiplies and getPixel32 divides back, with the
 // arithmetic Flash's does (Ruffle's bitmapdata_accuracy tabulates every
 // alpha and value): premultiplied c' = (c * a + 127) / 255, and back
-// c = min(255, (c' * floor(0xFF00 / a) + 127) >> 8), 0 for alpha 0. An
-// opaque bitmap keeps every alpha at 255.
+// c = (c' * floor(0xFF00 / a) + 127) >> 8, 0 for alpha 0. An
+// opaque bitmap can hold lower alphas too (BitmapStore.holdsAlpha).
 import {
   type BitmapSource,
+  transferRows,
   WORDS_PLAIN,
   WORDS_PREMULTIPLY,
   WORDS_SOLID,
@@ -22,6 +23,31 @@ import type { PixelRect } from "./pixel-rect.js";
 
 /** The pixels of a store that has none yet, shared by every such store. */
 const NO_PIXELS = new Uint32Array(0);
+
+// One private buffer for a repeated size, at most 1 MiB. Take it out of
+// circulation before any write, and overwrite it completely before use.
+let spare: Uint32Array = NO_PIXELS;
+
+function takeSpare(length: number): Uint32Array {
+  if (spare.length !== length) {
+    return NO_PIXELS;
+  }
+
+  const pixels = spare;
+  spare = NO_PIXELS;
+  return pixels;
+}
+
+function copyOf(pixels: Uint32Array): Uint32Array {
+  const copy = takeSpare(pixels.length);
+  if (!copy.length) {
+    return new Uint32Array(pixels);
+  }
+
+  copy.set(pixels);
+  return copy;
+}
+
 /**
  * The most pixels a store made of one colour leaves unmade till they are
  * used: a larger one is allocated as it is made, so that one the browser
@@ -105,6 +131,20 @@ export function unmultiply(pixel: number): number {
   const r = Math.min(255, (((pixel >>> 16) & 0xff) * k + 127) >> 8);
   const g = Math.min(255, (((pixel >>> 8) & 0xff) * k + 127) >> 8);
   const b = Math.min(255, ((pixel & 0xff) * k + 127) >> 8);
+  return ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+}
+
+/**
+ * When setPixels ends within a row, or AVM1 writes a straight colour
+ * through pixelDissolve or SWF 8 threshold, a channel can exceed alpha.
+ * Flash's pixel reads OR the divided channels together without clipping.
+ */
+export function readColor(pixel: number): number {
+  const a = pixel >>> 24;
+  const k = RECIPROCAL[a];
+  const r = (((pixel >>> 16) & 255) * k + 127) >> 8;
+  const g = (((pixel >>> 8) & 255) * k + 127) >> 8;
+  const b = ((pixel & 255) * k + 127) >> 8;
   return ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
 }
 
@@ -257,11 +297,11 @@ function getRun(
     }
   } else if (swap) {
     for (let i = 0; i < n; i++) {
-      words[to + i] = reversed(unmultiply(pixels[from + i]));
+      words[to + i] = reversed(readColor(pixels[from + i]));
     }
   } else {
     for (let i = 0; i < n; i++) {
-      words[to + i] = unmultiply(pixels[from + i]);
+      words[to + i] = readColor(pixels[from + i]);
     }
   }
 }
@@ -277,7 +317,7 @@ function getRunOf(
 ): void {
   if (transparent) {
     for (let i = 0; i < n; i++) {
-      values[to + i] = unmultiply(pixels[from + i]);
+      values[to + i] = readColor(pixels[from + i]);
     }
   } else {
     for (let i = 0; i < n; i++) {
@@ -351,18 +391,16 @@ export class BitmapStore {
     | ((store: BitmapStore, rect: PixelRect, pixel: number, before: number) => void)
     | null = null;
   private cpu: Uint32Array;
-  /**
-   * The premultiplied pixel every pixel of a store is as made of one colour,
-   * while nothing wrote or read its pixels, which are not made till then
-   * (`readable`): its texture is cleared to it rather than uploaded, and a
-   * store drawn into on the GPU and read back never makes them. Null once
-   * they are made.
-   */
+  /** A full fill can defer writing the pixels while no caller has their array. */
   private solid: number | null = null;
+  /** A caller could keep a view, even a subarray, through the next fill. */
+  private exposed = false;
+  /** A bulk input can run a getter partway through a write. */
+  private writers = 0;
   /**
-   * Whether `cpu` is a library bitmap's pixels, which every store made of it
-   * shares: copied before it is first written, so an atlas a SWF only reads
-   * from is one array, not one for the library and one for each BitmapData.
+   * Shared pixels detach on write. Library pixels come from outside and
+   * are already exposed. Private clones must detach before a caller sees
+   * the array, even for a read, so later writes still reach that view.
    */
   private shared = false;
   /**
@@ -391,13 +429,14 @@ export class BitmapStore {
   /** Version last read on the CPU, apart from texture uploads (DrawChoice). */
   lastRead = -1;
   /**
-   * Whether the store is opaque but holds pixels below alpha 255, which
-   * erase and alpha leave in one (drawBitmap), as Flash's memory does.
+   * An opaque store can hold pixels below alpha 255 after erase, alpha,
+   * colorTransform and threshold.
    * Its pixels then read two ways (adl): as they are, by what reads their
-   * values (getPixel32, getPixels, getVector, clone, compare, floodFill,
+   * values (getPixel32, getPixels, getVector, clone, histogram, floodFill,
    * Context3D's upload, a ShaderJob's input, unmultiplied), and opaque,
    * alpha 255 over the premultiplied colour, by what draws or copies them
-   * (draw, copyPixels, encode, the screen, hitTest's alpha): `drawable`.
+   * (draw, compare, encode, the screen, hitTest's alpha): `drawable`. A
+   * plain copy between opaque stores moves even the stored alpha.
    */
   holdsAlpha = false;
   /** `drawable`'s pixels and the version they are of, while the store holds alpha. */
@@ -426,6 +465,7 @@ export class BitmapStore {
     source?: (keep: boolean) => Uint32Array,
   ) {
     if (shared) {
+      this.exposed = true;
       this.cpu = shared;
       this.shared = true;
       this.source = source ?? null;
@@ -442,21 +482,27 @@ export class BitmapStore {
   /** The pixels made of the one colour the store is, where they were not. */
   private made(): void {
     if (this.solid !== null) {
-      const pixels = new Uint32Array(this.width * this.height);
-      if (this.solid !== 0) {
-        pixels.fill(this.solid);
+      if (!this.cpu.length) {
+        this.cpu = takeSpare(this.width * this.height);
       }
 
-      this.cpu = pixels;
+      if (!this.cpu.length) {
+        this.cpu = new Uint32Array(this.width * this.height);
+        if (this.solid !== 0) {
+          this.cpu.fill(this.solid);
+        }
+      } else {
+        this.cpu.fill(this.solid);
+      }
+
       this.solid = null;
     }
   }
 
   /**
-   * The premultiplied pixel every pixel is, for a store made of one colour
-   * whose pixels nothing has made since (`solid`); else null. Null too
-   * while a GPU copy is newer: a renderer that made no texture of it yet
-   * must take the drawing, not the fill.
+   * The premultiplied colour while the whole store is one deferred fill.
+   * A newer GPU copy takes precedence over that colour, even for a renderer
+   * that has yet to make a texture of its own.
    */
   get solidPixel(): number | null {
     return this.gpuNewer ? null : this.solid;
@@ -469,16 +515,31 @@ export class BitmapStore {
    * pixels are copied first, as they may be written.
    */
   get pixels(): Uint32Array {
-    const pixels = this.readable;
-    if (this.shared) {
-      this.cpu = pixels.slice();
-      this.own();
-    }
+    const pixels = this.writable;
+    this.exposed = true;
+    return pixels;
+  }
 
+  private get writable(): Uint32Array {
+    const pixels = this.current;
+    return this.shared ? this.detach(pixels) : pixels;
+  }
+
+  private detach(pixels: Uint32Array): Uint32Array {
+    this.cpu = copyOf(pixels);
+    this.exposed = false;
+    this.own();
     return this.cpu;
   }
 
+  private publish(pixels: Uint32Array): Uint32Array {
+    const view = this.shared && !this.exposed ? this.detach(pixels) : pixels;
+    this.exposed = true;
+    return view;
+  }
+
   set pixels(pixels: Uint32Array) {
+    this.exposed = true;
     this.cpu = pixels;
     this.solid = null;
     this.gpuFill = null;
@@ -497,13 +558,17 @@ export class BitmapStore {
   }
 
   /**
-   * The pixels as `pixels` gives them, to read only, never to write: shared
-   * pixels stay shared. An operation that writes a store and reads another,
+   * A read-only view. Publishing it detaches private clones so that a
+   * later write updates the view. A call that writes a store and reads another,
    * which may be the same, takes the one it writes first, so both are one array.
    */
   get readable(): Uint32Array {
+    return this.publish(this.current);
+  }
+
+  private get current(): Uint32Array {
     this.lastRead = this.version;
-    return this.read(true);
+    return this.gpuNewer || this.solid !== null || this.released ? this.read(true) : this.cpu;
   }
 
   /**
@@ -531,7 +596,7 @@ export class BitmapStore {
    * read of them, or a store made of them, keeps them.
    */
   get texels(): Uint32Array {
-    return this.read(false);
+    return this.publish(this.read(false));
   }
 
   private read(keep: boolean): Uint32Array {
@@ -551,8 +616,11 @@ export class BitmapStore {
     if (this.gpuFill !== null) {
       if (this.shared || this.cpu.length !== this.width * this.height) {
         this.solid = this.gpuFill;
+        this.cpu = NO_PIXELS;
+        this.exposed = false;
         this.own();
       } else {
+        this.solid = null;
         this.cpu.fill(this.gpuFill);
       }
 
@@ -566,6 +634,7 @@ export class BitmapStore {
     // are the library's still where they were shared.
     const read = copy.read();
     if (!(this.shared && read === this.cpu)) {
+      this.exposed = true;
       this.cpu = read;
       this.solid = null;
       this.own();
@@ -691,15 +760,21 @@ export class BitmapStore {
       return 0;
     }
 
-    return this.unmultiplied(this.readable[y * this.width + x]);
+    // Keep an ordinary read to one test of the store and one load.
+    // The slow path can still read a solid without materializing it.
+    if (!this.gpuNewer && this.solid === null && !this.released) {
+      this.lastRead = this.version;
+      return this.unmultiplied(this.cpu[y * this.width + x]);
+    }
+
+    const solid = this.solidPixel;
+    this.lastRead = this.version;
+    return this.unmultiplied(solid ?? this.read(true)[y * this.width + x]);
   }
 
-  /**
-   * A stored pixel as its value reads back: unmultiplied, but an opaque
-   * bitmap's as it is, which is the same but where it holds alpha.
-   */
+  /** A straight colour for channel operations. Opaque stores keep their alpha here. */
   unmultiplied(p: number): number {
-    return this.transparent ? unmultiply(p) : p;
+    return this.transparent ? readColor(p) : p;
   }
 
   /**
@@ -738,7 +813,7 @@ export class BitmapStore {
     }
 
     const i = y * this.width + x;
-    this.pixels[i] = this.transparent ? premultipliedBits(argb, argb >>> 24) : argb | 0xff000000;
+    this.writable[i] = this.transparent ? premultipliedBits(argb, argb >>> 24) : argb | 0xff000000;
     this.changed();
   }
 
@@ -750,7 +825,7 @@ export class BitmapStore {
 
     // An opaque store's pixel is the colour at alpha 255; a transparent one's keeps its alpha,
     // which a premultiplied pixel holds as it is.
-    const pixels = this.pixels;
+    const pixels = this.writable;
     const i = y * this.width + x;
     pixels[i] = this.transparent ? premultipliedBits(rgb, pixels[i] >>> 24) : rgb | 0xff000000;
     this.changed();
@@ -765,13 +840,31 @@ export class BitmapStore {
     const pixel = this.premultiplied(argb);
     const before = this.version;
     const fullFill = c.width === this.width && c.height === this.height ? pixel : null;
-    // The GPU's copy filled only where it is newer: no closure made for a fill on the CPU.
-    if (!this.gpuNewer || !this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
-      const pixels = this.pixels;
+    if (fullFill !== null && !this.gpuNewer && ((!this.exposed && !this.writers) || this.shared)) {
+      if (this.shared) {
+        // A full overwrite needs none of the library's pixels, even if released.
+        this.cpu = NO_PIXELS;
+        this.exposed = false;
+        this.own();
+      }
+
+      this.solid = pixel;
+      this.changed();
+    } else if (!this.gpuNewer || !this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
+      const pixels = this.writable;
       const width = this.width;
       if (c.width === width) {
         // Rows as wide as the store follow one another: one range.
         pixels.fill(pixel, c.y * width, (c.y + c.height) * width);
+      } else if (c.width <= 64) {
+        // On short rows the call to fill costs more than writing the pixels.
+        for (let y = c.y; y < c.y + c.height; y++) {
+          const start = y * width + c.x;
+          const end = Math.trunc(start + c.width);
+          for (let i = Math.trunc(start); i < end; i++) {
+            pixels[i] = pixel;
+          }
+        }
       } else {
         for (let y = c.y; y < c.y + c.height; y++) {
           pixels.fill(pixel, y * width + c.x, y * width + c.x + c.width);
@@ -807,6 +900,12 @@ export class BitmapStore {
     ax = 0,
     ay = 0,
   ): void {
+    // Flash ignores a nontransparent mask altogether, even its bounds
+    // and the lower alpha a colour transform may have stored there.
+    if (alpha && !alpha.transparent) {
+      alpha = null;
+    }
+
     const gaps = source === this ? this.copyGaps(rect, dx, dy) : NO_GAPS;
     // The point and alpha point as given, which the gaps are written from.
     const gx = dx;
@@ -838,11 +937,11 @@ export class BitmapStore {
     // source's go over anything unchanged, and a gap is empty. In place,
     // all but a move down and left, which Flash's order smears, are a
     // memmove.
-    const replaces =
-      !alpha && !source.holdsAlpha && (!source.transparent || (this.transparent && !mergeAlpha));
+    const replaces = !alpha && (!source.transparent || (this.transparent && !mergeAlpha));
     const smears = source === this && d.y > sy && d.x < sx;
     if (
       replaces &&
+      !source.holdsAlpha &&
       !smears &&
       this.onGpu(
         (copy) =>
@@ -859,25 +958,31 @@ export class BitmapStore {
     // it moves right.
     const up = source === this && d.y > sy && d.x >= sx;
     const left = source === this && d.x > sx;
-    // The arrays taken once, the written one first: a source or alpha that is this store reads
-    // it too, and so what the copy already wrote. A source that holds alpha is copied opaque, as
-    // a draw reads it; within itself, as it is.
+    // Take the destination first so a shared source or mask sees the
+    // writable pixels after copy-on-write. A plain copy between
+    // opaque stores moves whole words. A mask or a transparent destination
+    // reads an opaque source at alpha 255, as a draw does.
     const into = this.pixels;
-    const pixels = source !== this && source.holdsAlpha ? source.drawable : source.readable;
+    const raw = replaces && !this.transparent && source.holdsAlpha;
+    this.holdsAlpha ||= raw;
+    const pixels = source !== this && source.holdsAlpha && !raw ? source.drawable : source.readable;
     const mask = alpha?.readable ?? null;
     const maskWidth = alpha?.width ?? 0;
     const maskHeight = alpha?.height ?? 0;
 
     if (replaces && !smears) {
-      // Each row moved whole: in place a memmove, which Flash's order is but for a smear.
-      for (let r = 0; r < d.height; r++) {
-        const row = up ? d.height - 1 - r : r;
-        const to = (d.y + row) * this.width + d.x;
-        const from = (sy + row) * source.width + sx;
-        if (into === pixels) {
-          into.copyWithin(to, from, from + d.width);
-        } else {
-          into.set(pixels.subarray(from, from + d.width), to);
+      const to = d.y * this.width + d.x;
+      const from = sy * source.width + sx;
+      if (into !== pixels) {
+        transferRows(into, to, this.width, pixels, from, source.width, d.width, d.height);
+      } else if (d.width === this.width && d.width === source.width) {
+        // An in-place scroll of whole rows is one memmove.
+        into.copyWithin(to, from, from + d.width * d.height);
+      } else {
+        for (let r = 0; r < d.height; r++) {
+          const row = up ? d.height - 1 - r : r;
+          const start = from + row * source.width;
+          into.copyWithin(to + row * this.width, start, start + d.width);
         }
       }
 
@@ -886,20 +991,47 @@ export class BitmapStore {
       return;
     }
 
-    if (!mask && source !== this && (mergeAlpha || !this.transparent)) {
-      // Source over destination, as composite does: a blit of sprites, the commonest copy a
-      // game makes each frame. Four pixels at a time in the native module where there are
-      // enough to pay for copying them in and out; else written out here, which skips what
-      // is clear and takes what is solid.
-      const kernel = d.width * d.height >= NATIVE_OVER ? bitmapKernel() : null;
+    const blend = mergeAlpha || !this.transparent;
+    let copied = 0;
+    if (source !== this && (mask || blend) && d.width * d.height >= NATIVE_OVER) {
+      // Stage whole bands only when every pixel has a mask sample and
+      // earlier writes cannot affect the source or mask. Smaller copies
+      // cost less in the loops below than the transfer to Wasm.
+      const covered =
+        !mask ||
+        (alpha !== this &&
+          ax >= 0 &&
+          ay >= 0 &&
+          ax + d.width <= maskWidth &&
+          ay + d.height <= maskHeight);
+      const kernel = covered ? bitmapKernel() : null;
       if (kernel) {
-        kernel.copy(into, this.width, pixels, source.width, d, sx, sy, this.transparent, OVER);
-        this.changed();
-        return;
+        const op = mask
+          ? {
+              op: "over" as const,
+              mask: { pixels: mask, width: maskWidth, x: ax, y: ay, replace: !blend },
+            }
+          : OVER;
+        copied = kernel.copyBands(
+          into,
+          this.width,
+          pixels,
+          source.width,
+          d,
+          sx,
+          sy,
+          this.transparent || this.holdsAlpha,
+          op,
+        ).row;
+        if (copied === d.height) {
+          this.changed();
+          return;
+        }
       }
+    }
 
-      const solid = this.transparent ? 0 : 0xff000000;
-      for (let r = 0; r < d.height; r++) {
+    if (!mask && source !== this && blend) {
+      for (let r = copied; r < d.height; r++) {
         const to = (d.y + r) * this.width + d.x;
         const from = (sy + r) * source.width + sx;
         for (let c = 0; c < d.width; c++) {
@@ -907,12 +1039,8 @@ export class BitmapStore {
           const sa = p >>> 24;
           if (sa === 255) {
             into[to + c] = p;
-          } else if (sa === 0) {
-            if (solid !== 0) {
-              into[to + c] = (into[to + c] | solid) >>> 0;
-            }
-          } else {
-            into[to + c] = (over(p, into[to + c]) | solid) >>> 0;
+          } else if (sa !== 0) {
+            into[to + c] = over(p, into[to + c]);
           }
         }
       }
@@ -921,13 +1049,51 @@ export class BitmapStore {
       return;
     }
 
-    for (let r = 0; r < d.height; r++) {
-      const row = up ? d.height - 1 - r : r;
+    // When the destination is also the mask, adl reads each mask row
+    // before writing it, top to bottom. Follow the mask's order. Only
+    // save source rows where that conflicts with the in-place move.
+    const shared = alpha === this;
+    const reverse = shared && d.y === ay ? d.x > ax : left;
+    const saveRow = source === this && d.y === sy && left !== reverse;
+    const shift = d.y - sy;
+    const saveRows =
+      shared && up && d.y !== ay && d.x - sx < d.width && shift < d.height ? d.height - shift : 0;
+    // A row is needed just until the copy passes it. A one-row
+    // scroll, for instance, alternates between two rows of scratch.
+    const slots = saveRows ? Math.min(shift + 1, saveRows) : Number(saveRow);
+    const length = slots * d.width;
+    const saved = length <= SCRATCH.length ? SCRATCH : new Uint32Array(length);
+
+    // Distinct source and destination columns need no scratch, but
+    // writes can still change a mask row the next iteration will read.
+    const bottomUp = up && (!shared || d.y === ay);
+    for (let r = copied; r < d.height; r++) {
+      const row = bottomUp ? d.height - 1 - r : r;
       const to = (d.y + row) * this.width + d.x;
-      const from = (sy + row) * source.width + sx;
+      let from = (sy + row) * source.width + sx;
+      let read = pixels;
+      if (saveRow || row < saveRows) {
+        const start = (d.y + row) * source.width + sx;
+        transferRows(
+          saved,
+          (row % slots) * d.width,
+          d.width,
+          pixels,
+          start,
+          source.width,
+          d.width,
+          1,
+        );
+      }
+
+      if (saveRow || (saveRows && row >= shift)) {
+        read = saved;
+        from = ((row - shift) % slots) * d.width;
+      }
+
       for (let c = 0; c < d.width; c++) {
-        const i = left ? d.width - 1 - c : c;
-        let p = pixels[from + i];
+        const i = reverse ? d.width - 1 - c : c;
+        let p = read[from + i];
         if (mask) {
           const mx = ax + i;
           const my = ay + row;
@@ -935,10 +1101,13 @@ export class BitmapStore {
             continue;
           }
 
-          p = scale(p, mask[my * maskWidth + mx] >>> 24);
+          p = scale(
+            source === this && this.holdsAlpha ? p | 0xff000000 : p,
+            mask[my * maskWidth + mx] >>> 24,
+          );
         }
 
-        into[to + i] = this.composite(p, into[to + i], mergeAlpha);
+        into[to + i] = replaces ? p : this.composite(p, into[to + i], mergeAlpha);
       }
     }
 
@@ -1017,11 +1186,7 @@ export class BitmapStore {
 
   /** A copied pixel `p` on `d`: over it into an opaque store or merging, else in its place. */
   private composite(p: number, d: number, mergeAlpha: boolean): number {
-    if (!this.transparent) {
-      return (over(p, d) | 0xff000000) >>> 0;
-    }
-
-    return mergeAlpha ? over(p, d) : p;
+    return !this.transparent || mergeAlpha ? over(p, d) : p;
   }
 
   /**
@@ -1034,7 +1199,7 @@ export class BitmapStore {
       return packedDoubles(0);
     }
 
-    const pixels = this.readable;
+    const pixels = this.current;
     const count = c.width * c.height;
     const out = packedDoubles(count);
     // Rows as wide as the store follow one another in it: one run.
@@ -1115,7 +1280,15 @@ export class BitmapStore {
     }
 
     // As many as there are values, row by row; the rest stay.
-    const pixels = this.pixels;
+    this.writers++;
+    try {
+      return this.setValues(this.writable, c, values);
+    } finally {
+      this.writers--;
+    }
+  }
+
+  private setValues(pixels: Uint32Array, c: PixelRect, values: ArrayLike<number>): number {
     const count = Math.min(values.length, c.width * c.height);
     const run = c.width === this.width ? count : c.width;
     // A transparent store's long runs: the numbers copied as words into the scratch row, which
@@ -1166,26 +1339,44 @@ export class BitmapStore {
       return;
     }
 
-    const pixels = this.pixels;
-    const run = c.width === this.width ? count : c.width;
+    this.writers++;
+    try {
+      this.setBytes(this.writable, c, bytes, at, count, littleEndian);
+    } finally {
+      this.writers--;
+    }
+  }
+
+  private setBytes(
+    pixels: Uint32Array,
+    c: PixelRect,
+    bytes: Uint8Array,
+    at: number,
+    count: number,
+    littleEndian: boolean,
+  ): void {
+    // Flash converts a row only after reading all of its words. The last
+    // incomplete row still holds the original values when setPixels throws.
+    const tail = count % c.width;
+    const complete = count - tail;
+    const run = c.width === this.width ? complete : c.width;
     const kernel = wordsKernel(run);
     const kind = this.transparent ? WORDS_PREMULTIPLY : WORDS_SOLID;
     const swap = littleEndian !== HOST_LITTLE;
     // What is left to the loops here reads words, which a typed array holds at a multiple
     // of four alone: from elsewhere the bytes are copied to one first.
     let words: Uint32Array | null = null;
-    for (let k = 0, row = c.y * this.width + c.x; k < count; k += run, row += this.width) {
-      const n = Math.min(run, count - k);
+    for (let k = 0, row = c.y * this.width + c.x; k < complete; k += run, row += this.width) {
       const from = at + k * 4;
       const done = kernel
         ? kernel.words(
-            bytesOf(pixels, row, n),
-            bytes.subarray(from, from + n * 4),
+            bytesOf(pixels, row, run),
+            bytes.subarray(from, from + run * 4),
             kind,
             !littleEndian,
           ) >> 2
         : 0;
-      if (done === n) {
+      if (done === run) {
         continue;
       }
 
@@ -1197,7 +1388,19 @@ export class BitmapStore {
             : new Uint32Array(bytes.slice(at, at + count * 4).buffer);
       }
 
-      setRun(pixels, row + done, words, k + done, n - done, swap, this.transparent);
+      setRun(pixels, row + done, words, k + done, run - done, swap, this.transparent);
+    }
+
+    if (tail !== 0) {
+      const row = (c.y + complete / c.width) * this.width + c.x;
+      const last = new DataView(bytes.buffer, bytes.byteOffset + at + complete * 4, tail * 4);
+      for (let i = 0; i < tail; i++) {
+        pixels[row + i] = last.getUint32(i * 4, littleEndian);
+      }
+
+      if (!this.transparent) {
+        this.holdsAlpha = true;
+      }
     }
 
     this.changed();
@@ -1205,20 +1408,42 @@ export class BitmapStore {
 
   clone(): BitmapStore {
     const copy = new BitmapStore(this.width, this.height, this.transparent, 0);
-    // One colour still, the copy is too; else it takes a copy of the pixels, made at once.
-    if (this.solid !== null && !this.gpuNewer) {
+    copy.holdsAlpha = this.holdsAlpha;
+    if (this.solidPixel !== null) {
       copy.solid = this.solid;
-    } else if (copy.solid === null) {
-      copy.pixels.set(this.readable);
-    } else {
-      copy.pixels = this.readable.slice();
+      return copy;
     }
 
+    const pixels = this.current;
+    if (copy.solid === null) {
+      // The constructor already reserved a large clone's backing store.
+      copy.cpu.set(pixels);
+    } else if (this.exposed || this.writers) {
+      // A caller or an in-progress write can still change this array.
+      copy.cpu = copyOf(pixels);
+    } else {
+      this.shared = true;
+      copy.shared = true;
+      copy.cpu = pixels;
+    }
+
+    copy.solid = null;
     return copy;
   }
 
   dispose(): void {
+    if (
+      !this.shared &&
+      !this.exposed &&
+      !this.writers &&
+      this.cpu.length &&
+      this.cpu.byteLength <= 1 << 20
+    ) {
+      spare = this.cpu;
+    }
+
     this.pixels = new Uint32Array(0);
+    this.opaqueCopy = null;
     for (const copy of this.copies) {
       copy.destroy();
     }

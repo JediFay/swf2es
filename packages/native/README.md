@@ -98,18 +98,21 @@ return owned premultiplied ARGB `Uint32Array` pixels, or `null` where they
 would not fit or the instance trapped. No source pixels are changed.
 Results survive later calls, memory growth, rejection and disposal.
 
-It also runs the loops of BitmapData's pixel operations
-(`src/render/pixels.zig`, driven by `pixel-ops.ts`): `copy()` for
-copyChannel, merge, paletteMap and a colour matrix filter, `transform()`
-for colorTransform, `noise()` and `perlin()`. These work in place: they
-write into the caller's arrays, the source too where it is the
-destination, and return whether they did. They go a band of rows of about
-1 MiB at a time, each copied in and back before the next, which reads
-what the bands before it wrote; where the source is the destination and a
-band's rows of the two overlap, both go in as one block, so that a pixel
-reads what the pixels before it wrote, as in Flash. A band that traps is
-made again in a new instance, the bands before it not twice; where it
-fails again, the call returns false with the bands before it written.
+`BitmapKernel` also runs BitmapData's pixel operations in `pixels.zig`.
+It transfers contiguous rows in bands of about 1 MiB. A band reads
+what earlier bands wrote. When source and destination overlap, operations
+that depend on earlier writes share one block. The player handles the
+order-sensitive masked and threshold copies itself.
+
+- `copy()` handles copyChannel, merge, paletteMap, alpha blending and
+  colour matrices. `copyBands()` reports how many rows it committed and
+  how many pixels passed a threshold. The player can resume a copy at
+  the first unfinished row after a failed retry.
+- `transform()`, `noise()` and `perlin()` write into the caller's pixels.
+  A trapped band gets one retry in a new instance. A second failure
+  leaves the earlier bands intact.
+- `histogram()` keeps four sets of 256 counters across the bands and
+  returns the counts to the caller only when the last band succeeds.
 
 `words()` makes a run of 32-bit words a bitmap's pixels or their values,
 four at a time, for setPixels, getPixels, copyPixelsToByteArray and
@@ -119,28 +122,27 @@ It takes bytes, at any offset, and returns how many it made, from the
 first: fewer than all where the module refused the rest, which the caller
 makes itself.
 
-`blur()` takes the rect to blur, `layer()` the rect to place a layer on
-and the offsets it reads the source's alpha from (one, or a bevel's two, on
-and back); the wrapper copies in the blocks of the source each reads, 0
-past the bitmap, a layer's alpha a byte a pixel. A large rect is filtered
-in tiles, each read as far round as the blur reaches, so a call's scratch
-stays within 4 MiB, and an instance kept between frames, wherever the
-reach lets it: a tile is four times the reach a side at least, and its
-blocks are cut to the bitmap and the reach round it, past which every pass
-holds nothing. Each takes values within the ranges the player's filter
-objects keep, blurs 0 to 255 or NaN, quality 0 to 15, strength 0 to 255,
-alphas 0 to 1, colours of 24 bits, and refuses others (null), in the
-wrapper and again in `blur.zig`; the player brings a filter from a SWF's
-tags, which may hold more, within them first.
-`blur.zig` keeps the JS's arithmetic, in the same order in f64, converting
-to an int as JS converts, so its pixels are the JS's to the bit: a blur's
-box runs truncated to 8 bits each, a glow's alpha from the blur so
-truncated times strength, a bevel's from the difference of two reads of
-it, placed as adl places them. Planes are bytes, which every value fits,
-so a call's scratch is a few bytes a pixel; runs along y go four columns a
-lane, and reads by whole pixels are row copies. Against the JS in node, on
-a 512-pixel square, a blur is 1.7 to 1.9 times as fast, a glow 1.4, an
-inner glow 2.1, a drop shadow 2.0 and a bevel 1.5.
+`blur()` and `layer()` filter large rectangles in tiles. Each tile reads
+the neighbouring pixels the passes can reach. The wrapper aims for
+4 MiB of scratch but lets a wide filter use a larger tile to avoid
+repeated work. It rejects a tile that needs more than the module can
+hold. A clamped blur repeats the edge of its destination, so it only
+needs source pixels within that window. A pixel mapping callback can
+adjust each input as it enters the tile. The same kernel refuses nested
+calls while the callback is using its scratch.
+
+`blur.zig` truncates each pass to eight bits. BitmapData completes
+one axis before starting the other. The stage alternates axes. A
+four-channel blur uses two packed lines of scratch, while glows, shadows
+and bevels filter alpha planes. BitmapData layers use fixed-point sample
+weights and premultiplied colours. Display layers keep the stage's
+blending rules. Both use integer running sums, with a reciprocal where
+it gives the exact quotient.
+
+The wrapper and the module check the ranges the player keeps for filters.
+Blur widths run from 0 to 255 or NaN, quality from 0 to 15, strength
+from 0 to 255 and alpha from 0 to 1. Colours use 24 bits. The player
+limits values in SWF tags to those ranges before calling the kernel.
 
 The wrapper convolves a rect a band of rows at a time, about 1 MiB of
 input and output a call: it copies each band's rows plus the kernel's halo

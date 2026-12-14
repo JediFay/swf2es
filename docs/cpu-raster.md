@@ -557,7 +557,7 @@ holds, and a draw without layers allocates and runs what it did before.
 of the stage) or FILTER over a layer. On the CPU each is drawn whole into
 its rectangle, widened to whole pixels, at n samples; resolved as the
 draw's output is; then its chain runs at a unit a pixel through native's
-kernels, as `applyFilter` runs them: `blur.zig` for blur, glow, drop
+kernels. These include `blur.zig` for blur, glow, drop
 shadow, bevel and the gradient filters (`BitmapKernel.blur` and `layer`),
 `convolve.zig` for the convolution, `pixels.zig`'s matrix copy for the
 colour matrix, and `displace.zig` for the displacement map
@@ -577,16 +577,23 @@ n² samples per pixel on the CPU. The stage captures in `filters`,
 The CPU backend translates the frame's filter records (`render/src/filters.ts`:
 colours in 255ths, values with the target's units) into the kernels'
 parameters (`LayerFilter`, `ConvolutionFilter`, a matrix), taking the
-player's value rules with them (`kept`, `shadowOffset`, the far offset); a
-unit test runs the translation and `applyFilter` on random filters and
-requires the same pixels. Kept outputs never occur in a draw
+player's clamps on the blur, strength and number of passes. Display layers
+alternate horizontal and vertical passes. They keep floating-point matrix
+coefficients and interpolate the offset samples before truncation.
+`BitmapData.applyFilter` groups its passes by axis, usually uses fixed-point
+matrices and quantizes the interpolation weights. The translation test
+checks both sets of pixels on the same random inputs. It uses JS references
+for those differences and compares the shared convolution and displacement
+paths directly inside the object's box.
+
+Kept outputs never occur in a draw
 (`keptOutput` is asked only where `!this.drawRoot`), so the CPU needs none
 of the GPU's. A `SHADER` filter sends the draw to the GPU, and in node is
 unsupported.
 
 As built in 4c (`render/src/cpu/filters.ts`, `runChain`): the backend
 draws the layer, halves it to the bitmap's pixels and reads it back, runs
-each record on it in turn as `applyFilter` would, each output's rectangle
+each record on it in turn, each output's rectangle
 the layer's grown by the record's padding as `planFilters` grew it, and
 hands the result back to the kernel as a texture its layer push holds
 (`layer(rect, view, stage, held, block)`: a texel a block of `coarse`
@@ -594,11 +601,11 @@ samples, under the layer's own fills, composited by the pop as any
 layer). The chain runs only where the target's scale, pixel and filter
 pixel are equal and its resolution 1, which every BitmapData draw is;
 elsewhere the draw is refused. A record's offset is the f32 the planner
-stored, which `filters.ts` reads with `shadowOffset`'s rules (a part a
-whisker off whole is whole, the far rule, NaN); the planner works it out
-in f64 and rounds it to an f32, so on a 256th's boundary (a distance of
-4.5 at -120°) it lands a 256th, and so a pixel, off `applyFilter`'s,
-which the translation's unit test skips and both drawers share. The
+stored. The CPU takes a value very close to a whole pixel as whole.
+At a 256th's boundary (for example 4.5 at -120°), the record's f32
+can fall one 256th away from the original f64 value. Both drawers
+take the record. The unit test uses angles where its reference, working
+from the original values, samples the same 256ths. The
 colour matrix maps the box its record gives (below), clear pixels too, to
 the offsets' colour, and leaves the rest clear; the convolution reads a
 sub-bitmap of the box and its reach; the displacement's colour mode fills
@@ -986,7 +993,7 @@ The table records the bounds set from measurements in the named slices.
 Subsequent slices keep those bounds or tighten them.
 
 **Filtered draws.** Since D1 both drawers filter at whole pixels.
-The CPU uses the native `applyFilter` kernels. The GPU's passes
+The CPU uses the native kernels in their display layer modes. The GPU's passes
 round differently. Two comparisons keep these differences visible.
 
 - Under `?drawer=cpu` the Flash references keep their own bounds.
@@ -1070,11 +1077,10 @@ clamped bias cases on both sides of the target.
 - The inner glow's, the bevel's and the gradient filters' formulas are
   floats, where adl steps in ints: up to 3 a channel off adl's integer
   kernels, which the CPU follows, even with both at whole pixels.
-- The planner's filter offsets are f32s, rounded from the f64 distance
-  and angle, a 256th and so a pixel off `applyFilter` on a 256th's
-  boundary. Worked out in f64 and stored truncated to 256ths, which an
-  f32 keeps exactly, both drawers would match `applyFilter`, and the
-  `cpu-filters` test's skip (`sameIn256ths`) could go.
+- The planner's filter offsets are f32s. The translation test
+  (`sameIn256ths`) chooses distances and angles whose offsets keep the same
+  256ths as the original f64. The checking drawer compares both paths on
+  the stored values.
 - A padding cut by `paddingCap` (`filter-layers.ts`) leaves the layer's
   edge not clear, where the GPU's passes read the edge texel again past
   it and the kernels read clear: a blur of 9 at quality 3 and a shadow
@@ -1089,7 +1095,7 @@ clamped bias cases on both sides of the target.
    quarter-pixel snapping, the halving's rounding, the colour transform's
    clamp, source-over, each blend formula, ramps against `rampOf`, the
    radial place against `display/gradients.ts`'s, and the filter
-   translation against `applyFilter`.
+   translation against JS and the shared `applyFilter` paths.
 2. **Both drawers on the same cases:** a test-page flag `?drawer=cpu`
    plays the `tests/player` cases with the CPU drawer in Chrome: the stage
    is drawn by WebGL as ever, so the PNG references compare the CPU's

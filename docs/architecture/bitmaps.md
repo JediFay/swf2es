@@ -1,107 +1,189 @@
 # Bitmaps
 
-`BitmapData` is a pixel store: a `Uint32Array` of ARGB pixels,
-premultiplied by alpha as Flash keeps them, so `setPixel32` premultiplies
-and `getPixel32` divides back, with the rounding Flash's does (Ruffle's
-`bitmapdata_accuracy` tabulates every alpha and value; adl is the judge of
-the rule); a bitmap made opaque keeps every alpha at 255, and `getPixel`
-answers without the alpha. The constructor refuses a side under 1 or
-past 2^31 / 20 (107,374,182 passes), and more than 536,625,144 pixels
-whatever the shape (32752 by 16384 and 65513 by 8191 pass in adl, 32753
-by 16384 and 65514 by 8191 not), with ArgumentError 2015, as it does an
-allocation the browser refuses: Flash's old limits, 8191 a side and
-16,777,215 pixels, are gone; `dispose`
-empties the store, after which every read, the size included, throws
-2015, and a second `dispose` is nothing. `copyPixels`
-into an opaque bitmap composites source over destination whether or not
-`mergeAlpha` asks, as Flash does. `fillRect`, `copyPixels`, `getPixels`
-and `setPixels` (ByteArrays of ARGB words), `getVector` and
-`setVector`, `clone` and `rect` work on that store, clipped to it, a
-Rectangle's edges rounded to the nearest pixel and a half to the even one,
-as Flash rounds them (`bitmapdata_rectangle_rounding`), each edge, x and
-x + width, clamped to 2^30 - 1 either way and NaN made int's least
-(`pixelEdge`): under adl an x of NaN or Infinity covers nothing, a width
-of Infinity reaches the bitmap's edge, and a copy's point moves by the
-clamped edge. `colorTransform` alone takes a height of NaN to the bitmap's
-foot from a top past 0, the height wrapping in int arithmetic; `merge`,
-`copyChannel`, `paletteMap`, `threshold` and `pixelDissolve` take a
-negative size as the rect it spans back over (`spanRect`), the others as
-none; `applyFilter` refuses with 2015 what adl cannot make the buffers for
-(`filterRefusal`). A Point's coordinates are truncated toward 0 (the
-destination, alpha and hit-test points of every operation alike, under
-adl: 3.7 is 3, -1.5 is -1; NaN, or past int's range, off the bitmap). A
-source rect past the source's edge is clipped and the point moved with it;
-`copyPixels` in place that moves right and down by no more than its rect's
-size writes the rect whole instead, and what lay left of or above the
-bitmap comes out empty (`copyGaps`; adl reads an opaque bitmap's as 0,
-alpha and all, and draws it black, which the store keeps as opaque black;
-a transparent one's are whatever its memory held, kept transparent; the
-`bitmap-rects` case).
-`copyPixels`
-copies in place in Flash's order, which within one store reads what it
-already wrote in one direction (rows bottom-up only when the copy moves
-down without moving left, columns right to left when it moves right;
-`bitmapdata_copypixels_self`); `merge`, `paletteMap`, `threshold` and
-`copyChannel` in place go rows down and pixels along, each pixel read as
-the ones before it left it, and a colour matrix's `applyFilter` by fours
-from each row's start; `pixelDissolve` in place dissolves the source
-rect, wherever the point is; an alpha bitmap scales each premultiplied
-channel by its alpha, 256 for 255, shifted down 8, and leaves the
-destination as it was where it does not reach; compositing is
-s + ((d * (256 - sa)) >> 8) a channel (`bitmapdata_copypixels_alpha_*`).
-A Bitmap watches its store, held weakly by it, so a pixel set marks it for the renderer
-without keeping a Bitmap taken off the display list alive,
-which uploads the same texture again; `lock` and `unlock`
-do nothing, as a store drawn from each frame needs no batching. A
-`Bitmap` is a display object of its own kind (`BitmapObject`): its bounds
-are its data's size, and the renderer draws it as a sprite whose texture
-is uploaded from the pixels and again when they change, which the store
-counts in a version the node compares.
+`BitmapData` keeps ARGB words in a JS-owned `Uint32Array`. A uniform
+bitmap can keep just one word. A single-pixel read can use it directly,
+and a clipped fill covering every pixel can replace it. A full overwrite
+can even drop shared library pixels without decoding them. Once a caller
+has seen the store's own array, a fill updates it in place so retained
+views, including subarrays, still see the changes. A shared array stays
+with its original owner on the first write. The GPU path tracks its own
+newer contents and the fill needed to recover them on context loss.
 
-The pixel operations that read and write the store alone are in
-`bitmap/ops.ts`, beside the store and its premultiplied arithmetic in
-`bitmap/bitmap.ts` and the pixels a rect covers in `bitmap/pixel-rect.ts`;
-the loops of `noise`, `perlinNoise`, `copyChannel`, `colorTransform`,
-`merge`, `paletteMap` and a colour matrix filter run in the render module
-(`packages/native/src/render/pixels.zig`), a band of rows at a time,
-which keeps their arithmetic. They write into the store in place; a band
-that traps is made again in a new instance, and where that
-fails too the bands before it stay written and the rest are left as they
-were. A bitmap's pixels set and read whole (`setPixels`, `setVector`,
-`getPixels`, `copyPixelsToByteArray`, `getVector`) go as runs, a rect as
-wide as the store one run and a narrower one a run a row: straight between
-the ByteArray's buffer and the store, with no array of values between. A
-run of 1,024 pixels or more is made in the module four pixels at a time
-(pixels.zig's `words`: alpha 255 for an opaque store, premultiplied or
-divided back for a transparent one, bytes reversed for a big-endian
-ByteArray); a shorter one, what the module refuses, and a Vector's
-numbers being set, which cost as much to take as to premultiply, by loops
-in `bitmap.ts`, one for each kind with nothing to decide inside. `getVector`
-makes its array of packed doubles at its length at once. `noise` and
-`pixelDissolve`, whose pseudo-random sequences are Flash's own and fitted
-to the values Ruffle's corpus recorded of it; `copyChannel`,
-`colorTransform`, `merge`, `scroll`; `threshold`, `hitTest`,
-`getColorBoundsRect`, `floodFill` and `histogram`. Each works on the
-pixels as Flash does, premultiplied or not as its results show, and each
-is checked by the corpus's traces and a case's trace under adl (the
-`bitmap-ops` case). The rules fitted: `noise` is Park-Miller's minimal
-standard generator (x · 16807 mod 2^31 − 1, a seed of 0 taken as 1 and
-one below as −seed + 1), one draw per channel, R, G, B and then alpha on
-a transparent bitmap alone, a value `low + r % (high − low + 1)`;
-`colorTransform` reads a channel back as p · 255 / a floored, applies
-(c · ⌊m · 256⌋ >> 8) + ⌊offset⌋, alpha alike, and writes it premultiplied
-as c · (a + 1) >> 8, leaving a pixel of alpha 0 alone; `merge` is
-((s · m + d · (256 − m)) >> 8) & 0xFF with the multiplier a uint and
-nothing clamped; `copyChannel` from more than one channel copies 0;
-`getColorBoundsRect` gives an empty rect where the one pixel found is the
-origin; a point or rect `hitTest` never hits alpha 0, and it refuses
-with ArgumentError 1508 a first point, or a second bitmap's, the bitmap
-would reach past int's range from; `draw` moves its matrix in twips in
-an int, so NaN draws at 0, and so does a move past the int's range,
-Infinity too, for a matrix that only moves (one that scales draws it
-nowhere), while one within 2^30 twips of the ends wraps round to near 0;
-`pixelDissolve`
-visits the rect, clipped to both bitmaps, in Flash's own order, a Galois
+A clone shares private JS pixels until a write or the first public
+array view. A read of one pixel or a vector of values can use the
+shared array directly. Exposing `pixels`, `texels` or `readable` makes a
+private copy first so a later write still reaches that view. An array
+already given out or being written by a bulk input needs an immediate
+snapshot. Large clones retain the constructor's allocation check.
+
+Disposal can keep one unshared, unpublished buffer of at most 1 MiB
+per module instance. A store of the same size can take it for a fill
+or a copy. Both operations overwrite every word before the next read.
+A store with an active writer cannot contribute a buffer.
+
+`setPixel32` premultiplies RGB by alpha and `getPixel32` divides back,
+with Flash's rounding (Ruffle's `bitmapdata_accuracy` tabulates every
+alpha and value). `getPixel` drops the alpha. On an opaque bitmap
+ordinary writes set alpha to 255. Some operations, including `threshold`,
+`colorTransform` and `applyFilter`, can leave alpha values below 255 there.
+Pixel reads, histogram, clone and a plain copy between opaque bitmaps
+preserve those words. The screen, drawing, comparison and encoding see
+the colour at alpha 255 (`BitmapStore.drawable`). The store keeps a
+versioned copy for that view only when the two can differ.
+
+The constructor accepts a side from 1 through 107,374,182 and at most
+536,625,144 pixels. AIR accepts 32,752 × 16,384 and 65,513 × 8,191, but
+rejects a bitmap one pixel wider in either case. An invalid size or an
+allocation failure during construction raises ArgumentError 2015. A
+uniform store can defer allocating up to 64 MiB. A failed allocation
+on first use then raises the engine's RangeError.
+
+`dispose` empties the store.
+Subsequent reads, including its dimensions, throw 2015. A second
+`dispose` does nothing. A `Bitmap` that already held the data keeps its
+reported bounds until reassignment and draws nothing. Both operands of
+`compare` must be live. A disposed BitmapData passed as a source to
+`draw` or `drawWithQuality`, or as the target of `hitTest`, raises
+ArgumentError 2005.
+
+## Rectangles and copies
+
+`pixelEdge` rounds each edge independently to the nearest pixel, breaking
+ties toward even (`bitmapdata_rectangle_rounding`). It clamps each edge
+to ±(2^30 − 1) and maps NaN to the least signed integer. An x of NaN or
+infinity covers nothing. An infinite width reaches the bitmap's edge.
+`colorTransform` treats a NaN height from a positive top as reaching the
+bottom because the height wraps in integer arithmetic. `merge`,
+`copyChannel`, `paletteMap`, `threshold` and `pixelDissolve` take a
+negative size as the interval it spans backwards (`spanRect`). The
+other operations treat it as empty.
+
+Destination, mask and hit-test points truncate toward zero. A NaN or
+a value outside the signed integer range lands off the bitmap.
+Clipping a source rectangle moves the destination point with it. An
+in-place `copyPixels` that moves right and down by at most the size of
+its rectangle can also write gaps to the left of or above the source
+(`copyGaps`, `bitmap-rects`). The store fills those gaps with opaque
+black for opaque bitmaps and clear black for transparent ones.
+
+`copyPixels` composites transparent pixels onto an opaque destination
+even with `mergeAlpha` off. In-place copies read rows bottom-up only
+when moving down without moving left, and columns right to left when
+moving right (`bitmapdata_copypixels_self`). A transparent mask scales
+each premultiplied channel by its alpha (256 for 255), shifted down 8.
+A gap in the mask leaves the destination alone. An opaque mask has no
+effect, including outside its bounds. When the destination also supplies
+the mask, some movements require different traversal orders for the two
+inputs. The store saves only the rows still needed. Compositing uses
+`s + ((d * (256 - sa)) >> 8)` per channel (`bitmapdata_copypixels_alpha_*`).
+
+`merge`, `paletteMap`, `threshold` and `copyChannel` in place visit pixels
+left to right, top to bottom. Each reads what earlier writes left behind.
+The first two and `copyChannel` divide out alpha only on transparent
+stores. They take all four bytes of an opaque store as written and
+restore alpha to 255 on the destination. They process four pixels at a
+time unless a move right by one to three pixels would change what the
+next pixel reads.
+A colour matrix processes groups of four from the start of each row.
+`pixelDissolve` in place operates on the source rect whatever the point.
+
+A `Bitmap` watches its store through a weak reference held by the store.
+A changed version tells the renderer to update its texture. A write
+only has to notify a watcher again after the last change has been seen.
+`lock` and `unlock` validate the store. Rendering already batches the
+writes between frames.
+
+`bitmap/bitmap.ts` holds the store and premultiplied arithmetic,
+`bitmap/ops.ts` the pixel operations and `bitmap/pixel-rect.ts` the
+clipping and rounding rules. In `@swf2es/native`,
+the render module (`packages/native/src/render/pixels.zig`) runs the
+loops of `noise`, `perlinNoise`, `copyChannel`, `colorTransform`, `merge`,
+`paletteMap`, colour matrices, and eligible copies and thresholds.
+It stages bounded bands of rows. `transferRows` moves a contiguous band in
+one transfer and copies a strided region row by row. Overlapping inputs
+that need Flash's read order stay together or use the store's JS loops.
+
+For repeated tile copies, each aligned row can reuse a typed view of its
+source. A table starts only after two passes' worth of rows with the same
+layout. It holds views into the live buffer, so changes to the pixels
+need no invalidation. The buffer is the weak key. A replacement after
+Wasm growth starts a new table. The budget of 8,448 views per realm
+covers two sheets of 4,096 rows each and 256 rows of scratch. Reaching
+the limit drops the tables, never any pixels.
+
+A trapped band gets one retry in a fresh instance. For `copyPixels` and
+`threshold`, JS can then resume at the first uncommitted row. The count
+of threshold matches includes only committed bands. Other operations
+leave the unprocessed bands as they were if the retry fails.
+
+`setPixels`, `setVector`, `getPixels`, `copyPixelsToByteArray` and
+`getVector` process a full-width rectangle as one run and a narrower
+rectangle as a run per row. The ByteArray path works on its buffer
+directly. The native `words` kernel takes runs of at least 1,024 pixels
+four at a time. It sets alpha to 255 on writes to opaque stores,
+premultiplies or divides back for transparent ones, and reverses the
+bytes of big-endian words. Long runs between Vectors and transparent
+bitmaps pass through a reusable 256 KiB scratch buffer. Opaque Vector
+writes, short runs and refused work use JS loops. `getVector` allocates
+its packed array of doubles at the final length.
+
+If a ByteArray ends partway through a row, `setPixels` consumes the
+complete words and throws EOFError 2030. Only complete rows have been
+converted. The partial row retains the original ARGB words, even on an
+opaque bitmap. When a transparent bitmap holds a channel above its
+alpha, AIR divides the channels and combines them with bitwise OR. Any
+overflow can set bits in the next channel. The single-pixel and bulk
+getters, histogram, comparison and channel operations all see that
+colour. Composition can still need saturated channels.
+
+## Pixel operations
+
+The `bitmap-ops` player case and the corpus check these rules against
+Flash. `noise` uses Park-Miller's minimal standard generator
+(`x · 16807 mod (2^31 − 1)`, a seed of 0 taken as 1 and a negative
+seed as `1 − seed`). It draws one value `low + r % (high − low + 1)` per channel
+in RGB order, then alpha for a transparent bitmap.
+
+`colorTransform` has width-dependent rounding in 64-bit AIR. From 16
+pixels across, complete groups of four use single-precision reciprocals
+of alpha. The native module stores the reference CPU's approximations
+for all 256 byte values to reproduce them on other CPUs. The tail and
+shorter rows use integer division with the reciprocal truncated before
+multiplication. Scaling alpha alone scales the stored bytes directly.
+An opaque bitmap's RGB is already straight when the alpha multiplier
+is at least 1 and its offset is non-negative. `merge` computes
+`((s · m + d · (256 − m)) >> 8) & 0xFF` with an unsigned multiplier.
+`copyChannel` from more than one channel copies 0.
+
+`threshold` masks both the stored pixel and the comparison value, then
+compares unsigned words. A copied miss retains its stored bits. The fill
+is premultiplied from SWF 9 on. SWF 8 writes it directly. For an in-place
+`pixelDissolve`, AVM1 writes the supplied fill directly at every version
+and AS3 premultiplies it. `getColorBoundsRect` masks the stored word and
+compares it with the entire premultiplied search colour. An opaque
+bitmap includes alpha on both sides. A sole hit at the origin gives
+an empty rectangle.
+
+A point `hitTest` on a transparent store compares the entire unsigned
+word with `threshold × 2^24` using strict greater-than. At exactly
+the threshold, black misses and a nonzero colour hits. Rectangles and
+bitmaps compare alpha inclusively. A point on an opaque store can hit
+its far edge, and two opaque bitmaps can hit where their edges touch.
+A first point, or a second bitmap's point, that would place its bitmap
+beyond int's range raises ArgumentError 1508.
+
+`histogram` reuses four sets of counters. A uniform bitmap needs just
+four bin updates. The render module counts a large rectangle in bands of
+up to 1 MiB. It converts four pixels at once and publishes counts only
+when every band succeeds. Small or narrow rectangles, and a scan the
+module refuses, take the JS loop. `floodFill` extends horizontal spans, checking
+the previous row again only where a span extends beyond its parent.
+
+`draw` moves its matrix in twips in an int, so a pure translation of
+NaN, Infinity or past the int's range draws at 0. With scaling it draws
+nowhere. A move within 2^30 twips of the ends wraps round to near 0.
+
+`pixelDissolve` visits the rect, clipped to both bitmaps, in Flash's own order, a Galois
 LFSR over ⌈log2 w⌉ + ⌈log2 h⌉ bits whose taps for every width from 2 to
 26 bits were read off adl, a state standing for (s & (2^bw − 1), s >> bw)
 and skipped outside the rect; each call writes numPixels and returns the
@@ -112,41 +194,56 @@ or a rect a pixel wide or high gives the seed back, and a count past the
 w · h − 1 states a round visits is one round and the remainder, which
 gives Flash's seed without its loop (Flash itself takes seconds over
 2^31 − 1). `paletteMap` makes each copied pixel the sum, wrapping at 32
-bits, of its unpremultiplied channels' entries in the four tables, a
+bits, of its straight channels' entries in the four tables, a
 missing table its channel itself; `compare` is 0 for the same pixels,
 -3 and -4 for another width and height, or a new transparent BitmapData
 of each differing pixel's colour difference, opaque, or where only alpha
 differs of the alpha difference in every premultiplied channel (the
-`palette-compare` case). `perlinNoise` is the reference implementation of
-SVG's feTurbulence, which Flash's matches to the byte (`bitmap/turbulence.ts`,
-after Ruffle's port): Park-Miller seeds four channels' gradients, each
-octave moved by its offset, a channel's noise drawn from the next of
-the four only for the channels asked for (the set-up in TypeScript, the
-noise of each pixel in pixels.zig, in the same f64 arithmetic), a byte made of it as Flash
-makes it, and the pixel written as it comes, not premultiplied (the
-`perlin-noise` case). A double past an int converts as on x86, to -2^31,
-so that octaves enough to take the lattice that far give Flash's wild
-noise and bytes of 0; more than 1024 octaves give what 1024 do, as
-Flash's sum settles long before, a negative count among them. A
-negative base is taken as its size, and stitching fits each frequency to
-its own side, without the reference's slip of the y frequency's floor
-from the x one (adl).
+`palette-compare` case).
+
+`perlinNoise` follows SVG's feTurbulence (`bitmap/turbulence.ts`, after
+Ruffle's port). Park-Miller seeds four channels of gradients and each
+octave takes its own offset. Only the requested channels advance through
+the four sets of gradients. TypeScript sets up the tables and `pixels.zig`
+computes each sample in double precision. The generated alpha caps each
+RGB byte (`perlin-noise`).
+
+A double outside the signed integer range converts to −2^31, as on x86.
+Large octaves can take the lattice past this limit. The sum settles well
+before 1,024 octaves, so the kernel caps the unsigned count there. A
+negative base is taken as its magnitude. For stitching, AIR fits each
+frequency to its own side, using the y frequency for both y candidates.
 
 ## Drawing into a bitmap
+
+After checking the source, `drawWithQuality` checks the quality name
+before the blend mode. Both names are case-sensitive, even for an
+empty source. An invalid quality raises ArgumentError 2004 and an
+invalid blend mode raises 2008. A BitmapData draw has no blend shader,
+so `shader` draws like `normal`.
 
 `draw` and `drawWithQuality` take one of two paths. A
 BitmapData or a Bitmap drawn is composited on the CPU, by `drawBitmap`
 in `bitmap/composite.ts`: through the matrix by the inverse of each destination
 pixel's centre, nearest or bilinear as `smoothing` asks, the colour
-transform as `colorTransform` applies it, then the blend mode (normal,
+transform of the draw, then the blend mode (normal,
 `alpha`, `erase`, `multiply`, `screen`, `lighten`, `darken`,
-`difference`, `add`, `subtract`, `invert`), all clipped to `clipRect` and
-the bitmap. For any other display object the host sets a `drawer`
+`difference`, `add`, `subtract`, `invert`, `overlay`, `hardlight`), all clipped
+to `clipRect` and the bitmap. For any other display object the host sets a
+`drawer`
 before the document class is constructed. It renders the object's
 subtree through the matrix. WebGL can composite directly onto the
 store's texture or read a snapshot back synchronously for the player
 to composite. A CPU drawer (`@swf2es/player/cpu`) produces the same
 premultiplied ARGB layout as the store, including in node.
+
+For a turned or skewed bitmap the native module bounds two spans
+per row. Pixels in the inner span have all 16 samples inside. Pixels
+outside the outer span have none. It tests the rest exactly, falling
+back to the whole row for poorly conditioned matrices. Smoothing
+interpolates four channels in parallel at double precision, clamping
+at the edges of the available source rows. It retains the half bit
+until rounding each channel.
 
 The snapshot renders only the object's bounds through
 the matrix, a pixel wider and as far as its filters and those of what it
@@ -197,8 +294,11 @@ through a Bitmap of itself it goes in plain scan order and smears both
 ways; `alpha` and `erase` do nothing to a bitmap
 drawn, which has no layer; `invert` ignores the source's colour; a fill's
 alpha is a byte floored, 0.5 being 127, on the stage as in a draw. The
-other blend modes follow the W3C's compositing and are judged by the
-frame, within 2 a channel.
+other blend modes combine their products in 255ths and floor just
+once per channel. When overlay or hardlight chooses its high branch,
+an exact multiple of 255 gives the preceding integer. For instance
+overlay of white on white gives 254 in every colour channel. A draw
+of a layer on the stage has its own compositing path.
 
 ## Bitmaps on the GPU
 

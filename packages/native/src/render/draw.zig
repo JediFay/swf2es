@@ -151,6 +151,23 @@ fn nearest(q: *const DrawParams, from: []const u32, x: f64, y: f64) u32 {
     return from[local(q, py) * q.src_w + px];
 }
 
+inline fn channels(p: u32) F4 {
+    const bytes: @Vector(4, u8) = @bitCast(p);
+    return @floatFromInt(@as(@Vector(4, i32), bytes));
+}
+
+inline fn blendSamples(p00: u32, p10: u32, p01: u32, p11: u32, fx: f64, gx: f64, fy: f64, gy: f64) u32 {
+    const upper = channels(p00) * @as(F4, @splat(gx)) + channels(p10) * @as(F4, @splat(fx));
+    const lower = channels(p01) * @as(F4, @splat(gx)) + channels(p11) * @as(F4, @splat(fx));
+    const sample = upper * @as(F4, @splat(gy)) + lower * @as(F4, @splat(fy));
+    // floor(2x) keeps the half bit. Adding 0.5 first would round
+    // the double just below 0.5 up to 1.
+    const I = @Vector(4, i32);
+    const twice: I = @intFromFloat(sample + sample);
+    const rounded = (twice + @as(I, @splat(1))) >> @splat(1);
+    return @bitCast(@as(@Vector(4, u8), @intCast(rounded)));
+}
+
 /// Bilinear between the four premultiplied pixels round (x, y), clamped to the edges, as ops.ts's.
 fn bilinear(q: *const DrawParams, from: []const u32, x: f64, y: f64) u32 {
     const w = q.src_w;
@@ -160,6 +177,17 @@ fn bilinear(q: *const DrawParams, from: []const u32, x: f64, y: f64) u32 {
     const fy = y - y0;
     const last_x: f64 = @floatFromInt(w - 1);
     const last_y: f64 = @floatFromInt(q.src_h - 1);
+    // Most samples take four neighbours in the staged rows. Keep
+    // clamping at the source and staged edges out of their way.
+    if (x >= 0 and x < last_x and y >= @as(f64, @floatFromInt(q.src_top)) and
+        y < @as(f64, @floatFromInt(q.src_top + q.src_rows - 1)))
+    {
+        const col: u32 = @intFromFloat(x);
+        const row: u32 = @intFromFloat(y);
+        const i = (row - q.src_top) * w + col;
+        return blendSamples(from[i], from[i + 1], from[i + w], from[i + w + 1], fx, 1 - fx, fy, 1 - fy);
+    }
+
     const left: usize = @intFromFloat(minf(last_x, maxf(0.0, x0)));
     const right: usize = @intFromFloat(minf(last_x, maxf(0.0, x0 + 1)));
     const top = local(q, @intFromFloat(minf(last_y, maxf(0.0, y0)))) * w;
@@ -170,46 +198,62 @@ fn bilinear(q: *const DrawParams, from: []const u32, x: f64, y: f64) u32 {
     const p11 = from[bottom + right];
     const gx = 1 - fx;
     const gy = 1 - fy;
-    var out: u32 = 0;
-    inline for (.{ 24, 16, 8, 0 }) |shift| {
-        const c00: f64 = @floatFromInt((p00 >> shift) & 0xff);
-        const c10: f64 = @floatFromInt((p10 >> shift) & 0xff);
-        const c01: f64 = @floatFromInt((p01 >> shift) & 0xff);
-        const c11: f64 = @floatFromInt((p11 >> shift) & 0xff);
-        const upper = c00 * gx + c10 * fx;
-        const lower = c01 * gx + c11 * fx;
-        out |= @as(u32, @intFromFloat(color.round(upper * gy + lower * fy))) << shift;
-    }
-
-    return out;
+    return blendSamples(p00, p10, p01, p11, fx, gx, fy, gy);
 }
 
-/// ops.ts's coveredSpan: narrows [from, to) to the pixels of row y whose
-/// 16 samples all have u = a x + c y' + t within [0, size); false where u
-/// barely moves along x without being still, which leaves every pixel to be tested.
-fn coveredSpan(a: f64, c: f64, t: f64, size: f64, y: f64, from: *f64, to: *f64) bool {
+/// The full interval contains only pixels with 16 samples inside the
+/// source. Outside the wider interval none can be inside. Test the rest.
+const Spans = struct {
+    full_from: f64 = -std.math.inf(f64),
+    full_to: f64 = std.math.inf(f64),
+    from: f64 = -std.math.inf(f64),
+    to: f64 = std.math.inf(f64),
+};
+
+/// Narrow the row by one source axis u = a x + c y' + t. For each of
+/// the four sample lines intersect the intervals of full coverage and
+/// take the union of possible coverage. Both axes must admit the pixel.
+/// False for an ill-conditioned inverse, leaving the row to `coverage`.
+fn coveredSpan(a: f64, c: f64, t: f64, size: f64, y: f64, s: *Spans) bool {
     if (a == 0) {
+        var any = false;
         for (0..4) |k| {
             const u = c * (y + (@as(f64, @floatFromInt(k)) + 0.5) / 4) + t;
-            if (!(u >= 0 and u < size)) from.* = std.math.inf(f64);
+            if (u >= 0 and u < size) {
+                any = true;
+            } else {
+                s.full_from = std.math.inf(f64);
+            }
         }
-
+        if (!any) s.from = std.math.inf(f64);
         return true;
     }
 
     if (@abs(a) < 1e-6) return false;
+    var left = std.math.inf(f64);
+    var right = -std.math.inf(f64);
     for (0..4) |k| {
-        const offset = c * (y + (@as(f64, @floatFromInt(k)) + 0.5) / 4) + t;
+        const other = c * (y + (@as(f64, @floatFromInt(k)) + 0.5) / 4);
+        const offset = other + t;
         const at0 = -offset / a;
         const at_size = (size - offset) / a;
-        const margin = 0.001 + (1e-12 * (@abs(offset) + size + @abs(a) * (@abs(at0) + @abs(at_size)))) / @abs(a);
-        const low = minf(at0, at_size) + margin;
-        const high = maxf(at0, at_size) - margin;
-        if (!std.math.isFinite(low) or !std.math.isFinite(high)) return false;
-        from.* = maxf(from.*, @ceil(low - 0.125));
-        to.* = minf(to.*, @floor(high - 0.875) + 1);
+        // Include both terms when the translation nearly cancels the y term.
+        const margin = 0.001 + (1e-12 * (@abs(other) + @abs(t) + size + @abs(a) * (@abs(at0) + @abs(at_size)))) / @abs(a);
+        const low = minf(at0, at_size);
+        const high = maxf(at0, at_size);
+        if (!std.math.isFinite(low - margin) or !std.math.isFinite(high + margin)) return false;
+
+        // Leave a margin for the different order of the sample arithmetic.
+        s.full_from = maxf(s.full_from, @ceil(low + margin - 0.125));
+        s.full_to = minf(s.full_to, @floor(high - margin - 0.875) + 1);
+        left = minf(left, low - margin);
+        right = maxf(right, high + margin);
     }
 
+    // Only the last sample at x + 7/8 has to reach the left edge, or
+    // the first at x + 1/8 the right one, to merit an exact test.
+    s.from = maxf(s.from, @ceil(left - 0.875));
+    s.to = minf(s.to, @floor(right - 0.125) + 1);
     return true;
 }
 
@@ -323,18 +367,7 @@ fn blend4(q: *const DrawParams, from: []const u32, cx: usize, ry: usize) u32 {
     const gx = columns.g[cx];
     const fy = rows.f[ry];
     const gy = rows.g[ry];
-    var out: u32 = 0;
-    inline for (.{ 24, 16, 8, 0 }) |shift| {
-        const c00: f64 = @floatFromInt((p00 >> shift) & 0xff);
-        const c10: f64 = @floatFromInt((p10 >> shift) & 0xff);
-        const c01: f64 = @floatFromInt((p01 >> shift) & 0xff);
-        const c11: f64 = @floatFromInt((p11 >> shift) & 0xff);
-        const upper = c00 * gx + c10 * fx;
-        const lower = c01 * gx + c11 * fx;
-        out |= @as(u32, @intFromFloat(color.round(upper * gy + lower * fy))) << shift;
-    }
-
-    return out;
+    return blendSamples(p00, p10, p01, p11, fx, gx, fy, gy);
 }
 
 /// drawBitmap's path where the matrix neither turns nor skews: a column's
@@ -360,17 +393,13 @@ fn drawAligned(q: *const DrawParams) usize {
     // turning nor skewing, so it is worked out once; along y, b a zero, it
     // narrows a row to nothing unless all four of its sample lines are
     // inside the source, which is what rows.inside counts.
-    var x_from = -std.math.inf(f64);
-    var x_to = std.math.inf(f64);
-    const x_spans = coveredSpan(q.ia, q.ic, q.itx, sw, y0, &x_from, &x_to);
+    var x_spans: Spans = .{};
+    const bounded = coveredSpan(q.ia, q.ic, q.itx, sw, y0, &x_spans);
     var wrote = false;
     for (0..q.h) |r| {
-        const span_from = if (rows.inside[r] == 4) x_from else std.math.inf(f64);
-        const span_to = x_to;
-        const spans = x_spans;
         // Whole within, [k_from, k_to) of the row's pixels.
-        const full_from = if (spans) maxf(x0, span_from) else 0;
-        const full_to = if (spans) minf(x0 + n, span_to) else 0;
+        const full_from = if (bounded and rows.inside[r] == 4) maxf(x0, x_spans.full_from) else std.math.inf(f64);
+        const full_to = minf(x0 + n, x_spans.full_to);
         const k_from: usize = if (full_to > full_from) @intFromFloat(maxf(0.0, full_from - x0)) else 0;
         const k_to: usize = if (full_to > full_from) @intFromFloat(minf(n, full_to - x0)) else 0;
         const inside_y = rows.inside[r];
@@ -435,15 +464,20 @@ pub fn draw(q: *const DrawParams) usize {
     var wrote = false;
     for (0..q.h) |r| {
         const y: f64 = @floatFromInt(@as(i64, q.y) + @as(i64, @intCast(r)));
-        var span_from = -std.math.inf(f64);
-        var span_to = std.math.inf(f64);
-        const spans = coveredSpan(q.ia, q.ic, q.itx, sw, y, &span_from, &span_to) and
-            coveredSpan(q.ib, q.id, q.ity, sh, y, &span_from, &span_to);
-        const full_from = if (spans) maxf(x0, span_from) else 0;
-        const full_to = if (spans) minf(x0 + n, span_to) else 0;
+        var span: Spans = .{};
+        const bounded = coveredSpan(q.ia, q.ic, q.itx, sw, y, &span) and
+            coveredSpan(q.ib, q.id, q.ity, sh, y, &span);
+        const start = if (bounded) maxf(x0, span.from) else x0;
+        const end = if (bounded) minf(x0 + n, span.to) else x0 + n;
+        if (start >= end) continue;
+
+        const first: usize = @intFromFloat(start - x0);
+        const last: usize = @intFromFloat(end - x0);
+        const full_from = if (bounded) span.full_from else std.math.inf(f64);
+        const full_to = span.full_to;
         const row = into[r * q.w ..][0..q.w];
         const cy = y + 0.5;
-        for (row, 0..) |*d, k| {
+        for (row[first..last], first..) |*d, k| {
             const x = x0 + @as(f64, @floatFromInt(k));
             const cx = x + 0.5;
             const sx = q.ia * cx + q.ic * cy + q.itx;
@@ -597,6 +631,68 @@ test "over and its rows composite as the store does" {
     const src = [_]u32{ 0x40201008, 0, 0xff010203, 0x40201008, 0x40201008 };
     try std.testing.expect(overRow(&dst, &src, 0));
     try std.testing.expectEqualSlices(u32, &.{ 0xa0502814, 0x80402010, 0xff010203, 0xa0502814, 0xa0502814 }, &dst);
+}
+
+test "bilinear samples round the four channels half up, even just below a tie" {
+    const half = 0.5;
+    const below = half - 0x1p-54;
+    try std.testing.expectEqual(0, blendSamples(0, 0x01010101, 0, 0, below, 1 - below, 0, 1));
+    try std.testing.expectEqual(0x01010101, blendSamples(0, 0x01010101, 0, 0, half, half, 0, 1));
+    try std.testing.expectEqual(0xff820200, blendSamples(0xfe000100, 0xff000200, 0xfffe0200, 0xff060200, half, half, 1, 0));
+}
+
+test "bilinear samples clamp at both ends of a partial strip of source rows" {
+    var q = std.mem.zeroes(DrawParams);
+    q.src_w = 3;
+    q.src_h = 6;
+    q.src_top = 2;
+    q.src_rows = 2;
+    const from = [_]u32{ 0, 4, 8, 12, 16, 20 };
+    try std.testing.expectEqual(2, bilinear(&q, &from, 0.5, 1.75));
+    try std.testing.expectEqual(8, bilinear(&q, &from, 0.5, 2.5));
+    try std.testing.expectEqual(14, bilinear(&q, &from, 2.5, 2.5));
+    try std.testing.expectEqual(18, bilinear(&q, &from, 1.5, 3.25));
+}
+
+test "bounds for a turned row include every hit and only skip testing full pixels" {
+    var random = std.Random.DefaultPrng.init(1291);
+    const r = random.random();
+    for (0..3000) |i| {
+        var q = std.mem.zeroes(DrawParams);
+        q.ia = if (i % 7 == 0) 0 else r.float(f64) * 6 - 3;
+        q.ib = if (i % 5 == 0) 0 else r.float(f64) * 6 - 3;
+        q.ic = r.float(f64) * 8 - 4;
+        q.id = r.float(f64) * 8 - 4;
+        const y = @as(f64, @floatFromInt(i % 27)) - 13;
+        const x0 = @as(f64, @floatFromInt(i % 17)) - 8;
+        const x1 = x0 + if (i % 2 == 0) @as(f64, 0.125) else 0.875;
+        // Put a sample on the source's edge, or just to one side.
+        const delta: f64 = switch (i % 3) {
+            0 => 0,
+            1 => 1e-12,
+            else => -1e-12,
+        };
+        q.itx = -(q.ia * x1 + q.ic * (y + 0.375)) + delta;
+        q.ity = 6 - (q.ib * x1 + q.id * (y + 0.625)) - delta;
+        var s: Spans = .{};
+        if (!coveredSpan(q.ia, q.ic, q.itx, 7, y, &s) or !coveredSpan(q.ib, q.id, q.ity, 6, y, &s)) continue;
+
+        for (0..33) |k| {
+            const x = @as(f64, @floatFromInt(k)) - 16;
+            const hits = coverage(&q, x, y, 7, 6);
+            if (x < s.from or x >= s.to) try std.testing.expectEqual(0, hits);
+            if (x >= s.full_from and x < s.full_to) try std.testing.expectEqual(16, hits);
+        }
+    }
+
+    // At 2^56, adding a few pixels before the translation can round
+    // them away. Only the exact test can decide this edge.
+    var big: Spans = .{};
+    try std.testing.expect(coveredSpan(1, 0x1p59, -0x1p56, 1, 0, &big));
+    try std.testing.expect(big.from <= 4 and big.to > 4);
+
+    var unbounded: Spans = .{};
+    try std.testing.expect(!coveredSpan(1e-8, -2, 0, 2, 1, &unbounded));
 }
 
 test "a coverage scales each channel, a half up" {
