@@ -95,6 +95,20 @@ test("alpha and erase resolve a partial edge after blending the layer", () => {
   assert.deepEqual(sample("erase", true), [0x714f422e, 0x76534630, 0x271b1710, 0x6c4c402c]);
 });
 
+test("clear padding around a second shape leaves the first erased pixel alone", () => {
+  const d = new BitmapStore(4, 1, false, 0xff33cc66);
+  const m = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  for (const [x, color] of [
+    [1, 0xff000000],
+    [2, 0x7f000000],
+  ]) {
+    const snapshot = new BitmapStore(4, 1, true, 0);
+    snapshot.setPixel32(x, 0, color);
+    drawBitmap(d, snapshot, m, null, "erase", null, false, false, "drawing");
+  }
+  assert.deepEqual([...d.readable], [0xff33cc66, 0, 0x80196633, 0xff33cc66]);
+});
+
 test("a second mask reads stored source alpha but treats an opaque target as opaque", () => {
   const identity = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
   const mask = new BitmapStore(1, 1, true, 0x80000000);

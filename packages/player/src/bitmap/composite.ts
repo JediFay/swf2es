@@ -188,7 +188,9 @@ export function drawBitmap(
       return;
     }
 
-    const keepClear = code === ALPHA && layer === "drawing";
+    // A snapshot includes clear padding outside the shape. A second
+    // erase must not restore the alpha left by the first one there.
+    const keepClear = layer === "drawing" && (code === ALPHA || code === ERASE);
     if (drawPlaced(grid, store, source, area, plain ? null : transform, code, keepClear, rows)) {
       store.changed();
     }
