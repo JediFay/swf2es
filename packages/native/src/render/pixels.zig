@@ -435,6 +435,26 @@ fn readFour(v: @Vector(4, u32)) @Vector(4, u32) {
     return out;
 }
 
+inline fn countPixel(bins: *[1024]u32, p: u32) void {
+    bins[(p >> 16) & 255] += 1;
+    bins[256 + ((p >> 8) & 255)] += 1;
+    bins[512 + (p & 255)] += 1;
+    bins[768 + (p >> 24)] += 1;
+}
+
+/// Add a band to the four channel histograms. An opaque store reports
+/// its stored bytes even where a threshold left a smaller alpha.
+pub fn histogram(bins: *[1024]u32, pixels: []const u32, comptime transparent: bool) void {
+    var i: usize = 0;
+    while (i + 4 <= pixels.len) : (i += 4) {
+        const input: Four = pixels[i..][0..4].*;
+        const values = if (transparent) readFour(input) else input;
+        inline for (0..4) |j| countPixel(bins, values[j]);
+    }
+
+    for (pixels[i..]) |p| countPixel(bins, if (transparent) readColor(p) else p);
+}
+
 /// What `words` makes of one word.
 fn wordOne(w: u32, comptime kind: WordKind, comptime swap: bool) u32 {
     const value = if (swap and kind != .unmultiply and kind != .plain) @byteSwap(w) else w;

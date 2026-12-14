@@ -172,8 +172,11 @@ its far edge, and two opaque bitmaps can hit where their edges touch.
 A first point, or a second bitmap's point, that would place its bitmap
 beyond int's range raises ArgumentError 1508.
 
-`histogram` reuses four sets of counters. A uniform bitmap
-needs just four bin updates. `floodFill` extends horizontal spans, checking
+`histogram` reuses four sets of counters. A uniform bitmap needs just
+four bin updates. The render module counts a large rectangle in bands of
+up to 1 MiB. It converts four pixels at once and publishes counts only
+when every band succeeds. Small or narrow rectangles, and a scan the
+module refuses, take the JS loop. `floodFill` extends horizontal spans, checking
 the previous row again only where a span extends beyond its parent.
 
 `draw` moves its matrix in twips in an int, so a pure translation of

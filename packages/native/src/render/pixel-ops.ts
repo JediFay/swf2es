@@ -15,6 +15,7 @@ export interface PixelExports {
   channelPixels(params: number): number;
   mergePixels(params: number): number;
   thresholdPixels(params: number): number;
+  histogramPixels(address: number, count: number, transparent: number): number;
   overPixels(params: number, mask: number, replace: number): number;
   palettePixels(params: number): number;
   matrixPixels(params: number): number;
@@ -237,6 +238,42 @@ export function transferRows(
     const at = src + row * srcStride;
     into.set(from.subarray(at, at + width), dst + row * dstStride);
   }
+}
+
+/** Keep the counts in the arena until the last band succeeds. A retry or
+ * a scan in JS after a trap must count every pixel exactly once. */
+export function histogramRows(
+  wasm: PixelExports,
+  pixels: Uint32Array,
+  stride: number,
+  region: PixelRegion,
+  transparent: boolean,
+  bins: Uint32Array,
+): boolean {
+  const { x, y, width, height } = region;
+  const rows = Math.min(height, Math.floor(BAND_BYTES / (4 * width)));
+  if (!rows) {
+    return false;
+  }
+
+  const at = wasm.resetArena(4 * (1024 + rows * width));
+  if (!at) {
+    return false;
+  }
+
+  const memory = new Uint32Array(wasm.memory.buffer, at, 1024 + rows * width);
+  const counts = memory.subarray(0, 1024);
+  counts.fill(0);
+  for (let r = 0; r < height; r += rows) {
+    const n = Math.min(rows, height - r);
+    transferRows(memory, 1024, width, pixels, (y + r) * stride + x, stride, width, n);
+    if (!wasm.histogramPixels(at, n * width, Number(transparent))) {
+      return false;
+    }
+  }
+
+  bins.set(counts);
+  return true;
 }
 
 /**

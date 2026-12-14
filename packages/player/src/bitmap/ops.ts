@@ -637,17 +637,24 @@ export function histogram(store: BitmapStore, rect: PixelRect): number[][] {
 
   const pixels = store.readable;
   const bins = histogramBins;
-  bins.fill(0);
-  const transparent = store.transparent;
-  for (let y = c.y; y < c.y + c.height; y++) {
-    const start = y * store.width + c.x;
-    const end = start + c.width;
-    for (let i = start; i < end; i++) {
-      const p = transparent ? readColor(pixels[i]) : pixels[i];
-      bins[(p >>> 16) & 255]++;
-      bins[256 + ((p >>> 8) & 255)]++;
-      bins[512 + (p & 255)]++;
-      bins[768 + (p >>> 24)]++;
+  // Staging tiny or narrow crops costs more than counting them here.
+  const native =
+    c.width >= 32 &&
+    c.width * c.height >= 4096 &&
+    bitmapKernel()?.histogram(pixels, store.width, c, store.transparent, bins);
+  if (!native) {
+    bins.fill(0);
+    const transparent = store.transparent;
+    for (let y = c.y; y < c.y + c.height; y++) {
+      const start = y * store.width + c.x;
+      const end = start + c.width;
+      for (let i = start; i < end; i++) {
+        const p = transparent ? readColor(pixels[i]) : pixels[i];
+        bins[(p >>> 16) & 255]++;
+        bins[256 + ((p >>> 8) & 255)]++;
+        bins[512 + (p & 255)]++;
+        bins[768 + (p >>> 24)]++;
+      }
     }
   }
 

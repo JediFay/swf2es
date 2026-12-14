@@ -241,6 +241,21 @@ export fn wordsPixels(address: usize) usize {
     return 1;
 }
 
+/// The counters come first, followed by the pixels of the band.
+export fn histogramPixels(address: usize, n: u32, transparent: u32) usize {
+    if (transparent > 1 or n == 0) return 0;
+    const bytes = ops.bytesOf(1024 + @as(u64, n), 4) orelse return 0;
+    if (!holds(address, bytes, 4)) return 0;
+    const words: [*]u32 = @ptrFromInt(address);
+    const pixels = words[1024..][0..n];
+    if (transparent != 0) {
+        ops.histogram(words[0..1024], pixels, true);
+    } else {
+        ops.histogram(words[0..1024], pixels, false);
+    }
+    return 1;
+}
+
 /// perlinNoise over the rows the PerlinParams at `address` name: 1, or 0 where they are invalid.
 export fn perlinPixels(address: usize) usize {
     if (!holds(address, @sizeOf(ops.PerlinParams), @alignOf(ops.PerlinParams))) return 0;

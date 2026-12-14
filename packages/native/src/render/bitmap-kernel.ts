@@ -3,6 +3,7 @@ import {
   type CopyOp,
   type CopyProgress,
   copyRows,
+  histogramRows,
   noiseRows,
   type PerlinSetup,
   type PixelExports,
@@ -1378,6 +1379,31 @@ export class BitmapKernel {
       region.height > 0 &&
       this.copyBands(into, intoWidth, from, fromWidth, region, sx, sy, transparent, op).row ===
         region.height
+    );
+  }
+
+  /** Replace the four sets of 256 counts, or leave them alone on failure. */
+  histogram(
+    pixels: Uint32Array,
+    stride: number,
+    region: PixelRegion,
+    transparent: boolean,
+    bins: Uint32Array,
+  ): boolean {
+    if (
+      !whole(region) ||
+      !Number.isSafeInteger(stride) ||
+      region.x + region.width > stride ||
+      (region.y + region.height - 1) * stride + region.x + region.width > pixels.length ||
+      bins.length !== 1024 ||
+      region.width * region.height > 0xffffffff
+    ) {
+      return false;
+    }
+
+    return (
+      this.call((wasm) => histogramRows(wasm, pixels, stride, region, transparent, bins), true) ??
+      false
     );
   }
 

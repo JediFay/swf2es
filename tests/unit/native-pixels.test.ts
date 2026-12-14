@@ -19,6 +19,7 @@ import { bitmapKernel } from "../../packages/player/dist/bitmap/kernel.js";
 import {
   colorTransform,
   copyChannel,
+  histogram,
   merge,
   noise,
   paletteMap,
@@ -353,7 +354,43 @@ test("in-place threshold reads through writes even across a large overlapping ar
   assert.equal(b.pixels[b.pixels.length - b.width + 1], 0);
 });
 
-test("a refused band is finished once in JS for copyPixels and threshold", () => {
+test("histogram counts cropped bands and a scalar tail, including unconverted channels", () => {
+  const kernel = new BitmapKernel();
+  const stride = 518;
+  const pixels = new Uint32Array(stride * 525);
+  const area = { x: 2, y: 1, width: 513, height: 523 };
+  const bins = new Uint32Array(1024);
+  const rng = random(616);
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = rng() * 0x100000000;
+  }
+
+  for (const transparent of [true, false]) {
+    const expected = new Uint32Array(1024);
+    for (let y = area.y; y < area.y + area.height; y++) {
+      for (let x = area.x; x < area.x + area.width; x++) {
+        const word = pixels[y * stride + x];
+        const p = transparent ? readColor(word) : word;
+        expected[(p >>> 16) & 255]++;
+        expected[256 + ((p >>> 8) & 255)]++;
+        expected[512 + (p & 255)]++;
+        expected[768 + (p >>> 24)]++;
+      }
+    }
+
+    assert.ok(kernel.histogram(pixels, stride, area, transparent, bins));
+    assert.deepEqual(bins, expected);
+  }
+
+  bins.fill(42);
+  assert.equal(kernel.histogram(pixels, 512, area, true, bins), false);
+  assert.equal(kernel.histogram(pixels.subarray(stride * 2), stride, area, true, bins), false);
+  assert.equal(kernel.histogram(pixels, stride, area, true, bins.subarray(1)), false);
+  assert.ok(bins.every((v) => v === 42));
+  kernel.dispose();
+});
+
+test("a refused band counts or writes each pixel once, including retries in JS", () => {
   const wasm = globalThis.WebAssembly as unknown as {
     Instance: new (module: WebAssembly.Module, imports?: object) => WebAssembly.Instance;
     RuntimeError: new (message: string) => Error;
@@ -392,11 +429,34 @@ test("a refused band is finished once in JS for copyPixels and threshold", () =>
           ...instance.exports,
           overPixels: interrupted(instance.exports.overPixels),
           thresholdPixels: interrupted(instance.exports.thresholdPixels),
+          histogramPixels: interrupted(instance.exports.histogramPixels),
         },
       };
     },
   });
   try {
+    for (const fail of [true, false]) {
+      kernel.dispose();
+      calls = 0;
+      trapped = fail;
+      const bins = new Uint32Array(1024).fill(1234);
+      assert.equal(kernel.histogram(source.readable, w, area, true, bins), false);
+      assert.equal(calls, fail ? 3 : 2);
+      assert.ok(bins.every((v) => v === 1234));
+
+      kernel.dispose();
+      calls = 0;
+      const counts = histogram(source, area);
+      assert.equal(calls, fail ? 3 : 2);
+      assert.equal(counts[3][128], w * h);
+      for (const channel of counts) {
+        assert.equal(
+          channel.reduce((a, b) => a + b),
+          w * h,
+        );
+      }
+    }
+
     for (const alpha of [mask, null]) {
       for (const fail of [true, false]) {
         kernel.dispose();
