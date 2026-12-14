@@ -644,6 +644,14 @@ test("a shadow's or a bevel's distance past what adl holds: wrapped, stopped, re
     width: 8388720,
     height: 12,
   });
+  // The biased fixed-point offset truncates towards zero. It changes
+  // direction at -256 pixels and overflows at 2^23 - 256.
+  assert.equal(filterRect(src, shadow(-255.5, 0)).x, -258);
+  assert.equal(filterRect(src, shadow(-256.5, 0)).x, -258);
+  assert.equal(filterRect(src, shadow(-257.5, 0)).x, -259);
+  assert.equal(filterRect(src, shadow(8388352 - 2 / 512, 0)).x, 0);
+  assert.equal(filterRect(src, shadow(8388352 - 1 / 512, 0)).x, -8388866);
+  assert.equal(filterRect(src, bevel(-257.5, 90)).y, -259);
   assert.deepEqual(filterRect(src, shadow(4e9, 0)), {
     x: -8388866,
     y: -30,

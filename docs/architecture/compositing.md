@@ -259,6 +259,12 @@ to 256ths, leaving the rest for the upper left sample. For example, a
 white pixel casting an unblurred black shadow four pixels away at 45°
 leaves alphas 6, 35, 35 and 176 across four pixels.
 
+For `generateFilterRect`, the offset behaves as a signed 32-bit number
+of 256ths with a bias of 256 pixels. Truncate the biased value to whole
+pixels and remove the bias. For example, −255.5 and −256.5 both place
+the shadow at −256. A rounded offset below −8,388,864 or at least
+8,388,352 lands at −8,388,864.
+
 The blurred value times strength, truncated and capped at 255, masks
 the already premultiplied filter colour. Each byte, including alpha,
 is rounded after masking. An outer glow lies behind the source.

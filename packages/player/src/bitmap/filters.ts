@@ -100,10 +100,9 @@ const FAR = -(2 ** 23 + 256);
 const SKEW = -6.79e-9;
 
 /**
- * A shadow's or a bevel's offset, down: [x, y], rounded to 256ths. adl keeps each
- * part in 256ths in an int, so one of 2^23 - 1 or more wraps round and one
- * below FAR stops there, both at FAR (generateFilterRect's -8388866 past
- * a reach of 2), as Infinity does; its angle is off by SKEW, which this
+ * AIR stores each projected offset in 256ths, biased by 256 pixels.
+ * A value outside the signed 32-bit range becomes the low endpoint
+ * on either side. Its angle is off by SKEW, which thiswhich this
  * takes where it comes to a 512th, from a distance of some 288,000, and
  * leaves out nearer, where it would only move a sample between pixels by
  * a hair. A distance of NaN is FAR both ways for an outer shadow or
@@ -122,26 +121,18 @@ function shadowOffset(f: Filter): [number, number] {
   const radians = ((f.angle || 0) * Math.PI) / 180 + skew;
   // A half of a 256th goes to the even integer, including negative offsets.
   const part = (v: number) => {
-    if (!(v < 2 ** 23 - 1 && v >= FAR)) {
-      return FAR;
-    }
-
-    // The negative limit is past the range of a signed 32-bit
-    // number when expressed in 256ths. Keep the integer in a double.
-    return nearest(v * 256) / 256;
+    const rounded = nearest(v * 256) / 256;
+    return rounded >= FAR && rounded < 2 ** 23 - 256 ? rounded : FAR;
   };
 
   return [part(d * Math.cos(radians)), part(d * Math.sin(radians))];
 }
 
-/**
- * A shadow's or a bevel's offset in whole pixels, down: [x, y]. adl has it
- * in 256ths, to the nearest, so the cosine of 90° is 0, not just under it,
- * and 6 × sin 30° is 3, not just under.
- */
+/** A filter's rect takes the whole part before removing the bias.
+ * At -256 the rounding direction changes, visible at e.g. -257.5. */
 function offsetOf(f: Filter): [number, number] {
   const [ox, oy] = shadowOffset(f);
-  return [Math.floor(ox), Math.floor(oy)];
+  return [Math.trunc(ox + 256) - 256, Math.trunc(oy + 256) - 256];
 }
 
 /** Whether `f` is drawn within what it filters: an inner glow, shadow, bevel or gradient one. */

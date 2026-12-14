@@ -31,10 +31,9 @@ const FAR = -(2 ** 23 + 256);
 const SKEW = -6.79e-9;
 
 /**
- * A shadow's or a bevel's offset, down: [x, y], rounded to 256ths. adl keeps each
- * part in 256ths in an int, so one of 2^23 - 1 or more wraps round and one
- * below FAR stops there, both at FAR (generateFilterRect's -8388866 past
- * a reach of 2), as Infinity does; its angle is off by SKEW, which this
+ * AIR stores each projected offset in 256ths, biased by 256 pixels.
+ * A value outside the signed 32-bit range becomes the low endpoint
+ * on either side. Its angle is off by SKEW, which thiswhich this
  * takes where it comes to a 512th, from a distance of some 288,000, and
  * leaves out nearer, where it would only move a sample between pixels by
  * a hair. A distance of NaN is FAR both ways for an outer shadow or
@@ -54,7 +53,8 @@ function shadowOffset(f: Filter): [number, number] {
   const part = (v: number) => {
     const n = Math.floor(v * 256);
     const fixed = v * 256 - n === 0.5 ? n + (n & 1) : Math.round(v * 256);
-    return !(v < 2 ** 23 - 1 && v >= FAR) ? FAR : fixed / 256;
+    const biased = fixed + 65536;
+    return biased < 0x80000000 && biased >= -0x80000000 ? fixed / 256 : FAR;
   };
 
   return [part(d * Math.cos(radians)), part(d * Math.sin(radians))];
