@@ -33,12 +33,9 @@ const SKEW = -6.79e-9;
 /**
  * AIR stores each projected offset in 256ths, biased by 256 pixels.
  * A value outside the signed 32-bit range becomes the low endpoint
- * on either side. Its angle is off by SKEW, which thiswhich this
- * takes where it comes to a 512th, from a distance of some 288,000, and
- * leaves out nearer, where it would only move a sample between pixels by
- * a hair. A distance of NaN is FAR both ways for an outer shadow or
- * gradient glow, none for the rest; an angle of NaN or Infinity is 0 (an
- * outer shadow refuses either NaN: filterRefusal).
+ * on either side. The angle correction matters once it moves the
+ * sample by half a 256th of a pixel. An outer shadow or gradient glow
+ * with a NaN distance uses FAR for both axes.
  */
 function shadowOffset(f: Filter): [number, number] {
   const d = f.distance;
