@@ -144,7 +144,7 @@ class Coverage {
 
       const a = Math.floor(this.left[k] / samples);
       const b = Math.floor(this.right[k] / samples);
-      if (a > x && a < end && this.left[k] !== a * samples) {
+      if (a > x && a < end) {
         end = a;
       }
 
@@ -154,6 +154,28 @@ class Coverage {
     }
 
     return end;
+  }
+
+  /** At the finer grids two scanlines beginning on the same
+   * pixel boundary can resolve an earlier split pixel. */
+  coincident(x: number, samples: number): boolean {
+    if (samples <= 4) {
+      return false;
+    }
+
+    const at = samples * x;
+    let seen = false;
+    for (let k = 0; k < samples; k++) {
+      if (this.left[k] === at && this.right[k] > at) {
+        if (seen) {
+          return true;
+        }
+
+        seen = true;
+      }
+    }
+
+    return false;
   }
 
   /** Skip a solid run when only partially covered pixels can change. */

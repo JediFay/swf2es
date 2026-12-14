@@ -302,3 +302,31 @@ test("a direct shift over itself reads ahead from the first aligned source colum
     [63, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 78, 78, 78, 78],
   );
 });
+
+test("a sheared self-draw can sample before the preceding partial pixel is resolved", () => {
+  const edge = (height: number, b: number, c: number, d: number, tx: number, ty: number) => {
+    const src = new BitmapStore(27, height, true, 0);
+    const pixels = src.pixels;
+    for (let i = 0; i < pixels.length; i++) {
+      pixels[i] = (i % 2 === 0 ? 0xff33bbcc : 0xffcc3377) + i;
+    }
+
+    const m = { a: 1, b, c, d, tx, ty };
+    drawBitmap(src, src, m, null, "normal", null, false, false, "bitmap", 18, 8, "never");
+
+    return [...src.readable.subarray(0, 5)];
+  };
+
+  assert.deepEqual(
+    edge(1, 0.25, 0, 1, 1, 0),
+    [0xff33bbcc, 0xff50a0bb, 0xff886e9d, 0xff9c5d94, 0xff3cb3ca],
+  );
+  assert.deepEqual(
+    edge(3, -0.5, -0.25, 1, 1, 0),
+    [0xff32bbcc, 0xff32bbcc, 0xff33bbe8, 0xffcc3394, 0xff32bc19],
+  );
+  assert.deepEqual(
+    edge(3, 0, -0.125, 0.5, 2, 0.25),
+    [0xff33bbcc, 0xffc5387b, 0xff32bbcd, 0xffc6367a, 0xff32bbce],
+  );
+});

@@ -89,8 +89,14 @@ export function referenceDraw(
     [source.width, source.height],
     [0, source.height],
   ].map(([x, y]) => [
-    even(Math.fround(80 * (twips(matrix.a) * x + twips(matrix.c) * y))) + 4 * m.tx,
-    even(Math.fround(80 * (twips(matrix.b) * x + twips(matrix.d) * y))) + 4 * m.ty,
+    even(
+      Math.fround(Math.fround(80 * twips(matrix.a) * x) + Math.fround(80 * twips(matrix.c) * y)),
+    ) +
+      4 * m.tx,
+    even(
+      Math.fround(Math.fround(80 * twips(matrix.b) * x) + Math.fround(80 * twips(matrix.d) * y)),
+    ) +
+      4 * m.ty,
   ]);
 
   // Colour in a 4x supersampled mask, then count samples, including on
@@ -112,14 +118,10 @@ export function referenceDraw(
 
     if (Math.min(...crossings) < Math.max(...crossings)) {
       for (const point of crossings) {
-        // The left boundary only interrupts a run inside a pixel.
-        if (point === Math.min(...crossings) && point % 4 === 0) {
-          continue;
-        }
-
         const col = Math.floor(point / 4) - area.x;
         if (col >= 0 && col < area.width) {
-          boundaries[(j >> 2) * area.width + col] = 1;
+          // A crossing inside a pixel leaves a pending sample.
+          boundaries[(j >> 2) * area.width + col] |= point % 4 === 0 ? 1 : 2;
         }
       }
     }
@@ -174,6 +176,8 @@ export function referenceDraw(
     });
 
     const deferred: number[] = [];
+    let prior = -1;
+    let value = 0;
     const first = samples.findIndex((p) => p.hits === 16);
     for (let i = 0; i + 3 < samples.length; i++) {
       if (!direct && (i - first) % 256 > 252) {
@@ -207,9 +211,11 @@ export function referenceDraw(
       }
 
       const horizontal = even((65536 * m.b) / det) === 0;
+      const turned = !horizontal || even((65536 * m.c) / det) !== 0;
+      const edge = boundaries[(y - area.y) * area.width + k];
       if (
         (direct && k > 0 && hits < 16 && samples[k - 1].hits === 16) ||
-        ((!direct || hits < 16) && !horizontal && boundaries[(y - area.y) * area.width + k])
+        ((!direct || hits < 16) && turned && edge)
       ) {
         flush();
       }
@@ -240,6 +246,16 @@ export function referenceDraw(
         out |= 0xff000000;
       }
 
+      if (!direct && turned && edge & 2) {
+        if (prior >= 0) {
+          into[prior] = value;
+        }
+
+        prior = i;
+        value = out;
+        continue;
+      }
+
       if (direct && k < first) {
         deferred.push(i, out);
         continue;
@@ -261,6 +277,10 @@ export function referenceDraw(
     }
 
     flush();
+    if (prior >= 0) {
+      into[prior] = value;
+    }
+
     for (let k = 0; k < deferred.length; k += 2) {
       into[deferred[k]] = deferred[k + 1];
     }

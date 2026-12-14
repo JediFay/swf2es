@@ -125,7 +125,9 @@ export class DrawRow {
       const limit = order !== "buffer" && k < firstWhole && wholeEnd ? firstWhole : end;
       const stop = Math.min(k + 256, limit);
 
-      return aligned ? stop : grid.coverage.nextBreak(x + k, x + stop, samples) - x;
+      return aligned && inverse[2] === 0
+        ? stop
+        : grid.coverage.nextBreak(x + k, x + stop, samples) - x;
     }
 
     if (order === "move") {

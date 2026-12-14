@@ -283,10 +283,12 @@ function drawRows(
   offset: number,
 ): boolean {
   const { width, height, smooth, best, clearEdge } = grid;
-  const { inverse } = grid.job;
+  const { inverse, samples } = grid.job;
   const stepX = Math.max(Math.abs(inverse[0]), Math.abs(inverse[2]));
   const stepY = Math.max(Math.abs(inverse[1]), Math.abs(inverse[3]));
   const aligned = inverse[1] === 0;
+  const buffered = order === "buffer" && (!aligned || inverse[2] !== 0);
+  const { coverage } = grid;
   const buffers = grid.buffers(area.width);
   const { pixels: row, hits, us, vs } = buffers;
   let into = source === store ? store.pixels : null;
@@ -307,10 +309,36 @@ function drawRows(
     // source. Sample it now and commit it after the rest of the row.
     const deferred = source === store && direct && wholeEnd ? firstWhole : first;
     into ??= store.pixels;
+
+    // A buffered self-draw holds one horizontally split pixel
+    // until the next split has been sampled. Intervening runs
+    // can already be visible to subsequent samples.
+    let pending = -1;
     let stop: number;
     for (let block = first; block < end; block = stop) {
-      stop = buffers.next(grid, order, block, area.x, pos);
-      for (let k = block; k < stop; k++) {
+      const x = area.x + block;
+      const split = buffered && coverage.split(x, samples);
+      stop = split ? block + 1 : buffers.next(grid, order, block, area.x, pos);
+      let resolve = -1;
+      if (pending >= 0) {
+        if (split) {
+          resolve = stop;
+        } else if (coverage.coincident(x, samples)) {
+          // A partial run has already fetched its first sample.
+          resolve = hits[block] === 256 ? block : block + 1;
+        }
+      }
+
+      for (let k = block; ; k++) {
+        if (k === resolve) {
+          blendRow(store, into, at, row, hits, pending + 1, code, keepClear, pending, grid, area.x);
+          pending = -1;
+        }
+
+        if (k === stop) {
+          break;
+        }
+
         if (!hits[k]) {
           continue;
         }
@@ -347,9 +375,15 @@ function drawRows(
           : p | opaque;
       }
 
-      if (block >= deferred) {
+      if (split) {
+        pending = block;
+      } else if (block >= deferred) {
         blendRow(store, into, at, row, hits, stop, code, keepClear, block, grid, area.x);
       }
+    }
+
+    if (pending >= 0) {
+      blendRow(store, into, at, row, hits, pending + 1, code, keepClear, pending, grid, area.x);
     }
 
     if (first < deferred) {
