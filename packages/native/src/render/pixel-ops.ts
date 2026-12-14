@@ -58,6 +58,35 @@ export type CopyOp =
     };
 
 /**
+ * Between a store and the module's private scratch. Full rows form one
+ * span on both sides, so they need at most one temporary view per band.
+ * Cropped rows skip the padding on each side independently.
+ */
+export function transferRows(
+  into: Uint32Array,
+  dst: number,
+  dstStride: number,
+  from: Uint32Array,
+  src: number,
+  srcStride: number,
+  width: number,
+  rows: number,
+): void {
+  if (width === dstStride && width === srcStride && rows > 0) {
+    const length = width * rows;
+    if (src >= 0 && dst >= 0 && src + length <= from.length && dst + length <= into.length) {
+      into.set(src === 0 && length === from.length ? from : from.subarray(src, src + length), dst);
+      return;
+    }
+  }
+
+  for (let row = 0; row < rows; row++) {
+    const at = src + row * srcStride;
+    into.set(from.subarray(at, at + width), dst + row * dstStride);
+  }
+}
+
+/**
  * `region` of `into` (`intoWidth` wide) made by the copy `op` of the rows of
  * `from` (`fromWidth` wide) starting at (sx, sy), band by band; false where
  * the module refused a band.
@@ -102,10 +131,7 @@ export function copyRows(
     let src: number;
     let stride: number;
     if (joined) {
-      for (let row = 0; row < uh; row++) {
-        const start = (uy + row) * intoWidth + ux;
-        memory.set(into.subarray(start, start + uw), base + row * uw);
-      }
+      transferRows(memory, base, uw, into, uy * intoWidth + ux, intoWidth, uw, uh);
 
       dst = base + (dy0 - uy) * uw + (dx - ux);
       src = base + (sy0 - uy) * uw + (sx - ux);
@@ -116,15 +142,11 @@ export function copyRows(
       stride = w;
       // paletteMap's and a colour matrix's pixels are the source's alone: the destination's are not read.
       const reads = op.op === "channel" || op.op === "merge" || op.op === "over";
-      for (let row = 0; row < rows; row++) {
-        if (reads) {
-          const to = (dy0 + row) * intoWidth + dx;
-          memory.set(into.subarray(to, to + w), dst + row * w);
-        }
-
-        const fromAt = (sy0 + row) * fromWidth + sx;
-        memory.set(from.subarray(fromAt, fromAt + w), src + row * w);
+      if (reads) {
+        transferRows(memory, dst, w, into, dy0 * intoWidth + dx, intoWidth, w, rows);
       }
+
+      transferRows(memory, src, w, from, sy0 * fromWidth + sx, fromWidth, w, rows);
     }
 
     const params = new DataView(wasm.memory.buffer, at, HEAD);
@@ -186,10 +208,7 @@ export function copyRows(
 
     // Read again: the call may have grown the memory.
     const out = new Uint32Array(wasm.memory.buffer);
-    for (let row = 0; row < rows; row++) {
-      const to = (dy0 + row) * intoWidth + dx;
-      into.set(out.subarray(dst + row * stride, dst + row * stride + w), to);
-    }
+    transferRows(into, dy0 * intoWidth + dx, intoWidth, out, dst, stride, w, rows);
   }
 
   return true;
@@ -220,10 +239,8 @@ export function transformRows(
 
     const block = (at + HEAD) >> 2;
     const memory = new Uint32Array(wasm.memory.buffer);
-    for (let row = 0; row < rows; row++) {
-      const from = (y + progress.row + row) * width + x;
-      memory.set(pixels.subarray(from, from + w), block + row * w);
-    }
+    const atPixel = (y + progress.row) * width + x;
+    transferRows(memory, block, w, pixels, atPixel, width, w, rows);
 
     const params = new DataView(wasm.memory.buffer, at, HEAD);
     const words = [w, rows, block * 4, w];
@@ -241,10 +258,7 @@ export function transformRows(
     }
 
     const out = new Uint32Array(wasm.memory.buffer);
-    for (let row = 0; row < rows; row++) {
-      const to = (y + progress.row + row) * width + x;
-      pixels.set(out.subarray(block + row * w, block + (row + 1) * w), to);
-    }
+    transferRows(pixels, atPixel, width, out, block, w, w, rows);
   }
 
   return true;

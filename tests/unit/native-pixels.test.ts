@@ -128,6 +128,34 @@ test("a copy of a large bitmap onto itself, moved, matches the reference across 
   }
 });
 
+test("whole rows transfer as bands, including the last partial band and subarray offsets", () => {
+  const kernel = new BitmapKernel();
+  const width = 512;
+  const height = 515;
+  const n = width * height;
+  const source = Uint32Array.from({ length: n + width }, (_, i) => 0xff000000 | i);
+  const buffer = new Uint32Array(n + 2 * width + 16).fill(0x80402010);
+  const into = buffer.subarray(8, -8);
+  const expected = buffer.slice();
+  expected.set(source.subarray(width), 8 + width);
+
+  const transfers: number[] = [];
+  into.set = (pixels, offset) => {
+    transfers.push(pixels.length);
+    Uint32Array.prototype.set.call(into, pixels, offset);
+  };
+
+  const region = { x: 0, y: 1, width, height };
+  assert.ok(kernel.copy(into, width, source, width, region, 0, 1, true, { op: "over" }));
+  assert.deepEqual(buffer, expected);
+  assert.ok(transfers.length > 1 && transfers.length < height);
+  assert.ok(transfers.every((length) => length % width === 0));
+  assert.equal(
+    transfers.reduce((a, b) => a + b),
+    n,
+  );
+});
+
 test("colorTransform transforms as the reference does, whatever the multipliers", () => {
   const r = random(5);
   const values = [0, 0.5, 1, 1.7, -0.3, 255, 1e12, Number.NaN, Number.POSITIVE_INFINITY];

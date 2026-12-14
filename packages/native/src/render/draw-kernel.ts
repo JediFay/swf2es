@@ -7,6 +7,7 @@
 // filters' calls (BitmapKernel) do not reset its input, let go of when its
 // owner says it went idle, and after a draw that grew it past KEEP_BYTES.
 import { measureInstance, renderInstance } from "./module.js";
+import { transferRows } from "./pixel-ops.js";
 
 interface DrawExports {
   memory: WebAssembly.Memory;
@@ -133,11 +134,7 @@ export class DrawKernel {
     const { x, y, width: w, height: h, intoWidth } = job;
     const base = this.area >> 2;
     this.refresh();
-    const words = this.words;
-    for (let row = 0; row < h; row++) {
-      const at = base + row * w;
-      into.set(words.subarray(at, at + w), (y + row) * intoWidth + x);
-    }
+    transferRows(into, y * intoWidth + x, intoWidth, this.words, base, w, w, h);
   }
 
   /** Whether the module drew nothing since this was last asked. */
@@ -178,14 +175,11 @@ export class DrawKernel {
     const src = p + PARAMS;
     this.area = src + sourceBytes;
     const top = job.sourceTop * sw;
-    words.set(job.source.subarray(top, top + rows * sw), src >> 2);
+    transferRows(words, src >> 2, sw, job.source, top, sw, sw, rows);
 
     const base = this.area >> 2;
     const { into, intoWidth, x, y } = job;
-    for (let row = 0; row < h; row++) {
-      const at = (y + row) * intoWidth + x;
-      words.set(into.subarray(at, at + w), base + row * w);
-    }
+    transferRows(words, base, w, into, y * intoWidth + x, intoWidth, w, h);
 
     const d = p >> 3;
     doubles.set(job.inverse, d);
