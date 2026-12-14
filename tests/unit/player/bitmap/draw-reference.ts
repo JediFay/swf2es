@@ -209,8 +209,8 @@ export function referenceDraw(
       // Write the clamped texels, starting at each end, before the middle.
       const begin = samples.findIndex((s) => s.inside);
       if (begin >= 0) {
-        const last = samples.findLastIndex((s) => s.inside);
-        const end = samples.findLastIndex((s) => s.hits === 16);
+        const last = samples.map((s) => s.inside).lastIndexOf(true);
+        const end = samples.map((s) => s.hits).lastIndexOf(16);
         const right = order.splice(last + 1, end - last);
         order.splice(begin, 0, ...right.reverse());
       }
