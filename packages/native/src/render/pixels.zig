@@ -546,7 +546,19 @@ const Transform = struct {
 
     fn component(t: *const Transform, v: F4, comptime k: usize) F4 {
         const c = v * t.mul[k] + t.add[k];
-        return @min(@max(c, @as(F4, @splat(0))), @as(F4, @splat(255)));
+        // All lanes are finite. Selecting the bounds keeps this in
+        // SIMD, where floating @min and @max split into scalar calls.
+        const lo: F4 = @splat(0);
+        const hi: F4 = @splat(255);
+        const positive = @select(f32, c > lo, c, lo);
+        return @select(f32, positive < hi, positive, hi);
+    }
+
+    fn truncate(c: F4) Four {
+        // A clamped channel fits a signed int. Its Wasm conversion is
+        // cheaper than the unsigned one in V8.
+        const lanes: @Vector(4, i32) = @intFromFloat(c);
+        return @bitCast(lanes);
     }
 
     /// Keep the fractional parts of alpha and colour until the last product.
@@ -556,11 +568,11 @@ const Transform = struct {
         const opacity = a * @as(F4, @splat(1.0 / 255.0));
         const s = &transform_reciprocal;
         const inv: F4 = if (straight) @splat(1) else .{ s[alpha[0]], s[alpha[1]], s[alpha[2]], s[alpha[3]] };
-        var out = @as(Four, @intFromFloat(a)) << @splat(24);
+        var out = truncate(a) << @splat(24);
         inline for (.{ 16, 8, 0 }, 0..) |shift, k| {
             const v: F4 = @floatFromInt((px >> @splat(shift)) & @as(Four, @splat(0xff)));
             const c = t.component(v * inv, k);
-            out |= @as(Four, @intFromFloat(if (straight) c else c * opacity)) << @splat(shift);
+            out |= truncate(if (straight) c else c * opacity) << @splat(shift);
         }
         if (straight) return out;
         return @select(u32, alpha == @as(Four, @splat(0)), @as(Four, @splat(0)), out);
