@@ -571,21 +571,83 @@ test("a disposed BitmapData as the receiver, a draw source or a hit target", () 
 
   // adl checks compare's receiver first, even before a null argument.
   for (const other of [null, live, disposed]) {
-    assert.equal(errorOf(() => call(disposed, "compare", other)), 2015);
+    assert.equal(
+      errorOf(() => call(disposed, "compare", other)),
+      2015,
+    );
   }
-  assert.equal(errorOf(() => call(live, "compare", null)), 2007);
-  assert.equal(errorOf(() => call(live, "compare", disposed)), 2015);
+  assert.equal(
+    errorOf(() => call(live, "compare", null)),
+    2007,
+  );
+  assert.equal(
+    errorOf(() => call(live, "compare", disposed)),
+    2015,
+  );
 
   for (const method of ["draw", "drawWithQuality"]) {
-    assert.equal(errorOf(() => call(disposed, method, live)), 2015);
-    assert.equal(errorOf(() => call(live, method, disposed)), 2005);
+    assert.equal(
+      errorOf(() => call(disposed, method, live)),
+      2015,
+    );
+    assert.equal(
+      errorOf(() => call(live, method, disposed)),
+      2005,
+    );
     call(live, method, shown);
     assert.equal(call(live, "getPixel32", 0, 0), 0xff102030);
   }
 
   for (const other of [disposed, shown]) {
-    assert.equal(errorOf(() => call(live, "hitTest", origin, 1, other, origin)), 2005);
-    assert.equal(errorOf(() => call(live, "hitTest", origin, 1, other)), 2005);
+    assert.equal(
+      errorOf(() => call(live, "hitTest", origin, 1, other, origin)),
+      2005,
+    );
+    assert.equal(
+      errorOf(() => call(live, "hitTest", origin, 1, other)),
+      2005,
+    );
+  }
+});
+
+test("draw checks the source, quality and blend mode, in that order", () => {
+  const b = make("flash.display::BitmapData", 2, 2, true, 0);
+  const src = make("flash.display::BitmapData", 1, 1, true, 0xffff0000);
+  const empty = make("flash.display::Bitmap");
+  const check = (v: unknown, mode: string | null, quality: string | null) =>
+    errorOf(() => call(b, "drawWithQuality", v, null, null, mode, null, false, quality));
+  assert.equal(check(null, "bogus", "bad"), 2005);
+  assert.equal(check(src, "shader", null), 0);
+  assert.equal(call(b, "getPixel32", 0, 0), 0xffff0000);
+
+  for (const target of [src, empty]) {
+    for (const q of ["", "HIGH", "8x8Linear", "4x4"]) {
+      assert.equal(check(target, "NORMAL", q), 2004);
+    }
+
+    for (const q of [
+      null,
+      "low",
+      "medium",
+      "high",
+      "best",
+      "8x8",
+      "8x8linear",
+      "16x16",
+      "16x16linear",
+    ]) {
+      assert.equal(check(target, "normal", q), 0);
+      assert.equal(check(target, "NORMAL", q), 2008);
+    }
+
+    assert.equal(
+      errorOf(() => call(b, "draw", target, null, null, "")),
+      2008,
+    );
+    assert.equal(
+      errorOf(() => call(b, "draw", target, null, null, "shader")),
+      0,
+    );
   }
 });
 

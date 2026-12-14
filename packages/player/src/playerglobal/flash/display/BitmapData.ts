@@ -44,6 +44,7 @@ import { geomSlots } from "../../../scripting/geom-slots.js";
 import type { Scripting } from "../../../scripting.js";
 import { filterKindOf, recordOf } from "../filters/BitmapFilter.js";
 import { colorOf } from "../geom/Transform.js";
+import { blendModeOf } from "./DisplayObject.js";
 import { programOf } from "./ShaderData.js";
 import { kernelOfShader, READ, shaderUse } from "./shaders.js";
 
@@ -164,7 +165,7 @@ function sourceOf(s: Scripting, v: Value): BitmapStore {
 /**
  * draw: a BitmapData, or a Bitmap as its data, its own transform ignored,
  * composited on the CPU (bitmap/composite.ts); any other display
- * object rendered by the Scripting's drawer at `samples` a side, over its
+ * object rendered by the Scripting's drawer at the given quality, over its
  * own bounds alone, then composited the same way. A null source is
  * ArgumentError 2005, as Flash words it.
  */
@@ -177,7 +178,7 @@ function drawInto(
   mode: Value,
   clip: Value,
   smoothing: Value,
-  samples = 4,
+  quality: Value = null,
 ): void {
   if (source === null || source === undefined) {
     throw s.rt.error("ArgumentError", 2005, 0);
@@ -190,12 +191,20 @@ function drawInto(
     throw s.rt.error("ArgumentError", 2005, 0);
   }
 
+  // adl checks these names even on an empty Bitmap, after checking the source.
+  const samples = samplesOf(s, quality);
+  const name = mode === null || mode === undefined ? "normal" : blendModeOf(s, mode);
+  // A BitmapData draw has no blendShader. adl draws "shader" as "normal".
+  const blend = name === "shader" ? "normal" : name;
+  if (o.$display?.store !== undefined && (!data || data.$store?.disposed)) {
+    return;
+  }
+
   const m =
     matrix === null || matrix === undefined
       ? { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }
       : matrixOf(s, matrix as AsObject);
   const c = ct === null || ct === undefined ? null : colorOf(s, ct as AsObject);
-  const blend = mode === null || mode === undefined ? "normal" : s.rt.toString(mode);
   const r = clip === null || clip === undefined ? null : rectOf(s, clip);
   if (data === null) {
     // Any other display object, through the renderer, then composited as a bitmap is.
@@ -204,11 +213,6 @@ function drawInto(
     }
 
     drawDisplayObject(s.drawer, store, o.$display, m, c, blend, r, samples);
-    return;
-  }
-
-  // A Bitmap can still be drawn after its data is disposed. It is empty.
-  if (data.$store?.disposed) {
     return;
   }
 
@@ -267,13 +271,20 @@ function samplesOf(s: Scripting, quality: Value): number {
     return 4;
   }
 
-  switch (s.rt.toString(quality).toLowerCase()) {
+  switch (s.rt.toString(quality)) {
     case "low":
       return 1;
     case "medium":
       return 2;
-    default:
+    case "high":
+    case "best":
+    case "8x8":
+    case "8x8linear":
+    case "16x16":
+    case "16x16linear":
       return 4;
+    default:
+      throw s.rt.error("ArgumentError", 2004);
   }
 }
 
@@ -988,17 +999,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
       smoothing: Value,
       quality: Value,
     ): void {
-      drawInto(
-        s,
-        storeOf(s, this),
-        source,
-        matrix,
-        ct,
-        mode,
-        clip,
-        smoothing,
-        samplesOf(s, quality),
-      );
+      drawInto(s, storeOf(s, this), source, matrix, ct, mode, clip, smoothing, quality);
     }
 
     lock(): void {
