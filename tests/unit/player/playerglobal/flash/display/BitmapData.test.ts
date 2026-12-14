@@ -562,6 +562,33 @@ const errorOf = (f: () => unknown): number => {
   return 0;
 };
 
+test("a disposed BitmapData as the receiver, a draw source or a hit target", () => {
+  const live = make("flash.display::BitmapData", 4, 4, false, 0xff102030);
+  const disposed = make("flash.display::BitmapData", 4, 4, true, 0xff506070);
+  const shown = make("flash.display::Bitmap", disposed);
+  const origin = make("flash.geom::Point", 0, 0);
+  call(disposed, "dispose");
+
+  // adl checks compare's receiver first, even before a null argument.
+  for (const other of [null, live, disposed]) {
+    assert.equal(errorOf(() => call(disposed, "compare", other)), 2015);
+  }
+  assert.equal(errorOf(() => call(live, "compare", null)), 2007);
+  assert.equal(errorOf(() => call(live, "compare", disposed)), 2015);
+
+  for (const method of ["draw", "drawWithQuality"]) {
+    assert.equal(errorOf(() => call(disposed, method, live)), 2015);
+    assert.equal(errorOf(() => call(live, method, disposed)), 2005);
+    call(live, method, shown);
+    assert.equal(call(live, "getPixel32", 0, 0), 0xff102030);
+  }
+
+  for (const other of [disposed, shown]) {
+    assert.equal(errorOf(() => call(live, "hitTest", origin, 1, other, origin)), 2005);
+    assert.equal(errorOf(() => call(live, "hitTest", origin, 1, other)), 2005);
+  }
+});
+
 /** Values of every alpha, clear and solid ones among them, from a seed of their own. */
 const values = (n: number, from: number): number[] => {
   let x = from >>> 0;

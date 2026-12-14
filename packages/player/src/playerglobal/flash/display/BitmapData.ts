@@ -186,7 +186,7 @@ function drawInto(
   const o = source as AsObject;
   const data: AsObject | null =
     o.$store !== undefined ? o : o.$display?.store !== undefined ? (o.$bitmapData ?? null) : null;
-  if (data === null && o.$display === undefined) {
+  if ((data === null && o.$display === undefined) || o.$store?.disposed) {
     throw s.rt.error("ArgumentError", 2005, 0);
   }
 
@@ -207,7 +207,8 @@ function drawInto(
     return;
   }
 
-  if (data.$bitmapData === null && data.$store === undefined) {
+  // A Bitmap can still be drawn after its data is disposed. It is empty.
+  if (data.$store?.disposed) {
     return;
   }
 
@@ -725,16 +726,12 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
 
     /**
      * 0 for the same pixels, a BitmapData of their differences, or -3 and
-     * -4 for another width and height, as Flash's; -1 for this one disposed.
+     * -4 for another width and height. Both stores must be live.
      */
     compare(other: Value): Value {
+      const own = storeOf(s, this);
       if (other === null || other === undefined) {
         throw s.rt.error("TypeError", 2007, "otherBitmapData");
-      }
-
-      const own: BitmapStore | null = this.$store;
-      if (!own || own.disposed) {
-        return -1;
       }
 
       const theirs = storeOf(s, other as AsObject);
@@ -915,7 +912,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         return hitPixels(store, a1, r.x - fx, r.y - fy, r.width, r.height);
       }
 
-      if (data) {
+      if (data && !data.$store?.disposed) {
         const second = storeOf(s, data);
         // Against a bitmap, its point is required.
         const [sx, sy] = pointOf(s, secondPoint, "secondBitmapDataPoint");
