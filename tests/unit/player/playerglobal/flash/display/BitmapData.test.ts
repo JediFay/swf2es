@@ -610,6 +610,17 @@ test("a disposed BitmapData as the receiver, a draw source or a hit target", () 
   }
 });
 
+test("draw uses the source Bitmap's smoothing even when the argument says otherwise", () => {
+  const src = make("flash.display::BitmapData", 5, 5, true, 0xffffffff);
+  const m = make("flash.geom::Matrix", 0.35, 0, 0, 0.35, 1.5, 1.25);
+  for (const smooth of [true, false]) {
+    const image = make("flash.display::Bitmap", src, "never", smooth);
+    const dest = make("flash.display::BitmapData", 12, 12, true, 0);
+    call(dest, "draw", image, m, null, null, null, true);
+    assert.equal(call(dest, "getPixel32", 1, 1), smooth ? 0xfeffffff : 0x5fffffff);
+  }
+});
+
 test("draw checks the source, quality and blend mode, in that order", () => {
   const b = make("flash.display::BitmapData", 2, 2, true, 0);
   const src = make("flash.display::BitmapData", 1, 1, true, 0xffff0000);
