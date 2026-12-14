@@ -90,12 +90,8 @@ export function copyChannel(
 }
 
 /**
- * colorTransform as Flash computes it, fitted under adl: each channel read
- * back as p * 255 / a, floored; then (c * floor(mul * 256) >> 8) +
- * trunc(offset), clamped to 0..255, the alpha alike; and written
- * premultiplied as c * (a + 1) >> 8, not as setPixel32 rounds. A pixel
- * of alpha 0 is left as it is; an opaque bitmap's alpha is transformed
- * like a transparent one's.
+ * Flash takes signed 16-bit coefficients, the multipliers in 256ths
+ * and the offsets in whole units. For how adl rounds see pixels.zig.
  */
 export function colorTransform(
   store: BitmapStore,
@@ -116,11 +112,16 @@ export function colorTransform(
     return;
   }
 
-  const fixed = (m: number) => Math.trunc(m * 256);
-  const muls = [ct.rMul, ct.gMul, ct.bMul, ct.aMul].map(fixed);
-  const adds = [ct.rAdd, ct.gAdd, ct.bAdd, ct.aAdd].map(Math.trunc);
-  bitmapKernel()?.transform(store.pixels, store.width, c, muls, adds);
+  const muls = [ct.rMul, ct.gMul, ct.bMul, ct.aMul].map((m) => coefficient(m * 256));
+  const adds = [ct.rAdd, ct.gAdd, ct.bAdd, ct.aAdd].map(coefficient);
+  bitmapKernel()?.transform(store.pixels, store.width, c, muls, adds, !store.transparent);
   store.changed();
+}
+
+// adl narrows through a signed int. Values outside its range (including
+// infinities) and NaN leave the low 16 bits zero.
+function coefficient(n: number): number {
+  return n >= -0x80000000 && n < 0x80000000 ? (n << 16) >> 16 : 0;
 }
 
 /**

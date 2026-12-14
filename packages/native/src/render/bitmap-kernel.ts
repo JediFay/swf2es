@@ -1369,6 +1369,7 @@ export class BitmapKernel {
     region: PixelRegion,
     muls: readonly number[],
     adds: readonly number[],
+    opaque = false,
   ): boolean {
     if (!whole(region)) {
       return false;
@@ -1377,7 +1378,8 @@ export class BitmapKernel {
     const progress: Progress = { row: 0, state: 0 };
     return (
       this.call(
-        (wasm) => (transformRows(wasm, pixels, width, region, muls, adds, progress) ? true : null),
+        (wasm) =>
+          transformRows(wasm, pixels, width, region, muls, adds, opaque, progress) ? true : null,
         true,
       ) ?? false
     );

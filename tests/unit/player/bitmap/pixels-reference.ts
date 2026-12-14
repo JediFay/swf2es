@@ -118,12 +118,9 @@ export function copyChannelReference(
 }
 
 /**
- * colorTransform as Flash computes it, fitted under adl: each channel read
- * back as p * 255 / a, floored; then (c * floor(mul * 256) >> 8) +
- * trunc(offset), clamped to 0..255, the alpha alike; and written
- * premultiplied as c * (a + 1) >> 8, not as setPixel32 rounds. A pixel
- * of alpha 0 is left as it is; an opaque bitmap's alpha is transformed
- * like a transparent one's.
+ * AIR's scalar rows use 8.8 reciprocals and truncate before the last
+ * multiply. In long rows the complete fours keep fractions until the end.
+ * A change of alpha alone scales the stored bytes in either case.
  */
 export function colorTransformReference(
   store: BitmapStore,
@@ -144,17 +141,53 @@ export function colorTransformReference(
     return;
   }
 
-  const fixed = (m: number) => Math.trunc(m * 256);
-  const [rm, gm, bm, am] = [ct.rMul, ct.gMul, ct.bMul, ct.aMul].map(fixed);
-  const [ro, go, bo, ao] = [ct.rAdd, ct.gAdd, ct.bAdd, ct.aAdd].map(Math.trunc);
+  const narrow = (n: number) => (Math.trunc(n) === (n | 0) ? n : 0);
+  const [rm, gm, bm, am] = Int16Array.from([ct.rMul, ct.gMul, ct.bMul, ct.aMul], (m) =>
+    narrow(m * 256),
+  );
+  const [ro, go, bo, ao] = Int16Array.from([ct.rAdd, ct.gAdd, ct.bAdd, ct.aAdd], narrow);
+  const alphaOnly =
+    rm === 256 && gm === 256 && bm === 256 && ro === 0 && go === 0 && bo === 0 && ao === 0;
+  const scale = Math.max(0, Math.min(256, am));
+  const wide = c.width >= 16;
+  const limit = c.x + (wide ? c.width - (c.width % 4) : 0);
 
   for (let y = c.y; y < c.y + c.height; y++) {
     for (let x = c.x; x < c.x + c.width; x++) {
       const i = y * store.width + x;
       const p = store.pixels[i];
       const a0 = p >>> 24;
-      // A pixel of alpha 0 is left as it is, offsets and all.
+      if (alphaOnly) {
+        let out = 0;
+        for (let shift = 0; shift < 32; shift += 8) {
+          out |= ((((p >>> shift) & 255) * scale) >>> 8) << shift;
+        }
+
+        store.pixels[i] = out;
+        continue;
+      }
+
+      if (!store.transparent && am >= 256 && ao >= 0) {
+        const a = a0 === 0 && x >= limit ? 0 : colorChannel(a0, am, ao);
+        const r = colorChannel((p >>> 16) & 255, rm, ro);
+        const g = colorChannel((p >>> 8) & 255, gm, go);
+        const b = colorChannel(p & 255, bm, bo);
+        store.pixels[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        continue;
+      }
+
       if (a0 === 0) {
+        store.pixels[i] = 0;
+        continue;
+      }
+
+      if (x < limit) {
+        const a = Math.max(0, Math.min(255, (a0 * am) / 256 + ao));
+        const alpha = Math.fround(a * Math.fround(1 / 255));
+        const r = wideChannel(p, 16, rm, ro, alpha);
+        const g = wideChannel(p, 8, gm, go, alpha);
+        const b = wideChannel(p, 0, bm, bo, alpha);
+        store.pixels[i] = (a << 24) | (r << 16) | (g << 8) | b;
         continue;
       }
 
@@ -338,7 +371,39 @@ function colorChannel(v: number, mul: number, add: number): number {
 }
 
 function straightChannel(p: number, alpha: number, shift: number): number {
-  return alpha === 0 ? 0 : Math.min(255, Math.floor((((p >>> shift) & 0xff) * 255) / alpha));
+  const scale = Math.floor(65280 / alpha);
+  return ((((p >>> shift) & 255) * scale) >>> 8) & 255;
+}
+
+// The approximate reciprocals in the x64 AIR oracle, in units of 1/8192.
+// The full greyscale sweep in native-pixels.test.ts also checks the result
+// against the hash of the stored bytes in adl.
+const factors = [
+  0, 2080512, 1042304, 695296, 521664, 417472, 347968, 298240, 260960, 232000, 208800, 189824,
+  174048, 160640, 149184, 139200, 130496, 122832, 116016, 109920, 104416, 99456, 94928, 90816,
+  87024, 83536, 80336, 77360, 74592, 72032, 69616, 67376, 65264, 63288, 61432, 59672, 58016, 56448,
+  54968, 53552, 52224, 50944, 49736, 48576, 47472, 46416, 45416, 44440, 43520, 42624, 41776, 40952,
+  40176, 39408, 38688, 37976, 37304, 36640, 36016, 35400, 34816, 34240, 33688, 33152, 32632, 32136,
+  31652, 31176, 30716, 30276, 29844, 29420, 29008, 28612, 28228, 27852, 27484, 27128, 26780, 26440,
+  26112, 25792, 25480, 25164, 24868, 24576, 24292, 24008, 23736, 23472, 23212, 22956, 22708, 22464,
+  22224, 21988, 21760, 21536, 21316, 21096, 20888, 20684, 20480, 20280, 20088, 19896, 19708, 19520,
+  19344, 19168, 18992, 18820, 18652, 18488, 18324, 18164, 18008, 17852, 17700, 17552, 17408, 17264,
+  17124, 16980, 16844, 16712, 16580, 16448, 16316, 16190, 16068, 15946, 15826, 15708, 15592, 15472,
+  15358, 15248, 15138, 15030, 14922, 14818, 14714, 14608, 14504, 14404, 14306, 14210, 14114, 14020,
+  13928, 13834, 13742, 13652, 13564, 13476, 13390, 13306, 13222, 13138, 13056, 12976, 12896, 12818,
+  12740, 12662, 12586, 12508, 12434, 12360, 12288, 12216, 12146, 12076, 12006, 11936, 11868, 11802,
+  11736, 11670, 11606, 11542, 11480, 11414, 11354, 11292, 11232, 11172, 11112, 11054, 10996, 10936,
+  10880, 10822, 10768, 10712, 10658, 10604, 10550, 10496, 10444, 10392, 10342, 10290, 10240, 10190,
+  10142, 10090, 10044, 9996, 9948, 9902, 9854, 9808, 9762, 9716, 9672, 9628, 9584, 9540, 9496, 9454,
+  9412, 9366, 9326, 9284, 9244, 9204, 9162, 9122, 9084, 9042, 9004, 8964, 8926, 8888, 8850, 8814,
+  8776, 8740, 8704, 8668, 8632, 8598, 8562, 8528, 8492, 8456, 8422, 8388, 8356, 8322, 8290, 8256,
+  8224, 8190,
+];
+
+function wideChannel(p: number, shift: number, m: number, b: number, alpha: number): number {
+  const v = ((p >>> shift) & 255) * (factors[p >>> 24] / 8192);
+  const c = Math.fround(Math.fround((v * m) / 256) + b);
+  return Math.trunc(Math.fround(Math.min(255, Math.max(0, c)) * alpha));
 }
 
 function premultipliedChannel(v: number, alpha: number): number {

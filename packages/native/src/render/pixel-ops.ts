@@ -17,7 +17,7 @@ export interface PixelExports {
   overPixels(params: number, mask: number, replace: number): number;
   palettePixels(params: number): number;
   matrixPixels(params: number): number;
-  transformPixels(params: number): number;
+  transformPixels(params: number, opaque: number): number;
   noisePixels(params: number): number;
   perlinPixels(params: number): number;
   wordsPixels(params: number): number;
@@ -253,6 +253,7 @@ export function transformRows(
   region: PixelRegion,
   muls: readonly number[],
   adds: readonly number[],
+  opaque: boolean,
   progress: Progress,
 ): boolean {
   const { x, y, width: w, height: h } = region;
@@ -280,7 +281,7 @@ export function transformRows(
       params.setFloat64(48 + k * 8, adds[k], true);
     }
 
-    if (!wasm.transformPixels(at)) {
+    if (!wasm.transformPixels(at, Number(opaque))) {
       return false;
     }
 

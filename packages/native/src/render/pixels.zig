@@ -475,21 +475,169 @@ fn transformed(v: u32, mul: f64, add: f64) u32 {
     return if (t >= 255) 255 else @intFromFloat(t);
 }
 
-/// colorTransform in place: each pixel's straight channels transformed and
-/// written premultiplied as c × (a + 1) >> 8; a pixel of alpha 0 left.
-pub fn colorTransform(pixels: [*]u32, p: *const TransformParams) void {
+/// The x64 AIR vector path approximates 255 / alpha. These are the
+/// single-precision reciprocals rcpps((a + 1/256) / 255) on the reference
+/// CPU. Its approximation is visible even at alpha 255. Store it here so
+/// the result stays the same on hosts with a different reciprocal.
+const transform_reciprocal: [256]f32 = .{
+    0,              253.96875,      127.234375,     84.875,         63.6796875,     50.9609375,
+    42.4765625,     36.40625,       31.85546875,    28.3203125,     25.48828125,    23.171875,
+    21.24609375,    19.609375,      18.2109375,     16.9921875,     15.9296875,     14.994140625,
+    14.162109375,   13.41796875,    12.74609375,    12.140625,      11.587890625,   11.0859375,
+    10.623046875,   10.197265625,   9.806640625,    9.443359375,    9.10546875,     8.79296875,
+    8.498046875,    8.224609375,    7.966796875,    7.7255859375,   7.4990234375,   7.2841796875,
+    7.08203125,     6.890625,       6.7099609375,   6.537109375,    6.375,          6.21875,
+    6.0712890625,   5.9296875,      5.794921875,    5.666015625,    5.5439453125,   5.4248046875,
+    5.3125,         5.203125,       5.099609375,    4.9990234375,   4.904296875,    4.810546875,
+    4.72265625,     4.6357421875,   4.5537109375,   4.47265625,     4.396484375,    4.3212890625,
+    4.25,           4.1796875,      4.1123046875,   4.046875,       3.9833984375,   3.9228515625,
+    3.86376953125,  3.8056640625,   3.74951171875,  3.69580078125,  3.64306640625,  3.59130859375,
+    3.541015625,    3.49267578125,  3.44580078125,  3.39990234375,  3.35498046875,  3.3115234375,
+    3.26904296875,  3.2275390625,   3.1875,         3.1484375,      3.1103515625,   3.07177734375,
+    3.03564453125,  3,              2.96533203125,  2.9306640625,   2.8974609375,   2.865234375,
+    2.83349609375,  2.80224609375,  2.77197265625,  2.7421875,      2.712890625,    2.68408203125,
+    2.65625,        2.62890625,     2.60205078125,  2.5751953125,   2.5498046875,   2.52490234375,
+    2.5,            2.4755859375,   2.4521484375,   2.4287109375,   2.40576171875,  2.3828125,
+    2.361328125,    2.33984375,     2.318359375,    2.29736328125,  2.27685546875,  2.2568359375,
+    2.23681640625,  2.21728515625,  2.1982421875,   2.17919921875,  2.16064453125,  2.142578125,
+    2.125,          2.107421875,    2.09033203125,  2.07275390625,  2.05615234375,  2.0400390625,
+    2.02392578125,  2.0078125,      1.99169921875,  1.976318359375, 1.96142578125,  1.946533203125,
+    1.931884765625, 1.91748046875,  1.9033203125,   1.888671875,    1.874755859375, 1.861328125,
+    1.847900390625, 1.834716796875, 1.821533203125, 1.808837890625, 1.796142578125, 1.783203125,
+    1.7705078125,   1.75830078125,  1.746337890625, 1.734619140625, 1.722900390625, 1.71142578125,
+    1.7001953125,   1.688720703125, 1.677490234375, 1.66650390625,  1.65576171875,  1.64501953125,
+    1.634521484375, 1.624267578125, 1.614013671875, 1.603759765625, 1.59375,        1.583984375,
+    1.57421875,     1.564697265625, 1.55517578125,  1.545654296875, 1.536376953125, 1.52685546875,
+    1.517822265625, 1.5087890625,   1.5,            1.4912109375,   1.482666015625, 1.47412109375,
+    1.465576171875, 1.45703125,     1.44873046875,  1.440673828125, 1.4326171875,   1.424560546875,
+    1.416748046875, 1.408935546875, 1.4013671875,   1.393310546875, 1.385986328125, 1.37841796875,
+    1.37109375,     1.36376953125,  1.3564453125,   1.349365234375, 1.34228515625,  1.3349609375,
+    1.328125,       1.321044921875, 1.314453125,    1.3076171875,   1.301025390625, 1.29443359375,
+    1.287841796875, 1.28125,        1.27490234375,  1.2685546875,   1.262451171875, 1.256103515625,
+    1.25,           1.243896484375, 1.238037109375, 1.231689453125, 1.22607421875,  1.22021484375,
+    1.21435546875,  1.208740234375, 1.202880859375, 1.197265625,    1.191650390625, 1.18603515625,
+    1.1806640625,   1.17529296875,  1.169921875,    1.16455078125,  1.1591796875,   1.154052734375,
+    1.14892578125,  1.143310546875, 1.138427734375, 1.13330078125,  1.12841796875,  1.12353515625,
+    1.118408203125, 1.113525390625, 1.10888671875,  1.103759765625, 1.09912109375,  1.09423828125,
+    1.089599609375, 1.0849609375,   1.080322265625, 1.075927734375, 1.0712890625,   1.06689453125,
+    1.0625,         1.05810546875,  1.0537109375,   1.049560546875, 1.045166015625, 1.041015625,
+    1.03662109375,  1.0322265625,   1.028076171875, 1.02392578125,  1.02001953125,  1.015869140625,
+    1.011962890625, 1.0078125,      1.00390625,     0.999755859375,
+};
+
+const Transform = struct {
+    const F4 = @Vector(4, f32);
+
+    mul: [4]F4,
+    add: [4]F4,
+
+    fn from(p: *const TransformParams) ?Transform {
+        var t: Transform = undefined;
+        inline for (0..4) |k| {
+            const m = p.mul[k];
+            const b = p.add[k];
+            // Keep the double calculation for coefficients out of range.
+            if (!(@abs(m) <= 32768 and @abs(b) <= 32768)) return null;
+            t.mul[k] = @splat(@floatCast(m / 256));
+            t.add[k] = @splat(@floatCast(b));
+        }
+        return t;
+    }
+
+    fn component(t: *const Transform, v: F4, comptime k: usize) F4 {
+        const c = v * t.mul[k] + t.add[k];
+        return @min(@max(c, @as(F4, @splat(0))), @as(F4, @splat(255)));
+    }
+
+    /// Keep the fractional parts of alpha and colour until the last product.
+    fn apply(t: *const Transform, px: Four, comptime straight: bool) Four {
+        const alpha = px >> @splat(24);
+        const a = t.component(@floatFromInt(alpha), 3);
+        const opacity = a * @as(F4, @splat(1.0 / 255.0));
+        const s = &transform_reciprocal;
+        const inv: F4 = if (straight) @splat(1) else .{ s[alpha[0]], s[alpha[1]], s[alpha[2]], s[alpha[3]] };
+        var out = @as(Four, @intFromFloat(a)) << @splat(24);
+        inline for (.{ 16, 8, 0 }, 0..) |shift, k| {
+            const v: F4 = @floatFromInt((px >> @splat(shift)) & @as(Four, @splat(0xff)));
+            const c = t.component(v * inv, k);
+            out |= @as(Four, @intFromFloat(if (straight) c else c * opacity)) << @splat(shift);
+        }
+        if (straight) return out;
+        return @select(u32, alpha == @as(Four, @splat(0)), @as(Four, @splat(0)), out);
+    }
+};
+
+/// When only alpha is scaled, adl scales the stored bytes directly.
+fn alphaScale(p: *const TransformParams) ?u32 {
+    inline for (0..3) |c| {
+        if (p.mul[c] != 256 or p.add[c] != 0) return null;
+    }
+    if (p.add[3] != 0 or !std.math.isFinite(p.mul[3])) return null;
+    return @intFromFloat(@max(0, @min(256, p.mul[3])));
+}
+
+fn scaleBitmap(pixels: [*]u32, p: *const TransformParams, k: u32) void {
+    if (k == 256) return;
     for (0..p.h) |row| {
         const line = pixels + row * p.stride;
-        for (0..p.w) |i| {
+        var i: usize = 0;
+        while (i + 4 <= p.w) : (i += 4) {
+            line[i..][0..4].* = scaleFour(line[i..][0..4].*, @splat(@intCast(k)));
+        }
+        while (i < p.w) : (i += 1) {
+            const v = line[i];
+            const rb = (v & 0x00ff00ff) * k;
+            const ag = ((v >> 8) & 0x00ff00ff) * k;
+            line[i] = ((rb >> 8) & 0x00ff00ff) | (ag & 0xff00ff00);
+        }
+    }
+}
+
+/// At 16 pixels across, Flash starts treating complete groups of four
+/// differently. A short row or the last one to three pixels in a row use
+/// fixed-point arithmetic and truncate before applying the new alpha.
+pub fn colorTransform(pixels: [*]u32, p: *const TransformParams, is_opaque: bool) void {
+    if (alphaScale(p)) |k| return scaleBitmap(pixels, p, k);
+
+    // When neither coefficient can decrease alpha, adl treats an opaque
+    // store's RGB as straight. This holds even after an earlier operation
+    // left some alpha bytes below 255.
+    if (is_opaque and p.mul[3] >= 256 and p.add[3] >= 0) {
+        transformRows(pixels, p, true);
+    } else {
+        transformRows(pixels, p, false);
+    }
+}
+
+fn transformRows(pixels: [*]u32, p: *const TransformParams, comptime straight: bool) void {
+    const simd = if (p.w >= 16) Transform.from(p) else null;
+    for (0..p.h) |row| {
+        const line = pixels + row * p.stride;
+        var i: usize = 0;
+        if (simd) |t| {
+            while (i + 4 <= p.w) : (i += 4) {
+                line[i..][0..4].* = t.apply(line[i..][0..4].*, straight);
+            }
+        }
+
+        while (i < p.w) : (i += 1) {
             const px = line[i];
             const a0 = px >> 24;
-            if (a0 == 0) continue;
-            const a = transformed(a0, p.mul[3], p.add[3]);
+            // The scalar path keeps zero alpha even with an offset.
+            if (!straight and a0 == 0) {
+                line[i] = 0;
+                continue;
+            }
+
+            const a: u32 = if (a0 == 0) 0 else transformed(a0, p.mul[3], p.add[3]);
+            const inv = if (straight) 256 else color.reciprocal[a0];
             var out = a << 24;
             inline for (.{ 16, 8, 0 }, 0..) |shift, c| {
-                const straight: u32 = @min(255, ((px >> shift) & 0xff) * 255 / a0);
-                const v = transformed(straight, p.mul[c], p.add[c]);
-                out |= (if (a == 255) v else (v * (a + 1)) >> 8) << shift;
+                // After a previous transform a stored colour may exceed
+                // its alpha. The scalar path narrows to a byte here.
+                const channel: u32 = ((((px >> shift) & 0xff) * inv) >> 8) & 255;
+                const v = transformed(channel, p.mul[c], p.add[c]);
+                out |= (if (straight) v else (v * (a + 1)) >> 8) << shift;
             }
             line[i] = out;
         }

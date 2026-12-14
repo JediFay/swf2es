@@ -276,10 +276,102 @@ test("a blend refused after its first band finishes in JS without blending twice
   }
 });
 
+const tint = {
+  rMul: 0.9,
+  gMul: 0.8,
+  bMul: 1.1,
+  aMul: 0.95,
+  rAdd: 12,
+  gAdd: -5,
+  bAdd: 7,
+  aAdd: 3,
+};
+
+test("colorTransform changes rounding at 16 pixels across and at the tail of each row", () => {
+  for (const width of [1, 4, 15, 16, 17, 18, 19, 20, 33]) {
+    const b = new BitmapStore(width + 4, 3, true, 0x3f044939);
+    colorTransform(b, { x: 1, y: 0, width, height: 3 }, tint);
+    for (let y = 0; y < 3; y++) {
+      for (let i = 0; i < width; i++) {
+        const vector = width >= 16 && i < width - (width % 4);
+        assert.equal(b.getPixel32(i + 1, y), vector ? 0x3e0c3546 : 0x3e0c3142);
+      }
+
+      assert.equal(b.pixels[y * b.width], 0x3f01120e);
+      assert.equal(b.pixels[y * b.width + width + 1], 0x3f01120e);
+    }
+  }
+});
+
+test("colorTransform matches the stored pixels in adl for every grey value and alpha", () => {
+  const b = new BitmapStore(256, 256, true, 0);
+  const pixels = b.pixels;
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = premultiply(((i >>> 8) << 24) | ((i & 255) * 0x010101));
+  }
+
+  colorTransform(b, { x: 0, y: 0, width: 256, height: 256 }, tint);
+  // In adl, read the 32 stored bits separately with threshold("!=", 0)
+  // under each one-bit mask. getVector would divide the alpha out.
+  let hash = 0x811c9dc5;
+  for (const p of pixels) {
+    hash = Math.imul(hash ^ p, 0x01000193);
+  }
+
+  assert.equal(hash >>> 0, 0xa4a262f8);
+});
+
+test("colorTransform with alpha alone scales the stored pixel even on short rows", () => {
+  const b = new BitmapStore(19, 1, true, 0x807f7f7f);
+  const area = { x: 0, y: 0, width: b.width, height: 1 };
+  const id = { rMul: 1, gMul: 1, bMul: 1, aMul: 1, rAdd: 0, gAdd: 0, bAdd: 0, aAdd: 0 };
+  colorTransform(b, area, id);
+  assert.ok(b.pixels.every((p) => p === 0x80404040));
+  colorTransform(b, area, { ...id, aMul: 0.5 });
+  assert.ok(b.pixels.every((p) => p === 0x40202020));
+
+  b.setPixel32(0, 0, 0x09555555);
+  colorTransform(b, { ...area, width: 1 }, { ...id, aMul: 0, aAdd: 255 });
+  assert.equal(b.getPixel32(0, 0), 0xff545454);
+});
+
+test("colorTransform on an opaque store with a previously reduced alpha uses the stored colours", () => {
+  const b = new BitmapStore(19, 1, false, 0xff70503f);
+  const area = { x: 0, y: 0, width: b.width, height: 1 };
+  colorTransform(b, area, {
+    rMul: 1,
+    gMul: 1,
+    bMul: 1,
+    aMul: 0.5,
+    rAdd: 0,
+    gAdd: 0,
+    bAdd: 0,
+    aAdd: 0,
+  });
+  colorTransform(b, area, { ...tint, aMul: 1.1, rAdd: 4, gAdd: 12, bAdd: -7, aAdd: 0 });
+  assert.ok(b.pixels.every((p) => p === 0x8b362b1b));
+});
+
+test("colorTransform narrows through signed int and short, including at the scalar tail", () => {
+  const b = new BitmapStore(17, 1, true, 0xff444444);
+  const area = { x: 0, y: 0, width: b.width, height: 1 };
+  colorTransform(b, area, {
+    rMul: 0,
+    gMul: 0,
+    bMul: 0,
+    aMul: 1,
+    rAdd: 16777217,
+    gAdd: -2147483611,
+    bAdd: 1e12,
+    aAdd: 0,
+  });
+  assert.ok(b.pixels.every((p) => p === 0xff012500));
+});
+
 test("colorTransform transforms as the reference does, whatever the multipliers", () => {
   const r = random(5);
   const values = [0, 0.5, 1, 1.7, -0.3, 255, 1e12, Number.NaN, Number.POSITIVE_INFINITY];
-  const offsets = [0, 10, -20, 300, -300, 0.7, Number.NaN];
+  const offsets = [0, 10, -20, 300, -300, 0.7, Number.NaN, 1e12, 65537, -32769];
   for (let k = 0; k < 600; k++) {
     const w = 1 + Math.floor(r() * 30);
     const h = 1 + Math.floor(r() * 30);

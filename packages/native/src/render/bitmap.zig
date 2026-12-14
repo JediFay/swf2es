@@ -198,12 +198,12 @@ export fn matrixPixels(address: usize) usize {
 }
 
 /// colorTransform over the pixels the TransformParams at `address` name, in place: 1, or 0 where they are invalid.
-export fn transformPixels(address: usize) usize {
+export fn transformPixels(address: usize, is_opaque: u32) usize {
     if (!holds(address, @sizeOf(ops.TransformParams), @alignOf(ops.TransformParams))) return 0;
     const p = @as(*const ops.TransformParams, @ptrFromInt(address)).*;
     const bytes = ops.rowsBytes(p.w, p.h, p.stride) orelse return 0;
     if (!holds(p.pixels, bytes, 4)) return 0;
-    ops.colorTransform(@ptrFromInt(p.pixels), &p);
+    ops.colorTransform(@ptrFromInt(p.pixels), &p, is_opaque != 0);
     return 1;
 }
 
