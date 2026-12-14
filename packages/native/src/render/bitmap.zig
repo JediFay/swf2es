@@ -202,7 +202,7 @@ export fn palettePixels(address: usize) usize {
 export fn matrixPixels(address: usize) usize {
     if (!holds(address, @sizeOf(ops.MatrixParams), @alignOf(ops.MatrixParams))) return 0;
     const p = @as(*const ops.MatrixParams, @ptrFromInt(address)).*;
-    if (p.source_transparent > 1) return 0;
+    if (@backingInt(p.source_kind) > @backingInt(ops.MatrixSource.transparent)) return 0;
     const rows = copyRows(p.rows) orelse return 0;
     ops.colorMatrix(rows.dst, rows.src, &p);
     return 1;

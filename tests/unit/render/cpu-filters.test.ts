@@ -1,20 +1,10 @@
-// The CPU backend's filters (@swf2es/render/cpu's filters.ts): the frame's
-// filter records, as the player plans them for a filtered layer
-// (planFilters, at a unit a pixel, as a draw into a bitmap runs them),
-// translated into native's kernels and run over the layer, against the
-// player's BitmapData.applyFilter of the same filter over the same pixels:
-// the same pixels, on random filters of every kind the CPU runs. The values
-// are ones a float keeps, as the records are floats; the translation's
-// rules for what floats round (a colour's 255ths, an offset a whisker off
-// whole, an offset past adl's reach) are applyFilter's.
-//
-// What a layer has that applyFilter's bitmap has not is held apart: a
-// convolution and a displacement read the object's pixels, `inset` in
-// from the layer's corner and a pixel more right and down, which applyFilter
-// is given as its source rect, and are compared there (what they draw round
-// it, as the GPU's passes do, is the checking drawer's to compare); a
-// gradient filter draws nothing past its rect, where applyFilter draws the
-// gradient's colour at 0.
+// Frame records at one unit per pixel, translated and run over a display
+// layer. The JS references take the filters directly, before planFilters.
+// A layer and BitmapData.applyFilter use different blur passes, rounding
+// and colour matrices. Check each against its reference, and the shared
+// convolution and displacement kernels against applyFilter in their box.
+// A gradient layer draws nothing beyond its region, where applyFilter
+// draws the gradient's colour at 0.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BitmapKernel } from "@swf2es/native/render";
@@ -24,6 +14,8 @@ import { type Filter, filterDefaults } from "../../../packages/player/dist/displ
 import { planFilters } from "../../../packages/player/dist/scene/filters.js";
 import { chainRuns, runChain } from "../../../packages/render/dist/cpu/filters.js";
 import { Filters, Textures } from "../../../packages/render/dist/index.js";
+import { applyBlurFamily, layerReference } from "../player/bitmap/blur-reference.ts";
+import { colorMatrixReference } from "../player/bitmap/pixels-reference.ts";
 
 function random(seed: number): () => number {
   let state = seed;
@@ -141,7 +133,52 @@ function randomFilter(
   return { f, map };
 }
 
-test("each filter's records, run by native's kernels, are applyFilter's pixels", () => {
+/** Straight colours are mapped before the layer premultiplies and truncates.
+ * Beyond the one-pixel ring around its content, the clear colour rounds. */
+function layerMatrix(dest: BitmapStore, source: BitmapStore, m: number[]): void {
+  const { pixels, width, height } = source;
+  let left = width;
+  let top = height;
+  let right = -1;
+  let bottom = -1;
+  for (let i = 0; i < pixels.length; i++) {
+    if (pixels[i] >>> 24) {
+      left = Math.min(left, i % width);
+      right = Math.max(right, i % width);
+      top = Math.min(top, Math.floor(i / width));
+      bottom = Math.max(bottom, Math.floor(i / width));
+    }
+  }
+
+  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  const empty = dest.premultiplied(
+    (byte(m[19]) << 24) | (byte(m[4]) << 16) | (byte(m[9]) << 8) | byte(m[14]),
+  );
+  const into = dest.pixels;
+  into.fill(empty);
+  if (right < 0) {
+    return;
+  }
+
+  for (let y = Math.max(0, top - 1); y <= Math.min(height - 1, bottom + 1); y++) {
+    for (let x = Math.max(0, left - 1); x <= Math.min(width - 1, right + 1); x++) {
+      const i = y * width + x;
+      const p = pixels[i];
+      const a = p >>> 24;
+      const s = a ? 255 / a : 0;
+      const r = ((p >>> 16) & 255) * s;
+      const g = ((p >>> 8) & 255) * s;
+      const b = (p & 255) * s;
+      const map = (i: number) =>
+        byte(m[i] * r + m[i + 1] * g + m[i + 2] * b + m[i + 3] * a + m[i + 4]);
+      const alpha = map(15);
+      const channel = (row: number) => Math.floor((map(row) * alpha) / 255);
+      into[i] = (alpha << 24) | (channel(0) << 16) | (channel(5) << 8) | channel(10);
+    }
+  }
+}
+
+test("each filter's records give the layer's pixels and applyFilter gives the bitmap's", () => {
   const r = random(SEED);
   const kernel = new BitmapKernel();
   const counts = new Map<string, number>();
@@ -181,6 +218,23 @@ test("each filter's records, run by native's kernels, are applyFilter's pixels",
     const source = new BitmapStore(width, height, true, 0);
     source.pixels.set(layer);
     const dest = new BitmapStore(width, height, true, 0);
+    if (kind !== "convolution" && kind !== "displacementMap") {
+      const original = new BitmapStore(width, height, true, 0);
+      const bitmap = new BitmapStore(width, height, true, 0);
+      const whole = { x: 0, y: 0, width, height };
+      const kept = { ...f, strength: Math.min(f.strength, 255) };
+      if (kind === "colorMatrix") {
+        layerMatrix(dest, source, f.matrix);
+        colorMatrixReference(original, source, whole, 0, 0, f.matrix);
+      } else {
+        layerReference(dest, source, kept);
+        assert.ok(applyBlurFamily(original, source, whole, 0, 0, kept));
+      }
+
+      applyFilter(bitmap, source, whole, 0, 0, f);
+      assert.deepEqual(bitmap.pixels, original.pixels, `step ${step}: ${kind} on a bitmap`);
+    }
+
     // Where the two are compared: the layer, or what the GPU's pass draws of it.
     let compared = { x: 0, y: 0, width, height };
     // The object's pixels and the one more right and down, which a displacement reads.
@@ -225,7 +279,6 @@ test("each filter's records, run by native's kernels, are applyFilter's pixels",
         break;
       case "gradientGlow":
       case "gradientBevel": {
-        applyFilter(dest, source, { x: 0, y: 0, width, height }, 0, 0, f);
         // The object's box grown by the filter's rect, as the pass's region.
         const v = pass.values;
         const x0 = Math.max(0, v[10] - v[14]);
@@ -238,9 +291,6 @@ test("each filter's records, run by native's kernels, are applyFilter's pixels",
         };
         break;
       }
-
-      default:
-        applyFilter(dest, source, { x: 0, y: 0, width, height }, 0, 0, f);
     }
 
     for (let y = compared.y; y < compared.y + compared.height; y++) {
@@ -249,7 +299,7 @@ test("each filter's records, run by native's kernels, are applyFilter's pixels",
         if (ours[at] !== dest.pixels[at]) {
           assert.fail(
             `step ${step}: ${kind} ${JSON.stringify({ ...f, mapBitmap: null })} at (${x}, ${y}) ` +
-              `of ${width}×${height}: ${ours[at].toString(16)} for applyFilter's ` +
+              `of ${width}×${height}: ${ours[at].toString(16)} for the layer's ` +
               `${dest.pixels[at].toString(16)}`,
           );
         }

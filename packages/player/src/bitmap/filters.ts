@@ -600,7 +600,7 @@ function colorMatrix(
     shown.x,
     shown.y,
     dest.transparent,
-    { op: "matrix", matrix: m, sourceTransparent: source.transparent, near: shown, empty },
+    { op: "bitmapMatrix", matrix: m, sourceTransparent: source.transparent, empty },
   );
 
   // The identity matrix copies the stored alpha, even on an opaque destination.

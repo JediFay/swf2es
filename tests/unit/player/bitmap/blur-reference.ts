@@ -2,7 +2,8 @@
 // (blur.zig) took it, kept as the kernels' reference: applyFilter for a
 // blur, a glow, a drop shadow, a bevel and a gradient glow or bevel, as adl
 // computes them, which native-blur.test.ts holds the kernels to, bit for
-// bit. What it shares with the player (the filter's rect, its offset's
+// bit. A display layer keeps the alternate pass order, offset sampling
+// and ink rounding checked by cpu-filters.test.ts. What it shares with the player (the filter's rect, its offset's
 // rect, the gradient's colours) it takes from there.
 import {
   type BitmapStore,
@@ -396,6 +397,7 @@ function alphasFrom(
   f: Filter,
   moves: readonly (readonly [number, number])[],
   invert = false,
+  mode: "stage" | "bitmap" = "bitmap",
   forward = moves.length === 2,
 ): Int32Array[] {
   const kxs = moves.map(([dx]) => Math.floor(dx));
@@ -405,7 +407,7 @@ function alphasFrom(
   const spanX = Math.max(...kxs) - x0;
   const spanY = Math.max(...kys) - y0;
   if (moves.length > 1 && (spanX > area.width || spanY > area.height)) {
-    return moves.map((move, i) => alphasFrom(source, area, f, [move], invert, i === 0)[0]);
+    return moves.map((move, i) => alphasFrom(source, area, f, [move], invert, mode, i === 0)[0]);
   }
 
   const [hx, hy] = blurHalo(f);
@@ -422,7 +424,8 @@ function alphasFrom(
     }
   }
 
-  blur([plane], read.width, read.height, f);
+  const passes = mode === "stage" ? stageBlur : blur;
+  passes([plane], read.width, read.height, f);
   return moves.map(([dx, dy], i) =>
     shifted(
       plane,
@@ -431,7 +434,7 @@ function alphasFrom(
       hx + (kxs[i] - x0) + (dx - kxs[i]),
       hy + (kys[i] - y0) + (dy - kys[i]),
       invert ? 255 : 0,
-      forward && i === 0,
+      mode === "stage" ? "stage" : forward && i === 0 ? "forward" : "back",
       area.width,
       area.height,
     ),
@@ -464,7 +467,7 @@ function shifted(
   ox: number,
   oy: number,
   outside: number,
-  forward: boolean,
+  direction: "forward" | "back" | "stage",
   ow = w,
   oh = h,
 ): Int32Array {
@@ -491,12 +494,19 @@ function shifted(
         continue;
       }
 
+      if (direction === "stage") {
+        const top = value(x0, y0) * (1 - fx) + value(x0 + 1, y0) * fx;
+        const bottom = value(x0, y0 + 1) * (1 - fx) + value(x0 + 1, y0 + 1) * fx;
+        out[y * ow + x] = Math.floor(top * (1 - fy) + bottom * fy + 1e-7);
+        continue;
+      }
+
       let tl = Math.floor((1 - fx) * (1 - fy) * 256);
       const tr = Math.floor(fx * (1 - fy) * 256);
       const bl = Math.floor((1 - fx) * fy * 256);
       let br = Math.floor(fx * fy * 256);
       const rest = 256 - tl - tr - bl - br;
-      if (forward) {
+      if (direction === "forward") {
         br += rest;
       } else {
         tl += rest;
@@ -723,4 +733,168 @@ function write(
   }
 
   dest.changed();
+}
+
+/** On a display layer each pass goes both ways before the next starts. */
+function stageBlur(planes: Int32Array[], w: number, h: number, f: Filter): void {
+  for (let q = 0; q < f.quality; q++) {
+    run(planes, w, h, f.blurX, true);
+    run(planes, w, h, f.blurY, false);
+  }
+}
+
+/** The layer at one unit per pixel, directly from the filter, independent of the frame records. */
+export function layerReference(dest: BitmapStore, source: BitmapStore, f: Filter): void {
+  const { width, height } = source;
+  const result = dest.pixels;
+  if (f.kind === "blur") {
+    const [hx, hy] = blurHalo(f);
+    const w = width + 2 * hx;
+    const h = height + 2 * hy;
+    const planes = channelsOf(source, { x: -hx, y: -hy, width: w, height: h });
+    stageBlur(planes, w, h, f);
+    const [a, r, g, b] = planes;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y + hy) * w + x + hx;
+        result[y * width + x] = (a[i] << 24) | (r[i] << 16) | (g[i] << 8) | b[i];
+      }
+    }
+
+    return;
+  }
+
+  const whole = { x: 0, y: 0, width, height };
+  const planes = channelsOf(source, whole);
+  const radians = (f.angle * Math.PI) / 180;
+  const part = (v: number) => (Math.abs(v - Math.round(v)) < 1e-9 ? Math.round(v) : v);
+  const ox = f.kind === "glow" ? 0 : part(f.distance * Math.cos(radians));
+  const oy = f.kind === "glow" ? 0 : part(f.distance * Math.sin(radians));
+  switch (f.kind) {
+    case "bevel":
+    case "gradientBevel": {
+      const [on, back] = alphasFrom(
+        source,
+        whole,
+        f,
+        [
+          [ox, oy],
+          [-ox, -oy],
+        ],
+        false,
+        "stage",
+      );
+      (f.kind === "bevel" ? stageBevel : gradientBevel)(result, planes, on, back, f);
+      break;
+    }
+    case "gradientGlow":
+      gradientGlow(
+        result,
+        planes,
+        alphasFrom(source, whole, f, [[-ox, -oy]], false, "stage")[0],
+        f,
+      );
+      break;
+    default:
+      stageGlow(result, planes, alphasFrom(source, whole, f, [[-ox, -oy]], f.inner, "stage")[0], f);
+  }
+}
+
+function stageBevel(
+  result: Uint32Array,
+  [a, r, g, b]: Int32Array[],
+  on: Int32Array,
+  back: Int32Array,
+  f: Filter,
+): void {
+  const channels = (c: number) => [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff];
+  const [hr, hg, hb] = channels(f.highlightColor);
+  const [sr, sg, sb] = channels(f.shadowColor);
+  const highlightAlpha = f.highlightAlpha;
+  const shadowAlpha = f.shadowAlpha;
+  const strength = f.strength;
+  const place = placer(f);
+  for (let i = 0; i < result.length; i++) {
+    const d = on[i] - back[i];
+    const lit = d > 0;
+    const la = Math.round(
+      Math.min(255, Math.floor(Math.abs(d) * strength)) * (lit ? highlightAlpha : shadowAlpha),
+    );
+    result[i] = place(
+      a[i],
+      r[i],
+      g[i],
+      b[i],
+      la,
+      Math.floor(((lit ? hr : sr) * la) / 255),
+      Math.floor(((lit ? hg : sg) * la) / 255),
+      Math.floor(((lit ? hb : sb) * la) / 255),
+    );
+  }
+}
+
+function stageGlow(
+  result: Uint32Array,
+  [a, r, g, b]: Int32Array[],
+  moved: Int32Array,
+  f: Filter,
+): void {
+  const shadow = f.kind === "dropShadow";
+  const cr = (f.color >> 16) & 0xff;
+  const cg = (f.color >> 8) & 0xff;
+  const cb = f.color & 0xff;
+  const hide = shadow && f.hideObject;
+  const round = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  for (let i = 0; i < result.length; i++) {
+    const blurA = moved[i];
+    const sa = a[i];
+    const raw = Math.round(Math.min(255, Math.floor(blurA * f.strength)) * f.alpha);
+    const ga = f.inner ? Math.round((raw * sa) / 255) : raw;
+
+    const gr = (cr * ga) / 255;
+    const gg = (cg * ga) / 255;
+    const gb = (cb * ga) / 255;
+    let oa: number;
+    let or: number;
+    let og: number;
+    let ob: number;
+    if (f.knockout && !f.inner) {
+      oa = (ga * (255 - sa)) / 255;
+      or = (gr * (255 - sa)) / 255;
+      og = (gg * (255 - sa)) / 255;
+      ob = (gb * (255 - sa)) / 255;
+    } else if (f.inner && !f.knockout && !hide) {
+      // Over the source's straight colour by the glow's own alpha, the glow's rounded and the
+      // source's in 256ths truncated; the source keeps its alpha, which then multiplies the
+      // colour back in (apply-filter-inner and inner-glow-transparent, fitted to adl's pixels).
+      const keep = 256 - raw;
+      const p = unmultiply(((sa << 24) | (r[i] << 16) | (g[i] << 8) | b[i]) >>> 0);
+      const mix = (c: number, shift: number) =>
+        Math.round((c * raw) / 255) + Math.floor((((p >>> shift) & 0xff) * keep) / 256);
+      result[i] = premultiply(
+        ((sa << 24) | (mix(cr, 16) << 16) | (mix(cg, 8) << 8) | mix(cb, 0)) >>> 0,
+      );
+      continue;
+    } else if (f.knockout || hide) {
+      // Knocked out inside, or a shadow drawn alone: the glow by itself.
+      oa = ga;
+      or = gr;
+      og = gg;
+      ob = gb;
+    } else {
+      const behind = (255 - sa) / 255;
+      oa = sa + ga * behind;
+      or = r[i] + gr * behind;
+      og = g[i] + gg * behind;
+      ob = b[i] + gb * behind;
+    }
+
+    const ka = round(oa);
+    result[i] =
+      ((ka << 24) |
+        (Math.min(round(or), ka) << 16) |
+        (Math.min(round(og), ka) << 8) |
+        Math.min(round(ob), ka)) >>>
+      0;
+  }
 }
