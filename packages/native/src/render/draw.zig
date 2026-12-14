@@ -151,6 +151,23 @@ fn nearest(q: *const DrawParams, from: []const u32, x: f64, y: f64) u32 {
     return from[local(q, py) * q.src_w + px];
 }
 
+inline fn channels(p: u32) F4 {
+    const bytes: @Vector(4, u8) = @bitCast(p);
+    return @floatFromInt(@as(@Vector(4, i32), bytes));
+}
+
+inline fn blendSamples(p00: u32, p10: u32, p01: u32, p11: u32, fx: f64, gx: f64, fy: f64, gy: f64) u32 {
+    const upper = channels(p00) * @as(F4, @splat(gx)) + channels(p10) * @as(F4, @splat(fx));
+    const lower = channels(p01) * @as(F4, @splat(gx)) + channels(p11) * @as(F4, @splat(fx));
+    const sample = upper * @as(F4, @splat(gy)) + lower * @as(F4, @splat(fy));
+    // floor(2x) keeps the half bit even immediately below a tie, where
+    // adding 0.5 to a double first could round it up to the tie.
+    const I = @Vector(4, i32);
+    const twice: I = @intFromFloat(sample + sample);
+    const rounded = (twice + @as(I, @splat(1))) >> @splat(1);
+    return @bitCast(@as(@Vector(4, u8), @intCast(rounded)));
+}
+
 /// Bilinear between the four premultiplied pixels round (x, y), clamped to the edges, as ops.ts's.
 fn bilinear(q: *const DrawParams, from: []const u32, x: f64, y: f64) u32 {
     const w = q.src_w;
@@ -170,18 +187,7 @@ fn bilinear(q: *const DrawParams, from: []const u32, x: f64, y: f64) u32 {
     const p11 = from[bottom + right];
     const gx = 1 - fx;
     const gy = 1 - fy;
-    var out: u32 = 0;
-    inline for (.{ 24, 16, 8, 0 }) |shift| {
-        const c00: f64 = @floatFromInt((p00 >> shift) & 0xff);
-        const c10: f64 = @floatFromInt((p10 >> shift) & 0xff);
-        const c01: f64 = @floatFromInt((p01 >> shift) & 0xff);
-        const c11: f64 = @floatFromInt((p11 >> shift) & 0xff);
-        const upper = c00 * gx + c10 * fx;
-        const lower = c01 * gx + c11 * fx;
-        out |= @as(u32, @intFromFloat(color.round(upper * gy + lower * fy))) << shift;
-    }
-
-    return out;
+    return blendSamples(p00, p10, p01, p11, fx, gx, fy, gy);
 }
 
 /// The full interval contains only pixels with 16 samples inside the
@@ -350,18 +356,7 @@ fn blend4(q: *const DrawParams, from: []const u32, cx: usize, ry: usize) u32 {
     const gx = columns.g[cx];
     const fy = rows.f[ry];
     const gy = rows.g[ry];
-    var out: u32 = 0;
-    inline for (.{ 24, 16, 8, 0 }) |shift| {
-        const c00: f64 = @floatFromInt((p00 >> shift) & 0xff);
-        const c10: f64 = @floatFromInt((p10 >> shift) & 0xff);
-        const c01: f64 = @floatFromInt((p01 >> shift) & 0xff);
-        const c11: f64 = @floatFromInt((p11 >> shift) & 0xff);
-        const upper = c00 * gx + c10 * fx;
-        const lower = c01 * gx + c11 * fx;
-        out |= @as(u32, @intFromFloat(color.round(upper * gy + lower * fy))) << shift;
-    }
-
-    return out;
+    return blendSamples(p00, p10, p01, p11, fx, gx, fy, gy);
 }
 
 /// drawBitmap's path where the matrix neither turns nor skews: a column's
