@@ -11,7 +11,13 @@ import { avm1 } from "@swf2es/runtime";
 import { BitmapStore } from "../../bitmap/bitmap.js";
 import { type ColorTransformValues, drawBitmap } from "../../bitmap/composite.js";
 import { drawDisplayObject } from "../../bitmap/draw.js";
-import { applyFilter, filterRefusal, GLOWS, generatedRect } from "../../bitmap/filters.js";
+import {
+  applyFilter,
+  blurMisses,
+  filterRefusal,
+  GLOWS,
+  generatedRect,
+} from "../../bitmap/filters.js";
 import {
   colorBounds,
   colorTransform,
@@ -434,6 +440,10 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     }
 
     const [dx, dy] = pointOf(args[2], v);
+    if (blurMisses(store, r, dx, dy, f)) {
+      return -6;
+    }
+
     const map = (f.mapBitmap as { $store?: BitmapStore } | null)?.$store ?? null;
     applyFilter(store, source, r, dx, dy, f, map);
     return 0;

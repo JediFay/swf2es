@@ -283,6 +283,32 @@ export function filterRefusal(rect: PixelRect, f: Filter, source: PixelRect): nu
 }
 
 /**
+ * Only BlurFilter refuses a destination apart from its expanded rect
+ * (AS3 #2077, AVM1 -6). Touching an edge still succeeds. The destination
+ * point is where the unexpanded rect starts, even for an off-bitmap source.
+ */
+export function blurMisses(
+  dest: Pick<BitmapStore, "width" | "height">,
+  rect: PixelRect,
+  dx: number,
+  dy: number,
+  f: Filter,
+): boolean {
+  if (f.kind !== "blur") {
+    return false;
+  }
+
+  const x = spreadOf(f.blurX, f.quality, f.kind, false);
+  const y = spreadOf(f.blurY, f.quality, f.kind, false);
+  return (
+    dx - x > dest.width ||
+    dy - y > dest.height ||
+    dx + rect.width + x < 0 ||
+    dy + rect.height + y < 0
+  );
+}
+
+/**
  * `f` with what a filter from a SWF's tags may hold past the ranges the
  * player's filter objects keep (passes to 31, blurs signed 16.16, strength
  * signed 8.8, copied as they are: filterOfSwf) brought within them, as the

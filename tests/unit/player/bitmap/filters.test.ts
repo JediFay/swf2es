@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import {
   applyFilter,
+  blurMisses,
   filterRect,
   filterRefusal,
   integerKernel,
@@ -98,6 +99,30 @@ test("a destination showing part of a filter's result shows what the whole resul
       }
     }
   }
+});
+
+test("only blurs refuse a destination strictly apart from the expanded rectangle", () => {
+  const dest = { width: 13, height: 11 };
+  const rect = { x: 2, y: -3, width: 9, height: 7 };
+  for (const [size, quality, spread] of [
+    [0, 0, 0],
+    [1, 1, 1],
+    [4, 1, 2],
+    [6, 2, 7],
+  ]) {
+    const f = { ...filterDefaults("blur"), blurX: size, blurY: size, quality };
+    for (const [x, y] of [
+      [-9 - spread, 0],
+      [13 + spread, 0],
+      [0, -7 - spread],
+      [0, 11 + spread],
+    ]) {
+      assert.equal(blurMisses(dest, rect, x, y, f), false);
+      assert.equal(blurMisses(dest, rect, x + Math.sign(x), y + Math.sign(y), f), true);
+    }
+  }
+
+  assert.equal(blurMisses(dest, rect, 32, 32, filterDefaults("glow")), false);
 });
 
 test("a displacement reads only a map that overlaps the visible output and keeps shared inputs", () => {

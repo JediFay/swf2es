@@ -8,6 +8,7 @@ import { type Affine, drawBitmap } from "../../../bitmap/composite.js";
 import { drawDisplayObject, videoNeedsRenderer } from "../../../bitmap/draw.js";
 import {
   applyFilter,
+  blurMisses,
   filterRefusal,
   filtersDrawn,
   GLOWS,
@@ -450,6 +451,10 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
           throw s.rt.error("ArgumentError", 2015);
         case 2077:
           throw s.rt.error("flash.errors::IllegalOperationError", 2077);
+      }
+
+      if (blurMisses(store, r, dx, dy, f)) {
+        throw s.rt.error("flash.errors::IllegalOperationError", 2077);
       }
 
       // A displacement map's map as it is now, not as it was when set.
