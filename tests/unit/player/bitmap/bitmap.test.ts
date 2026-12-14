@@ -1215,6 +1215,19 @@ test("only private buffers can be reused after disposal, always fully overwritte
   assert.notEqual(backing(other), large);
 });
 
+test("dispose drops the opaque view even when a Bitmap still holds the store", () => {
+  const b = new BitmapStore(2, 1, false, 0);
+  b.pixels[0] = 0x40102030;
+  b.holdsAlpha = true;
+  const view = b.drawable;
+  assert.equal(view[0], 0xff102030);
+  assert.equal(Reflect.get(b, "opaqueCopy"), view);
+
+  b.dispose();
+  assert.equal(Reflect.get(b, "opaqueCopy"), null);
+  assert.equal(view[0], 0xff102030);
+});
+
 test("disposal midway through setVector cannot recycle the array that write is using", () => {
   const b = new BitmapStore(3, 1, false, 0);
   const other = new BitmapStore(3, 1, false, 0);

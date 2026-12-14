@@ -558,8 +558,8 @@ export class BitmapStore {
   }
 
   /**
-   * The pixels as `pixels` gives them, to read only, never to write: shared
-   * pixels stay shared. An operation that writes a store and reads another,
+   * A read-only view. Publishing it detaches private clones so that a
+   * later write updates the view. A call that writes a store and reads another,
    * which may be the same, takes the one it writes first, so both are one array.
    */
   get readable(): Uint32Array {
@@ -1440,6 +1440,7 @@ export class BitmapStore {
     }
 
     this.pixels = new Uint32Array(0);
+    this.opaqueCopy = null;
     for (const copy of this.copies) {
       copy.destroy();
     }
