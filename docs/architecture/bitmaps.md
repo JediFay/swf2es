@@ -100,6 +100,14 @@ It stages bounded bands of rows. `transferRows` moves a contiguous band in
 one transfer and copies a strided region row by row. Overlapping inputs
 that need Flash's read order stay together or use the store's JS loops.
 
+For repeated tile copies, each aligned row can reuse a typed view of its
+source. A table starts only after two passes' worth of rows with the same
+layout. It holds views into the live buffer, so changes to the pixels
+need no invalidation. The buffer is the weak key. A replacement after
+Wasm growth starts a new table. The budget of 8,448 views per realm
+covers two sheets of 4,096 rows each and 256 rows of scratch. Reaching
+the limit drops the tables, never any pixels.
+
 A trapped band gets one retry in a fresh instance. For `copyPixels` and
 `threshold`, JS can then resume at the first uncommitted row. The count
 of threshold matches includes only committed bands. Other operations

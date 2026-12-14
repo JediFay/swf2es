@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   BitmapKernel,
+  transferRows,
   WORDS_PLAIN,
   WORDS_PREMULTIPLY,
   WORDS_SOLID,
@@ -907,4 +908,86 @@ test("words the module refuses or traps on are made by the store's own loops, fr
     wasm.Instance = Instance;
     bitmapKernel()?.dispose();
   }
+});
+
+test("transferRows reuses row views and follows writes, crops and replacement buffers", () => {
+  const sink = new Uint32Array(47 * 33);
+  const views = new Set<ArrayLike<number>>();
+  const copy = sink.set;
+  sink.set = (source, offset) => {
+    views.add(source);
+    copy.call(sink, source, offset);
+  };
+  const expected = new Uint32Array(sink.length);
+
+  function crop(pixels: Uint32Array, start: number, stride: number, width: number) {
+    for (let i = 0; i < pixels.length; i++) {
+      pixels[i] = (pixels[i] + i + 1) >>> 0;
+    }
+
+    transferRows(sink, 3, 47, pixels, start, stride, width, 32);
+    for (let row = 0; row < 32; row++) {
+      const first = start + stride * row;
+      expected.set(pixels.subarray(first, first + width), 3 + 47 * row);
+    }
+
+    assert.deepEqual(sink.subarray(0), expected);
+  }
+
+  const sheet = new Uint32Array(4 * 32 * 33);
+  for (let i = 0; i < 16; i++) {
+    crop(sheet, 32 * (i % 4), 128, 32);
+  }
+  views.clear();
+  for (let i = 0; i < 12; i++) {
+    crop(sheet, 32 * (i % 4), 128, 32);
+  }
+  assert.equal(views.size, 4 * 32);
+
+  // The same address within different views refers to different pixels.
+  for (const offset of [1, 0, 7]) {
+    const sub = sheet.subarray(offset, 32 * 128 + offset);
+    for (let i = 0; i < 16; i++) {
+      crop(sub, 64, 128, 32);
+    }
+    crop(sub, 28, 128, 28);
+  }
+
+  const { Memory } = globalThis.WebAssembly as unknown as {
+    Memory: new (options: {
+      initial: number;
+    }) => WebAssembly.Memory & { grow(pages: number): number };
+  };
+  const memory = new Memory({ initial: 1 });
+  for (let generation = 0; generation < 2; generation++) {
+    for (const offset of [384, 512]) {
+      for (let i = 0; i < 6; i++) {
+        crop(new Uint32Array(memory.buffer), offset, 32, 32);
+      }
+    }
+
+    memory.grow(1);
+  }
+});
+
+test("transferRows keeps overlap order for cached rows and clips the last partial row", () => {
+  const actual = Uint32Array.from({ length: 64 * 32 }, (_, i) => i + 1);
+  const expected = actual.slice();
+  for (let i = 0; i < 12; i++) {
+    const start = i % 2 ? 32 : 0;
+    const dest = start + 7;
+    transferRows(actual, dest, 64, actual, start, 64, 32, 31);
+    for (let y = 0; y < 31; y++) {
+      const at = start + y * 64;
+      expected.set(expected.subarray(at, at + 32), dest + y * 64);
+    }
+
+    assert.deepEqual(actual, expected);
+  }
+
+  const short = new Uint32Array(32 * 8 - 1).fill(1);
+  const out = new Uint32Array(64 * 8).fill(2);
+  transferRows(out, 0, 64, short, 0, 32, 32, 8);
+  assert.equal(out[64 * 7 + 30], 1);
+  assert.equal(out[64 * 7 + 31], 2);
 });

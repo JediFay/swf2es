@@ -85,6 +85,78 @@ export type CopyOp =
       empty: number;
     };
 
+// Enough for a pair of tile sheets and the scratch they share. Keep
+// each table under its buffer's weak key so neither outlives that buffer.
+const SHEET_ROWS = 4096;
+const SCRATCH_ROWS = 256;
+const ROW_BUDGET = 2 * SHEET_ROWS + SCRATCH_ROWS;
+
+interface Sheet {
+  start: number;
+  width: number;
+  slots: number;
+  seen: number;
+  views: Uint32Array[] | null;
+}
+
+let sheets = new WeakMap<ArrayBufferLike, Sheet>();
+let room = ROW_BUDGET;
+
+/**
+ * Repeated crops of a tile sheet or consecutive rows from the same
+ * scratch address. Key by the byte address in that particular buffer.
+ * Wasm growth can replace the buffer. Writing new pixels at the same
+ * address, including in recycled scratch, changes what these views see.
+ */
+function rowViews(
+  from: Uint32Array,
+  src: number,
+  stride: number,
+  width: number,
+  rows: number,
+): Uint32Array[] | null {
+  const packed = stride === width;
+  const slots = packed ? rows : from.length / width;
+  if (
+    rows < 8 ||
+    width < 24 ||
+    slots > (packed ? SCRATCH_ROWS : SHEET_ROWS) ||
+    (!packed && (!Number.isInteger(slots) || src % width !== 0 || stride % width !== 0))
+  ) {
+    return null;
+  }
+
+  const buffer = from.buffer;
+  const start = from.byteOffset + (packed ? 4 * src : 0);
+
+  const known = sheets.get(buffer);
+  if (!known || known.start !== start || known.width !== width || known.slots !== slots) {
+    sheets.set(buffer, { start, width, slots, seen: rows, views: null });
+    return null;
+  }
+
+  if (known.views !== null) {
+    return known.views;
+  }
+
+  // Wait for this much reuse before reserving a table. Sheets passed
+  // through only once and crops of changing widths need none.
+  known.seen += rows;
+  if (known.seen < Math.max(24, 2 * slots)) {
+    return null;
+  }
+
+  if (room < slots) {
+    sheets = new WeakMap();
+    sheets.set(buffer, known);
+    room = ROW_BUDGET;
+  }
+
+  room -= slots;
+  known.views = new Array<Uint32Array>(slots);
+  return known.views;
+}
+
 /**
  * Copy a band between pixel buffers, including the module's scratch.
  * Full rows form one span and need at most one temporary view. Cropped
@@ -143,6 +215,18 @@ export function transferRows(
 
     const buffer = from.buffer;
     const offset = from.byteOffset + 4 * src;
+    const cache = rowViews(from, src, srcStride, width, rows);
+    if (cache) {
+      let i = srcStride === width ? 0 : src / width;
+      const step = srcStride / width;
+      for (let row = 0; row < rows; row++, i += step) {
+        cache[i] ??= new Uint32Array(buffer, offset + 4 * row * srcStride, width);
+        into.set(cache[i], dst + row * dstStride);
+      }
+
+      return;
+    }
+
     for (let row = 0; row < rows; row++) {
       into.set(new Uint32Array(buffer, offset + 4 * row * srcStride, width), dst + row * dstStride);
     }
