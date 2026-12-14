@@ -221,6 +221,40 @@ test("a transparent border is remembered across writes on the same data but chec
   assert.equal(sample(src.clone()), 0x9e1b264c);
 });
 
+test("the first and last edges snap in drawing order when a clear border was found", () => {
+  const src = new BitmapStore(3, 3, true, 0);
+  const out = new BitmapStore(4, 4, true, 0);
+  drawBitmap(out, src, shifted, null, "normal", null, true, false, "bitmap", 18, 4, "never");
+  src.fillRect({ x: 0, y: 0, width: 3, height: 3 }, 0xffff0000);
+
+  const first = (tx: number) => {
+    const m = { a: -0.02, b: 0, c: 0, d: 1, tx, ty: 0 };
+    out.fillRect({ x: 0, y: 0, width: 4, height: 4 }, 0x7f414f88);
+    drawBitmap(out, src, m, null, "multiply", null, true, false, "bitmap", 18, 16, "never");
+
+    return out.readable[0];
+  };
+
+  assert.equal(first(0.25), 0xffa00000);
+  assert.equal(first(1), 0x7f202744);
+});
+
+test("whole horizontal steps can skip smoothing even when the image is taller", () => {
+  const src = new BitmapStore(3, 3, false, 0xffffffff);
+  src.fillRect({ x: 0, y: 0, width: 3, height: 1 }, 0xff000000);
+  for (const a of [1, -1]) {
+    const out = new BitmapStore(3, 6, true, 0);
+    const m = { a, b: 0, c: 0, d: 2, tx: a > 0 ? 0 : 3, ty: 0 };
+    drawBitmap(out, src, m, null, "normal", null, true, true, null, 18);
+    assert.equal(out.readable[4], 0xff000000);
+    assert.equal(out.readable[7], 0xffffffff);
+
+    // One destination pixel is half a source texel here.
+    drawBitmap(out, src, { ...m, ty: 1 }, null, "normal", null, true, true, null, 18);
+    assert.equal(out.readable[7], 0xff3f3f3f);
+  }
+});
+
 test("whole-pixel moves clip to the exact width and height even past single precision", (t) => {
   const red = new BitmapStore(1, 1, true, 0xffff0000);
   const side = 2 ** 24 + 1;

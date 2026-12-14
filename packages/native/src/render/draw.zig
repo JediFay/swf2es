@@ -28,10 +28,9 @@ pub const OPAQUE: u32 = 4;
 pub const SKIP_ZERO_ALPHA: u32 = 8;
 pub const BEST: u32 = 16;
 pub const SOURCE_OPAQUE: u32 = 32;
-pub const FULL_EDGE: u32 = 64;
-pub const BITMAP_TRANSFORM: u32 = 128;
-pub const CLEAR_BORDER: u32 = 256;
-const FLAGS: u32 = SMOOTH | TRANSFORM | OPAQUE | SKIP_ZERO_ALPHA | BEST | SOURCE_OPAQUE | FULL_EDGE | BITMAP_TRANSFORM | CLEAR_BORDER;
+pub const BITMAP_TRANSFORM: u32 = 64;
+pub const CLEAR_BORDER: u32 = 128;
+const FLAGS: u32 = SMOOTH | TRANSFORM | OPAQUE | SKIP_ZERO_ALPHA | BEST | SOURCE_OPAQUE | BITMAP_TRANSFORM | CLEAR_BORDER;
 
 /// A draw, as draw-kernel.ts writes it.
 pub const DrawParams = extern struct {
@@ -185,9 +184,8 @@ const Span = struct {
                 }
             }
 
-            // A point at a fractional pixel covers no subpixel. A
-            // clear border can promote partial coverage to full, so
-            // the outer bounds must exclude such empty intervals.
+            // Exclude empty intervals before rounding the bounds
+            // outwards. A point between two whole pixels is empty.
             if (s.left[k] < s.right[k]) {
                 s.start = minf(s.start, s.left[k]);
                 s.end = maxf(s.end, s.right[k]);
@@ -507,7 +505,7 @@ const Scan = struct {
 
             var p = s.sample(x, false);
             if (q.flags & TRANSFORM != 0) transform(q, (&p)[0..1]);
-            if (hit < 256 and q.flags & FULL_EDGE == 0) p = scaleBy(p, hit);
+            if (hit < 256) p = scaleBy(p, hit);
             d.* = put(p, d.*, s.opaque_bits);
             wrote = true;
         }
@@ -608,7 +606,6 @@ pub fn draw(q: *const DrawParams) usize {
         const first: usize = @intFromFloat(start - x0);
         const last: usize = @intFromFloat(end - x0);
         var full = Interval{ .from = maxf(start, span.full_from), .to = minf(end, span.full_to) };
-        if (q.flags & FULL_EDGE != 0) full = .{ .from = start, .to = end };
         const grid = full.from;
         full.narrow(q.ia, scan.base_x, sw, smooth);
         full.narrow(q.ib, scan.base_y, sh, smooth);

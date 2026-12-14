@@ -56,11 +56,10 @@ export const DRAW_OPAQUE = 4;
 export const DRAW_SKIP_ZERO_ALPHA = 8;
 export const DRAW_BEST = 16;
 export const DRAW_SOURCE_OPAQUE = 32;
-export const DRAW_FULL_EDGE = 64;
 /** Use BitmapData.colorTransform on sampled pixels. A snapshot of a
  * display object takes the scalar colour transform of a layer. */
-export const DRAW_BITMAP_TRANSFORM = 128;
-export const DRAW_CLEAR_BORDER = 256;
+export const DRAW_BITMAP_TRANSFORM = 64;
+export const DRAW_CLEAR_BORDER = 128;
 
 // draw.zig's results.
 const INVALID = 0;

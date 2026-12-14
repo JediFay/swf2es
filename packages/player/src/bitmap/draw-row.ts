@@ -33,7 +33,7 @@ export class DrawRow {
    * covers [firstWhole, wholeEnd) entirely, and all samples of
    * [full, past) can be taken without clamping a tap. */
   map(grid: DrawGrid, area: PixelRect, y: number, direct: boolean): boolean {
-    const { width, height, smooth, coverage, job, fullEdge } = grid;
+    const { width, height, smooth, coverage, job } = grid;
     const { samples, inverse } = job;
     const { hits, us, vs } = this;
     const n = area.width;
@@ -56,11 +56,7 @@ export class DrawRow {
       const x = area.x + k;
       const sx = ia * x + ic * y + itx;
       const sy = ib * x + id * y + ity;
-      let hit = coverage.hits(x, samples);
-      if (fullEdge && hit) {
-        hit = 256;
-      }
-
+      const hit = coverage.hits(x, samples);
       hits[k] = hit;
       if (!hit) {
         continue;

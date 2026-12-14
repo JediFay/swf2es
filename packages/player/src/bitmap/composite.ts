@@ -7,7 +7,6 @@ import {
   DRAW_BEST,
   DRAW_BITMAP_TRANSFORM,
   DRAW_CLEAR_BORDER,
-  DRAW_FULL_EDGE,
   DRAW_OPAQUE,
   DRAW_SKIP_ZERO_ALPHA,
   DRAW_SMOOTH,
@@ -253,10 +252,6 @@ function drawPlaced(
     return composite(grid, store, source, area, transform, code, keepClear);
   }
 
-  if (same && grid.translation) {
-    grid.smooth = false;
-  }
-
   // A Bitmap moved over itself can copy a whole opaque row. Its
   // BitmapData, drawn directly, sees each intervening write.
   const direct = code === NORMAL && !source.transparent && (!transform || transform.straight);
@@ -441,7 +436,7 @@ function drawnNatively(
   area: PixelRect,
   ct: PreparedColorTransform | null,
 ): DrawResult {
-  const { matrix: m, job, smooth, best, fullEdge, clearEdge } = grid;
+  const { matrix: m, job, smooth, best, clearEdge } = grid;
   // A store the GPU drew last is read back only by a draw that puts a pixel, as below.
   if (store.newerOnGpu) {
     return "refused";
@@ -534,7 +529,6 @@ function drawnNatively(
   job.ty = moved ? m.ty : 0;
   job.flags =
     (best ? DRAW_BEST : 0) |
-    (fullEdge ? DRAW_FULL_EDGE : 0) |
     (clearEdge ? DRAW_CLEAR_BORDER : 0) |
     (source.transparent ? 0 : DRAW_SOURCE_OPAQUE) |
     (smooth ? DRAW_SMOOTH : 0) |

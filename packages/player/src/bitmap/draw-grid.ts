@@ -65,7 +65,8 @@ function footprintOf(m: Affine, det: number): number {
 }
 
 /** A row of the inverse, at integer destination pixels. adl offsets its
- * first sample by half the length of the step and corrects for reversal. */
+ * first sample by half the length of the step and corrects for reversal.
+ * Return whether the origin was integral before this correction. */
 function sampleAxis(
   out: Float64Array,
   axis: number,
@@ -74,7 +75,7 @@ function sampleAxis(
   tx: number,
   ty: number,
   factor: number,
-): void {
+): boolean {
   // The original 16.16 steps and translation are rounded once,
   // then divided towards zero for the selected level.
   const scale = UNIT * factor;
@@ -85,6 +86,8 @@ function sampleAxis(
   out[axis] = dx / UNIT;
   out[axis + 2] = dy / UNIT;
   out[axis + 4] = (origin + Math.min(dx, dy, 0) + reach) / UNIT;
+
+  return origin % UNIT === 0;
 }
 
 /** One horizontal span on each scanline. A scanline samples the top
@@ -246,7 +249,6 @@ export class DrawGrid {
   linear = false;
   translation = false;
   moved = false;
-  fullEdge = false;
   clearEdge = false;
 
   /** Keep at most a row of 8,192 pixels between draws. */
@@ -326,7 +328,6 @@ export class DrawGrid {
       m.ty = Math.trunc(m.ty);
     }
 
-    this.smooth = smooth;
     // Flash takes another level while a destination pixel spans at least two source pixels
     // on both axes and both dimensions halve exactly. Translation and coverage stay in place.
     let width = source.width;
@@ -369,8 +370,13 @@ export class DrawGrid {
     }
 
     const inverse = job.inverse;
-    sampleAxis(inverse, 0, m.d / det, -m.c / det, m.tx, m.ty, factor);
-    sampleAxis(inverse, 1, -m.b / det, m.a / det, m.tx, m.ty, factor);
+    const xWhole = sampleAxis(inverse, 0, m.d / det, -m.c / det, m.tx, m.ty, factor);
+    const yWhole = sampleAxis(inverse, 1, -m.b / det, m.a / det, m.tx, m.ty, factor);
+    // AIR takes whole rows when the source starts on a texel and
+    // the horizontal step is one pixel, even under vertical scaling.
+    const aligned =
+      xWhole && yWhole && Math.abs(inverse[0]) === 1 && inverse[1] === 0 && inverse[2] === 0;
+    this.smooth = smooth && !aligned;
 
     return inverse.every(Number.isFinite) ? bounds : null;
   }
@@ -388,7 +394,7 @@ export class DrawGrid {
 
     // A smoothing Bitmap reduced on both axes with transparency
     // supplies the edge's alpha itself.
-    this.fullEdge =
+    const fullEdge =
       straight &&
       (border !== "filled" ||
         (snapping !== undefined &&
@@ -399,21 +405,15 @@ export class DrawGrid {
           m.d > 0 &&
           m.d < 1));
 
-    // With no antialiasing of the outline AIR samples the bounding
-    // rectangle. It can contain a column or row even when both edges
-    // round to the same subpixel.
-    if (this.fullEdge) {
-      const { bounds, job } = this;
-      const { corners, samples } = job;
-      if (corners[0] === corners[2]) {
-        corners[0] = corners[6] = bounds.x * samples;
-        corners[2] = corners[4] = (bounds.x + bounds.width) * samples;
-      }
-
-      if (corners[1] === corners[7]) {
-        corners[1] = corners[3] = bounds.y * samples;
-        corners[5] = corners[7] = (bounds.y + bounds.height) * samples;
-      }
+    // AIR snaps a border without antialiasing to whole pixels.
+    // Round the endpoints in drawing order. A reflection can make
+    // this rectangle smaller or even empty.
+    if (fullEdge) {
+      const { corners, samples } = this.job;
+      corners[0] = corners[6] = Math.floor(corners[0] / samples) * samples;
+      corners[1] = corners[3] = Math.floor(corners[1] / samples) * samples;
+      corners[2] = corners[4] = Math.ceil(corners[2] / samples) * samples;
+      corners[5] = corners[7] = Math.ceil(corners[5] / samples) * samples;
     }
   }
 

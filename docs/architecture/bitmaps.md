@@ -244,20 +244,27 @@ per-pixel coverage or clamp checks.
 
 The inverse uses 16.16 steps. For each axis, offset the first sample by
 half the length of its step vector and account for a reversed direction.
+An unturned draw with an integral inverse origin and a horizontal step
+of one texel in either direction uses nearest samples even if the image
+stretches or shrinks vertically.
 A `Bitmap` brings its own `pixelSnapping` and `smoothing`. With automatic
 snapping a near-unit translation can land on whole pixels. With
 `never` the outline can retain a partial edge even when the image
 itself samples whole pixels. A `Bitmap` of up to 262,144 pixels can
 cache a clear-border test on its data. A plain move skips the test.
 A blend or tint can trigger it. A later write preserves the decision
-and a clone gets a fresh test.
+and a clone gets a fresh test. Without outline antialiasing a straight
+draw rounds its first corner down and its last one up. Under reflection
+this can shrink the rectangle to nothing.
 
 When an opaque source holds reduced alpha, a blend or translucent tint
 uses the stored value. A blend treats an opaque destination as having
 alpha 255 even after an earlier mask lowered it. A normal draw of a
 `Bitmap` moved by whole pixels between opaque stores copies all four
 bytes. For its `BitmapData` drawn directly, this holds when the two
-whole images coincide.
+whole images coincide. With only some scanlines covered, an erase
+that clears a pixel restores opaque alpha when each covered scanline
+spans the pixel. A horizontal cut instead leaves the previous alpha.
 
 From SWF 15 on, and for a `Bitmap` even earlier, a reduction can use
 halved images while both dimensions divide evenly and both rows and
