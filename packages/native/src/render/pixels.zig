@@ -780,7 +780,8 @@ fn noiseByte(fractal: bool, n: f64) u32 {
 
 /// perlinNoise's rows: each pixel's channels a turbulence, one of the
 /// generator's four for each channel asked for in turn, a channel left out
-/// its least and alpha opaque, written as they come, not premultiplied.
+/// its least and alpha opaque. Cap each colour at alpha. getPixel32
+/// hides the difference from an uncapped channel, but threshold sees it.
 pub fn perlin(pixels: []u32, p: *const PerlinParams, lattice: []const i32, gradients: []const f64, offsets: []const f64) void {
     const n: Noise = .{ .lattice = lattice, .gradients = gradients };
     const fractal = p.fractal != 0;
@@ -806,7 +807,10 @@ pub fn perlin(pixels: []u32, p: *const PerlinParams, lattice: []const i32, gradi
             }
 
             const a: u32 = if (p.transparent != 0) noiseByte(fractal, v[3]) else 255;
-            pixels[row * p.w + col] = (a << 24) | (noiseByte(fractal, v[0]) << 16) | (noiseByte(fractal, v[1]) << 8) | noiseByte(fractal, v[2]);
+            const r = @min(a, noiseByte(fractal, v[0]));
+            const g = @min(a, noiseByte(fractal, v[1]));
+            const b = @min(a, noiseByte(fractal, v[2]));
+            pixels[row * p.w + col] = (a << 24) | (r << 16) | (g << 8) | b;
         }
     }
 }

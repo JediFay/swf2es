@@ -238,9 +238,9 @@ export function comparePixels(left: BitmapStore, right: BitmapStore): Uint32Arra
 
 /**
  * perlinNoise: each pixel's channels from turbulence.ts, a channel left
- * out its least, alpha left out opaque, written as they come, not
- * premultiplied, as Flash writes them (Ruffle's operations.rs, whose
- * conversion to a byte is Flash's). A channel's noise is drawn from the
+ * out its least, alpha left out opaque. Each colour is capped at alpha
+ * after conversion to a byte (Ruffle's operations.rs for the conversion,
+ * adl's threshold for the stored bits). A channel's noise is drawn from the
  * next of the generator's four only for the channels asked for.
  */
 export function perlinNoise(

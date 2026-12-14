@@ -449,6 +449,22 @@ test("noise draws the reference's sequence, across bands too", () => {
   }
 });
 
+test("perlinNoise stores colours capped at alpha, including when a later operation reads raw bits", () => {
+  const b = new BitmapStore(17, 7, true, 0);
+  perlinNoise(b, [1.65, 1.25], [[0, 0]], 73049, false, true, 15, false);
+  // In adl getPixel32 gives white for the third pixel either way, but
+  // threshold under a one-bit mask reveals the stored channel values.
+  assert.equal(b.getPixel32(2, 0), 0x5fffffff);
+  assert.equal(b.pixels[2], 0x5f5f5f5f);
+  assert.equal(b.pixels[1], 0xb88f96ab);
+  let hash = 0x811c9dc5;
+  for (const p of b.pixels) {
+    hash = Math.imul(hash ^ p, 0x01000193);
+  }
+
+  assert.equal(hash >>> 0, 0xc93eb7ca);
+});
+
 test("perlinNoise draws the reference's noise, stitched or not, across bands too", () => {
   const kernel = bitmapKernel();
   assert.ok(kernel);

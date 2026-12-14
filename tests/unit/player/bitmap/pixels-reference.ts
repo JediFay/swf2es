@@ -310,9 +310,9 @@ export function paletteMapReference(
 
 /**
  * perlinNoise: each pixel's channels from turbulence.ts, a channel left
- * out its least, alpha left out opaque, written as they come, not
- * premultiplied, as Flash writes them (Ruffle's operations.rs, whose
- * conversion to a byte is Flash's). A channel's noise is drawn from the
+ * out its least, alpha left out opaque. Each colour is capped at alpha
+ * after conversion to a byte (Ruffle's operations.rs for the conversion,
+ * adl's threshold for the stored bits). A channel's noise is drawn from the
  * next of the generator's four only for the channels asked for.
  */
 export function perlinNoiseReference(
@@ -358,7 +358,11 @@ export function perlinNoiseReference(
 
       const a = store.transparent ? byte(noise[3]) : 255;
       store.pixels[y * width + x] =
-        ((a << 24) | (byte(noise[0]) << 16) | (byte(noise[1]) << 8) | byte(noise[2])) >>> 0;
+        ((a << 24) |
+          (Math.min(a, byte(noise[0])) << 16) |
+          (Math.min(a, byte(noise[1])) << 8) |
+          Math.min(a, byte(noise[2]))) >>>
+        0;
     }
   }
 
