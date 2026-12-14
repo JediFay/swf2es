@@ -1,36 +1,24 @@
 ---
-// The home page: its hero (components/home/Hero.astro, Starlight's hero overridden), then a
-// frame of chapters with a rail beside them, the close, and the site's footer. Every figure
-// on it comes from the repository as the site builds: the release from
-// packages/swf2es/package.json, the compatibility figures from the baselines
-// (compatibility.ts), and the times against Flash from docs/benchmarks.md (benchmarks.ts).
+// The home page: its hero (components/home/Hero.astro, Starlight's hero overridden), then one
+// column of sections, the close and the site's footer. Every figure on it comes from the
+// repository as the site builds: the release from packages/swf2es/package.json, the
+// compatibility figures from the baselines (compatibility.ts), and the times against Flash
+// from docs/benchmarks.md (benchmarks.ts).
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import Closing from "../components/home/Closing.astro";
-import Demo from "../components/home/Demo.astro";
 import Features from "../components/home/Features.astro";
 import Pipeline from "../components/home/Pipeline.astro";
 import Race from "../components/home/Race.astro";
-import Rail from "../components/home/Rail.astro";
 import Standing from "../components/home/Standing.astro";
 import Usage from "../components/home/Usage.astro";
-import { base, guide } from "../site.ts";
+import { base } from "../site.ts";
 import "../styles/home.css";
 
-const chapters = [
-  { id: "plays", label: "What it plays" },
-  { id: "demo", label: "See it run" },
-  { id: "usage", label: "On your page" },
-  { id: "pipeline", label: "How it works" },
-  { id: "standing", label: "Compatibility" },
-  { id: "speed", label: "Performance" },
-  { id: "start", label: "Get started" },
-];
-
-const headline = "Flash, compiled<br>to JavaScript";
+const headline = "Flash, compiled<br>to <span>JavaScript</span>";
 const tagline =
   "Play SWF files in the browser, ActionScript 1, 2 and 3 alike, with no plug-in. A SWF you open is read in your browser, never uploaded.";
 // The tab names the site once, with the hero's headline, not Starlight's "swf2es | swf2es".
-const tab = `swf2es: ${headline.replace(/<br\s*\/?>/g, " ")}`;
+const tab = `swf2es: ${headline.replace(/<br\s*\/?>/g, " ").replace(/<[^>]+>/g, "")}`;
 ---
 
 <StarlightPage
@@ -52,23 +40,16 @@ const tab = `swf2es: ${headline.replace(/<br\s*\/?>/g, " ")}`;
     hero: {
       title: headline,
       tagline,
-      actions: [
-        { text: "Read the guide", link: guide, variant: "minimal" },
-        { text: "Play a SWF", link: `${base}play/`, variant: "primary" },
-      ],
+      actions: [{ text: "Play a SWF", link: `${base}play/`, variant: "primary" }],
     },
   }}
 >
-  <div class="home-frame">
-    <Rail chapters={chapters} />
-    <div class="chapters">
-      <Features />
-      <Demo />
-      <Usage />
-      <Pipeline />
-      <Standing />
-      <Race />
-    </div>
+  <div class="home-main">
+    <Features />
+    <Usage />
+    <Pipeline />
+    <Standing />
+    <Race />
+    <Closing />
   </div>
-  <Closing />
 </StarlightPage>

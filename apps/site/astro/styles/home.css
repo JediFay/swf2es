@@ -1,16 +1,15 @@
 /*
- * The home page's look: under the hero, a frame of hairlines with a rail of its chapters at the
- * left, each chapter opened by a heading in two tones, then rows, grids and cells. Its colours
- * are the site's tokens (site.css), so it follows the theme, with the logo's blue for swf2es and
- * a grey for Flash.
+ * The home page's look: one column of sections under the hero, each opened by a small mono
+ * label in the accent, a large heading and a lead, then code windows, rows on hairlines, big
+ * figures and bars. Its colours are the site's tokens (site.css), so it follows the theme.
  */
 
 /* A layer of its own: above Starlight's, under the sections' own scoped rules. */
 @layer swf2es.home {
   :root {
-    --home-radius: 0.5rem;
-    --home-rail: 13rem;
-    --home-pad: clamp(1rem, 3.5vw, 2.5rem);
+    --home-width: 75rem;
+    --home-pad: clamp(1.25rem, 4vw, 2rem);
+    --home-gap: clamp(6rem, 12vw, 10rem);
   }
 
   .home {
@@ -20,167 +19,185 @@
   }
 
   /* Under the sections' own rules, which :where() leaves the more specific. */
-  .home :where(h2, h3, p, ol, ul, dl, dd, figure) {
+  .home :where(h1, h2, h3, p, ol, ul, dl, dd, figure, pre) {
     margin: 0;
   }
 
-  .home :where(h2, h3, strong, dt) {
+  .home :where(h1, h2, h3, strong, dt) {
     color: var(--swf2es-text);
   }
 
-  .home code {
+  .home a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .home code,
+  .home pre {
     font-family: var(--__sl-font-mono);
   }
 
   .home a:focus-visible,
-  .home button:focus-visible {
+  .home button:focus-visible,
+  .home label:focus-within {
     outline: 2px solid var(--swf2es-link);
     outline-offset: 2px;
   }
 
-  /* The frame: the rail and the chapters side by side between two hairlines. */
-  .home-frame {
-    display: grid;
-    max-width: 80rem;
-    grid-template-columns: var(--home-rail) minmax(0, 1fr);
+  /* The column every section sits in. */
+  .home-main {
+    max-width: var(--home-width);
     margin: 0 auto;
-    border-inline: 1px solid var(--swf2es-line);
+    padding: 0 var(--home-pad);
   }
 
-  .home-frame a {
-    color: inherit;
+  .home-section {
+    padding-top: var(--home-gap);
+    scroll-margin-top: var(--sl-nav-height);
   }
 
-  .chapters {
-    min-width: 0;
-    border-inline-start: 1px solid var(--swf2es-line);
+  /* A section's opening: its label, its heading, and a lead beside or under it. */
+  .eyebrow {
+    display: block;
+    color: var(--swf2es-brand);
+    font: 500 0.8125rem var(--__sl-font-mono);
   }
 
-  .chapter {
-    border-bottom: 1px solid var(--swf2es-line);
+  .home h2.title {
+    margin-top: 0.875rem;
+    font-size: clamp(2.25rem, 4.6vw, 3.25rem);
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1.04;
   }
 
-  .chapter:last-child {
-    border-bottom: 0;
+  .head-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1.25rem 4rem;
   }
 
-  /* A chapter's opening: what it says in the text's colour, the rest of the sentence muted. */
-  .intro {
-    padding: clamp(3.5rem, 8vw, 6rem) var(--home-pad) clamp(2.5rem, 5vw, 3.5rem);
+  .head-row > div {
+    flex: 1 1 32rem;
   }
 
-  .intro h2 {
-    max-width: 46rem;
-    font-size: clamp(1.625rem, 3.2vw, 2.5rem);
-    font-weight: 500;
-    letter-spacing: -0.03em;
-    line-height: 1.15;
-  }
-
-  .intro h2 span {
-    color: var(--swf2es-faint);
-  }
-
-  .intro h2 code {
-    font-size: 0.85em;
-  }
-
-  .intro p {
-    max-width: 40rem;
-    margin-top: 1rem;
+  .head-row > p,
+  .home .lead {
+    color: var(--swf2es-muted);
     font-size: 1.0625rem;
+    line-height: 1.6;
   }
 
-  /* A row: a few words at the left, what they are about at the right. */
-  .row {
-    display: grid;
-    grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
-    align-items: start;
-    gap: 1.5rem clamp(2rem, 5vw, 4rem);
-    padding: clamp(2.5rem, 5vw, 3.5rem) var(--home-pad);
-    border-top: 1px solid var(--swf2es-line);
+  .head-row > p {
+    flex: 0 1 26rem;
   }
 
-  .row h3 {
-    font-size: 1.0625rem;
-    font-weight: 500;
-    letter-spacing: -0.01em;
-  }
-
-  .row p {
-    margin-top: 0.5rem;
-    font-size: 0.9375rem;
-  }
-
-  .row .label {
-    margin: 0;
-    color: var(--swf2es-faint);
-    font-size: 0.875rem;
-  }
-
-  /* A link on to more, quiet until the pointer is on it. */
-  .home-frame .more {
+  /* A link on to more, in the accent, its arrow leaning where it leads. */
+  .home .more {
     display: inline-flex;
     align-items: center;
-    gap: 0.25rem;
-    margin-top: 1rem;
-    color: var(--swf2es-faint);
-    font-size: 0.875rem;
-    text-decoration: none;
-    transition: color 0.15s ease;
+    gap: 0.5rem;
+    color: var(--swf2es-link);
+    font-size: 0.9375rem;
+    font-weight: 500;
   }
 
-  .home-frame .more::after {
-    content: "›";
+  .home .more svg {
     transition: translate 0.15s ease;
   }
 
-  .home-frame .more:hover {
-    color: var(--swf2es-link);
+  .home .more:hover svg {
+    translate: 0.2rem 0;
   }
 
-  .home-frame .more:hover::after {
-    translate: 0.15rem 0;
-  }
-
-  /* Cells side by side, split by hairlines. */
-  .cells {
-    display: grid;
-    grid-template-columns: repeat(var(--cells, 3), minmax(0, 1fr));
-    margin: 0;
-    padding: 0;
-    border-top: 1px solid var(--swf2es-line);
-    list-style: none;
-  }
-
-  .cells > * {
-    min-width: 0;
-    padding: 2rem var(--home-pad);
-  }
-
-  .cells > * + * {
-    border-inline-start: 1px solid var(--swf2es-line);
-  }
-
-  /* A figure over what it counts. */
-  .cells .figure {
-    display: block;
-    color: var(--swf2es-text);
-    font-size: clamp(2.25rem, 4.5vw, 3.25rem);
-    font-variant-numeric: tabular-nums;
+  /* Buttons: the main one solid in the logo's blue, the other outlined on the page's card. */
+  .home .button {
+    display: inline-flex;
+    height: 3rem;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0 1.375rem;
+    border: 1px solid var(--swf2es-button);
+    border-radius: 0.625rem;
+    background: var(--swf2es-button);
+    color: #fff;
+    font-size: 0.9375rem;
     font-weight: 500;
-    letter-spacing: -0.04em;
-    line-height: 1;
+    transition: opacity 0.15s ease;
   }
 
-  .cells .caption {
-    display: block;
-    margin-top: 0.75rem;
-    font-size: 0.875rem;
-    line-height: 1.5;
+  .home .button:hover {
+    opacity: 0.88;
   }
 
-  /* A thin bar, --fill of it in the logo's blue. */
+  .home .button.quiet {
+    border-color: var(--swf2es-line);
+    background: var(--swf2es-card);
+    color: var(--swf2es-text);
+  }
+
+  .home .button.quiet:hover {
+    border-color: var(--swf2es-muted);
+    opacity: 1;
+  }
+
+  /* A window: a title bar with three dots over code, on the code's own ground. */
+  .window {
+    overflow: hidden;
+    border: 1px solid var(--swf2es-line);
+    border-radius: 0.875rem;
+    background: var(--swf2es-code);
+  }
+
+  .window-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 2.5rem;
+    padding: 0 0.875rem;
+    border-bottom: 1px solid var(--swf2es-line);
+    color: var(--swf2es-muted);
+    font: 0.75rem var(--__sl-font-mono);
+  }
+
+  .window-bar .dot {
+    width: 0.5625rem;
+    height: 0.5625rem;
+    border-radius: 50%;
+    background: var(--swf2es-line);
+  }
+
+  .window-bar .name {
+    margin-inline-start: 0.5rem;
+  }
+
+  .window-bar .aside {
+    margin-inline-start: auto;
+  }
+
+  .window pre {
+    overflow-x: auto;
+    padding: 1.375rem 1.5rem;
+    background: none;
+    color: var(--swf2es-code-text);
+    font-size: 0.84375rem;
+    line-height: 1.8;
+  }
+
+  /* Code highlighted by Shiki (Astro's <Code>), each token with its colour for either theme. */
+  .window .astro-code,
+  .window .astro-code span {
+    color: var(--shiki-dark);
+  }
+
+  :root[data-theme="light"] .window .astro-code,
+  :root[data-theme="light"] .window .astro-code span {
+    color: var(--shiki-light);
+  }
+
+  /* A thin bar, --fill of it in the accent. */
   .bar {
     position: relative;
     display: block;
@@ -198,135 +215,10 @@
     content: "";
   }
 
-  /* Buttons: the main one solid, the rest outlined; on the hero's blue, white and outlined in white. */
-  .home .button {
-    display: inline-flex;
-    height: 2.5rem;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0 1.125rem;
-    border: 1px solid var(--swf2es-button);
-    border-radius: 0.5rem;
-    background: var(--swf2es-button);
-    color: #fff;
-    font-size: 0.875rem;
-    font-weight: 500;
-    text-decoration: none;
-    transition:
-      opacity 0.15s ease,
-      border-color 0.15s ease;
-  }
-
-  .home .button:hover {
-    opacity: 0.88;
-  }
-
-  .home .button.quiet {
-    border-color: var(--swf2es-border);
-    background: transparent;
-    color: var(--swf2es-text);
-  }
-
-  .home .button.quiet:hover {
-    border-color: var(--swf2es-muted);
-    opacity: 1;
-  }
-
-  .home :is(.hero, .closing) .button {
-    border-color: #fff;
-    background: #fff;
-    color: var(--swf2es-ink);
-  }
-
-  .home :is(.hero, .closing) .button.quiet {
-    border-color: rgb(255 255 255 / 0.5);
-    background: transparent;
-    color: #fff;
-  }
-
-  .home :is(.hero, .closing) .button.quiet:hover {
-    border-color: #fff;
-  }
-
-  .home :is(.hero, .closing) :is(a, button):focus-visible {
-    outline-color: #fff;
-  }
-
-  /* A window: a title bar over code or the demo, outlined. */
-  .home-frame .window {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    overflow: hidden;
-    border: 1px solid var(--swf2es-border);
-    border-radius: var(--home-radius);
-    background: var(--swf2es-bg);
-  }
-
-  .home-frame .window-bar {
-    display: flex;
-    align-items: center;
-    gap: 0.625rem;
-    padding: 0.5rem 0.875rem;
-    border-bottom: 1px solid var(--swf2es-line);
-    color: var(--swf2es-faint);
-    font-family: var(--__sl-font-mono);
-    font-size: 0.75rem;
-  }
-
-  .home-frame .window-bar .status {
-    margin-inline-start: auto;
-  }
-
-  /*
-   * On a phone the words of the hero and the close fill the width, where the ribbons pass:
-   * a glow of the blue behind them keeps white text on blue rather than on white dots.
-   */
-  @media (max-width: 40rem) {
-    :is(.hero, .closing) .copy::before {
-      position: absolute;
-      z-index: -1;
-      inset: -2rem -1rem;
-      background: radial-gradient(closest-side, var(--swf2es-ink) 60%, transparent);
-      content: "";
-    }
-  }
-
-  @media (max-width: 64rem) {
-    .home-frame {
-      grid-template-columns: minmax(0, 1fr);
-      border-inline: 0;
-    }
-
-    .chapters {
-      border-inline-start: 0;
-    }
-
-    .row {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-
-  @media (max-width: 50rem) {
-    .cells {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .cells > * + * {
-      border-inline-start: 0;
-      border-top: 1px solid var(--swf2es-line);
-    }
-  }
-
   @media (prefers-reduced-motion: reduce) {
-    .home-frame .more,
-    .home-frame .more::after,
-    .home .button {
+    .home .button,
+    .home .more svg {
       transition: none;
-    }
-
-    .home-frame .more:hover::after {
-      translate: none;
     }
   }
 }

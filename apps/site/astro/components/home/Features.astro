@@ -1,131 +1,364 @@
 ---
-// What swf2es plays, in groups: each group's name at the left, its parts in two columns
-// beside it.
-const groups = [
+// What swf2es plays: the ActionScript it compiles beside the Bounce demo in a window, over the
+// code of it that draws each ball, then what the player draws and does, a part to a cell on
+// hairlines. The SWF plays from the browser build the player page plays with
+// (player/swf2es.js), which loads only once its button is pressed.
+import { Code } from "astro:components";
+import bounceSource from "../../../demos/Bounce.as?raw";
+import { base } from "../../site.ts";
+
+const checks = [
   {
-    name: "ActionScript",
-    parts: [
-      {
-        title: "ActionScript 3",
-        text: "Compiled to JavaScript as the SWF loads, so the browser's JIT runs it. Checked against avmshell on Tamarin's tests.",
-      },
-      {
-        title: "ActionScript 1 and 2",
-        text: "Compiled to JavaScript the same way, with AVM1's timelines, clips, buttons, text fields and loads. Checked against Flash Player on Ruffle's AVM1 tests.",
-      },
-      {
-        title: "Ahead of time",
-        text: "The swf2es command compiles a SWF before you ship it, to the same code the browser would make.",
-      },
-      {
-        title: "Your files stay with you",
-        text: "Open or drop a SWF on the player and it is read in your browser. Nothing is uploaded.",
-      },
-    ],
+    title: "ActionScript 3",
+    text: "compiled as the SWF loads, checked against avmshell on Tamarin's tests",
   },
   {
-    name: "The player",
-    parts: [
-      {
-        title: "Display list and timeline",
-        text: "Shapes, morphs, masks and frames, drawn by a WebGL 2 renderer of its own.",
-      },
-      {
-        title: "Text and bitmaps",
-        text: "Text fields in device and embedded fonts, and BitmapData with its filters.",
-      },
-      {
-        title: "Filters and blend modes",
-        text: "Blurs, glows, shadows and the rest, with Flash's blend modes and Pixel Bender.",
-      },
-      {
-        title: "Sound and input",
-        text: "MP3 and the sound APIs, the keyboard and the mouse.",
-      },
-    ],
+    title: "ActionScript 1 and 2",
+    text: "timelines, clips, buttons and text fields, checked on Ruffle's AVM1 tests",
+  },
+  { title: "Ahead of time", text: "the swf2es command makes the same code before you ship" },
+  { title: "Your files stay with you", text: "a SWF is read in your browser, never uploaded" },
+];
+
+/**
+ * The function in demos/Bounce.as that draws a ball, as far as its blend mode, read as the site
+ * builds, so the code shown is the code that plays: its gradient, circle, glow and blending.
+ */
+const excerpt = (() => {
+  const lines = bounceSource.split("\n");
+  const from = lines.findIndex((line) => line.includes("function addBall("));
+  const to = lines.findIndex((line, i) => i > from && line.includes("blendMode"));
+  if (from < 0 || to < 0) {
+    throw new Error("demos/Bounce.as no longer has the addBall the home page shows");
+  }
+
+  const indent = /^\s*/.exec(lines[from] ?? "")?.[0].length ?? 0;
+  return [...lines.slice(from, to + 1), `${" ".repeat(indent + 2)}// …`, `${" ".repeat(indent)}}`]
+    .map((line) => line.slice(indent))
+    .join("\n");
+})();
+
+// Each with a stroke icon: what it draws in two lines of the grid.
+const parts = [
+  {
+    title: "Display list and timeline",
+    text: "Shapes, morphs, masks and frames, drawn by a WebGL 2 renderer of its own.",
+    icon: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
   },
   {
-    name: "Beyond the stage",
-    parts: [
-      {
-        title: "Workers",
-        text: "Flash Workers on threads of their own, sharing memory and Mutexes.",
-      },
-      {
-        title: "ExternalInterface",
-        text: "Calls both ways between the SWF and the page's JavaScript.",
-      },
-      {
-        title: "Stage3D",
-        text: "Context3D and AGAL on WebGL, ATF textures included.",
-      },
-      {
-        title: "The desktop",
-        text: "A SWF in a window of its own, with sockets and files.",
-      },
-    ],
+    title: "Text and bitmaps",
+    text: "Text fields in device and embedded fonts, and BitmapData with its filters.",
+    icon: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>',
+  },
+  {
+    title: "Filters and blend modes",
+    text: "Blurs, glows, shadows and the rest, with Flash's blend modes and Pixel Bender.",
+    icon: '<circle cx="9" cy="9" r="6"/><circle cx="15" cy="15" r="6"/>',
+  },
+  {
+    title: "Sound and input",
+    text: "MP3 and the sound APIs, the keyboard and the mouse.",
+    icon: '<path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+  },
+  {
+    title: "Workers",
+    text: "Flash Workers on threads of their own, sharing memory and Mutexes.",
+    icon: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/>',
+  },
+  {
+    title: "ExternalInterface",
+    text: "Calls both ways between the SWF and the page's JavaScript.",
+    icon: '<path d="M7 7h10v10M7 17 17 7"/>',
+  },
+  {
+    title: "Stage3D",
+    text: "Context3D and AGAL on WebGL, ATF textures included.",
+    icon: '<path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/>',
+  },
+  {
+    title: "The desktop",
+    text: "A SWF in a window of its own, with sockets and files.",
+    icon: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
   },
 ];
 ---
 
-<section id="plays" class="chapter">
-  <div class="intro">
-    <h2>
-      Flash, running again.
-      <span
-        >ActionScript 1, 2 and 3 compiled to JavaScript, with Flash Player's APIs on top, each
-        checked against Flash.</span
-      >
-    </h2>
+<section id="plays" class="home-section">
+  <div class="split">
+    <div class="words">
+      <span class="eyebrow">What it plays</span>
+      <h2 class="title">Flash, running again.</h2>
+      <p class="lead">
+        ActionScript 1, 2 and 3 compiled to JavaScript, with Flash Player's APIs on top, each
+        checked against Flash.
+      </p>
+      <ul class="checks">
+        {
+          checks.map((check) => (
+            <li>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path d="M5 12.5l4.5 4.5L19 7" />
+              </svg>
+              <span>
+                <strong>{check.title}</strong> {check.text}
+              </span>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+
+    <figure class="window demo">
+      <div class="window-bar">
+        <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+        <span class="name">Bounce.as</span>
+        <span class="aside status" role="status">ActionScript 3</span>
+      </div>
+      <div class="stage" data-player={`${base}player/swf2es.js`} data-swf={`${base}demos/bounce.swf`}>
+        <button type="button" class="start">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="M4 2.5v11l9-5.5z" fill="currentColor"></path>
+          </svg>
+          Play it here
+        </button>
+      </div>
+      <Code
+        code={excerpt}
+        lang="actionscript-3"
+        themes={{ light: "github-light", dark: "github-dark" }}
+        defaultColor={false}
+      />
+      <figcaption>
+        Bounce.as
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+          <path d="M5 12h14M13 6l6 6-6 6" />
+        </svg>
+        <span>JavaScript, run by the browser's JIT</span>
+        <a href={`${base}play/?swf=demos%2Fbounce.swf`}>Click to add balls, or open it in the player</a>
+      </figcaption>
+    </figure>
   </div>
 
-  {
-    groups.map((group) => (
-      <div class="row">
-        <p class="label">{group.name}</p>
-        <dl>
-          {group.parts.map((part) => (
-            <div>
-              <dt>{part.title}</dt>
-              <dd>{part.text}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    ))
-  }
+  <ul class="parts">
+    {
+      parts.map((part) => (
+        <li>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" set:html={part.icon} />
+          <h3>{part.title}</h3>
+          <p>{part.text}</p>
+        </li>
+      ))
+    }
+  </ul>
 </section>
 
+<script>
+  const stage = document.querySelector<HTMLElement>("#plays .stage");
+  const status = document.querySelector<HTMLElement>("#plays .status");
+  const button = stage?.querySelector("button");
+  let started = false;
+
+  /** Loads the browser build by a script tag, as a page that uses it from a CDN does. */
+  const load = (src: string): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.type = "module";
+      script.src = src;
+      script.addEventListener("load", () => resolve());
+      script.addEventListener("error", () => reject(new Error(`Could not load ${src}`)));
+      document.head.append(script);
+    });
+
+  const start = async (): Promise<void> => {
+    if (!stage || !status || !button || started) {
+      return;
+    }
+
+    started = true;
+    button.disabled = true;
+    status.textContent = "loading the player…";
+    try {
+      await load(stage.dataset.player ?? "");
+    } catch {
+      started = false;
+      button.disabled = false;
+      status.textContent = "the player did not load";
+      return;
+    }
+
+    const player = document.createElement("swf2es-player");
+    for (const [name, value] of Object.entries({
+      src: stage.dataset.swf ?? "",
+      width: "100%",
+      height: "100%",
+      scale: "showAll",
+      allowscriptaccess: "never",
+    })) {
+      player.setAttribute(name, value);
+    }
+    button.replaceWith(player);
+    status.textContent = "playing";
+  };
+
+  button?.addEventListener("click", () => void start());
+</script>
+
 <style>
-  .row {
-    grid-template-columns: minmax(0, 12rem) minmax(0, 1fr);
+  .split {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 3.5rem 4.5rem;
   }
 
-  dl {
+  .words {
+    flex: 1 1 26rem;
+    min-width: 0;
+  }
+
+  .lead {
+    max-width: 30rem;
+    margin-top: 1.25rem;
+  }
+
+  .checks {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+    margin-top: 2rem;
+    padding: 0;
+    list-style: none;
+    color: var(--swf2es-muted);
+  }
+
+  .checks li {
+    display: flex;
+    gap: 0.75rem;
+    align-items: flex-start;
+  }
+
+  .checks svg {
+    flex: none;
+    margin-top: 0.1875rem;
+    fill: none;
+    stroke: var(--swf2es-brand);
+    stroke-width: 2.2;
+    stroke-linecap: round;
+  }
+
+  .checks strong {
+    font-weight: 600;
+  }
+
+  .window {
+    flex: 1 1 30rem;
+    min-width: 0;
+  }
+
+  figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.875rem 1.5rem;
+    border-top: 1px solid var(--swf2es-line);
+    color: var(--swf2es-muted);
+    font: 0.75rem var(--__sl-font-mono);
+  }
+
+  figcaption svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+  }
+
+  figcaption span {
+    color: var(--swf2es-brand);
+  }
+
+  figcaption a {
+    margin-inline-start: auto;
+    color: var(--swf2es-muted);
+    font-family: var(--sl-font);
+  }
+
+  figcaption a:hover {
+    color: var(--swf2es-text);
+  }
+
+  /* The SWF's own stage, at its 480 by 320, on its own night blue in either theme. */
+  .stage {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 2rem clamp(2rem, 4vw, 3.5rem);
+    aspect-ratio: 3 / 2;
+    place-items: center;
+    border-bottom: 1px solid var(--swf2es-line);
+    background: #0c1321;
   }
 
-  dt {
-    font-size: 0.9375rem;
-    font-weight: 500;
-  }
-
-  dd {
-    margin-top: 0.375rem;
+  .start {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.625rem 1.125rem;
+    border: 1px solid rgb(255 255 255 / 0.3);
+    border-radius: 0.5rem;
+    background: none;
+    color: #fff;
+    font: inherit;
     font-size: 0.875rem;
-    line-height: 1.55;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .start:hover {
+    border-color: #fff;
+  }
+
+  .start:disabled {
+    cursor: progress;
+    opacity: 0.7;
+  }
+
+  .parts {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-top: 6rem;
+    padding: 0;
+    list-style: none;
+  }
+
+  .parts li {
+    padding: 1.75rem 1.75rem 2rem 0;
+    border-top: 1px solid var(--swf2es-line);
+  }
+
+  .parts svg {
+    fill: none;
+    stroke: var(--swf2es-brand);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  h3 {
+    margin: 1.125rem 0 0.5rem;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  .parts p {
+    font-size: 0.9375rem;
+    line-height: 1.6;
   }
 
   @media (max-width: 64rem) {
-    .row {
-      grid-template-columns: minmax(0, 1fr);
+    .parts {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
-  @media (max-width: 40rem) {
-    dl {
+  @media (max-width: 36rem) {
+    .parts {
       grid-template-columns: minmax(0, 1fr);
     }
   }
