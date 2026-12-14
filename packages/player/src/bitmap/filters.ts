@@ -100,7 +100,7 @@ const FAR = -(2 ** 23 + 256);
 const SKEW = -6.79e-9;
 
 /**
- * A shadow's or a bevel's offset, down: [x, y], unrounded. adl keeps each
+ * A shadow's or a bevel's offset, down: [x, y], rounded to 256ths. adl keeps each
  * part in 256ths in an int, so one of 2^23 - 1 or more wraps round and one
  * below FAR stops there, both at FAR (generateFilterRect's -8388866 past
  * a reach of 2), as Infinity does; its angle is off by SKEW, which this
@@ -120,12 +120,17 @@ function shadowOffset(f: Filter): [number, number] {
 
   const skew = Math.abs(d * SKEW) >= 1 / 512 ? SKEW : 0;
   const radians = ((f.angle || 0) * Math.PI) / 180 + skew;
-  // A part a whisker off whole is whole, as adl's 256ths have it: 3 at
-  // 180° is -3 across and 0 down, not 3.7e-16, which would read between rows.
+  // A half of a 256th goes to the even integer, including negative offsets.
   const part = (v: number) => {
-    const whole = Math.round(v);
-    return !(v < 2 ** 23 - 1 && v >= FAR) ? FAR : Math.abs(v - whole) < 1e-9 ? whole : v;
+    if (!(v < 2 ** 23 - 1 && v >= FAR)) {
+      return FAR;
+    }
+
+    const units = v * 256;
+    const nearest = Math.round(units);
+    return (units === nearest - 0.5 ? nearest & ~1 : nearest) / 256;
   };
+
   return [part(d * Math.cos(radians)), part(d * Math.sin(radians))];
 }
 
@@ -135,9 +140,8 @@ function shadowOffset(f: Filter): [number, number] {
  * and 6 × sin 30° is 3, not just under.
  */
 function offsetOf(f: Filter): [number, number] {
-  const whole = (v: number) => Math.floor(Math.round(v * 256) / 256);
   const [ox, oy] = shadowOffset(f);
-  return [whole(ox), whole(oy)];
+  return [Math.floor(ox), Math.floor(oy)];
 }
 
 /** Whether `f` is drawn within what it filters: an inner glow, shadow, bevel or gradient one. */
@@ -533,9 +537,10 @@ export function applyFilter(
       type: f.type,
       // An inner glow blurs what the source leaves.
       invert: glowing && f.inner,
+      bitmap: true,
       quality: f.quality,
-      blurX: f.blurX,
-      blurY: f.blurY,
+      blurX: blurBox(f.blurX),
+      blurY: blurBox(f.blurY),
       strength: f.strength,
       // What the kind does not have, 0, as the kernel takes only values the player's filters hold.
       alpha: glowing ? f.alpha : 0,

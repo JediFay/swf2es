@@ -219,7 +219,7 @@ pub fn merge(dst: [*]u32, src: [*]const u32, p: *const MergeParams) void {
 
 /// copyPixels' merge, a pixel premultiplied over another as Flash blends them: s + ((d * (256 -
 /// sa)) >> 8) a channel, at most 255, and d where s is clear.
-fn overOne(s: u32, d: u32) u32 {
+pub fn overOne(s: u32, d: u32) u32 {
     const sa = s >> 24;
     if (sa == 255) return s;
     if (sa == 0) return d;
@@ -254,7 +254,7 @@ fn scaleFour(px: Four, k: Pairs) Four {
 
 /// A clear source leaves the destination even if its colour is nonzero.
 /// Any colour above its alpha can overflow a byte, so add with saturation.
-fn overFour(s: Four, d: Four) Four {
+pub fn overFour(s: Four, d: Four) Four {
     const k = @as(Pairs, @splat(256)) - alphas(s);
     const under: Channels = @bitCast(scaleFour(d, k));
     const top: Channels = @bitCast(@select(u32, s < @as(Four, @splat(0x01000000)), @as(Four, @splat(0)), s));

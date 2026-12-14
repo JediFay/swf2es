@@ -9,6 +9,7 @@
 //! (glowReference). bitmap.zig wraps it for Wasm.
 const std = @import("std");
 const color = @import("color.zig");
+const blend = @import("pixels.zig");
 const premultiply = color.premultiply;
 const unmultiply = color.unmultiply;
 const toInt32 = color.toInt32;
@@ -39,7 +40,10 @@ pub const Flags = packed struct(u32) {
     type_outer: bool = false,
     /// The reads blur 255 less the alpha, as an inner glow blurs what the source leaves.
     invert: bool = false,
-    unused: u26 = 0,
+    /// BitmapData.applyFilter's runs and colour mask. The stage uses
+    /// the layer blend matched against the display renderer.
+    bitmap: bool = false,
+    unused: u25 = 0,
 };
 
 /// A block of the source whose alpha is blurred: rw × rh bytes at `alpha`,
@@ -285,8 +289,9 @@ fn runY(plane: []u8, pending: []u8, w: usize, h: usize, box: Box, sums: []i32) v
     @memcpy(tail[pending.len - split ..], pending[0..split]);
 }
 
-/// The blur's runs over `plane` (w × h): each quality's along x, then along y.
-fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, blur_y: f64, quality: u32) Error!void {
+/// Bitmap filters group the passes by axis. Truncation after
+/// each pass makes the order observable at quality two and up.
+fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, blur_y: f64, quality: u32, grouped: bool) Error!void {
     const bx = Box.of(blur_x);
     const by = Box.of(blur_y);
     if (quality == 0 or w == 0 or h == 0 or (bx == null and by == null)) return;
@@ -301,6 +306,16 @@ fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, bl
     const line = scratch[0..columns];
     const sums = scratch[columns..sums_end];
     const pending = std.mem.sliceAsBytes(scratch[sums_end..])[0..bytes];
+
+    if (grouped) {
+        if (bx) |b| {
+            for (0..quality) |_| runX(plane, w, h, b, line);
+        }
+        if (by) |b| {
+            for (0..quality) |_| runY(plane, pending, w, h, b, sums);
+        }
+        return;
+    }
 
     for (0..quality) |_| {
         if (bx) |b| runX(plane, w, h, b, line);
@@ -419,6 +434,111 @@ pub fn blurPixels(gpa: std.mem.Allocator, pixels: []u32, p: *const BlurParams, m
     }
 }
 
+/// BitmapData truncates three of the four products to 8.8 and uses the
+/// remaining weight for the top left. The forward read of a bevel uses
+/// the same four weights reflected about the centre, including the remainder.
+const Weights = struct {
+    tl: u16,
+    tr: u16,
+    bl: u16,
+    br: u16,
+
+    fn from(x: f64, y: f64, forward: bool) Weights {
+        const fx: u32 = @intFromFloat((x - @floor(x)) * 256);
+        const fy: u32 = @intFromFloat((y - @floor(y)) * 256);
+        var tl = (256 - fx) * (256 - fy) >> 8;
+        const tr = fx * (256 - fy) >> 8;
+        const bl = (256 - fx) * fy >> 8;
+        var br = fx * fy >> 8;
+        if (forward) {
+            br = 256 - tl - tr - bl;
+        } else {
+            tl = 256 - tr - bl - br;
+        }
+
+        return .{ .tl = @intCast(tl), .tr = @intCast(tr), .bl = @intCast(bl), .br = @intCast(br) };
+    }
+
+    inline fn sample(b: Weights, tl: u16, tr: u16, bl: u16, br: u16) u8 {
+        return @intCast((b.tl * tl + b.tr * tr + b.bl * bl + b.br * br) >> 8);
+    }
+
+    /// The weights add to 256, so even the sum fits in a 16-bit lane.
+    fn row(b: Weights, out: []u8, top: []const u8, bottom: []const u8) void {
+        const Eight = @Vector(8, u16);
+        const Bytes = @Vector(8, u8);
+        const unpack8 = struct {
+            inline fn read(p: []const u8) Eight {
+                const v: Bytes = p[0..8].*;
+                return @intCast(v);
+            }
+        }.read;
+        var i: usize = 0;
+        while (i + 8 <= out.len) : (i += 8) {
+            const a = @as(Eight, @splat(b.tl)) * unpack8(top[i..]) + @as(Eight, @splat(b.tr)) * unpack8(top[i + 1 ..]);
+            const c = @as(Eight, @splat(b.bl)) * unpack8(bottom[i..]) + @as(Eight, @splat(b.br)) * unpack8(bottom[i + 1 ..]);
+            out[i..][0..8].* = @as(Bytes, @truncate((a + c) >> @splat(8)));
+        }
+
+        while (i < out.len) : (i += 1) out[i] = b.sample(top[i], top[i + 1], bottom[i], bottom[i + 1]);
+    }
+};
+
+/// A whole-pixel move needs no column table or interpolation.
+fn wholeMove(plane: []const u8, w: usize, h: usize, first: i64, y0: i64, outside: u8, out: []u8, ow: usize, oh: usize) void {
+    const W: i64 = @intCast(w);
+    const H: i64 = @intCast(h);
+    const lo: usize = @intCast(std.math.clamp(-first, 0, @as(i64, @intCast(ow))));
+    const hi: usize = @intCast(std.math.clamp(W - first, @as(i64, @intCast(lo)), @as(i64, @intCast(ow))));
+    for (0..oh) |y| {
+        const row = out[y * ow ..][0..ow];
+        const sy = @as(i64, @intCast(y)) + y0;
+        if (sy < 0 or sy >= H) {
+            @memset(row, outside);
+            continue;
+        }
+
+        const line = plane[@intCast(sy * W)..][0..w];
+        @memset(row[0..lo], outside);
+        if (hi > lo) @memcpy(row[lo..hi], line[@intCast(first + @as(i64, @intCast(lo)))..][0 .. hi - lo]);
+        @memset(row[hi..], outside);
+    }
+}
+
+fn bitmapShift(plane: []const u8, r: Read, mv: Move, forward: bool, outside: u8, out: []u8, ow: usize, oh: usize) void {
+    const x0 = @as(i64, @intFromFloat(@floor(mv.x))) - r.x;
+    const y0 = @as(i64, @intFromFloat(@floor(mv.y))) - r.y;
+    if (mv.x == @floor(mv.x) and mv.y == @floor(mv.y)) {
+        return wholeMove(plane, r.rw, r.rh, x0, y0, outside, out, ow, oh);
+    }
+
+    const weights = Weights.from(mv.x, mv.y, forward);
+    const value = struct {
+        inline fn at(data: []const u8, area: Read, x: i64, y: i64, past: u8) u8 {
+            return if (x >= 0 and x < area.rw and y >= 0 and y < area.rh) data[@intCast(y * area.rw + x)] else past;
+        }
+    }.at;
+    for (0..oh) |dy| {
+        const sy = y0 + @as(i64, @intCast(dy));
+        const row = out[dy * ow ..][0..ow];
+        if (sy >= 0 and sy + 1 < r.rh and x0 >= 0 and x0 + @as(i64, @intCast(ow)) < r.rw) {
+            const start: usize = @intCast(sy * r.rw + x0);
+            weights.row(row, plane[start..], plane[start + r.rw ..]);
+            continue;
+        }
+
+        for (row, 0..) |*px, dx| {
+            const sx = x0 + @as(i64, @intCast(dx));
+            px.* = weights.sample(
+                value(plane, r, sx, sy, outside),
+                value(plane, r, sx + 1, sy, outside),
+                value(plane, r, sx, sy + 1, outside),
+                value(plane, r, sx + 1, sy + 1, outside),
+            );
+        }
+    }
+}
+
 /// `plane` (w × h) read at each pixel of its first ow × oh moved by (ox,
 /// oy), between pixels linearly with weights in 256ths, truncated; `outside`
 /// past it. The plane is cut from a block at (cx, cy) in it, which the
@@ -442,25 +562,10 @@ fn shifted(gpa: std.mem.Allocator, plane: []const u8, w: usize, h: usize, cx: i6
     // Moved by whole pixels, as a glow reads: rows copied, `outside` past the plane.
     if (oy == @floor(oy) and @abs(oy) < 1e15 and std.mem.allEqual(f64, fxs, 0)) {
         const y0: i64 = @as(i64, @intFromFloat(oy)) - cy;
-        for (0..oh) |y| {
-            const row = out[y * ow ..][0..ow];
-            const sy = @as(i64, @intCast(y)) + y0;
-            if (sy < 0 or sy >= H or ow == 0) {
-                @memset(row, outside);
-                continue;
-            }
-
-            const line = plane[@intCast(sy * W)..][0..w];
-            const first = xs[0];
-            const lo: usize = @intCast(std.math.clamp(-first, 0, @as(i64, @intCast(ow))));
-            const hi: usize = @intCast(std.math.clamp(W - first, @as(i64, @intCast(lo)), @as(i64, @intCast(ow))));
-            @memset(row[0..lo], outside);
-            if (hi > lo) @memcpy(row[lo..hi], line[@intCast(first + @as(i64, @intCast(lo)))..][0 .. hi - lo]);
-            @memset(row[hi..], outside);
-        }
-
+        if (ow != 0) wholeMove(plane, w, h, xs[0], y0, outside, out, ow, oh);
         return;
     }
+
     const value = struct {
         inline fn of(p: []const u8, pw: i64, ph: i64, x: i64, yy: i64, o2: u8) f64 {
             return float(if (x >= 0 and x < pw and yy >= 0 and yy < ph) p[@intCast(yy * pw + x)] else o2);
@@ -501,6 +606,85 @@ fn shifted(gpa: std.mem.Allocator, plane: []const u8, w: usize, h: usize, cx: i6
 /// JS's `(a << 24) | (r << 16) | (g << 8) | b`, each converted as JS converts.
 fn pack(a: f64, r: f64, g: f64, b: f64) u32 {
     return (int(a) << 24) | (int(r) << 16) | (int(g) << 8) | int(b);
+}
+
+/// Mask premultiplied bytes including alpha. A knockout applies two
+/// masks, with an observable round between them.
+fn maskPixel(pixel: u32, alpha: u32) u32 {
+    var word: u32 = 0;
+    inline for (.{ 24, 16, 8, 0 }) |shift| {
+        word |= ((((pixel >> shift) & 255) * alpha + 127) / 255) << shift;
+    }
+    return word;
+}
+
+/// Both sides use the same mask as a glow. Index the colour by the
+/// signed difference, with 255 for equal coverage.
+fn bitmapBevel(pixels: []u32, on: []const u8, back: []const u8, p: *const LayerParams) void {
+    const light = premultiply((int(round(p.highlight_alpha * 255)) << 24) | p.highlight_color);
+    const dark = premultiply((int(round(p.shadow_alpha * 255)) << 24) | p.shadow_color);
+    var shades: [511]u32 = undefined;
+    shades[255] = 0;
+    for (1..256) |i| {
+        const coverage: u32 = @intFromFloat(min(255, @floor(float(i) * p.strength)));
+        shades[255 + i] = maskPixel(light, coverage);
+        shades[255 - i] = maskPixel(dark, coverage);
+    }
+
+    for (pixels, on, back) |*px, o, b| {
+        const s = px.*;
+        const shade = shades[255 + @as(u32, o) - b];
+        if (p.flags.knockout) {
+            px.* = maskPixel(shade, if (p.flags.type_inner) s >> 24 else if (p.flags.type_outer) 255 - (s >> 24) else 255);
+        } else if (p.flags.type_inner) {
+            px.* = innerPixel(s, shade);
+        } else if (p.flags.type_outer) {
+            px.* = blend.overOne(s, shade);
+        } else {
+            px.* = blend.overOne(shade, s);
+        }
+    }
+}
+
+fn innerPixel(s: u32, shade: u32) u32 {
+    const mixed = blend.overOne(shade, unmultiply(s));
+    return premultiply((s & 0xff000000) | (mixed & 0xffffff));
+}
+
+/// BitmapData premultiplies the filter colour once before masking it
+/// with the blurred alpha. A normal outer glow then composites the
+/// source over that pixel with copyPixels' integer blend.
+fn bitmapGlow(pixels: []u32, moved: []const u8, p: *const LayerParams) void {
+    const ink = premultiply((int(round(p.alpha * 255)) << 24) | p.color);
+    var shades: [256]u32 = undefined;
+    for (&shades, 0..) |*shade, i| {
+        const coverage: u32 = @intFromFloat(min(255, @floor(float(i) * p.strength)));
+        shade.* = maskPixel(ink, coverage);
+    }
+
+    const hide = p.kind == .shadow and p.flags.hide_object;
+    if (!p.flags.inner and !hide and !p.flags.knockout) {
+        var i: usize = 0;
+        while (i + 4 <= pixels.len) : (i += 4) {
+            const values = moved[i..][0..4];
+            const glow_pixels: @Vector(4, u32) = .{ shades[values[0]], shades[values[1]], shades[values[2]], shades[values[3]] };
+            pixels[i..][0..4].* = blend.overFour(pixels[i..][0..4].*, glow_pixels);
+        }
+        for (pixels[i..], moved[i..]) |*px, v| px.* = blend.overOne(px.*, shades[v]);
+        return;
+    }
+
+    for (pixels, moved) |*px, v| {
+        const s = px.*;
+        const shade = shades[v];
+        if (p.flags.knockout or (hide and p.flags.inner)) {
+            px.* = maskPixel(shade, if (p.flags.inner) s >> 24 else 255 - (s >> 24));
+        } else if (hide) {
+            px.* = shade;
+        } else {
+            px.* = innerPixel(s, shade);
+        }
+    }
 }
 
 /// A glow or a shadow: the moved blur times strength (to 255) and alpha,
@@ -695,7 +879,7 @@ pub fn layer(gpa: std.mem.Allocator, pixels: []u32, reads: []const []u8, p: *con
         }
 
         const r = p.read[k];
-        try blur(gpa, plane, r.rw, r.rh, p.blur_x, p.blur_y, p.quality);
+        try blur(gpa, plane, r.rw, r.rh, p.blur_x, p.blur_y, p.quality, p.flags.bitmap);
     }
 
     var moved: [2][]u8 = .{ &.{}, &.{} };
@@ -704,14 +888,19 @@ pub fn layer(gpa: std.mem.Allocator, pixels: []u32, reads: []const []u8, p: *con
         const mv = p.move[k];
         const r = p.read[mv.read];
         moved[k] = try gpa.alloc(u8, n);
-        try shifted(gpa, reads[mv.read], r.rw, r.rh, r.x, r.y, mv.x, mv.y, if (p.flags.invert) 255 else 0, moved[k], p.w, p.h);
+        const past: u8 = if (p.flags.invert) 255 else 0;
+        if (p.flags.bitmap) {
+            bitmapShift(reads[mv.read], r, mv, p.moves == 2 and k == 0, past, moved[k], p.w, p.h);
+        } else {
+            try shifted(gpa, reads[mv.read], r.rw, r.rh, r.x, r.y, mv.x, mv.y, past, moved[k], p.w, p.h);
+        }
     }
 
     switch (p.kind) {
-        .bevel => bevel(pixels, moved[0], moved[1], p),
+        .bevel => if (p.flags.bitmap) bitmapBevel(pixels, moved[0], moved[1], p) else bevel(pixels, moved[0], moved[1], p),
         .gradient_bevel => gradientBevel(pixels, moved[0], moved[1], table, p),
         .gradient_glow => gradientGlow(pixels, moved[0], table, p),
-        else => glow(pixels, moved[0], p),
+        else => if (p.flags.bitmap) bitmapGlow(pixels, moved[0], p) else glow(pixels, moved[0], p),
     }
 }
 
@@ -752,7 +941,7 @@ test "stage blur retains the alternating single-channel runs" {
         var plane: [w * h]u8 = undefined;
         inline for (.{ 24, 16, 8, 0 }) |shift| {
             for (&plane, input) |*value, px| value.* = @truncate(px >> shift);
-            try blur(allocator, &plane, w, h, size, params.blur_y, params.quality);
+            try blur(allocator, &plane, w, h, size, params.blur_y, params.quality, false);
             for (plane, pixels) |value, px| try std.testing.expectEqual(value, @as(u8, @truncate(px >> shift)));
         }
     }

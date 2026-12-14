@@ -66,6 +66,8 @@ export interface LayerFilter {
   /** A bevel's or a gradient filter's: "inner", "outer" or "full". */
   type: string;
   invert: boolean;
+  /** Apply BitmapData's colour mask, leaving display filters at stage precision. */
+  bitmap?: boolean;
   quality: number;
   blurX: number;
   blurY: number;
@@ -114,6 +116,7 @@ const LAYER_HIDE_OBJECT = 4;
 const LAYER_TYPE_INNER = 8;
 const LAYER_TYPE_OUTER = 16;
 const LAYER_INVERT = 32;
+const LAYER_BITMAP = 64;
 /** blur.zig's LayerParams, and a gradient's table after it. */
 const LAYER_PARAMS = 192;
 const TABLE_BYTES = 1024;
@@ -971,7 +974,8 @@ export class BitmapKernel {
       (f.hideObject ? LAYER_HIDE_OBJECT : 0) |
       (f.type === "inner" ? LAYER_TYPE_INNER : 0) |
       (f.type === "outer" ? LAYER_TYPE_OUTER : 0) |
-      (f.invert ? LAYER_INVERT : 0);
+      (f.invert ? LAYER_INVERT : 0) |
+      (f.bitmap ? LAYER_BITMAP : 0);
     const result = new Uint32Array(area.width * area.height);
     return this.call((wasm) => {
       for (const t of parts) {

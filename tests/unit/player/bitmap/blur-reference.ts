@@ -30,7 +30,7 @@ const FAR = -(2 ** 23 + 256);
 const SKEW = -6.79e-9;
 
 /**
- * A shadow's or a bevel's offset, down: [x, y], unrounded. adl keeps each
+ * A shadow's or a bevel's offset, down: [x, y], rounded to 256ths. adl keeps each
  * part in 256ths in an int, so one of 2^23 - 1 or more wraps round and one
  * below FAR stops there, both at FAR (generateFilterRect's -8388866 past
  * a reach of 2), as Infinity does; its angle is off by SKEW, which this
@@ -50,12 +50,12 @@ function shadowOffset(f: Filter): [number, number] {
 
   const skew = Math.abs(d * SKEW) >= 1 / 512 ? SKEW : 0;
   const radians = ((f.angle || 0) * Math.PI) / 180 + skew;
-  // A part a whisker off whole is whole, as adl's 256ths have it: 3 at
-  // 180° is -3 across and 0 down, not 3.7e-16, which would read between rows.
   const part = (v: number) => {
-    const whole = Math.round(v);
-    return !(v < 2 ** 23 - 1 && v >= FAR) ? FAR : Math.abs(v - whole) < 1e-9 ? whole : v;
+    const n = Math.floor(v * 256);
+    const fixed = v * 256 - n === 0.5 ? n + (n & 1) : Math.round(v * 256);
+    return !(v < 2 ** 23 - 1 && v >= FAR) ? FAR : fixed / 256;
   };
+
   return [part(d * Math.cos(radians)), part(d * Math.sin(radians))];
 }
 
@@ -146,11 +146,26 @@ function run(
   }
 }
 
-/** The blur's runs: each quality's run along x, then along y. */
+function widthOf(v: number): number {
+  if (!(v > 1)) {
+    return 0;
+  }
+
+  if (v >= 64) {
+    return 2 * Math.floor((v - 1) / 2) + 1;
+  }
+
+  const scale = 2 ** (5 - Math.floor(Math.log2(v)));
+  return Math.floor(v * scale) / scale;
+}
+
 function blur(planes: Int32Array[], w: number, h: number, f: Filter): void {
   for (let q = 0; q < f.quality; q++) {
-    run(planes, w, h, f.blurX || 0, true);
-    run(planes, w, h, f.blurY || 0, false);
+    run(planes, w, h, widthOf(f.blurX), true);
+  }
+
+  for (let q = 0; q < f.quality; q++) {
+    run(planes, w, h, widthOf(f.blurY), false);
   }
 }
 
@@ -252,26 +267,26 @@ export function applyBlurFamily(
       }
     }
 
-    const widthOf = (n: number, side: number) => {
-      const v = clamp ? Math.min(n, side / 2) : n;
-      if (v <= 1) {
-        return 0;
-      }
-
-      if (v >= 64) {
-        return 2 * Math.floor((v - 1) / 2) + 1;
-      }
-
-      const scale = 2 ** (5 - Math.floor(Math.log2(v)));
-      return Math.floor(v * scale) / scale;
-    };
-
     for (let q = 0; q < f.quality; q++) {
-      run(planes, work.width, work.height, widthOf(bx, work.width), true, clamp);
+      run(
+        planes,
+        work.width,
+        work.height,
+        widthOf(clamp ? Math.min(bx, work.width / 2) : bx),
+        true,
+        clamp,
+      );
     }
 
     for (let q = 0; q < f.quality; q++) {
-      run(planes, work.width, work.height, widthOf(by, work.height), false, clamp);
+      run(
+        planes,
+        work.width,
+        work.height,
+        widthOf(clamp ? Math.min(by, work.height / 2) : by),
+        false,
+        clamp,
+      );
     }
 
     const result = new Uint32Array(work.width * work.height);
@@ -381,6 +396,7 @@ function alphasFrom(
   f: Filter,
   moves: readonly (readonly [number, number])[],
   invert = false,
+  forward = moves.length === 2,
 ): Int32Array[] {
   const kxs = moves.map(([dx]) => Math.floor(dx));
   const kys = moves.map(([, dy]) => Math.floor(dy));
@@ -389,7 +405,7 @@ function alphasFrom(
   const spanX = Math.max(...kxs) - x0;
   const spanY = Math.max(...kys) - y0;
   if (moves.length > 1 && (spanX > area.width || spanY > area.height)) {
-    return moves.map((move) => alphasFrom(source, area, f, [move], invert)[0]);
+    return moves.map((move, i) => alphasFrom(source, area, f, [move], invert, i === 0)[0]);
   }
 
   const [hx, hy] = blurHalo(f);
@@ -415,6 +431,7 @@ function alphasFrom(
       hx + (kxs[i] - x0) + (dx - kxs[i]),
       hy + (kys[i] - y0) + (dy - kys[i]),
       invert ? 255 : 0,
+      forward && i === 0,
       area.width,
       area.height,
     ),
@@ -447,6 +464,7 @@ function shifted(
   ox: number,
   oy: number,
   outside: number,
+  forward: boolean,
   ow = w,
   oh = h,
 ): Int32Array {
@@ -473,9 +491,23 @@ function shifted(
         continue;
       }
 
-      const top = value(x0, y0) * (1 - fx) + value(x0 + 1, y0) * fx;
-      const bottom = value(x0, y0 + 1) * (1 - fx) + value(x0 + 1, y0 + 1) * fx;
-      out[y * ow + x] = Math.floor(top * (1 - fy) + bottom * fy + 1e-7);
+      let tl = Math.floor((1 - fx) * (1 - fy) * 256);
+      const tr = Math.floor(fx * (1 - fy) * 256);
+      const bl = Math.floor((1 - fx) * fy * 256);
+      let br = Math.floor(fx * fy * 256);
+      const rest = 256 - tl - tr - bl - br;
+      if (forward) {
+        br += rest;
+      } else {
+        tl += rest;
+      }
+
+      out[y * ow + x] =
+        (value(x0, y0) * tl +
+          value(x0 + 1, y0) * tr +
+          value(x0, y0 + 1) * bl +
+          value(x0 + 1, y0 + 1) * br) >>>
+        8;
     }
   }
 
@@ -498,32 +530,15 @@ function bevel(
   back: Int32Array,
   f: Filter,
 ): void {
-  // Read as a shadow's. Off the axes adl reads about a 256th further out,
-  // which this does not: within 2 a channel there.
-  const channels = (c: number) => [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff];
-  const [hr, hg, hb] = channels(f.highlightColor);
-  const [sr, sg, sb] = channels(f.shadowColor);
-  const highlightAlpha = f.highlightAlpha;
-  const shadowAlpha = f.shadowAlpha;
-  const strength = f.strength;
+  const light = premultiply((Math.round(f.highlightAlpha * 255) << 24) | f.highlightColor);
+  const dark = premultiply((Math.round(f.shadowAlpha * 255) << 24) | f.shadowColor);
   const place = placer(f);
   for (let i = 0; i < result.length; i++) {
     const d = on[i] - back[i];
-    const lit = d > 0;
-    // Its alpha rounds, where a glow's truncates.
-    const la = Math.round(
-      Math.min(255, Math.floor(Math.abs(d) * strength)) * (lit ? highlightAlpha : shadowAlpha),
-    );
-    result[i] = place(
-      a[i],
-      r[i],
-      g[i],
-      b[i],
-      la,
-      Math.floor(((lit ? hr : sr) * la) / 255),
-      Math.floor(((lit ? hg : sg) * la) / 255),
-      Math.floor(((lit ? hb : sb) * la) / 255),
-    );
+    const ink = d > 0 ? light : dark;
+    const alpha = Math.min(255, Math.floor(Math.abs(d) * f.strength));
+    const mask = (shift: number) => Math.round((((ink >>> shift) & 255) * alpha) / 255);
+    result[i] = place(a[i], r[i], g[i], b[i], mask(24), mask(16), mask(8), mask(0));
   }
 }
 
@@ -658,63 +673,26 @@ function gradientBevel(
  * for a shadow; behind the source, or atop it for an inner one, or alone.
  */
 function glow(result: Uint32Array, [a, r, g, b]: Int32Array[], moved: Int32Array, f: Filter): void {
-  const shadow = f.kind === "dropShadow";
-  const cr = (f.color >> 16) & 0xff;
-  const cg = (f.color >> 8) & 0xff;
-  const cb = f.color & 0xff;
-  const hide = shadow && f.hideObject;
-  const round = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  const hide = f.kind === "dropShadow" && f.hideObject;
+  const ink = premultiply((Math.round(f.alpha * 255) << 24) | f.color);
+  const mask = (word: number, alpha: number) => {
+    const part = (n: number) => Math.round((((word >>> n) & 255) * alpha) / 255) << n;
+    return (part(24) | part(16) | part(8) | part(0)) >>> 0;
+  };
+
   for (let i = 0; i < result.length; i++) {
-    const blurA = moved[i];
-    const sa = a[i];
-    const raw = Math.round(Math.min(255, Math.floor(blurA * f.strength)) * f.alpha);
-    const ga = f.inner ? Math.round((raw * sa) / 255) : raw;
-
-    const gr = (cr * ga) / 255;
-    const gg = (cg * ga) / 255;
-    const gb = (cb * ga) / 255;
-    let oa: number;
-    let or: number;
-    let og: number;
-    let ob: number;
-    if (f.knockout && !f.inner) {
-      oa = (ga * (255 - sa)) / 255;
-      or = (gr * (255 - sa)) / 255;
-      og = (gg * (255 - sa)) / 255;
-      ob = (gb * (255 - sa)) / 255;
-    } else if (f.inner && !f.knockout && !hide) {
-      // Over the source's straight colour by the glow's own alpha, the glow's rounded and the
-      // source's in 256ths truncated; the source keeps its alpha, which then multiplies the
-      // colour back in (apply-filter-inner and inner-glow-transparent, fitted to adl's pixels).
-      const keep = 256 - raw;
-      const p = unmultiply(((sa << 24) | (r[i] << 16) | (g[i] << 8) | b[i]) >>> 0);
-      const mix = (c: number, shift: number) =>
-        Math.round((c * raw) / 255) + Math.floor((((p >>> shift) & 0xff) * keep) / 256);
-      result[i] = premultiply(
-        ((sa << 24) | (mix(cr, 16) << 16) | (mix(cg, 8) << 8) | mix(cb, 0)) >>> 0,
-      );
-      continue;
-    } else if (f.knockout || hide) {
-      // Knocked out inside, or a shadow drawn alone: the glow by itself.
-      oa = ga;
-      or = gr;
-      og = gg;
-      ob = gb;
+    const pixel = ((a[i] << 24) | (r[i] << 16) | (g[i] << 8) | b[i]) >>> 0;
+    const shade = mask(ink, Math.min(255, Math.floor(moved[i] * f.strength)));
+    if (f.knockout || (hide && f.inner)) {
+      result[i] = mask(shade, f.inner ? a[i] : 255 - a[i]);
+    } else if (hide) {
+      result[i] = shade;
+    } else if (f.inner) {
+      const colour = over(shade, unmultiply(pixel));
+      result[i] = premultiply((a[i] << 24) | (colour & 0xffffff));
     } else {
-      const behind = (255 - sa) / 255;
-      oa = sa + ga * behind;
-      or = r[i] + gr * behind;
-      og = g[i] + gg * behind;
-      ob = b[i] + gb * behind;
+      result[i] = over(pixel, shade);
     }
-
-    const ka = round(oa);
-    result[i] =
-      ((ka << 24) |
-        (Math.min(round(or), ka) << 16) |
-        (Math.min(round(og), ka) << 8) |
-        Math.min(round(ob), ka)) >>>
-      0;
   }
 }
 

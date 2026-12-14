@@ -100,6 +100,95 @@ test("a destination showing part of a filter's result shows what the whole resul
   }
 });
 
+test("AIR masks an already premultiplied shadow and rounds twice on knockout", () => {
+  const src = new BitmapStore(3, 1, true, 0);
+  src.setPixel32(0, 0, 0x10a363c1);
+  src.setPixel32(1, 0, 0x7fa363c1);
+  src.setPixel32(2, 0, 0xc9a363c1);
+  const dest = new BitmapStore(3, 1, true, 0);
+  const rect = { x: 0, y: 0, width: 3, height: 1 };
+
+  const output = (inner: boolean, knockout: boolean, hideObject: boolean) => {
+    applyFilter(dest, src, rect, 0, 0, {
+      ...filterDefaults("dropShadow"),
+      distance: 0,
+      blurX: 0,
+      blurY: 0,
+      color: 0x33ccff,
+      alpha: 140 / 255,
+      strength: 345 / 256,
+      inner,
+      knockout,
+      hideObject,
+    });
+    return [...dest.pixels];
+  };
+
+  assert.deepEqual(output(false, false, false), [0x1b0b0e17, 0xae5a568f, 0xe78666b6]);
+  assert.deepEqual(output(true, false, false), [0x10060a0e, 0x7f3d456c, 0xc9725b9f]);
+  assert.deepEqual(output(false, true, false), [0x0b02080b, 0x2f0a262f, 0x1e06181e]);
+  assert.deepEqual(output(true, true, false), [0x09020709, 0x2f09262f, 0x20061920]);
+  assert.deepEqual(output(false, false, true), [0x0c02090c, 0x5e134b5e, 0x8c1c708c]);
+  assert.deepEqual(output(true, false, true), [0x09020709, 0x2f09262f, 0x20061920]);
+});
+
+test("AIR gives the last 256ths of a shadow to one corner and mirrors a bevel's weights", () => {
+  const src = new BitmapStore(31, 17, true, 0);
+  const dest = new BitmapStore(31, 17, true, 0);
+  const rect = { x: 0, y: 0, width: 31, height: 17 };
+  src.setPixel32(0, 0, 0xffffffff);
+  const shadow = { ...filterDefaults("dropShadow"), blurX: 0, blurY: 0, hideObject: true };
+  applyFilter(dest, src, rect, 0, 0, shadow);
+  assert.deepEqual(
+    [64, 65, 95, 96].map((i) => dest.pixels[i] >>> 24),
+    [6, 35, 35, 176],
+  );
+
+  for (const [offset, alpha] of [
+    [100.5, 99],
+    [101.5, 101],
+  ]) {
+    applyFilter(dest, src, rect, 0, 0, { ...shadow, angle: 0, distance: offset / 256 });
+    assert.equal(dest.pixels[1] >>> 24, alpha);
+  }
+
+  for (let i = 0; i < 31 * 17; i++) {
+    src.setPixel32(i % 31, Math.floor(i / 31), ((i * 37 + 11) << 24) | 0x80eeca);
+  }
+
+  applyFilter(dest, src, rect, 0, 0, filterDefaults("bevel"));
+  assert.equal(dest.pixels[6 * 31 + 27], 0xd4519982);
+  applyFilter(dest, src, rect, 0, 0, {
+    ...filterDefaults("bevel"),
+    highlightColor: 0x33ccff,
+    highlightAlpha: 0.8,
+    shadowColor: 0xc79625,
+    shadowAlpha: 140 / 255,
+    strength: 345 / 256,
+  });
+  assert.equal(dest.pixels[12 * 31 + 5], 0x88467b65);
+});
+
+test("AIR blurs a glow horizontally twice before either vertical pass", () => {
+  const src = new BitmapStore(31, 17, true, 0xc0a363c1);
+  const dest = new BitmapStore(31, 17, true, 0);
+  const rect = { x: 0, y: 0, width: 31, height: 17 };
+  applyFilter(dest, src, rect, 0, 0, {
+    ...filterDefaults("glow"),
+    blurX: 4.2,
+    blurY: 5.3,
+    quality: 2,
+    color: 0x33ccff,
+    alpha: 0.8,
+    strength: 2,
+  });
+
+  assert.deepEqual(
+    [...dest.pixels.slice(0, 5)],
+    [0xdb8060ac, 0xe38267b4, 0xe8836bb9, 0xec836ebd, 0xed846fbe],
+  );
+});
+
 test("a blur filling its destination repeats that window's edges (AIR)", () => {
   const f = { ...filterDefaults("blur"), blurX: 7, blurY: 3.5, quality: 2 };
   const rect = { x: 0, y: 0, width: 40, height: 40 };
