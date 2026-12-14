@@ -352,12 +352,10 @@ export class BitmapStore {
     | ((store: BitmapStore, rect: PixelRect, pixel: number, before: number) => void)
     | null = null;
   private cpu: Uint32Array;
-  /**
-   * A new store's premultiplied colour until something needs its pixel array.
-   * A full fill can replace the colour and a single pixel can be read from it.
-   * Once the array is made, a caller may keep it across a fill.
-   */
+  /** A full fill can defer writing the pixels while no caller has their array. */
   private solid: number | null = null;
+  /** A caller could keep a view, even a subarray, through the next fill. */
+  private exposed = false;
   /**
    * Whether `cpu` is a library bitmap's pixels, which every store made of it
    * shares: copied before it is first written, so an atlas a SWF only reads
@@ -426,6 +424,7 @@ export class BitmapStore {
     source?: (keep: boolean) => Uint32Array,
   ) {
     if (shared) {
+      this.exposed = true;
       this.cpu = shared;
       this.shared = true;
       this.source = source ?? null;
@@ -442,18 +441,21 @@ export class BitmapStore {
   /** The pixels made of the one colour the store is, where they were not. */
   private made(): void {
     if (this.solid !== null) {
-      const pixels = new Uint32Array(this.width * this.height);
-      if (this.solid !== 0) {
-        pixels.fill(this.solid);
+      if (this.cpu.length === 0) {
+        this.cpu = new Uint32Array(this.width * this.height);
+        if (this.solid !== 0) {
+          this.cpu.fill(this.solid);
+        }
+      } else {
+        this.cpu.fill(this.solid);
       }
 
-      this.cpu = pixels;
       this.solid = null;
     }
   }
 
   /**
-   * The current premultiplied colour while the pixels are still unmade.
+   * The premultiplied colour while the whole store is one deferred fill.
    * A newer GPU copy takes precedence over that colour, even for a renderer
    * that has yet to make a texture of its own.
    */
@@ -468,9 +470,16 @@ export class BitmapStore {
    * pixels are copied first, as they may be written.
    */
   get pixels(): Uint32Array {
-    const pixels = this.readable;
+    const pixels = this.writable;
+    this.exposed = true;
+    return pixels;
+  }
+
+  private get writable(): Uint32Array {
+    const pixels = this.current;
     if (this.shared) {
       this.cpu = pixels.slice();
+      this.exposed = false;
       this.own();
     }
 
@@ -478,6 +487,7 @@ export class BitmapStore {
   }
 
   set pixels(pixels: Uint32Array) {
+    this.exposed = true;
     this.cpu = pixels;
     this.solid = null;
     this.gpuFill = null;
@@ -501,8 +511,13 @@ export class BitmapStore {
    * which may be the same, takes the one it writes first, so both are one array.
    */
   get readable(): Uint32Array {
+    this.exposed = true;
+    return this.current;
+  }
+
+  private get current(): Uint32Array {
     this.lastRead = this.version;
-    return this.read(true);
+    return this.gpuNewer || this.solid !== null || this.released ? this.read(true) : this.cpu;
   }
 
   /**
@@ -530,6 +545,7 @@ export class BitmapStore {
    * read of them, or a store made of them, keeps them.
    */
   get texels(): Uint32Array {
+    this.exposed = true;
     return this.read(false);
   }
 
@@ -550,8 +566,11 @@ export class BitmapStore {
     if (this.gpuFill !== null) {
       if (this.shared || this.cpu.length !== this.width * this.height) {
         this.solid = this.gpuFill;
+        this.cpu = NO_PIXELS;
+        this.exposed = false;
         this.own();
       } else {
+        this.solid = null;
         this.cpu.fill(this.gpuFill);
       }
 
@@ -565,6 +584,7 @@ export class BitmapStore {
     // are the library's still where they were shared.
     const read = copy.read();
     if (!(this.shared && read === this.cpu)) {
+      this.exposed = true;
       this.cpu = read;
       this.solid = null;
       this.own();
@@ -685,7 +705,7 @@ export class BitmapStore {
     return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   }
 
-  private pixelAt(x: number, y: number): number {
+  getPixel32(x: number, y: number): number {
     if (x < 0 || y < 0 || x >= this.width || y >= this.height) {
       return 0;
     }
@@ -693,14 +713,10 @@ export class BitmapStore {
     const solid = this.solidPixel;
     if (solid !== null) {
       this.lastRead = this.version;
-      return solid;
+      return this.unmultiplied(solid);
     }
 
-    return this.readable[y * this.width + x];
-  }
-
-  getPixel32(x: number, y: number): number {
-    return this.unmultiplied(this.pixelAt(x, y));
+    return this.unmultiplied(this.current[y * this.width + x]);
   }
 
   /**
@@ -709,7 +725,12 @@ export class BitmapStore {
    * them first, so that a channel above alpha spills into its neighbour.
    */
   avm1Pixel(x: number, y: number): number {
-    const p = this.pixelAt(x, y);
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) {
+      return 0;
+    }
+
+    this.lastRead = this.version;
+    const p = this.solidPixel ?? this.current[y * this.width + x];
     const a = p >>> 24;
     if (!this.transparent || a === 255) {
       return p;
@@ -766,7 +787,7 @@ export class BitmapStore {
     }
 
     const i = y * this.width + x;
-    this.pixels[i] = this.transparent ? premultipliedBits(argb, argb >>> 24) : argb | 0xff000000;
+    this.writable[i] = this.transparent ? premultipliedBits(argb, argb >>> 24) : argb | 0xff000000;
     this.changed();
   }
 
@@ -778,7 +799,7 @@ export class BitmapStore {
 
     // An opaque store's pixel is the colour at alpha 255; a transparent one's keeps its alpha,
     // which a premultiplied pixel holds as it is.
-    const pixels = this.pixels;
+    const pixels = this.writable;
     const i = y * this.width + x;
     pixels[i] = this.transparent ? premultipliedBits(rgb, pixels[i] >>> 24) : rgb | 0xff000000;
     this.changed();
@@ -793,11 +814,18 @@ export class BitmapStore {
     const pixel = this.premultiplied(argb);
     const before = this.version;
     const fullFill = c.width === this.width && c.height === this.height ? pixel : null;
-    if (fullFill !== null && this.solidPixel !== null) {
+    if (fullFill !== null && !this.gpuNewer && (!this.exposed || this.shared)) {
+      if (this.shared) {
+        // A full overwrite needs none of the library's pixels, even if released.
+        this.cpu = NO_PIXELS;
+        this.exposed = false;
+        this.own();
+      }
+
       this.solid = pixel;
       this.changed();
     } else if (!this.gpuNewer || !this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
-      const pixels = this.pixels;
+      const pixels = this.writable;
       const width = this.width;
       if (c.width === width) {
         // Rows as wide as the store follow one another: one range.

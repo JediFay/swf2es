@@ -997,6 +997,86 @@ test("a store of one colour makes its array only when it needs individual pixels
   }
 });
 
+test("full fills reuse private pixels and update every view once the array is exposed", () => {
+  const full = { x: 0, y: 0, width: 23, height: 17 };
+  const partial = { x: 2, y: 1, width: 4, height: 4 };
+  for (const transparent of [true, false]) {
+    for (const key of ["readable", "pixels", "texels"] as const) {
+      const store = new BitmapStore(23, 17, transparent, 0xffabbccd);
+      for (const color of [0, 0x7f102030, 0xff0000ff, 0]) {
+        store.setPixel(1, 0, 0x123456);
+        store.setPixel32(2, 0, 0x80ffaaff);
+        store.fillRect(partial, 0xffff0099);
+        store.getPixel32(1, 0);
+        store.fillRect(full, color);
+        const pixel = store.premultiplied(color);
+        assert.equal(store.solidPixel, pixel);
+        assert.equal(store.getPixel32(2, 0), store.unmultiplied(pixel));
+        store.setPixel32(1, 0, 0xff123456);
+        assert.equal(store.getPixel32(2, 2), store.unmultiplied(pixel));
+      }
+
+      const view = store[key].subarray(1, 9);
+      assert.equal(view[0], 0xff123456);
+      store.fillRect(full, 0x80ff0000);
+      assert.ok(view.every((p) => p === store.premultiplied(0x80ff0000)));
+      const replacement = new Uint32Array(23 * 17);
+      store.pixels = replacement;
+      store.fillRect(full, 0xff123456);
+      assert.ok(replacement.every((p) => p === 0xff123456));
+    }
+  }
+});
+
+test("a full fill detaches without restoring or overwriting shared pixels", () => {
+  const full = { x: 0, y: 0, width: 3, height: 2 };
+  for (const uploaded of [true, false]) {
+    const original = new Uint32Array(6).fill(0xffabcdef);
+    const store = new BitmapStore(3, 2, true, 0, original, () => assert.fail("restored"));
+    assert.equal(store.readable, original);
+    if (uploaded) {
+      store.uploaded();
+    }
+
+    store.fillRect(full, 0xff101010);
+    assert.equal(store.solidPixel, 0xff101010);
+    assert.equal(store.releasedPixels, false);
+    store.setPixel32(2, 1, 0xff111111);
+    assert.deepEqual(store.pixels, new Uint32Array(6).fill(0xff101010).fill(0xff111111, 5));
+    assert.deepEqual(original, new Uint32Array(6).fill(0xffabcdef));
+  }
+});
+
+test("a deferred fill over private pixels yields to a newer GPU fill", () => {
+  const full = { x: 0, y: 0, width: 3, height: 2 };
+  const shared = new Uint32Array(6).fill(0xffabcdef);
+  for (const pixels of [undefined, shared]) {
+    const store = new BitmapStore(3, 2, true, 0, pixels);
+    if (!pixels) {
+      store.setPixel32(0, 0, 0xff888888);
+      store.fillRect(full, 0xff999999);
+      assert.equal(store.solidPixel, 0xff999999);
+    }
+
+    const copy = {
+      version: -1,
+      read: () => assert.fail("read back a full GPU fill"),
+      copy: () => false,
+      fill: () => true,
+      destroy: () => {},
+    };
+    store.copies.add(copy);
+    store.drawnOnGpu(copy);
+    store.fillRect(full, 0xff123456);
+    assert.equal(store.getPixel32(0, 0), 0xff123456);
+    const view = store.lostOnGpu(copy);
+    assert.deepEqual(view, new Uint32Array(6).fill(0xff123456));
+    store.fillRect(full, 0xff333333);
+    assert.deepEqual(view, new Uint32Array(6).fill(0xff333333));
+    assert.deepEqual(shared, new Uint32Array(6).fill(0xffabcdef));
+  }
+});
+
 test("full fills stay lazy across pixel reads and update an array already given out", () => {
   const full = { x: -1, y: -2, width: 4, height: 5 };
   for (const transparent of [true, false]) {
