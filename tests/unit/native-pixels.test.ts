@@ -156,6 +156,126 @@ test("whole rows transfer as bands, including the last partial band and subarray
   );
 });
 
+test("copyPixels with an alpha bitmap matches separate rows across tiles, cropped masks and bands", () => {
+  const r = random(57);
+  for (const [w, h] of [
+    [64, 64],
+    [63, 47],
+    [513, 400],
+  ]) {
+    const source = store(r, w + 4, h + 1, true);
+    const alpha = store(r, w + 2, h + 5, true);
+    for (let i = 0; i < w; i++) {
+      // Also exercise clear pixels with colour, and colours above alpha.
+      source.pixels[source.width + i + 1] = (i << 24) | 0xff807f;
+      alpha.pixels[alpha.width * 4 + i + 2] = ((i & 255) << 24) >>> 0;
+    }
+
+    for (const [transparent, merge] of [
+      [true, true],
+      [false, false],
+      [true, false],
+    ]) {
+      for (const use of ["offset", "cropped", "source", "destination"]) {
+        const into = store(r, w + 6, h + 2, transparent);
+        const expected = new BitmapStore(
+          into.width,
+          into.height,
+          transparent,
+          0,
+          into.pixels.slice(),
+        );
+        const mask = use === "source" ? source : use === "destination" ? into : alpha;
+        const ax = use === "cropped" ? -3 : 2;
+        const ay = use === "offset" ? 4 : 0;
+        const area = { x: 1, y: 1, width: w, height: h };
+        into.copyPixels(source, area, 3, 1, merge, mask, ax, ay);
+
+        // A single row stays in the player's scalar path.
+        for (let y = 0; y < h; y++) {
+          const row = { ...area, y: y + 1, height: 1 };
+          expected.copyPixels(
+            source,
+            row,
+            3,
+            1 + y,
+            merge,
+            mask === into ? expected : mask,
+            ax,
+            ay + y,
+          );
+        }
+
+        assert.deepEqual(into.pixels, expected.pixels, `${w}×${h} ${use} ${transparent} ${merge}`);
+      }
+    }
+  }
+});
+
+test("a blend refused after its first band finishes in JS without blending twice", () => {
+  const wasm = globalThis.WebAssembly as unknown as {
+    Instance: new (module: WebAssembly.Module, imports?: object) => WebAssembly.Instance;
+    RuntimeError: new (message: string) => Error;
+  };
+  const Instance = wasm.Instance;
+  const kernel = bitmapKernel();
+  assert.ok(kernel);
+  const w = 512;
+  const h = 530;
+  const area = { x: 0, y: 0, width: w, height: h };
+  const source = new BitmapStore(w, h, true, 0x80802010);
+  const mask = new BitmapStore(w, h, true, 0x80ffffff);
+  let calls = 0;
+  let trapped = false;
+  wasm.Instance = new Proxy(Instance, {
+    construct(target, args) {
+      const instance = Reflect.construct(target, args) as WebAssembly.Instance;
+      return {
+        exports: {
+          ...instance.exports,
+          overPixels: (params: number, alpha: number, replace: number) => {
+            const blend = instance.exports.overPixels as (
+              p: number,
+              a: number,
+              r: number,
+            ) => number;
+            const result = blend(params, alpha, replace);
+            if (++calls === 1) {
+              return result;
+            }
+
+            // Even a trap after writing scratch has left the store alone.
+            if (trapped) {
+              throw new wasm.RuntimeError("test trap");
+            }
+
+            return 0;
+          },
+        },
+      };
+    },
+  });
+  try {
+    for (const alpha of [mask, null]) {
+      for (const fail of [true, false]) {
+        kernel.dispose();
+        calls = 0;
+        trapped = fail;
+        const into = new BitmapStore(w, h, true, 0x507080ff);
+        const first = new BitmapStore(1, 1, true, 0x507080ff);
+        first.copyPixels(source, { x: 0, y: 0, width: 1, height: 1 }, 0, 0, true, alpha);
+        into.copyPixels(source, area, 0, 0, true, alpha);
+        assert.equal(calls, fail ? 3 : 2);
+        const pixel = first.pixels[0];
+        assert.ok(into.pixels.every((p) => p === pixel));
+      }
+    }
+  } finally {
+    wasm.Instance = Instance;
+    kernel.dispose();
+  }
+});
+
 test("colorTransform transforms as the reference does, whatever the multipliers", () => {
   const r = random(5);
   const values = [0, 0.5, 1, 1.7, -0.3, 255, 1e12, Number.NaN, Number.POSITIVE_INFINITY];

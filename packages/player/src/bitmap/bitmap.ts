@@ -891,20 +891,48 @@ export class BitmapStore {
       return;
     }
 
-    if (!mask && source !== this && (mergeAlpha || !this.transparent)) {
-      // Source over destination, as composite does: a blit of sprites, the commonest copy a
-      // game makes each frame. Four pixels at a time in the native module where there are
-      // enough to pay for copying them in and out; else written out here, which skips what
-      // is clear and takes what is solid.
-      const kernel = d.width * d.height >= NATIVE_OVER ? bitmapKernel() : null;
+    const blend = mergeAlpha || !this.transparent;
+    let copied = 0;
+    if (source !== this && (mask || blend) && d.width * d.height >= NATIVE_OVER) {
+      // Stage whole bands only when every pixel has a mask sample and
+      // earlier writes cannot affect the source or mask. Smaller copies
+      // cost less in the loops below than the transfer to Wasm.
+      const covered =
+        !mask ||
+        (alpha !== this &&
+          ax >= 0 &&
+          ay >= 0 &&
+          ax + d.width <= maskWidth &&
+          ay + d.height <= maskHeight);
+      const kernel = covered ? bitmapKernel() : null;
       if (kernel) {
-        kernel.copy(into, this.width, pixels, source.width, d, sx, sy, this.transparent, OVER);
-        this.changed();
-        return;
+        const op = mask
+          ? {
+              op: "over" as const,
+              mask: { pixels: mask, width: maskWidth, x: ax, y: ay, replace: !blend },
+            }
+          : OVER;
+        copied = kernel.copyBands(
+          into,
+          this.width,
+          pixels,
+          source.width,
+          d,
+          sx,
+          sy,
+          this.transparent,
+          op,
+        );
+        if (copied === d.height) {
+          this.changed();
+          return;
+        }
       }
+    }
 
+    if (!mask && source !== this && blend) {
       const solid = this.transparent ? 0 : 0xff000000;
-      for (let r = 0; r < d.height; r++) {
+      for (let r = copied; r < d.height; r++) {
         const to = (d.y + r) * this.width + d.x;
         const from = (sy + r) * source.width + sx;
         for (let c = 0; c < d.width; c++) {
@@ -926,7 +954,7 @@ export class BitmapStore {
       return;
     }
 
-    for (let r = 0; r < d.height; r++) {
+    for (let r = copied; r < d.height; r++) {
       const row = up ? d.height - 1 - r : r;
       const to = (d.y + row) * this.width + d.x;
       const from = (sy + row) * source.width + sx;

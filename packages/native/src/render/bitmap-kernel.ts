@@ -1327,32 +1327,39 @@ export class BitmapKernel {
     transparent: boolean,
     op: CopyOp,
   ): boolean {
+    return (
+      region.height > 0 &&
+      this.copyBands(into, intoWidth, from, fromWidth, region, sx, sy, transparent, op) ===
+        region.height
+    );
+  }
+
+  /** The number of rows committed, so a fallback never blends a row twice. */
+  copyBands(
+    into: Uint32Array,
+    intoWidth: number,
+    from: Uint32Array,
+    fromWidth: number,
+    region: PixelRegion,
+    sx: number,
+    sy: number,
+    transparent: boolean,
+    op: CopyOp,
+  ): number {
     if (!whole(region) || !Number.isInteger(sx) || !Number.isInteger(sy)) {
-      return false;
+      return 0;
     }
 
     const progress: Progress = { row: 0, state: 0 };
-    return (
-      this.call(
-        (wasm) =>
-          copyRows(
-            wasm,
-            into,
-            intoWidth,
-            from,
-            fromWidth,
-            region,
-            sx,
-            sy,
-            transparent,
-            op,
-            progress,
-          )
-            ? true
-            : null,
-        true,
-      ) ?? false
+    this.call(
+      (wasm) =>
+        copyRows(wasm, into, intoWidth, from, fromWidth, region, sx, sy, transparent, op, progress)
+          ? true
+          : null,
+      true,
     );
+
+    return Math.min(region.height, progress.row);
   }
 
   /** colorTransform over `region` of `pixels` (`width` wide), in place: false where the module refused it. */

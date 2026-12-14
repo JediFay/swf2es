@@ -147,12 +147,24 @@ export fn channelPixels(address: usize) usize {
     return 1;
 }
 
-/// copyPixels' blend over the rows the Rows at `address` name: 1, or 0 where they are invalid.
-export fn overPixels(address: usize) usize {
+/// copyPixels on the given rows, optionally with a tightly packed alpha
+/// bitmap. Replacement needs no old destination. Return 0 on invalid input.
+export fn overPixels(address: usize, mask: usize, replace: u32) usize {
     if (!holds(address, @sizeOf(ops.Rows), @alignOf(ops.Rows))) return 0;
     const p = @as(*const ops.Rows, @ptrFromInt(address)).*;
     const rows = copyRows(p) orelse return 0;
-    ops.over(rows.dst, rows.src, p);
+    if (mask == 0) {
+        if (replace != 0) return 0;
+        ops.over(rows.dst, rows.src, p, null, false);
+    } else {
+        const bytes = ops.rowsBytes(p.w, p.h, p.w) orelse return 0;
+        if (!holds(mask, bytes, 4)) return 0;
+        if (replace != 0) {
+            ops.over(rows.dst, rows.src, p, @ptrFromInt(mask), true);
+        } else {
+            ops.over(rows.dst, rows.src, p, @ptrFromInt(mask), false);
+        }
+    }
     return 1;
 }
 

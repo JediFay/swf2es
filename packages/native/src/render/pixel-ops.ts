@@ -14,7 +14,7 @@ export interface PixelExports {
   resetArena(bytes: number): number;
   channelPixels(params: number): number;
   mergePixels(params: number): number;
-  overPixels(params: number): number;
+  overPixels(params: number, mask: number, replace: number): number;
   palettePixels(params: number): number;
   matrixPixels(params: number): number;
   transformPixels(params: number): number;
@@ -48,7 +48,10 @@ export interface Progress {
 export type CopyOp =
   | { op: "channel"; from: number; to: number }
   | { op: "merge"; muls: readonly [number, number, number, number] }
-  | { op: "over" }
+  | {
+      op: "over";
+      mask?: { pixels: Uint32Array; width: number; x: number; y: number; replace: boolean };
+    }
   | { op: "palette"; tables: readonly [Uint32Array, Uint32Array, Uint32Array, Uint32Array] }
   | {
       op: "matrix";
@@ -106,9 +109,25 @@ export function copyRows(
 ): boolean {
   const { x: dx, y: dy, width: w, height: h } = region;
   const same = into === from;
+  const mask = op.op === "over" ? op.mask : undefined;
+  if (
+    mask &&
+    (into.buffer === from.buffer ||
+      into.buffer === mask.pixels.buffer ||
+      !Number.isInteger(mask.x) ||
+      !Number.isInteger(mask.y) ||
+      !Number.isInteger(mask.width) ||
+      mask.x < 0 ||
+      mask.y < 0 ||
+      mask.x + w > mask.width ||
+      (mask.y + h) * mask.width > mask.pixels.length)
+  ) {
+    return false;
+  }
+
   // A band's blocks: where the source is the destination, both in one block as wide as their union.
   const wide = same ? w + Math.abs(sx - dx) : w;
-  const band = Math.max(1, Math.floor(BAND_BYTES / (wide * 8)));
+  const band = Math.max(1, Math.floor(BAND_BYTES / (wide * (mask ? 12 : 8))));
   for (; progress.row < h; progress.row += band) {
     const r0 = progress.row;
     const rows = Math.min(band, h - r0);
@@ -119,7 +138,7 @@ export function copyRows(
     const uy = joined ? Math.min(dy0, sy0) : 0;
     const uw = joined ? Math.max(dx, sx) + w - ux : w;
     const uh = joined ? Math.max(dy0, sy0) + rows - uy : rows;
-    const blocks = joined ? uw * uh : 2 * rows * w;
+    const blocks = joined ? uw * uh : (mask ? 3 : 2) * rows * w;
     const at = wasm.resetArena(HEAD + TABLES + blocks * 4);
     if (!at) {
       return false;
@@ -141,7 +160,8 @@ export function copyRows(
       src = base + rows * w;
       stride = w;
       // paletteMap's and a colour matrix's pixels are the source's alone: the destination's are not read.
-      const reads = op.op === "channel" || op.op === "merge" || op.op === "over";
+      const reads =
+        op.op === "channel" || op.op === "merge" || (op.op === "over" && !mask?.replace);
       if (reads) {
         transferRows(memory, dst, w, into, dy0 * intoWidth + dx, intoWidth, w, rows);
       }
@@ -169,9 +189,16 @@ export function copyRows(
 
         ok = wasm.mergePixels(at);
         break;
-      case "over":
-        ok = wasm.overPixels(at);
+      case "over": {
+        const offset = src + rows * w;
+        if (mask) {
+          const start = (mask.y + r0) * mask.width + mask.x;
+          transferRows(memory, offset, w, mask.pixels, start, mask.width, w, rows);
+        }
+
+        ok = wasm.overPixels(at, mask ? offset * 4 : 0, mask?.replace ? 1 : 0);
         break;
+      }
       case "palette": {
         params.setUint32(32, at + HEAD, true);
         params.setUint32(36, 0, true);

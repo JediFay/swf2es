@@ -710,8 +710,8 @@ test("a draw by rows puts what a draw a pixel at a time puts, into itself and at
 });
 
 test("copyPixels without an alpha bitmap writes what it writes with one of alpha 255 everywhere", () => {
-  // The alpha bitmap takes the general per-pixel path in Flash's order; without one a copy
-  // that only moves pixels goes a row at a time, and a merge by a loop of its own.
+  // An opaque mask scales nothing. Compare the masked and plain copies
+  // in the short loops, the native paths and Flash's in-place order.
   let seed = 3;
   const next = () => {
     seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;

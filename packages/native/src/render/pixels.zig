@@ -223,39 +223,71 @@ fn overOne(s: u32, d: u32) u32 {
     return out;
 }
 
-/// `overOne` four pixels at a time, a byte of each channel widened to 16 bits: d * (256 - sa)
-/// is at most 65,280.
-fn overFour(s: @Vector(4, u32), d: @Vector(4, u32)) @Vector(4, u32) {
-    const sb: @Vector(16, u8) = @bitCast(s);
-    const db: @Vector(16, u8) = @bitCast(d);
-    // Each pixel's alpha, its fourth byte, in all four of its lanes.
-    const alpha = @shuffle(u8, sb, undefined, @Vector(16, i32){ 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15 });
-    const a16: @Vector(16, u16) = @intCast(alpha);
-    const k = @as(@Vector(16, u16), @splat(256)) - a16;
-    const s16: @Vector(16, u16) = @intCast(sb);
-    const d16: @Vector(16, u16) = @intCast(db);
-    const sum = @min(s16 + ((d16 * k) >> @splat(8)), @as(@Vector(16, u16), @splat(255)));
-    const blended: @Vector(16, u8) = @intCast(sum);
-    const clear = alpha == @as(@Vector(16, u8), @splat(0));
-    return @bitCast(@select(u8, clear, db, blended));
+const Pairs = @Vector(8, u16);
+const Four = @Vector(4, u32);
+const Channels = @Vector(16, u8);
+
+/// Each pixel's alpha in both of its 16-bit lanes.
+fn alphas(px: Four) Pairs {
+    const a: @Vector(4, u16) = @intCast(px >> @splat(24));
+    return @shuffle(u16, a, undefined, @Vector(8, i32){ 0, 0, 1, 1, 2, 2, 3, 3 });
 }
 
-/// copyPixels with mergeAlpha, or into an opaque store: each source pixel over the
-/// destination's, both premultiplied, and opaque where the store is. The source is never
-/// the destination here: copyPixels blends in place by its own loop, in Flash's order.
-pub fn over(dst: [*]u32, src: [*]const u32, p: Rows) void {
+/// A channel times k / 256, truncated. Even at k = 256 each product fits in
+/// 16 bits. Keep the red and blue products separate from the green and alpha.
+fn scaleFour(px: Four, k: Pairs) Four {
+    const pairs: Pairs = @bitCast(px);
+    const rb = (pairs & @as(Pairs, @splat(0xff))) * k;
+    const ag = (pairs >> @splat(8)) * k;
+    return @bitCast((rb >> @splat(8)) | (ag & @as(Pairs, @splat(0xff00))));
+}
+
+/// A clear source leaves the destination even if its colour is nonzero.
+/// Any colour above its alpha can overflow a byte, so add with saturation.
+fn overFour(s: Four, d: Four) Four {
+    const k = @as(Pairs, @splat(256)) - alphas(s);
+    const under: Channels = @bitCast(scaleFour(d, k));
+    const top: Channels = @bitCast(@select(u32, s < @as(Four, @splat(0x01000000)), @as(Four, @splat(0)), s));
+    return @bitCast(under +| top);
+}
+
+/// An alpha bitmap scales every source channel, including alpha, by a / 256
+/// except that a fully opaque mask leaves the pixel intact.
+fn maskedFour(s: Four, mask: Four) Four {
+    const a = alphas(mask);
+    const k = a + ((a + @as(Pairs, @splat(1))) >> @splat(8));
+    return scaleFour(s, k);
+}
+
+fn maskedOne(s: u32, mask: u32) u32 {
+    const a = mask >> 24;
+    if (a == 255) return s;
+    var out: u32 = 0;
+    inline for (.{ 0, 8, 16, 24 }) |shift| {
+        out |= ((((s >> shift) & 0xff) * a) >> 8) << shift;
+    }
+    return out;
+}
+
+/// Blend the source or, for a masked copy without mergeAlpha onto a
+/// transparent bitmap, replace the destination with the scaled pixels.
+/// In-place copies stay in the player for Flash's read-after-write order.
+pub inline fn over(dst: [*]u32, src: [*]const u32, p: Rows, mask: ?[*]const u32, comptime replace: bool) void {
     const solid: u32 = if (p.transparent != 0) 0 else 0xff000000;
-    const solids: @Vector(4, u32) = @splat(solid);
+    const solids: Four = @splat(solid);
     for (0..p.h) |row| {
         const d = dst + row * p.dst_stride;
         const s = src + row * p.src_stride;
         var i: usize = 0;
         while (i + 4 <= p.w) : (i += 4) {
-            d[i..][0..4].* = overFour(s[i..][0..4].*, d[i..][0..4].*) | solids;
+            const px: Four = s[i..][0..4].*;
+            const top = if (mask) |a| maskedFour(px, a[row * p.w + i ..][0..4].*) else px;
+            d[i..][0..4].* = if (replace) top else overFour(top, d[i..][0..4].*) | solids;
         }
 
         while (i < p.w) : (i += 1) {
-            d[i] = overOne(s[i], d[i]) | solid;
+            const px = if (mask) |a| maskedOne(s[i], a[row * p.w + i]) else s[i];
+            d[i] = if (replace) px else overOne(px, d[i]) | solid;
         }
     }
 }
@@ -652,7 +684,7 @@ test "over four pixels at a time is over one at a time, for every alpha and odd 
         }
 
         // 67 pixels a row: sixteen of four and three left over.
-        over(&dst, &src, .{ .w = 67, .h = 4, .dst = 0, .dst_stride = 67, .src = 0, .src_stride = 67, .transparent = transparent, .unused = 0 });
+        over(&dst, &src, .{ .w = 67, .h = 4, .dst = 0, .dst_stride = 67, .src = 0, .src_stride = 67, .transparent = transparent, .unused = 0 }, null, false);
         try std.testing.expectEqualSlices(u32, &expected, &dst);
     }
 
@@ -660,6 +692,29 @@ test "over four pixels at a time is over one at a time, for every alpha and odd 
     try std.testing.expectEqual(@as(u32, 0xffffffff), overOne(0xffffffff, 0x80402010));
     // Half a red over white: 128 + 255 * 128 / 256 = 255, and 0 + 127 for green and blue.
     try std.testing.expectEqual(@as(u32, 0xffff7f7f), overOne(0x80800000, 0xffffffff));
+}
+
+test "an alpha mask scales all four channels at each opacity" {
+    for (0..256) |opacity| {
+        const mask: u32 = @intCast(opacity << 24);
+        for (0..256) |c| {
+            const px: u32 = @intCast((c << 24) | ((c ^ 128) << 16) | ((255 - c) << 8) | c);
+            const four = maskedFour(@splat(px), @splat(mask));
+            try std.testing.expectEqual(maskedOne(px, mask), four[0]);
+        }
+    }
+
+    const src = [_]u32{ 0xffffffff, 0x00ffffff, 0xf0f0f0f0, 0x8700ff00, 0x80f00000, 0xffff0000, 0xff0000ff, 0x01010101, 0x22334455, 0x55667788 };
+    const mask = [_]u32{ 0x80000000, 0x7f000000, 0x01000000, 0xffffffff, 0xfe000000, 0, 0x45000000, 0x02000000, 0xff000000, 0xaa000000 };
+    var out: [12]u32 = @splat(0x81716151);
+    var want = out;
+    for (src, mask, 0..) |s, m, i| {
+        const at = i + i / 5;
+        want[at] = overOne(maskedOne(s, m), want[at]);
+    }
+
+    over(&out, &src, .{ .w = 5, .h = 2, .dst = 0, .dst_stride = 6, .src = 0, .src_stride = 5, .transparent = 1, .unused = 0 }, &mask, false);
+    try std.testing.expectEqualSlices(u32, &want, &out);
 }
 
 test "premultiplying without a division rounds as the division does, for every alpha and channel" {
