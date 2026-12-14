@@ -1030,12 +1030,16 @@ export class BitmapKernel {
         }
 
         const placed = new Uint32Array(wasm.memory.buffer, out, n);
-        for (let row = 0; row < t.height; row++) {
-          result.set(
-            placed.subarray(row * t.width, (row + 1) * t.width),
-            (t.y - area.y + row) * area.width + t.x - area.x,
-          );
-        }
+        transferRows(
+          result,
+          (t.y - area.y) * area.width + t.x - area.x,
+          area.width,
+          placed,
+          0,
+          t.width,
+          t.width,
+          t.height,
+        );
       }
 
       return result;

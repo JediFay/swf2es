@@ -443,7 +443,7 @@ export function applyFilter(
       used ? map.kernelSource : null,
     );
     if (pixels) {
-      write(dest, pixels, shown, shown, mx, my);
+      write(dest, pixels, shown, mx, my);
     }
 
     return true;
@@ -458,7 +458,7 @@ export function applyFilter(
 
       const pixels = convolve(source, shown, f, dest.transparent);
       if (pixels) {
-        write(dest, pixels, shown, shown, mx, my);
+        write(dest, pixels, shown, mx, my);
       }
 
       return true;
@@ -489,23 +489,7 @@ export function applyFilter(
         clamp ? blurInput(dest, source, mx, my) : undefined,
       );
       if (pixels) {
-        // The blurred words, including their alpha, also go into an opaque bitmap.
-        transferRows(
-          dest.pixels,
-          (shown.y + my) * dest.width + shown.x + mx,
-          dest.width,
-          pixels,
-          0,
-          shown.width,
-          shown.width,
-          shown.height,
-        );
-
-        if (!dest.transparent) {
-          dest.holdsAlpha = true;
-        }
-
-        dest.changed();
+        write(dest, pixels, shown, mx, my, true);
       }
 
       return true;
@@ -520,7 +504,7 @@ export function applyFilter(
   // source's own pixels too.
   const outer = (f.kind === "dropShadow" || f.kind === "gradientGlow") && !isInner(f);
   if (outer && (ox === FAR || oy === FAR)) {
-    write(dest, new Uint32Array(shown.width * shown.height), shown, shown, mx, my);
+    write(dest, new Uint32Array(shown.width * shown.height), shown, mx, my);
     return true;
   }
 
@@ -560,7 +544,7 @@ export function applyFilter(
       : [[-ox, -oy]],
   );
   if (pixels) {
-    write(dest, pixels, shown, shown, mx, my);
+    write(dest, pixels, shown, mx, my);
   }
 
   return true;
@@ -725,27 +709,32 @@ export function gradientTable(f: Filter): Uint32Array {
   return ramp(stops, false);
 }
 
-/** `part` of `pixels`, which cover `rect`, into `dest`, moved by (mx, my), clipped; an opaque store keeps its alpha. */
+/**
+ * The result covers exactly the region already clipped against the
+ * destination. A blur alone also writes an opaque bitmap's stored alpha.
+ */
 function write(
   dest: BitmapStore,
   pixels: Uint32Array,
-  rect: PixelRect,
-  part: PixelRect,
+  shown: PixelRect,
   mx: number,
   my: number,
+  keepAlpha = false,
 ): void {
   const target = dest.pixels;
-  const to = intersect(
-    { x: part.x + mx, y: part.y + my, width: part.width, height: part.height },
-    { x: 0, y: 0, width: dest.width, height: dest.height },
-  );
-  if (to) {
-    const opaque = dest.transparent ? 0 : 0xff000000;
-    for (let ty = to.y; ty < to.y + to.height; ty++) {
-      let i = (ty - my - rect.y) * rect.width + to.x - mx - rect.x;
-      let t = ty * dest.width + to.x;
-      for (let n = 0; n < to.width; n++) {
-        target[t++] = (pixels[i++] | opaque) >>> 0;
+  const start = (shown.y + my) * dest.width + shown.x + mx;
+  if (dest.transparent || keepAlpha) {
+    transferRows(target, start, dest.width, pixels, 0, shown.width, shown.width, shown.height);
+    if (!dest.transparent) {
+      dest.holdsAlpha = true;
+    }
+  } else {
+    let i = 0;
+    for (let y = 0; y < shown.height; y++) {
+      let at = start + y * dest.width;
+      const end = at + shown.width;
+      while (at < end) {
+        target[at++] = pixels[i++] | 0xff000000;
       }
     }
   }

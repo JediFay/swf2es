@@ -1,12 +1,8 @@
-//! BitmapData's blur, glow, drop shadow, bevel and gradient glow and bevel,
-//! on the CPU, as adl computes them and the player's JS did before this
-//! replaced it: a blur's runs truncated to 8 bits each, a glow's alpha from
-//! the blur so truncated times strength, a bevel's from the difference of
-//! two reads of it. The bitmap blur divides fixed sums in SIMD where it
-//! can do so exactly. The other widths keep f64 as in the JS reference.
-//! Where the JS converted a number to an int, toInt32 does as it did. A glow or a shadow sums in integers, which
-//! give the f64's sums exactly, and its tests hold it to the f64 kernel
-//! (glowReference). bitmap.zig wraps it for Wasm.
+//! BitmapData and display filters on the CPU. Both truncate after each
+//! blur pass. BitmapData groups the passes by axis, samples offsets with
+//! fixed weights and masks premultiplied colours. Display filters keep
+//! the stage's pass order and layer blend (glowReference). The filters
+//! share the running sums, with integer reciprocals only where exact.
 const std = @import("std");
 const color = @import("color.zig");
 const blend = @import("pixels.zig");
@@ -195,6 +191,7 @@ const Box = struct {
 /// One run along x over each row of `plane` (w × h), in place; `line`
 /// holds a row between zeros as far as the taps reach past its ends.
 fn runX(plane: []u8, w: usize, h: usize, box: Box, line: []i32) void {
+    const weights = FixedBox.of(box);
     const full = box.full;
     const pad = full + 1;
     @memset(line, 0);
@@ -207,7 +204,7 @@ fn runX(plane: []u8, w: usize, h: usize, box: Box, line: []i32) void {
             const at = i + pad;
             const near = line[at - full - 1];
             const far = line[at + full + 1];
-            row[i] = box.value(float(sum), float(near + far));
+            row[i] = if (weights) |b| b.one(sum, near + far) else box.value(float(sum), float(near + far));
             sum += far - line[at - full];
         }
     }
@@ -251,9 +248,7 @@ fn runY(plane: []u8, pending: []u8, w: usize, h: usize, box: Box, sums: []i32) v
         for (0..w) |x| sums[x] += rows.one(j, x);
     }
 
-    const part: F = @splat(box.part);
-    const scale: F = @splat(box.scale);
-    const hair: F = @splat(1e-7);
+    const weights = FixedBox.of(box);
     const delay = pending.len / w;
     var slot: usize = 0;
     for (0..h) |yu| {
@@ -269,16 +264,15 @@ fn runY(plane: []u8, pending: []u8, w: usize, h: usize, box: Box, sums: []i32) v
             const hi = widen(rows.at(y + f + 1, x));
             const leaving = widen(rows.at(y - f, x));
             const s: V = sums[x..][0..lanes].*;
-            const v = (@as(F, @floatFromInt(s)) + part * @as(F, @floatFromInt(lo + hi))) * scale + hair;
-            const o: B = @intFromFloat(v);
-            out[x..][0..lanes].* = o;
+            const px = if (weights) |b| b.pixel(s, lo + hi) else fractionalPixel(box, s, lo + hi);
+            out[x..][0..lanes].* = @bitCast(px);
             sums[x..][0..lanes].* = s + hi - leaving;
         }
 
         while (x < w) : (x += 1) {
             const lo = rows.one(y - f - 1, x);
             const hi = rows.one(y + f + 1, x);
-            out[x] = box.value(float(sums[x]), float(lo + hi));
+            out[x] = if (weights) |b| b.one(sums[x], lo + hi) else box.value(float(sums[x]), float(lo + hi));
             sums[x] += hi - rows.one(y - f, x);
         }
     }
@@ -289,8 +283,7 @@ fn runY(plane: []u8, pending: []u8, w: usize, h: usize, box: Box, sums: []i32) v
     @memcpy(tail[pending.len - split ..], pending[0..split]);
 }
 
-/// Bitmap filters group the passes by axis. Truncation after
-/// each pass makes the order observable at quality two and up.
+/// Truncation after each pass makes grouping observable at quality two and up.
 fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, blur_y: f64, quality: u32, grouped: bool) Error!void {
     const bx = Box.of(blur_x);
     const by = Box.of(blur_y);
@@ -323,7 +316,7 @@ fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, bl
     }
 }
 
-/// A blur with integral or half-integral taps can divide all four channels
+/// A blur with small integer tap weights can divide four sums at once
 /// exactly with one reciprocal. With divisor d <= 256, rounding 2^24 / d
 /// up adds less than 255*d / 2^24 < 1/d to the quotient. It cannot reach
 /// the next integer and even the largest product fits in 32 bits.
@@ -342,6 +335,11 @@ const FixedBox = struct {
             return .{ .whole = @splat(unit_weight * factor), .edge = @splat(part * factor) };
         }
         return null;
+    }
+
+    inline fn one(b: FixedBox, sum: i32, ends: i32) u8 {
+        const product: u32 = @bitCast(sum *% b.whole[0] +% ends *% b.edge[0]);
+        return @intCast(product >> 24);
     }
 
     inline fn pixel(b: FixedBox, sum: V, ends: V) u32 {
