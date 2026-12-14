@@ -356,10 +356,12 @@ export class BitmapStore {
   private solid: number | null = null;
   /** A caller could keep a view, even a subarray, through the next fill. */
   private exposed = false;
+  /** A bulk input can run a getter partway through a write. */
+  private writers = 0;
   /**
-   * Whether `cpu` is a library bitmap's pixels, which every store made of it
-   * shares: copied before it is first written, so an atlas a SWF only reads
-   * from is one array, not one for the library and one for each BitmapData.
+   * Shared pixels detach on write. Library pixels come from outside and
+   * are already exposed. Private clones must detach before a caller sees
+   * the array, even for a read, so later writes still reach that view.
    */
   private shared = false;
   /**
@@ -388,8 +390,8 @@ export class BitmapStore {
   /** Version last read on the CPU, apart from texture uploads (DrawChoice). */
   lastRead = -1;
   /**
-   * Whether the store is opaque but holds pixels below alpha 255, which
-   * as erase, alpha, colorTransform and threshold can leave it.
+   * An opaque store can hold pixels below alpha 255 after erase, alpha,
+   * colorTransform and threshold.
    * Its pixels then read two ways (adl): as they are, by what reads their
    * values (getPixel32, getPixels, getVector, clone, histogram, floodFill,
    * Context3D's upload, a ShaderJob's input, unmultiplied), and opaque,
@@ -477,13 +479,20 @@ export class BitmapStore {
 
   private get writable(): Uint32Array {
     const pixels = this.current;
-    if (this.shared) {
-      this.cpu = pixels.slice();
-      this.exposed = false;
-      this.own();
-    }
+    return this.shared ? this.detach(pixels) : pixels;
+  }
 
+  private detach(pixels: Uint32Array): Uint32Array {
+    this.cpu = pixels.slice();
+    this.exposed = false;
+    this.own();
     return this.cpu;
+  }
+
+  private publish(pixels: Uint32Array): Uint32Array {
+    const view = this.shared && !this.exposed ? this.detach(pixels) : pixels;
+    this.exposed = true;
+    return view;
   }
 
   set pixels(pixels: Uint32Array) {
@@ -511,8 +520,7 @@ export class BitmapStore {
    * which may be the same, takes the one it writes first, so both are one array.
    */
   get readable(): Uint32Array {
-    this.exposed = true;
-    return this.current;
+    return this.publish(this.current);
   }
 
   private get current(): Uint32Array {
@@ -545,8 +553,7 @@ export class BitmapStore {
    * read of them, or a store made of them, keeps them.
    */
   get texels(): Uint32Array {
-    this.exposed = true;
-    return this.read(false);
+    return this.publish(this.read(false));
   }
 
   private read(keep: boolean): Uint32Array {
@@ -814,7 +821,7 @@ export class BitmapStore {
     const pixel = this.premultiplied(argb);
     const before = this.version;
     const fullFill = c.width === this.width && c.height === this.height ? pixel : null;
-    if (fullFill !== null && !this.gpuNewer && (!this.exposed || this.shared)) {
+    if (fullFill !== null && !this.gpuNewer && ((!this.exposed && !this.writers) || this.shared)) {
       if (this.shared) {
         // A full overwrite needs none of the library's pixels, even if released.
         this.cpu = NO_PIXELS;
@@ -1170,7 +1177,7 @@ export class BitmapStore {
       return packedDoubles(0);
     }
 
-    const pixels = this.readable;
+    const pixels = this.current;
     const count = c.width * c.height;
     const out = packedDoubles(count);
     // Rows as wide as the store follow one another in it: one run.
@@ -1251,7 +1258,15 @@ export class BitmapStore {
     }
 
     // As many as there are values, row by row; the rest stay.
-    const pixels = this.pixels;
+    this.writers++;
+    try {
+      return this.setValues(this.writable, c, values);
+    } finally {
+      this.writers--;
+    }
+  }
+
+  private setValues(pixels: Uint32Array, c: PixelRect, values: ArrayLike<number>): number {
     const count = Math.min(values.length, c.width * c.height);
     const run = c.width === this.width ? count : c.width;
     // A transparent store's long runs: the numbers copied as words into the scratch row, which
@@ -1302,7 +1317,22 @@ export class BitmapStore {
       return;
     }
 
-    const pixels = this.pixels;
+    this.writers++;
+    try {
+      this.setBytes(this.writable, c, bytes, at, count, littleEndian);
+    } finally {
+      this.writers--;
+    }
+  }
+
+  private setBytes(
+    pixels: Uint32Array,
+    c: PixelRect,
+    bytes: Uint8Array,
+    at: number,
+    count: number,
+    littleEndian: boolean,
+  ): void {
     const run = c.width === this.width ? count : c.width;
     const kernel = wordsKernel(run);
     const kind = this.transparent ? WORDS_PREMULTIPLY : WORDS_SOLID;
@@ -1342,15 +1372,25 @@ export class BitmapStore {
   clone(): BitmapStore {
     const copy = new BitmapStore(this.width, this.height, this.transparent, 0);
     copy.holdsAlpha = this.holdsAlpha;
-    // One colour still, the copy is too; else it takes a copy of the pixels, made at once.
-    if (this.solid !== null && !this.gpuNewer) {
+    if (this.solidPixel !== null) {
       copy.solid = this.solid;
-    } else if (copy.solid === null) {
-      copy.pixels.set(this.readable);
-    } else {
-      copy.pixels = this.readable.slice();
+      return copy;
     }
 
+    const pixels = this.current;
+    if (copy.solid === null) {
+      // The constructor already reserved a large clone's backing store.
+      copy.cpu.set(pixels);
+    } else if (this.exposed || this.writers) {
+      // A caller or an in-progress write can still change this array.
+      copy.cpu = pixels.slice();
+    } else {
+      this.shared = true;
+      copy.shared = true;
+      copy.cpu = pixels;
+    }
+
+    copy.solid = null;
     return copy;
   }
 

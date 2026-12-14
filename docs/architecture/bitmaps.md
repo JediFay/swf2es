@@ -9,6 +9,13 @@ views, including subarrays, still see the changes. A shared array stays
 with its original owner on the first write. The GPU path tracks its own
 newer contents and the fill needed to recover them on context loss.
 
+A clone shares private JS pixels until a write or the first public
+array view. A read of one pixel or a vector of values can use the
+shared array directly. Exposing `pixels`, `texels` or `readable` makes a
+private copy first so a later write still reaches that view. An array
+already given out or being written by a bulk input needs an immediate
+snapshot. Large clones retain the constructor's allocation check.
+
 `setPixel32` premultiplies RGB by alpha and `getPixel32` divides back,
 with Flash's rounding (Ruffle's `bitmapdata_accuracy` tabulates every
 alpha and value). `getPixel` drops the alpha. On an opaque bitmap

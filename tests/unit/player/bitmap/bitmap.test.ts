@@ -997,6 +997,131 @@ test("a store of one colour makes its array only when it needs individual pixels
   }
 });
 
+test("clones share private pixels only until a write or the first public view", () => {
+  const box = { x: 0, y: 0, width: 3, height: 2 };
+  const words = [1, 2, 3, 4, 5, 6].map((n) => 0xff000000 + n);
+  // A public getter would itself detach the clone.
+  const backing = (b: BitmapStore) => Reflect.get(b, "cpu") as Uint32Array;
+  for (const original of [false, true]) {
+    for (const view of ["readable", "texels", "pixels"] as const) {
+      const first = new BitmapStore(3, 2, true, 0);
+      first.setVector(box, words);
+      const second = first.clone();
+      const last = second.clone();
+      const a = original ? first : second;
+      const b = original ? second : first;
+      const initial = backing(first);
+      assert.equal(a.getPixel32(1, 0), words[1]);
+      assert.deepEqual(b.getVector(box), words);
+      assert.equal(backing(second), initial);
+      assert.equal(backing(last), initial);
+
+      const held = a[view].subarray(1, 3);
+      assert.notEqual(backing(a), initial);
+      const next = a.clone();
+      a.setPixel32(1, 0, 0xff654321);
+      assert.equal(held[0], 0xff654321);
+      a.fillRect(box, 0xffabcdef);
+      assert.deepEqual(held, Uint32Array.of(0xffabcdef, 0xffabcdef));
+      held[1] = 0xff002244;
+      assert.deepEqual(next.getVector(box), words);
+
+      b.setPixel32(0, 0, 0xff223344);
+      assert.notEqual(backing(b), initial);
+      assert.equal(backing(last), initial);
+      assert.deepEqual(last.getVector(box), words);
+      last.dispose();
+      assert.equal(b.getPixel32(0, 0), 0xff223344);
+      assert.equal(a.getPixel32(2, 0), 0xff002244);
+    }
+  }
+});
+
+test("a write to a clone retains neither another clone's pixels nor an input view", () => {
+  const box = { x: 0, y: 0, width: 2, height: 2 };
+  const first = new BitmapStore(2, 2, false, 0);
+  first.setWords(box, Uint8Array.of(255, 1, 2, 3, 255, 4, 5, 6), 0, 2, false);
+  const a = first.clone();
+  const b = a.clone();
+  first.fillRect(box, 0xff765432);
+  a.setWords(box, Uint8Array.of(255, 9, 8, 7), 0, 1, false);
+  const c = b.clone();
+  b.setVector(box, [0xff040506, 0xff112233]);
+  assert.equal(first.solidPixel, 0xff765432);
+  assert.equal(a.getPixel32(0, 0), 0xff090807);
+  assert.equal(b.getPixel32(0, 0), 0xff040506);
+  assert.deepEqual(c.getVector(box), [0xff010203, 0xff040506, 0xff000000, 0xff000000]);
+
+  const library = Uint32Array.of(0xff010203, 0xff040506, 0xff000000, 0xff000000);
+  for (const assigned of [false, true]) {
+    const source = new BitmapStore(2, 2, false, 0, assigned ? undefined : library);
+    if (assigned) {
+      source.pixels = library;
+    }
+
+    const clone = source.clone();
+    const previous = library[0];
+    library[0] = 0xff123456;
+    assert.equal(clone.getPixel32(0, 0), previous);
+    library[0] = previous;
+    assert.equal(source.readable, library);
+  }
+});
+
+test("a clone made from an input getter takes a snapshot between writes", () => {
+  const store = new BitmapStore(3, 1, false, 0);
+  const box = { x: 0, y: 0, width: 3, height: 1 };
+  const snapshots: BitmapStore[] = [];
+  store.setVector(box, {
+    length: 3,
+    0: 0xff102030,
+    get 1() {
+      snapshots.push(store.clone());
+      store.fillRect(box, 0xffabcdef);
+      return 0xff112233;
+    },
+    2: 0xff445566,
+  });
+  assert.deepEqual(snapshots[0].getVector(box), [0xff102030, 0xff000000, 0xff000000]);
+  assert.deepEqual(store.getVector(box), [0xffabcdef, 0xff112233, 0xff445566]);
+
+  assert.throws(
+    () =>
+      store.setVector(box, {
+        length: 1,
+        get 0(): number {
+          throw Error("value");
+        },
+      }),
+    /value/,
+  );
+  store.fillRect(box, 0xff444444);
+  assert.equal(store.solidPixel, 0xff444444);
+});
+
+test("a GPU fill detaches from a clone before it publishes a view", () => {
+  const box = { x: 0, y: 0, width: 3, height: 2 };
+  for (const key of ["readable", "texels"] as const) {
+    const source = new BitmapStore(3, 2, true, 0xff112233);
+    source.setPixel32(1, 0, 0xff445566);
+    const clone = source.clone();
+    const copy = {
+      version: -1,
+      read: () => assert.fail("read back a full GPU fill"),
+      copy: () => false,
+      fill: () => true,
+      destroy: () => {},
+    };
+    source.drawnOnGpu(copy);
+    source.fillRect(box, 0xff123456);
+    const view = source[key].subarray(0, 2);
+    assert.deepEqual(view, Uint32Array.of(0xff123456, 0xff123456));
+    source.fillRect(box, 0xffabcdef);
+    assert.deepEqual(view, Uint32Array.of(0xffabcdef, 0xffabcdef));
+    assert.equal(clone.getPixel32(1, 0), 0xff445566);
+  }
+});
+
 test("full fills reuse private pixels and update every view once the array is exposed", () => {
   const full = { x: 0, y: 0, width: 23, height: 17 };
   const partial = { x: 2, y: 1, width: 4, height: 4 };
