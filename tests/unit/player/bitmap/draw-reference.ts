@@ -1,8 +1,8 @@
-// drawBitmap as the player computed it a pixel at a time, before it drew a
-// row at a time (bitmap/composite.ts): every pixel's 16 samples tested, sampled,
-// colour transformed, scaled by its coverage and blended in turn, kept as
-// the row passes' reference for a BitmapData drawn without a layer.
+// A slow reference for a BitmapData drawn without a layer. Build a full
+// supersampled mask, then sample and blend a pixel at a time. Kept separate
+// from the player's scanlines, row scratch and native draw kernel.
 import { BitmapStore, over } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { colorTransform } from "../../../../packages/player/dist/bitmap/ops.js";
 import type { PixelRect } from "../../../../packages/player/dist/bitmap/pixel-rect.js";
 
 export interface Affine {
@@ -48,101 +48,223 @@ export function referenceDraw(
   mode: string,
   clip: PixelRect | null,
   smooth: boolean,
-  rows = false,
+  _rows = false,
 ): void {
   if (!MODES.has(mode)) {
     return;
   }
 
-  const m = { ...matrix, tx: Math.floor(matrix.tx * 4) / 4, ty: Math.floor(matrix.ty * 4) / 4 };
+  const twips = (v: number) => Math.fround(Math.fround(v) / 20);
+  const m = {
+    a: Math.fround(20 * twips(matrix.a)),
+    b: Math.fround(20 * twips(matrix.b)),
+    c: Math.fround(20 * twips(matrix.c)),
+    d: Math.fround(20 * twips(matrix.d)),
+    tx: Math.trunc(matrix.tx * 4) / 4,
+    ty: Math.trunc(matrix.ty * 4) / 4,
+  };
+  if (
+    m.a === 1 &&
+    m.b === 0 &&
+    m.c === 0 &&
+    m.d === 1 &&
+    Number.isInteger(m.tx) &&
+    Number.isInteger(m.ty)
+  ) {
+    smooth = false;
+  }
   const det = m.a * m.d - m.b * m.c;
-  if (det === 0) {
+  const area = store.clip(clip ?? { x: 0, y: 0, width: store.width, height: store.height });
+  if (!Number.isFinite(det) || det === 0 || !area) {
     return;
   }
 
-  const xs = [0, source.width, 0, source.width].map(
-    (x, i) => m.a * x + m.c * (i < 2 ? 0 : source.height) + m.tx,
-  );
-  const ys = [0, source.width, 0, source.width].map(
-    (x, i) => m.b * x + m.d * (i < 2 ? 0 : source.height) + m.ty,
-  );
-  let area = store.clip({
-    x: Math.floor(Math.min(...xs)),
-    y: Math.floor(Math.min(...ys)),
-    width: Math.ceil(Math.max(...xs)) - Math.floor(Math.min(...xs)),
-    height: Math.ceil(Math.max(...ys)) - Math.floor(Math.min(...ys)),
-  });
-  if (area && clip) {
-    area = store.clip({
-      x: Math.max(area.x, clip.x),
-      y: Math.max(area.y, clip.y),
-      width: Math.min(area.x + area.width, clip.x + clip.width) - Math.max(area.x, clip.x),
-      height: Math.min(area.y + area.height, clip.y + clip.height) - Math.max(area.y, clip.y),
-    });
-  }
+  const even = (x: number) => {
+    const n = Math.round(x);
+    return n - x === 0.5 && n % 2 !== 0 ? n - 1 : n;
+  };
+  const outline = [
+    [0, 0],
+    [source.width, 0],
+    [source.width, source.height],
+    [0, source.height],
+  ].map(([x, y]) => [
+    even(Math.fround(80 * (twips(matrix.a) * x + twips(matrix.c) * y))) + 4 * m.tx,
+    even(Math.fround(80 * (twips(matrix.b) * x + twips(matrix.d) * y))) + 4 * m.ty,
+  ]);
 
-  if (!area) {
-    return;
-  }
+  // Colour in a 4x supersampled mask, then count samples, including on
+  // scanlines that cross a vertex exactly.
+  const mask = new Uint8Array(area.width * area.height);
+  const boundaries = new Uint8Array(mask.length);
+  for (let j = 0; j < area.height * 4; j++) {
+    const y = area.y * 4 + j;
+    const crossings: number[] = [];
+    for (const [k, [x1, y1]] of outline.entries()) {
+      const [x2, y2] = outline[(k + 1) % 4];
+      if (Math.min(y1, y2) <= y && y < Math.max(y1, y2)) {
+        const from = y1 < y2 ? x1 : x2;
+        const to = y1 < y2 ? x2 : x1;
+        const step = Math.fround((to - from) / Math.abs(y1 - y2));
+        crossings.push(even(Math.fround(from + Math.fround((y - Math.min(y1, y2)) * step))));
+      }
+    }
 
-  const ia = m.d / det;
-  const ib = -m.b / det;
-  const ic = -m.c / det;
-  const id = m.a / det;
-  const itx = -(ia * m.tx + ic * m.ty);
-  const ity = -(ib * m.tx + id * m.ty);
-  const into = store.pixels;
-  const from = source.readable;
-  // Into itself through a BitmapData, every pixel of a row read before one is written.
-  const buffered = rows && source === store;
-  const row: number[] = [];
+    if (Math.min(...crossings) < Math.max(...crossings)) {
+      for (const point of crossings) {
+        // The left boundary only interrupts a run inside a pixel.
+        if (point === Math.min(...crossings) && point % 4 === 0) {
+          continue;
+        }
 
-  for (let y = area.y; y < area.y + area.height; y++) {
-    row.length = 0;
-    for (let x = area.x; x < area.x + area.width; x++) {
-      let hits = 0;
-      for (let k = 0; k < 16; k++) {
-        const px = x + ((k & 3) + 0.5) / 4;
-        const py = y + ((k >> 2) + 0.5) / 4;
-        const sx = ia * px + ic * py + itx;
-        const sy = ib * px + id * py + ity;
-        if (sx >= 0 && sy >= 0 && sx < source.width && sy < source.height) {
-          hits++;
+        const col = Math.floor(point / 4) - area.x;
+        if (col >= 0 && col < area.width) {
+          boundaries[(j >> 2) * area.width + col] = 1;
         }
       }
+    }
 
-      if (hits === 0) {
+    for (let i = 0; i < area.width * 4; i++) {
+      const x = area.x * 4 + i;
+      if (x >= Math.min(...crossings) && x < Math.max(...crossings)) {
+        mask[(j >> 2) * area.width + (i >> 2)]++;
+      }
+    }
+  }
+
+  const axis = (p: number, q: number) => {
+    const stepX = even(p * 65536);
+    const stepY = even(q * 65536);
+    const half = even(Math.sqrt(stepX ** 2 + stepY ** 2) * 0.5);
+    const t = even(-(p * m.tx + q * m.ty) * 65536) + Math.min(0, stepX, stepY) + half;
+    return {
+      value: (x: number, y: number) => (stepX * x + stepY * y + t) / 65536,
+      step: Math.max(Math.abs(stepX), Math.abs(stepY)) / 65536,
+    };
+  };
+  const u = axis(m.d / det, -m.c / det);
+  const v = axis(-m.b / det, m.a / det);
+  const into = store.pixels;
+  const from = source.readable;
+  const direct =
+    !source.transparent &&
+    mode === "normal" &&
+    (!ct || (Math.trunc(ct.aMul * 256) >= 256 && Math.trunc(ct.aAdd) >= 0));
+  const channels = ct ? new BitmapStore(16, 1, source.transparent, 0) : null;
+  const row: number[] = [];
+  const flush = () => {
+    for (let k = 0; k < row.length; k += 2) {
+      into[row[k]] = row[k + 1];
+    }
+    row.length = 0;
+  };
+  for (let y = area.y; y < area.y + area.height; y++) {
+    row.length = 0;
+    const samples = Array.from({ length: area.width }, (_, k) => {
+      const sx = u.value(area.x + k, y);
+      const sy = v.value(area.x + k, y);
+      const hits = mask[(y - area.y) * area.width + k];
+      const inside =
+        hits === 16 &&
+        sx >= (smooth ? 1.5 : 0) &&
+        sy >= (smooth ? 1.5 : 0) &&
+        sx < source.width - (smooth ? 0.5 : 0) &&
+        sy < source.height - (smooth ? 0.5 : 0);
+      return { sx, sy, hits, inside, pair: false, wide: false };
+    });
+
+    const deferred: number[] = [];
+    const first = samples.findIndex((p) => p.hits === 16);
+    for (let i = 0; i + 3 < samples.length; i++) {
+      if (!direct && (i - first) % 256 > 252) {
         continue;
       }
 
-      const sx = ia * (x + 0.5) + ic * (y + 0.5) + itx;
-      const sy = ib * (x + 0.5) + id * (y + 0.5) + ity;
-      let p = smooth ? bilinear(source, from, sx - 0.5, sy - 0.5) : nearest(source, from, sx, sy);
-      if (ct) {
-        p = transformed(p, ct);
+      const four = samples.slice(i, i + 4);
+      if (four.every((p) => p.inside)) {
+        for (const item of four) {
+          item.pair = true;
+        }
+
+        i += 3;
+      }
+    }
+
+    if (ct && first >= 0) {
+      for (let pos = first; pos < samples.length; pos += 256) {
+        const groups = samples.slice(pos, pos + 256).filter((entry) => entry.inside);
+        if (groups.length >= 16) {
+          for (let i = 0; i < groups.length - (groups.length % 4); i++) {
+            groups[i].wide = true;
+          }
+        }
+      }
+    }
+
+    for (const [k, { sx, sy, hits, inside, pair, wide }] of samples.entries()) {
+      if (!hits) {
+        continue;
       }
 
-      if (hits < 16) {
-        p = scaleBy(p, hits / 16);
+      const horizontal = even((65536 * m.b) / det) === 0;
+      if (
+        (direct && k > 0 && hits < 16 && samples[k - 1].hits === 16) ||
+        ((!direct || hits < 16) && !horizontal && boundaries[(y - area.y) * area.width + k])
+      ) {
+        flush();
+      }
+      const x = area.x + k;
+      let p = nearest(source, from, sx, sy);
+      if (smooth) {
+        p =
+          !inside && (u.step > 1 || v.step > 1)
+            ? reduce(source, from, sx - 0.5, sy - 0.5, u.step, v.step, direct)
+            : bilinear(source, from, sx - 0.5, sy - 0.5, pair, horizontal);
+      }
+
+      if (ct && channels) {
+        // Use the independently tested pixel operation on a run of
+        // one or sixteen to select the same arithmetic for this texel.
+        channels.pixels[0] = p;
+        colorTransform(channels, { x: 0, y: 0, width: wide ? 16 : 1, height: 1 }, ct);
+        p = channels.readable[0];
       }
 
       const i = y * store.width + x;
-      if (buffered) {
-        row.push(i, p);
-      } else {
-        into[i] = put(store, mode, p, into[i]);
+      let out = mode === "normal" || mode === "layer" ? over(p, into[i]) : blend(mode, p, into[i]);
+      if (hits < 16) {
+        out = over(scaleBy(mode === "normal" ? p : out, hits / 16), into[i]);
+      }
+
+      if (!store.transparent) {
+        out |= 0xff000000;
+      }
+
+      if (direct && k < first) {
+        deferred.push(i, out);
+        continue;
+      }
+
+      row.push(i, out);
+      if (direct && !smooth && !ct && !horizontal && hits === 16) {
+        flush();
+      }
+
+      if (direct && smooth && hits === 16 && source === store) {
+        // An opaque draw writes two samples at a time horizontally,
+        // four at a time on a slope. Each tail sample sees the last.
+        const buffered = ct ? inside : pair && row.length < (horizontal ? 4 : 8);
+        if (!buffered) {
+          flush();
+        }
       }
     }
 
-    for (let k = 0; k < row.length; k += 2) {
-      into[row[k]] = put(store, mode, row[k + 1], into[row[k]]);
+    flush();
+    for (let k = 0; k < deferred.length; k += 2) {
+      into[deferred[k]] = deferred[k + 1];
     }
   }
-}
-
-function put(store: BitmapStore, mode: string, p: number, d: number): number {
-  const out = mode === "normal" || mode === "layer" ? over(p, d) : blend(mode, p, d);
-  return store.transparent ? out : (out | 0xff000000) >>> 0;
 }
 
 function nearest(source: BitmapStore, from: Uint32Array, x: number, y: number): number {
@@ -151,56 +273,81 @@ function nearest(source: BitmapStore, from: Uint32Array, x: number, y: number): 
   return from[py * source.width + px];
 }
 
-function bilinear(source: BitmapStore, from: Uint32Array, x: number, y: number): number {
-  const x0 = Math.floor(x);
-  const y0 = Math.floor(y);
-  const fx = x - x0;
-  const fy = y - y0;
-  const at = (px: number, py: number) =>
-    from[
-      Math.min(source.height - 1, Math.max(0, py)) * source.width +
-        Math.min(source.width - 1, Math.max(0, px))
-    ];
+function reduce(
+  store: BitmapStore,
+  from: Uint32Array,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  direct: boolean,
+): number {
+  const wOf = (i: number, start: number, end: number) => {
+    if (i === Math.floor(start)) {
+      return 255 - Math.floor((start - i) * 256);
+    }
+    return i === Math.floor(end) ? Math.floor((end - i) * 256) : 256;
+  };
+  let total = 0;
+  const sum = [0, 0, 0, 0];
+  for (let j = Math.max(0, Math.floor(y)); j < Math.min(y + h, store.height); j++) {
+    for (let i = Math.max(0, Math.floor(x)); i < Math.min(x + w, store.width); i++) {
+      const weight = Math.floor((wOf(i, x, x + w) * wOf(j, y, y + h)) / 256);
+      const p = from[j * store.width + i];
+      total += weight;
+      for (let k = 0; k < 4; k++) {
+        sum[k] += ((p >>> (8 * k)) & 255) * weight;
+      }
+    }
+  }
+  if (!total) {
+    return nearest(store, from, x, y);
+  }
+  const scale = Math.floor(2 ** 24 / total) / 2 ** 24;
+  if (direct) {
+    sum[3] = 0;
+  }
+  return sum.reduce((v, n, k) => v + Math.floor(n * scale) * 256 ** k, direct ? 0xff000000 : 0);
+}
+
+function bilinear(
+  source: BitmapStore,
+  from: Uint32Array,
+  x: number,
+  y: number,
+  pair: boolean,
+  aligned: boolean,
+): number {
+  const [a, b, c, d] = [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [1, 1],
+  ].map(([i, j]) => nearest(source, from, x + i, y + j));
+  const u = Math.floor((x - Math.floor(x)) * 256) / 256;
+  const v = Math.floor((y - Math.floor(y)) * 256) / 256;
+  const mix = (p: number, q: number, t: number) => Math.floor(p + (q - p) * t);
+  const s = Math.floor(256 * (1 - u) * (1 - v));
+  const t = Math.floor(256 * u * (1 - v));
+  const r = Math.floor(256 * (1 - u) * v);
   let out = 0;
-  for (const shift of [24, 16, 8, 0]) {
-    const v = (p: number) => (p >>> shift) & 0xff;
-    const top = v(at(x0, y0)) * (1 - fx) + v(at(x0 + 1, y0)) * fx;
-    const bottom = v(at(x0, y0 + 1)) * (1 - fx) + v(at(x0 + 1, y0 + 1)) * fx;
-    out |= Math.round(top * (1 - fy) + bottom * fy) << shift;
+  for (let shift = 0; shift < 32; shift += 8) {
+    const [p, q, h, k] = [a, b, c, d].map((pixel) => (pixel >>> shift) & 255);
+    let g = Math.floor((p * s + q * t + h * r + k * (256 - s - t - r)) / 256);
+    if (pair) {
+      g = aligned ? mix(mix(p, h, v), mix(q, k, v), u) : mix(mix(p, q, u), mix(h, k, u), v);
+    }
+
+    out |= g << shift;
   }
 
   return out >>> 0;
 }
 
-/** As colorTransform: each channel back to straight colour, through the transform, premultiplied again. */
-function transformed(p: number, ct: ColorTransformValues): number {
-  const a0 = p >>> 24;
-  if (a0 === 0 && ct.aAdd <= 0) {
-    return 0;
-  }
-
-  const channel = (v: number, mul: number, add: number) =>
-    Math.max(0, Math.min(255, Math.floor((v * Math.trunc(mul * 256)) / 256) + Math.trunc(add)));
-  const a = channel(a0, ct.aMul, ct.aAdd);
-  const color = (shift: number, mul: number, add: number) => {
-    const c = (p >>> shift) & 0xff;
-    const straight = a0 === 0 ? 0 : Math.min(255, Math.floor((c * 255) / a0));
-    const v = channel(straight, mul, add);
-    return a === 255 ? v : (v * (a + 1)) >> 8;
-  };
-  return (
-    ((a << 24) |
-      (color(16, ct.rMul, ct.rAdd) << 16) |
-      (color(8, ct.gMul, ct.gAdd) << 8) |
-      color(0, ct.bMul, ct.bAdd)) >>>
-    0
-  );
-}
-
 function scaleBy(p: number, f: number): number {
   let out = 0;
   for (const shift of [24, 16, 8, 0]) {
-    out |= Math.round(((p >>> shift) & 0xff) * f) << shift;
+    out |= Math.floor(((p >>> shift) & 0xff) * f) << shift;
   }
 
   return out >>> 0;

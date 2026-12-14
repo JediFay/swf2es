@@ -23,9 +23,14 @@ export {
   WORDS_UNMULTIPLY,
 } from "./bitmap-kernel.js";
 export {
+  DRAW_BEST,
+  DRAW_BITMAP_TRANSFORM,
+  DRAW_CLEAR_BORDER,
+  DRAW_FULL_EDGE,
   DRAW_OPAQUE,
   DRAW_SKIP_ZERO_ALPHA,
   DRAW_SMOOTH,
+  DRAW_SOURCE_OPAQUE,
   DRAW_TRANSFORM,
   type DrawJob,
   DrawKernel,
