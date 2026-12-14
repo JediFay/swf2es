@@ -972,13 +972,48 @@ export class BitmapStore {
       return;
     }
 
+    // When the destination is also the mask, adl reads each mask row
+    // before writing it, top to bottom. Follow the mask's order. Only
+    // save source rows where that conflicts with the in-place move.
+    const shared = alpha === this;
+    const reverse = shared && d.y === ay ? d.x > ax : left;
+    const saveRow = source === this && d.y === sy && left !== reverse;
+    const shift = d.y - sy;
+    const saveRows =
+      shared && up && d.y !== ay && d.x - sx < d.width && shift < d.height ? d.height - shift : 0;
+    // A row is needed just until the copy passes it. A one-row
+    // scroll, for instance, alternates between two rows of scratch.
+    const slots = saveRows ? Math.min(shift + 1, saveRows) : Number(saveRow);
+    const length = slots * d.width;
+    const saved = length <= SCRATCH.length ? SCRATCH : new Uint32Array(length);
+
     for (let r = copied; r < d.height; r++) {
-      const row = up ? d.height - 1 - r : r;
+      const row = up && !saveRows ? d.height - 1 - r : r;
       const to = (d.y + row) * this.width + d.x;
-      const from = (sy + row) * source.width + sx;
+      let from = (sy + row) * source.width + sx;
+      let read = pixels;
+      if (saveRow || row < saveRows) {
+        const start = (d.y + row) * source.width + sx;
+        transferRows(
+          saved,
+          (row % slots) * d.width,
+          d.width,
+          pixels,
+          start,
+          source.width,
+          d.width,
+          1,
+        );
+      }
+
+      if (saveRow || (saveRows && row >= shift)) {
+        read = saved;
+        from = ((row - shift) % slots) * d.width;
+      }
+
       for (let c = 0; c < d.width; c++) {
-        const i = left ? d.width - 1 - c : c;
-        let p = pixels[from + i];
+        const i = reverse ? d.width - 1 - c : c;
+        let p = read[from + i];
         if (mask) {
           const mx = ax + i;
           const my = ay + row;

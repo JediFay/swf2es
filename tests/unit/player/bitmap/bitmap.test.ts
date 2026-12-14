@@ -713,6 +713,55 @@ test("a draw by rows puts what a draw a pixel at a time puts, into itself and at
   }
 });
 
+test("copyPixels reads a shared mask before each row and sees earlier writes to it", () => {
+  // adl, moving right and left across the mask, then down and across it.
+  const cases: [number, number, number, number, number, number, number, number, number[]][] = [
+    [2, 0, 1, 0, 0, 0, 3, 1, [1, 3, 7]],
+    [0, 0, 1, 0, 2, 0, 3, 1, [1, 3, 7]],
+    [0, 0, 0, 1, 0, 0, 1, 3, [0, 0, 0]],
+    [0, 0, 1, 1, 0, 0, 3, 3, [0, 1, 4, 19, 0, 0, 66, 10, 0]],
+    [0, 0, 1, 1, 2, 1, 3, 3, [3, 9, 15, 42, 53, 65, 108, 125, 143]],
+    [1, 0, 0, 1, 1, 0, 3, 3, [1, 4, 8, 0, 0, 43, 0, 7, 107]],
+  ];
+  for (const [x, y, dx, dy, ax, ay, width, height, expected] of cases) {
+    const b = new BitmapStore(5, 4, true, 0);
+    for (let i = 0; i < 20; i++) {
+      b.setPixel32(i % 5, Math.floor(i / 5), (10 + i * 12) << 24);
+    }
+
+    b.copyPixels(b, { x, y, width, height }, dx, dy, false, b, ax, ay);
+    assert.deepEqual(
+      b.getVector({ x: dx, y: dy, width, height }).map((p) => p >>> 24),
+      expected,
+    );
+  }
+});
+
+test("a shared mask sees the rows written so far and the source keeps its original pixels", () => {
+  for (const dy of [1, 5, 257, 315, 500]) {
+    const width = 257;
+    const height = 524;
+    const b = new BitmapStore(width, height + dy, true, 0);
+    const p = b.pixels;
+    for (let i = 0; i < p.length; i++) {
+      p[i] = (120 + (i % 135)) << 24;
+    }
+
+    const initial = p.slice();
+    const expected = p.slice();
+    for (let i = 0; i < height * width; i++) {
+      const alpha = ((initial[i] >>> 24) * (expected[i] >>> 24)) >> 8;
+      expected[i + dy * width] = alpha << 24;
+    }
+
+    b.copyPixels(b, { x: 0, y: 0, width, height }, 0, dy, false, b, 0, 0);
+    assert.ok(
+      p.every((value, i) => value === expected[i]),
+      String(dy),
+    );
+  }
+});
+
 test("copyPixels between opaque bitmaps preserves stored alpha unless a mask selects blending", () => {
   for (const [w, h] of [
     [1, 1],
