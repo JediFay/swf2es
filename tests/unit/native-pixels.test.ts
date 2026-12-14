@@ -283,7 +283,7 @@ test("a refused band is finished once in JS for copyPixels and threshold", () =>
   const mask = new BitmapStore(w, h, true, 0x80ffffff);
   let calls = 0;
   let trapped = false;
-  function interrupted(op: WebAssembly.ExportValue) {
+  function interrupted(op: WebAssembly.Instance["exports"][string]) {
     return (...args: number[]) => {
       const result = (op as (...values: number[]) => number)(...args);
       if (++calls === 1) {
