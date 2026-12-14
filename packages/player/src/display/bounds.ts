@@ -66,7 +66,7 @@ export function ownBounds(d: DisplayObject, lines: boolean, reported = false): R
 
   if (d instanceof BitmapObject) {
     const store = d.store;
-    return store && !store.disposed
+    return store && (reported || !store.disposed)
       ? { xMin: 0, yMin: 0, xMax: store.width, yMax: store.height }
       : null;
   }

@@ -843,7 +843,7 @@
   "avm2/bitmapdata_copypixels_blend_over": {"matched":1,"lines":1,"traced":1,"error":null},
   "avm2/bitmapdata_copypixels_self": {"matched":612,"lines":612,"traced":612,"error":null},
   "avm2/bitmapdata_copypixelstobytearray": {"matched":40,"lines":40,"traced":40,"error":null},
-  "avm2/bitmapdata_dispose": {"matched":2,"lines":7,"traced":7,"error":null},
+  "avm2/bitmapdata_dispose": {"matched":7,"lines":7,"traced":7,"error":null},
   "avm2/bitmapdata_draw": {"matched":0,"lines":0,"traced":0,"error":null},
   "avm2/bitmapdata_draw_alpha_erase": {"matched":8,"lines":8,"traced":8,"error":null},
   "avm2/bitmapdata_draw_cab_quality": {"matched":0,"lines":0,"traced":0,"error":null},

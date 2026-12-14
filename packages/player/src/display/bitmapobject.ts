@@ -24,8 +24,10 @@ export class BitmapObject extends DisplayObject {
 
   set store(store: BitmapStore | null) {
     this.shown?.views.delete(this.ref);
-    this.shown = store;
-    store?.views.add(this.ref);
+    // Disposing the current bitmap leaves its bounds in place. Assigning
+    // disposed data, even the same object again, clears them (adl).
+    this.shown = store?.disposed ? null : store;
+    this.shown?.views.add(this.ref);
     this.invalidate(CONTENT);
   }
 }

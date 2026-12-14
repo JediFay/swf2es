@@ -3,8 +3,17 @@
 // display.js and player.js leave the renderer out.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bitmapEdges, bounds, toStage } from "../../../../packages/player/dist/display/bounds.js";
+import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import {
+  bitmapEdges,
+  bounds,
+  hitsPoint,
+  paintBounds,
+  reportedBounds,
+  toStage,
+} from "../../../../packages/player/dist/display/bounds.js";
+import {
+  BitmapObject,
   ButtonObject,
   Clips,
   Container,
@@ -59,6 +68,26 @@ class Shape extends ShapeObject {
 }
 
 const depths = (clip: MovieClip) => clip.children.map((c) => c.depth);
+
+test("disposing BitmapData leaves its reported bounds until reassignment but paints nothing", () => {
+  for (const transparent of [true, false]) {
+    const data = new BitmapStore(5, 6, transparent, 0xff55ff00);
+    const shown = new BitmapObject(data);
+    data.dispose();
+    const box = { xMin: 0, yMin: 0, xMax: 5, yMax: 6 };
+    assert.deepEqual(reportedBounds(shown, true), box);
+    assert.deepEqual(reportedBounds(shown, false), box);
+    assert.equal(hitsPoint(shown, 1, 1, false, null), true);
+    assert.equal(hitsPoint(shown, 1, 1, true, null), false);
+    assert.equal(paintBounds(shown, true), null);
+    assert.equal(bounds(shown, true), null);
+    assert.equal(reportedBounds(new BitmapObject(data), true), null);
+
+    shown.store = data;
+    assert.equal(reportedBounds(shown, true), null);
+    assert.equal(data.views.size, 0);
+  }
+});
 
 test("a frame that starts off (0, 0) gives the stage its size and the player its origin", () => {
   const player = new Player(
