@@ -17,18 +17,20 @@ function project(
 ): void {
   const x = m.tx * samples;
   const y = m.ty * samples;
-  const a = samples * Math.fround(m.a / 20) * 20 * w;
-  const b = samples * Math.fround(m.b / 20) * 20 * w;
-  const c = samples * Math.fround(m.c / 20) * 20 * h;
-  const d = samples * Math.fround(m.d / 20) * 20 * h;
+  // Round each scaled axis before adding them at the far corner.
+  // Cancellation there can put an intersection on the other side of a tie.
+  const a = Math.fround(samples * Math.fround(m.a / 20) * 20 * w);
+  const b = Math.fround(samples * Math.fround(m.b / 20) * 20 * w);
+  const c = Math.fround(samples * Math.fround(m.c / 20) * 20 * h);
+  const d = Math.fround(samples * Math.fround(m.d / 20) * 20 * h);
   points[0] = x;
   points[1] = y;
-  points[2] = x + even(Math.fround(a));
-  points[3] = y + even(Math.fround(b));
+  points[2] = x + even(a);
+  points[3] = y + even(b);
   points[4] = x + even(Math.fround(a + c));
   points[5] = y + even(Math.fround(b + d));
-  points[6] = x + even(Math.fround(c));
-  points[7] = y + even(Math.fround(d));
+  points[6] = x + even(c);
+  points[7] = y + even(d);
 
   const left = Math.floor(Math.min(x, points[2], points[4], points[6]) / samples);
   const top = Math.floor(Math.min(y, points[3], points[5], points[7]) / samples);

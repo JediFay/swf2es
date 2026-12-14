@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DrawGrid } from "../../../../packages/player/dist/bitmap/draw-grid.js";
 
+test("the two axes round separately before cancellation at the far corner", () => {
+  const grid = new DrawGrid();
+  const m = { a: 1, b: -0.375, c: 0, d: 4, tx: 1, ty: -2 };
+  grid.place(m, { width: 27, height: 1 }, 4, false, undefined, true);
+  // The displacement there is -40.5 + 16 subpixels, a tie at -24.5.
+  assert.deepEqual([...grid.job.corners], [4, -8, 112, -48, 112, -32, 4, 8]);
+});
+
 test("the last texel of a very large translation still covers the first target pixel", () => {
   const grid = new DrawGrid();
   const side = 2 ** 25 + 1;
