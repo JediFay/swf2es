@@ -396,7 +396,8 @@ export class BitmapStore {
    * values (getPixel32, getPixels, getVector, clone, histogram, floodFill,
    * Context3D's upload, a ShaderJob's input, unmultiplied), and opaque,
    * alpha 255 over the premultiplied colour, by what draws or copies them
-   * (draw, copyPixels, compare, encode, the screen, hitTest's alpha): `drawable`.
+   * (draw, compare, encode, the screen, hitTest's alpha): `drawable`. A
+   * plain copy between opaque stores moves even the stored alpha.
    */
   holdsAlpha = false;
   /** `drawable`'s pixels and the version they are of, while the store holds alpha. */
@@ -822,6 +823,12 @@ export class BitmapStore {
     ax = 0,
     ay = 0,
   ): void {
+    // Flash ignores a nontransparent mask altogether, even its bounds
+    // and the lower alpha a colour transform may have stored there.
+    if (alpha && !alpha.transparent) {
+      alpha = null;
+    }
+
     const gaps = source === this ? this.copyGaps(rect, dx, dy) : NO_GAPS;
     // The point and alpha point as given, which the gaps are written from.
     const gx = dx;
@@ -853,11 +860,11 @@ export class BitmapStore {
     // source's go over anything unchanged, and a gap is empty. In place,
     // all but a move down and left, which Flash's order smears, are a
     // memmove.
-    const replaces =
-      !alpha && !source.holdsAlpha && (!source.transparent || (this.transparent && !mergeAlpha));
+    const replaces = !alpha && (!source.transparent || (this.transparent && !mergeAlpha));
     const smears = source === this && d.y > sy && d.x < sx;
     if (
       replaces &&
+      !source.holdsAlpha &&
       !smears &&
       this.onGpu(
         (copy) =>
@@ -874,11 +881,14 @@ export class BitmapStore {
     // it moves right.
     const up = source === this && d.y > sy && d.x >= sx;
     const left = source === this && d.x > sx;
-    // The arrays taken once, the written one first: a source or alpha that is this store reads
-    // it too, and so what the copy already wrote. A source that holds alpha is copied opaque, as
-    // a draw reads it; within itself, as it is.
+    // Take the destination first so a shared source or mask sees the
+    // writable pixels after copy-on-write. A plain copy between
+    // opaque stores moves whole words. A mask or a transparent destination
+    // reads an opaque source at alpha 255, as a draw does.
     const into = this.pixels;
-    const pixels = source !== this && source.holdsAlpha ? source.drawable : source.readable;
+    const raw = replaces && !this.transparent && source.holdsAlpha;
+    this.holdsAlpha ||= raw;
+    const pixels = source !== this && source.holdsAlpha && !raw ? source.drawable : source.readable;
     const mask = alpha?.readable ?? null;
     const maskWidth = alpha?.width ?? 0;
     const maskHeight = alpha?.height ?? 0;
@@ -933,7 +943,7 @@ export class BitmapStore {
           d,
           sx,
           sy,
-          this.transparent,
+          this.transparent || this.holdsAlpha,
           op,
         ).row;
         if (copied === d.height) {
@@ -944,7 +954,6 @@ export class BitmapStore {
     }
 
     if (!mask && source !== this && blend) {
-      const solid = this.transparent ? 0 : 0xff000000;
       for (let r = copied; r < d.height; r++) {
         const to = (d.y + r) * this.width + d.x;
         const from = (sy + r) * source.width + sx;
@@ -953,12 +962,8 @@ export class BitmapStore {
           const sa = p >>> 24;
           if (sa === 255) {
             into[to + c] = p;
-          } else if (sa === 0) {
-            if (solid !== 0) {
-              into[to + c] = (into[to + c] | solid) >>> 0;
-            }
-          } else {
-            into[to + c] = (over(p, into[to + c]) | solid) >>> 0;
+          } else if (sa !== 0) {
+            into[to + c] = over(p, into[to + c]);
           }
         }
       }
@@ -981,10 +986,13 @@ export class BitmapStore {
             continue;
           }
 
-          p = scale(p, mask[my * maskWidth + mx] >>> 24);
+          p = scale(
+            source === this && this.holdsAlpha ? p | 0xff000000 : p,
+            mask[my * maskWidth + mx] >>> 24,
+          );
         }
 
-        into[to + i] = this.composite(p, into[to + i], mergeAlpha);
+        into[to + i] = replaces ? p : this.composite(p, into[to + i], mergeAlpha);
       }
     }
 
@@ -1063,11 +1071,7 @@ export class BitmapStore {
 
   /** A copied pixel `p` on `d`: over it into an opaque store or merging, else in its place. */
   private composite(p: number, d: number, mergeAlpha: boolean): number {
-    if (!this.transparent) {
-      return (over(p, d) | 0xff000000) >>> 0;
-    }
-
-    return mergeAlpha ? over(p, d) : p;
+    return !this.transparent || mergeAlpha ? over(p, d) : p;
   }
 
   /**
@@ -1251,6 +1255,7 @@ export class BitmapStore {
 
   clone(): BitmapStore {
     const copy = new BitmapStore(this.width, this.height, this.transparent, 0);
+    copy.holdsAlpha = this.holdsAlpha;
     // One colour still, the copy is too; else it takes a copy of the pixels, made at once.
     if (this.solid !== null && !this.gpuNewer) {
       copy.solid = this.solid;

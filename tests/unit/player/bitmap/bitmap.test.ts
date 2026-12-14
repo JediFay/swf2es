@@ -713,7 +713,41 @@ test("a draw by rows puts what a draw a pixel at a time puts, into itself and at
   }
 });
 
-test("copyPixels without an alpha bitmap writes what it writes with one of alpha 255 everywhere", () => {
+test("copyPixels between opaque bitmaps preserves stored alpha unless a mask selects blending", () => {
+  for (const [w, h] of [
+    [1, 1],
+    [65, 65],
+  ]) {
+    const rect = { x: 0, y: 0, width: w, height: h };
+    const opaque = new BitmapStore(w, h, false, 0);
+    const clear = new BitmapStore(w, h, true, 0);
+    threshold(opaque, clear, rect, 0, 0, "==", 0, 0x80123456, 0, false);
+    const mask = new BitmapStore(w, h, true, 0x80000000);
+    for (const merge of [false, true]) {
+      const dst = new BitmapStore(w, h, false, 0);
+      dst.copyPixels(opaque, rect, 0, 0, merge);
+      assert.ok(dst.pixels.every((p) => p === 0x80091a2b));
+      assert.ok(dst.drawable.every((p) => p === 0xff091a2b));
+      const clone = dst.clone();
+      assert.equal(clone.getPixel32(0, 0), 0x80091a2b);
+      assert.equal(clone.drawable[0], 0xff091a2b);
+      const tiny = new BitmapStore(1, 1, false, 0);
+      threshold(tiny, clear, rect, 0, 0, "==", 0, 0, 0, false);
+      dst.fillRect(rect, 0);
+      dst.copyPixels(clone, rect, 0, 0, merge, tiny, 1, 1);
+      assert.ok(dst.pixels.every((p) => p === 0x80091a2b));
+      threshold(dst, clear, rect, 0, 0, "==", 0, 0x7fabcdef, 0, false);
+      dst.copyPixels(opaque, rect, 0, 0, merge, mask);
+      assert.ok(dst.pixels.every((p) => p === 0xbe2e4050));
+      const src = new BitmapStore(w, h, true, 0x80123456);
+      threshold(dst, clear, rect, 0, 0, "==", 0, 0x7fabcdef, 0, false);
+      dst.copyPixels(src, rect, 0, 0, merge);
+      assert.ok(dst.pixels.every((p) => p === 0xbf334d66));
+    }
+  }
+});
+
+test("copyPixels with an all-opaque mask gives the same visible pixels as without one", () => {
   // An opaque mask scales nothing. Compare the masked and plain copies
   // in the short loops, the native paths and Flash's in-place order.
   let seed = 3;
@@ -765,9 +799,12 @@ test("copyPixels without an alpha bitmap writes what it writes with one of alpha
               fast.dest.copyPixels(fast.from, rect, 1 + dx, 2 + dy, mergeAlpha);
               const general = make();
               general.dest.copyPixels(general.from, rect, 1 + dx, 2 + dy, mergeAlpha, full, 0, 0);
+              // Only an unmasked copy between opaque stores carries
+              // the source's lowered alpha. Both draw that pixel opaque.
+              const raw = fast.from.holdsAlpha && !fast.dest.transparent;
               assert.deepEqual(
-                Array.from(fast.dest.pixels),
-                Array.from(general.dest.pixels),
+                Array.from(raw ? fast.dest.drawable : fast.dest.pixels),
+                Array.from(raw ? general.dest.drawable : general.dest.pixels),
                 JSON.stringify({ w, h, into, source, mergeAlpha, dx, dy }),
               );
             }
@@ -1399,7 +1436,7 @@ test("hitTest reads only the overlap and defers the second bitmap until a first 
   assert.equal(hitPixels(opaque, 255, -1, -2, 5, 3, a, 128), true);
 });
 
-test("threshold writes alpha on opaque stores, which histogram reads but copyPixels ignores", () => {
+test("threshold writes alpha on opaque stores, which histogram reads but a copy to transparency ignores", () => {
   const rect = { x: 0, y: 0, width: 2, height: 1 };
   const src = new BitmapStore(2, 1, true, 0x80123456);
   src.setPixel32(1, 0, 0);
