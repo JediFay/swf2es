@@ -23,6 +23,7 @@ import {
   floodFill,
   histogram,
   hitPixels,
+  hitPoint,
   isThresholdOperation,
   merge,
   noise,
@@ -883,7 +884,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("ArgumentError", 1508, "firstPoint");
       }
 
-      const a1 = s.rt.toUint(firstAlpha);
+      const a1 = Math.min(255, s.rt.toUint(firstAlpha));
       const other = second as AsObject;
       if (other === null || other === undefined) {
         throw s.rt.error("ArgumentError", 2005, 2);
@@ -899,16 +900,14 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
             : null;
       const isPoint = name === "flash.geom::Point";
       const isRect = name === "flash.geom::Rectangle";
-      if (isPoint || isRect) {
-        // A point truncated, a rect's edges rounded, as everywhere else.
-        const area = isRect ? rectOf(s, other) : null;
-        const [px, py] = isPoint ? pointOf(s, other, "secondObject") : [0, 0];
-        const x0 = (area ? area.x : px) - fx;
-        const y0 = (area ? area.y : py) - fy;
-        const w = area ? area.width : 1;
-        const h = area ? area.height : 1;
-        // AS3 points and rectangles both miss a clear pixel at threshold zero.
-        return hitPixels(store, Math.max(1, a1), x0, y0, w, h);
+      if (isPoint) {
+        const [px, py] = pointOf(s, other, "secondObject");
+        return hitPoint(store, a1, px - fx, py - fy);
+      }
+
+      if (isRect) {
+        const r = rectOf(s, other);
+        return hitPixels(store, a1, r.x - fx, r.y - fy, r.width, r.height);
       }
 
       if (data) {
@@ -919,7 +918,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
           throw s.rt.error("ArgumentError", 1508, "secondBitmapDataPoint");
         }
 
-        const a2 = secondAlpha === undefined ? 1 : s.rt.toUint(secondAlpha);
+        const a2 = secondAlpha === undefined ? 1 : Math.min(255, s.rt.toUint(secondAlpha));
         const ox = sx - fx;
         const oy = sy - fy;
         return hitPixels(store, a1, ox, oy, second.width, second.height, second, a2);

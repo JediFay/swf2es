@@ -592,6 +592,25 @@ export function histogram(store: BitmapStore, rect: PixelRect): number[][] {
 }
 
 /**
+ * A point tests the whole unsigned pixel against the threshold in its
+ * high byte, strictly. At equal alpha, only black misses. On an opaque
+ * bitmap adl tests just the bounds, including the far edges.
+ */
+export function hitPoint(store: BitmapStore, least: number, x: number, y: number): boolean {
+  if (!store.transparent) {
+    return x >= 0 && y >= 0 && x <= store.width && y <= store.height;
+  }
+
+  return (
+    x >= 0 &&
+    y >= 0 &&
+    x < store.width &&
+    y < store.height &&
+    store.readable[y * store.width + x] > least * 0x1000000
+  );
+}
+
+/**
  * Whether a pixel in the overlap meets both alpha thresholds. The first
  * store is at the origin and the other bitmap or rectangle at (x, y).
  * Opaque stores always test as 255, even where a draw left a lower alpha.
@@ -610,12 +629,18 @@ export function hitPixels(
   const x1 = Math.min(store.width, x + width);
   const y0 = Math.max(0, y);
   const y1 = Math.min(store.height, y + height);
-  if (!(x0 < x1 && y0 < y1) || least > 255 || second > 255) {
+  // Two opaque bitmaps test only their bounds, like a point against
+  // an opaque bitmap. Touching edges count even without a shared pixel.
+  if (!store.transparent && other && !other.transparent) {
+    return x0 <= x1 && y0 <= y1;
+  }
+
+  if (!(x0 < x1 && y0 < y1)) {
     return false;
   }
 
-  const a = store.transparent ? store.readable : null;
-  if (!other?.transparent) {
+  const a = store.transparent && least > 0 ? store.readable : null;
+  if (!other?.transparent || second === 0) {
     if (!a) {
       return true;
     }

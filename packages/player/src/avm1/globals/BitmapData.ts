@@ -19,6 +19,7 @@ import {
   copyChannel,
   floodFill,
   hitPixels,
+  hitPoint,
   isThresholdOperation,
   merge,
   noise,
@@ -681,9 +682,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
 
     const x0 = x - fx;
     const y0 = y - fy;
-    // A point hits no pixel of alpha 0, at threshold 0 too; a rect does (Ruffle).
-    const least = w === null ? Math.max(1, a1) : a1;
-    return hitPixels(store, least, x0, y0, w ?? 1, h ?? 1);
+    return w === null ? hitPoint(store, a1, x0, y0) : hitPixels(store, a1, x0, y0, w, h ?? 1);
   });
 
   // Plain properties, enumerable and writable, as Flash has them (the corpus's bitmapdata_channels).

@@ -21,6 +21,7 @@ import {
   floodFill,
   histogram,
   hitPixels,
+  hitPoint,
   merge,
   scroll,
   threshold,
@@ -1343,6 +1344,38 @@ test("histogram reads the clipped colours without detaching shared library pixel
   assert.equal(bins[3][128], 1);
 });
 
+test("at the exact threshold a point misses black but a rectangle hits it", () => {
+  const b = new BitmapStore(2, 1, true, 0);
+  for (let a = 0; a <= 255; a++) {
+    b.setPixel32(0, 0, a << 24);
+    b.setPixel32(1, 0, (a << 24) | 255);
+    assert.equal(hitPoint(b, a, 0, 0), false);
+    assert.equal(hitPoint(b, a, 1, 0), a !== 0);
+    assert.equal(hitPoint(b, a, 2, 0), false);
+    assert.equal(hitPixels(b, a, 0, 0, 1, 1), true);
+  }
+});
+
+test("only two opaque bitmaps hit where just their edges touch", () => {
+  const opaque = new BitmapStore(4, 3, false, 0);
+  const a = new BitmapStore(2, 2, false, 0);
+  const b = new BitmapStore(2, 2, true, 0xffffffff);
+  for (const [x, y] of [
+    [-2, -2],
+    [0, -2],
+    [4, 2],
+    [4, 3],
+    [-1, 3],
+  ]) {
+    assert.equal(hitPixels(opaque, 1, x, y, 2, 2, a, 1), true);
+    assert.equal(hitPixels(opaque, 1, x, y, 2, 2, b, 1), false);
+    assert.equal(hitPixels(opaque, 1, x, y, 2, 2), false);
+  }
+
+  assert.equal(hitPixels(opaque, 1, 5, 3, 2, 2, a, 1), false);
+  assert.equal(hitPixels(opaque, 1, -2, -3, 2, 2, a, 1), false);
+});
+
 test("hitTest reads only the overlap and defers the second bitmap until a first hit", () => {
   const a = new BitmapStore(5, 3, true, 0);
   const b = new BitmapStore(3, 5, true, 0x40000000);
@@ -1360,7 +1393,8 @@ test("hitTest reads only the overlap and defers the second bitmap until a first 
   const opaque = new BitmapStore(2, 2, false, 0);
   opaque.pixels[0] = 0;
   assert.equal(hitPixels(opaque, 255, 0, 0, 1, 1), true);
-  assert.equal(hitPixels(opaque, 256, 0, 0, 1, 1), false);
+  assert.equal(hitPoint(opaque, 255, 2, 2), true);
+  assert.equal(hitPixels(opaque, 255, 2, 2, 1, 1), false);
   assert.equal(hitPixels(a, 128, 1, 2, 2, 2, opaque, 255), true);
   assert.equal(hitPixels(opaque, 255, -1, -2, 5, 3, a, 128), true);
 });
