@@ -160,8 +160,8 @@ inline fn blendSamples(p00: u32, p10: u32, p01: u32, p11: u32, fx: f64, gx: f64,
     const upper = channels(p00) * @as(F4, @splat(gx)) + channels(p10) * @as(F4, @splat(fx));
     const lower = channels(p01) * @as(F4, @splat(gx)) + channels(p11) * @as(F4, @splat(fx));
     const sample = upper * @as(F4, @splat(gy)) + lower * @as(F4, @splat(fy));
-    // floor(2x) keeps the half bit even immediately below a tie, where
-    // adding 0.5 to a double first could round it up to the tie.
+    // floor(2x) keeps the half bit. Adding 0.5 first would round
+    // the double just below 0.5 up to 1.
     const I = @Vector(4, i32);
     const twice: I = @intFromFloat(sample + sample);
     const rounded = (twice + @as(I, @splat(1))) >> @splat(1);
@@ -177,6 +177,17 @@ fn bilinear(q: *const DrawParams, from: []const u32, x: f64, y: f64) u32 {
     const fy = y - y0;
     const last_x: f64 = @floatFromInt(w - 1);
     const last_y: f64 = @floatFromInt(q.src_h - 1);
+    // Most samples take four neighbours in the staged rows. Keep
+    // clamping at the source and staged edges out of their way.
+    if (x >= 0 and x < last_x and y >= @as(f64, @floatFromInt(q.src_top)) and
+        y < @as(f64, @floatFromInt(q.src_top + q.src_rows - 1)))
+    {
+        const col: u32 = @intFromFloat(x);
+        const row: u32 = @intFromFloat(y);
+        const i = (row - q.src_top) * w + col;
+        return blendSamples(from[i], from[i + 1], from[i + w], from[i + w + 1], fx, 1 - fx, fy, 1 - fy);
+    }
+
     const left: usize = @intFromFloat(minf(last_x, maxf(0.0, x0)));
     const right: usize = @intFromFloat(minf(last_x, maxf(0.0, x0 + 1)));
     const top = local(q, @intFromFloat(minf(last_y, maxf(0.0, y0)))) * w;
@@ -620,6 +631,27 @@ test "over and its rows composite as the store does" {
     const src = [_]u32{ 0x40201008, 0, 0xff010203, 0x40201008, 0x40201008 };
     try std.testing.expect(overRow(&dst, &src, 0));
     try std.testing.expectEqualSlices(u32, &.{ 0xa0502814, 0x80402010, 0xff010203, 0xa0502814, 0xa0502814 }, &dst);
+}
+
+test "bilinear samples round the four channels half up, even just below a tie" {
+    const half = 0.5;
+    const below = half - 0x1p-54;
+    try std.testing.expectEqual(0, blendSamples(0, 0x01010101, 0, 0, below, 1 - below, 0, 1));
+    try std.testing.expectEqual(0x01010101, blendSamples(0, 0x01010101, 0, 0, half, half, 0, 1));
+    try std.testing.expectEqual(0xff820200, blendSamples(0xfe000100, 0xff000200, 0xfffe0200, 0xff060200, half, half, 1, 0));
+}
+
+test "bilinear samples clamp at both ends of a partial strip of source rows" {
+    var q = std.mem.zeroes(DrawParams);
+    q.src_w = 3;
+    q.src_h = 6;
+    q.src_top = 2;
+    q.src_rows = 2;
+    const from = [_]u32{ 0, 4, 8, 12, 16, 20 };
+    try std.testing.expectEqual(2, bilinear(&q, &from, 0.5, 1.75));
+    try std.testing.expectEqual(8, bilinear(&q, &from, 0.5, 2.5));
+    try std.testing.expectEqual(14, bilinear(&q, &from, 2.5, 2.5));
+    try std.testing.expectEqual(18, bilinear(&q, &from, 1.5, 3.25));
 }
 
 test "bounds for a turned row include every hit and only skip testing full pixels" {
