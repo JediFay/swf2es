@@ -1,6 +1,7 @@
 import { measureInstance, renderInstance, renderModule } from "./module.js";
 import {
   type CopyOp,
+  type CopyProgress,
   copyRows,
   noiseRows,
   type PerlinSetup,
@@ -12,7 +13,7 @@ import {
   wordRuns,
 } from "./pixel-ops.js";
 
-export type { CopyOp, PerlinSetup, PixelRegion } from "./pixel-ops.js";
+export type { CopyOp, CopyProgress, PerlinSetup, PixelRegion } from "./pixel-ops.js";
 export {
   transferRows,
   WORDS_PLAIN,
@@ -1335,12 +1336,12 @@ export class BitmapKernel {
   ): boolean {
     return (
       region.height > 0 &&
-      this.copyBands(into, intoWidth, from, fromWidth, region, sx, sy, transparent, op) ===
+      this.copyBands(into, intoWidth, from, fromWidth, region, sx, sy, transparent, op).row ===
         region.height
     );
   }
 
-  /** The number of rows committed, so a fallback never blends a row twice. */
+  /** Only rows committed to the destination count toward a fallback. */
   copyBands(
     into: Uint32Array,
     intoWidth: number,
@@ -1351,12 +1352,12 @@ export class BitmapKernel {
     sy: number,
     transparent: boolean,
     op: CopyOp,
-  ): number {
+  ): CopyProgress {
+    const progress: CopyProgress = { row: 0, matches: 0 };
     if (!whole(region) || !Number.isInteger(sx) || !Number.isInteger(sy)) {
-      return 0;
+      return progress;
     }
 
-    const progress: Progress = { row: 0, state: 0 };
     this.call(
       (wasm) =>
         copyRows(wasm, into, intoWidth, from, fromWidth, region, sx, sy, transparent, op, progress)
@@ -1365,7 +1366,8 @@ export class BitmapKernel {
       true,
     );
 
-    return Math.min(region.height, progress.row);
+    progress.row = Math.min(region.height, progress.row);
+    return progress;
   }
 
   /** colorTransform over `region` of `pixels` (`width` wide), in place: false where the module refused it. */

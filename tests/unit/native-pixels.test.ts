@@ -22,6 +22,7 @@ import {
   noise,
   paletteMap,
   perlinNoise,
+  threshold,
 } from "../../packages/player/dist/bitmap/ops.js";
 import { filterDefaults } from "../../packages/player/dist/display/filters.js";
 import {
@@ -212,7 +213,62 @@ test("copyPixels with an alpha bitmap matches separate rows across tiles, croppe
   }
 });
 
-test("a blend refused after its first band finishes in JS without blending twice", () => {
+test("threshold counts and writes the same as separate rows over all six comparisons", () => {
+  const r = random(148);
+  for (const w of [128, 129, 130, 131]) {
+    const h = 45;
+    const source = store(r, w + 3, h + 4, true);
+    for (const op of ["<", "<=", ">", ">=", "!=", "=="]) {
+      for (const transparent of [true, false]) {
+        for (const copy of [true, false]) {
+          const into = store(r, w + 13, h + 7, transparent);
+          const expected = new BitmapStore(
+            into.width,
+            into.height,
+            transparent,
+            0,
+            into.pixels.slice(),
+          );
+          const area = { x: 2, y: 1, width: w, height: h };
+          const value = source.pixels[2 * source.width + 3];
+          const mask = copy ? 0xfff80000 : 0x80f000ff;
+          const fill = 0x70123abc;
+          const hits = threshold(into, source, area, 5, 6, op, value, fill, mask, copy);
+          let total = 0;
+          for (let y = 0; y < h; y++) {
+            total += threshold(
+              expected,
+              source,
+              { ...area, y: y + 1, height: 1 },
+              5,
+              6 + y,
+              op,
+              value,
+              fill,
+              mask,
+              copy,
+            );
+          }
+
+          const label = JSON.stringify({ w, op, transparent, copy });
+          assert.equal(hits, total, label);
+          assert.deepEqual(into.pixels, expected.pixels, label);
+        }
+      }
+    }
+  }
+});
+
+test("in-place threshold reads through writes even across a large overlapping area", () => {
+  const b = new BitmapStore(257, 1024, true, 0);
+  b.pixels[0] = 0xff111111;
+  const area = { x: 0, y: 0, width: 257, height: 1023 };
+  assert.equal(threshold(b, b, area, 0, 1, ">", 0, 0xff123456, 0xffffffff, true), 1023);
+  assert.equal(b.pixels[b.pixels.length - b.width], 0xff123456);
+  assert.equal(b.pixels[b.pixels.length - b.width + 1], 0);
+});
+
+test("a refused band is finished once in JS for copyPixels and threshold", () => {
   const wasm = globalThis.WebAssembly as unknown as {
     Instance: new (module: WebAssembly.Module, imports?: object) => WebAssembly.Instance;
     RuntimeError: new (message: string) => Error;
@@ -227,30 +283,30 @@ test("a blend refused after its first band finishes in JS without blending twice
   const mask = new BitmapStore(w, h, true, 0x80ffffff);
   let calls = 0;
   let trapped = false;
+  function interrupted(op: WebAssembly.ExportValue) {
+    return (...args: number[]) => {
+      const result = (op as (...values: number[]) => number)(...args);
+      if (++calls === 1) {
+        return result;
+      }
+
+      // Even a trap after writing scratch has left the store alone.
+      if (trapped) {
+        throw new wasm.RuntimeError("test trap");
+      }
+
+      return 0;
+    };
+  }
+
   wasm.Instance = new Proxy(Instance, {
     construct(target, args) {
       const instance = Reflect.construct(target, args) as WebAssembly.Instance;
       return {
         exports: {
           ...instance.exports,
-          overPixels: (params: number, alpha: number, replace: number) => {
-            const blend = instance.exports.overPixels as (
-              p: number,
-              a: number,
-              r: number,
-            ) => number;
-            const result = blend(params, alpha, replace);
-            if (++calls === 1) {
-              return result;
-            }
-
-            // Even a trap after writing scratch has left the store alone.
-            if (trapped) {
-              throw new wasm.RuntimeError("test trap");
-            }
-
-            return 0;
-          },
+          overPixels: interrupted(instance.exports.overPixels),
+          thresholdPixels: interrupted(instance.exports.thresholdPixels),
         },
       };
     },
@@ -269,6 +325,17 @@ test("a blend refused after its first band finishes in JS without blending twice
         const pixel = first.pixels[0];
         assert.ok(into.pixels.every((p) => p === pixel));
       }
+    }
+
+    for (const fail of [true, false]) {
+      kernel.dispose();
+      calls = 0;
+      trapped = fail;
+      const into = new BitmapStore(w, h, false, 0);
+      const n = threshold(into, source, area, 0, 0, ">", 0x7fffffff, 0xff1357bf, 0xffffffff, true);
+      assert.equal(calls, fail ? 3 : 2);
+      assert.equal(n, w * h);
+      assert.ok(into.pixels.every((p) => p === 0xff1357bf));
     }
   } finally {
     wasm.Instance = Instance;

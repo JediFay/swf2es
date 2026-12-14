@@ -177,6 +177,16 @@ export fn mergePixels(address: usize) usize {
     return 1;
 }
 
+/// Return one plus the number of hits. The row bounds guarantee that
+/// even if every word matches, the result fits. Zero refuses the band.
+export fn thresholdPixels(address: usize) usize {
+    if (!holds(address, @sizeOf(ops.ThresholdParams), @alignOf(ops.ThresholdParams))) return 0;
+    const p = @as(*const ops.ThresholdParams, @ptrFromInt(address)).*;
+    if (p.comparison > 5 or p.copy_source > 1) return 0;
+    const rows = copyRows(p.rows) orelse return 0;
+    return ops.threshold(rows.dst, rows.src, &p) + 1;
+}
+
 /// paletteMap over the rows the PaletteParams at `address` name: 1, or 0 where they are invalid.
 export fn palettePixels(address: usize) usize {
     if (!holds(address, @sizeOf(ops.PaletteParams), @alignOf(ops.PaletteParams))) return 0;

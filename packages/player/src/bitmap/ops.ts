@@ -370,7 +370,28 @@ export function threshold(
   const pixels = source.readable;
   const fill = premultiply(color >>> 0);
 
-  for (let row = 0; row < d.height; row++) {
+  // The result of an in-place operation can depend on the very last
+  // write. Independent large copies can compare four words at a time.
+  let start = 0;
+  if (store !== source && d.width * d.height >= 4096) {
+    const done = bitmapKernel()?.copyBands(
+      into,
+      store.width,
+      pixels,
+      source.width,
+      d,
+      sx,
+      sy,
+      store.transparent,
+      { op: "threshold", comparison: code, mask, target, fill, copySource },
+    );
+    if (done) {
+      count = done.matches;
+      start = done.row;
+    }
+  }
+
+  for (let row = start; row < d.height; row++) {
     const to = (d.y + row) * store.width + d.x;
     const from = (sy + row) * source.width + sx;
     for (let i = 0; i < d.width; i++) {

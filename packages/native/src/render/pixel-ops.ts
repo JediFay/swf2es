@@ -14,6 +14,7 @@ export interface PixelExports {
   resetArena(bytes: number): number;
   channelPixels(params: number): number;
   mergePixels(params: number): number;
+  thresholdPixels(params: number): number;
   overPixels(params: number, mask: number, replace: number): number;
   palettePixels(params: number): number;
   matrixPixels(params: number): number;
@@ -44,8 +45,22 @@ export interface Progress {
   state: number;
 }
 
+/** Rows written and, for threshold, hits in those rows alone. */
+export interface CopyProgress {
+  row: number;
+  matches: number;
+}
+
 /** Which copy, and what it writes into the params after pixels.zig's Rows. */
 export type CopyOp =
+  | {
+      op: "threshold";
+      comparison: number;
+      mask: number;
+      target: number;
+      fill: number;
+      copySource: boolean;
+    }
   | { op: "channel"; from: number; to: number }
   | { op: "merge"; muls: readonly [number, number, number, number] }
   | {
@@ -146,10 +161,14 @@ export function copyRows(
   sy: number,
   transparent: boolean,
   op: CopyOp,
-  progress: Progress,
+  progress: CopyProgress,
 ): boolean {
   const { x: dx, y: dy, width: w, height: h } = region;
   const same = into === from;
+  if (op.op === "threshold" && into.buffer === from.buffer) {
+    return false;
+  }
+
   const mask = op.op === "over" ? op.mask : undefined;
   if (
     mask &&
@@ -202,7 +221,10 @@ export function copyRows(
       stride = w;
       // paletteMap's and a colour matrix's pixels are the source's alone: the destination's are not read.
       const reads =
-        op.op === "channel" || op.op === "merge" || (op.op === "over" && !mask?.replace);
+        op.op === "channel" ||
+        op.op === "merge" ||
+        (op.op === "over" && !mask?.replace) ||
+        (op.op === "threshold" && !op.copySource);
       if (reads) {
         transferRows(memory, dst, w, into, dy0 * intoWidth + dx, intoWidth, w, rows);
       }
@@ -218,6 +240,14 @@ export function copyRows(
 
     let ok = 0;
     switch (op.op) {
+      case "threshold":
+        params.setUint32(32, op.comparison, true);
+        params.setUint32(36, op.mask, true);
+        params.setUint32(40, op.target, true);
+        params.setUint32(44, op.fill, true);
+        params.setUint32(48, Number(op.copySource), true);
+        ok = wasm.thresholdPixels(at);
+        break;
       case "channel":
         params.setInt32(32, op.from, true);
         params.setUint32(36, op.to, true);
@@ -277,6 +307,9 @@ export function copyRows(
     // Read again: the call may have grown the memory.
     const out = new Uint32Array(wasm.memory.buffer);
     transferRows(into, dy0 * intoWidth + dx, intoWidth, out, dst, stride, w, rows);
+    if (op.op === "threshold") {
+      progress.matches += ok - 1;
+    }
   }
 
   return true;

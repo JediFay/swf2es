@@ -935,7 +935,7 @@ export class BitmapStore {
           sy,
           this.transparent,
           op,
-        );
+        ).row;
         if (copied === d.height) {
           this.changed();
           return;

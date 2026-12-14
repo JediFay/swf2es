@@ -46,6 +46,16 @@ pub const MergeParams = extern struct {
     muls: [4]u32,
 };
 
+/// threshold compares to the already masked target and writes the premultiplied fill.
+pub const ThresholdParams = extern struct {
+    rows: Rows,
+    comparison: u32,
+    mask: u32,
+    target: u32,
+    fill: u32,
+    copy_source: u32,
+};
+
 /// paletteMap's tables, red's, green's, blue's and alpha's, 256 entries each, at `tables`.
 pub const PaletteParams = extern struct {
     rows: Rows,
@@ -290,6 +300,52 @@ pub inline fn over(dst: [*]u32, src: [*]const u32, p: Rows, mask: ?[*]const u32,
             d[i] = if (replace) px else overOne(px, d[i]) | solid;
         }
     }
+}
+
+/// Compare unsigned words after masking. Return the number of matches.
+/// The player keeps self-copies in scan order, so this path can process
+/// independent groups of four. Keep four running counts until the end.
+pub fn threshold(dst: [*]u32, src: [*]const u32, p: *const ThresholdParams) u32 {
+    const mask: Four = @splat(p.mask);
+    const target: Four = @splat(p.target);
+    const fill: Four = @splat(p.fill);
+    var counts: Four = @splat(0);
+    var count: u32 = 0;
+    for (0..p.rows.h) |y| {
+        const d = dst + y * p.rows.dst_stride;
+        const s = src + y * p.rows.src_stride;
+        var i: usize = 0;
+        while (i + 4 <= p.rows.w) : (i += 4) {
+            const raw: Four = s[i..][0..4].*;
+            const hit = testThreshold(raw & mask, target, p.comparison);
+            const other: Four = if (p.copy_source != 0) raw else d[i..][0..4].*;
+            d[i..][0..4].* = @select(u32, hit, fill, other);
+            counts += @select(u32, hit, @as(Four, @splat(1)), @as(Four, @splat(0)));
+        }
+        while (i < p.rows.w) : (i += 1) {
+            const raw = s[i];
+            if (testThreshold(raw & p.mask, p.target, p.comparison)) {
+                d[i] = p.fill;
+                count += 1;
+            } else if (p.copy_source != 0) {
+                d[i] = raw;
+            }
+        }
+    }
+
+    return @reduce(.Add, counts) + count;
+}
+
+// OPERATIONS in packages/player/src/bitmap/ops.ts.
+fn testThreshold(v: anytype, target: @TypeOf(v), comparison: u32) @TypeOf(v < target) {
+    return switch (comparison) {
+        0 => v < target,
+        1 => v <= target,
+        2 => v > target,
+        3 => v >= target,
+        4 => v == target,
+        else => v != target,
+    };
 }
 
 /// `premultiply` four pixels at a time: a channel times alpha over 255, to the nearest, is

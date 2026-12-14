@@ -11,6 +11,7 @@ export {
   type BitmapSource,
   type ConvolutionFilter,
   type CopyOp,
+  type CopyProgress,
   type DisplacementFilter,
   type LayerFilter,
   type PerlinSetup,
