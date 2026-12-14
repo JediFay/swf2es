@@ -641,6 +641,7 @@ const BAND_BYTES = 1 << 20;
 export class BitmapKernel {
   private instance: NativeExports | null = null;
   private readonly keep: number;
+  private active = false;
   /** What a displacement's call may take of the module: less in tests, to cut blocks into chunks. */
   private displaceMost = MOST_BYTES;
 
@@ -827,6 +828,7 @@ export class BitmapKernel {
   ): Uint32Array | null => {
     if (
       !sized(area) ||
+      !bitmapOf(source) ||
       !blurry(blurX) ||
       !blurry(blurY) ||
       !(Number.isInteger(quality) && quality >= 0 && quality <= 15)
@@ -931,6 +933,7 @@ export class BitmapKernel {
     if (
       kind < 0 ||
       !sized(area) ||
+      !bitmapOf(source) ||
       offsets.length !== (bevel ? 2 : 1) ||
       !offsets.every(([x, y]) => Math.abs(x) < 2 ** 31 && Math.abs(y) < 2 ** 31) ||
       !(Number.isInteger(f.quality) && f.quality >= 0 && f.quality <= 15) ||
@@ -1525,6 +1528,12 @@ export class BitmapKernel {
 
   /** `body` on the instance, made where there is none: made again in a new one where it traps if `again`. */
   private call<T>(body: (wasm: NativeExports) => T | null, again: boolean): T | null {
+    // A blur can map pixels as it copies them into the arena. A nested
+    // call through that callback must not reset or grow the same arena.
+    if (this.active) {
+      return null;
+    }
+
     try {
       if (!this.instance) {
         try {
@@ -1536,7 +1545,12 @@ export class BitmapKernel {
         }
       }
 
-      return body(this.instance);
+      this.active = true;
+      try {
+        return body(this.instance);
+      } finally {
+        this.active = false;
+      }
     } catch {
       // A trap: never resume that instance.
       this.dispose();

@@ -313,6 +313,33 @@ test("a clamped blur counts only the taps within the destination against the mem
   assert.ok(dest.readable.every((p) => p === 0xffffffff));
 });
 
+test("a blur input callback cannot reset its own scratch", () => {
+  const kernel = new BitmapKernel();
+  const area = { x: 0, y: 0, width: 3, height: 1 };
+  const src = {
+    ...area,
+    transparent: true,
+    pixels: new Uint32Array([0xffff0000, 0xff00ff00, 0xff0000ff]),
+  };
+  const other = { ...area, transparent: true, pixels: new Uint32Array(3).fill(0xffffffff) };
+  const nested = () => kernel.blur(other, area, 1, 1, 1, "clamped");
+  let attempted = false;
+  const result = kernel.blur(src, area, 1, 1, 1, "clamped", (p, x) => {
+    if (x === 1) {
+      attempted = true;
+      assert.equal(nested(), null);
+    }
+
+    return p;
+  });
+
+  assert.ok(attempted);
+  assert.deepEqual(result, src.pixels);
+  assert.deepEqual(nested(), other.pixels);
+  const short = { ...src, pixels: src.pixels.subarray(1) };
+  assert.equal(kernel.blur(short, area, 1, 1, 1, "clamped"), null);
+});
+
 test("a blur reaching far past a small bitmap is filtered in about the time of one block", () => {
   // 15 passes of a box 255 wide truncate a shape this size to nothing; what is timed is the work.
   const source = new BitmapStore(200, 200, true, 0);
