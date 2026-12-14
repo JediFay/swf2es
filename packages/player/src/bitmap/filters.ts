@@ -12,7 +12,7 @@ import type { Filter } from "../display/filters.js";
 import { ramp } from "../display/gradients.js";
 import { type BitmapStore, over } from "./bitmap.js";
 import { bitmapKernel } from "./kernel.js";
-import { EDGE_LIMIT, NAN_EDGE, type PixelRect } from "./pixel-rect.js";
+import { EDGE_LIMIT, NAN_EDGE, nearest, type PixelRect } from "./pixel-rect.js";
 
 /** The filters with a glow, a shadow or a bevel, which an opaque destination refuses. */
 export const GLOWS: ReadonlySet<string> = new Set([
@@ -126,9 +126,9 @@ function shadowOffset(f: Filter): [number, number] {
       return FAR;
     }
 
-    const units = v * 256;
-    const nearest = Math.round(units);
-    return (units === nearest - 0.5 ? nearest & ~1 : nearest) / 256;
+    // The negative limit is past the range of a signed 32-bit
+    // number when expressed in 256ths. Keep the integer in a double.
+    return nearest(v * 256) / 256;
   };
 
   return [part(d * Math.cos(radians)), part(d * Math.sin(radians))];

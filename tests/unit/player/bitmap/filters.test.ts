@@ -636,6 +636,14 @@ test("a shadow's or a bevel's distance past what adl holds: wrapped, stopped, re
     width: 8388874,
     height: 12,
   });
+  // Exactly half a 256th behind an even offset. Rounding the tie
+  // with a bitwise mask would wrap a negative distance to the right.
+  assert.deepEqual(filterRect(src, shadow(-8388710 - 1 / 512, 0)), {
+    x: -8388712,
+    y: -2,
+    width: 8388720,
+    height: 12,
+  });
   assert.deepEqual(filterRect(src, shadow(4e9, 0)), {
     x: -8388866,
     y: -30,
