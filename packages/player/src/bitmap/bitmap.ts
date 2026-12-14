@@ -135,6 +135,24 @@ export function unmultiply(pixel: number): number {
 }
 
 /**
+ * When setPixels ends within a row, or AVM1 writes a straight colour
+ * through pixelDissolve or SWF 8 threshold, a channel can exceed alpha.
+ * Flash's pixel reads OR the divided channels together without clipping.
+ */
+export function readColor(pixel: number): number {
+  const a = pixel >>> 24;
+  if (a === 255) {
+    return pixel >>> 0;
+  }
+
+  const k = RECIPROCAL[a];
+  const r = (((pixel >>> 16) & 255) * k + 127) >> 8;
+  const g = (((pixel >>> 8) & 255) * k + 127) >> 8;
+  const b = ((pixel & 255) * k + 127) >> 8;
+  return ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+}
+
+/**
  * Whether a typed array's words are little-endian here: a store's pixels
  * are ARGB words in the host's order, so a ByteArray's bytes in the same
  * order are its words as they are, and in the other each reversed.
@@ -283,11 +301,11 @@ function getRun(
     }
   } else if (swap) {
     for (let i = 0; i < n; i++) {
-      words[to + i] = reversed(unmultiply(pixels[from + i]));
+      words[to + i] = reversed(readColor(pixels[from + i]));
     }
   } else {
     for (let i = 0; i < n; i++) {
-      words[to + i] = unmultiply(pixels[from + i]);
+      words[to + i] = readColor(pixels[from + i]);
     }
   }
 }
@@ -303,7 +321,7 @@ function getRunOf(
 ): void {
   if (transparent) {
     for (let i = 0; i < n; i++) {
-      values[to + i] = unmultiply(pixels[from + i]);
+      values[to + i] = readColor(pixels[from + i]);
     }
   } else {
     for (let i = 0; i < n; i++) {
@@ -746,45 +764,14 @@ export class BitmapStore {
       return 0;
     }
 
-    const solid = this.solidPixel;
-    if (solid !== null) {
-      this.lastRead = this.version;
-      return this.unmultiplied(solid);
-    }
-
-    return this.unmultiplied(this.current[y * this.width + x]);
-  }
-
-  /**
-   * AVM1 can write unmultiplied colours through pixelDissolve and SWF 8
-   * threshold. It divides by alpha and ORs the channels without clipping
-   * them first, so that a channel above alpha spills into its neighbour.
-   */
-  avm1Pixel(x: number, y: number): number {
-    if (x < 0 || y < 0 || x >= this.width || y >= this.height) {
-      return 0;
-    }
-
     this.lastRead = this.version;
-    const p = this.solidPixel ?? this.current[y * this.width + x];
-    const a = p >>> 24;
-    if (!this.transparent || a === 255) {
-      return p;
-    }
-
-    const k = RECIPROCAL[a];
-    const r = (((p >>> 16) & 255) * k + 127) >> 8;
-    const g = (((p >>> 8) & 255) * k + 127) >> 8;
-    const b = ((p & 255) * k + 127) >> 8;
-    return (a << 24) | (r << 16) | (g << 8) | b;
+    const pixel = this.solidPixel ?? this.current[y * this.width + x];
+    return this.unmultiplied(pixel);
   }
 
-  /**
-   * A stored pixel as its value reads back: unmultiplied, but an opaque
-   * bitmap's as it is, which is the same but where it holds alpha.
-   */
+  /** A straight colour for channel operations. Opaque stores keep their alpha here. */
   unmultiplied(p: number): number {
-    return this.transparent ? unmultiply(p) : p;
+    return this.transparent ? readColor(p) : p;
   }
 
   /**
@@ -1362,25 +1349,28 @@ export class BitmapStore {
     count: number,
     littleEndian: boolean,
   ): void {
-    const run = c.width === this.width ? count : c.width;
+    // Flash converts a row only after reading all of its words. The last
+    // incomplete row still holds the original values when setPixels throws.
+    const tail = count % c.width;
+    const complete = count - tail;
+    const run = c.width === this.width ? complete : c.width;
     const kernel = wordsKernel(run);
     const kind = this.transparent ? WORDS_PREMULTIPLY : WORDS_SOLID;
     const swap = littleEndian !== HOST_LITTLE;
     // What is left to the loops here reads words, which a typed array holds at a multiple
     // of four alone: from elsewhere the bytes are copied to one first.
     let words: Uint32Array | null = null;
-    for (let k = 0, row = c.y * this.width + c.x; k < count; k += run, row += this.width) {
-      const n = Math.min(run, count - k);
+    for (let k = 0, row = c.y * this.width + c.x; k < complete; k += run, row += this.width) {
       const from = at + k * 4;
       const done = kernel
         ? kernel.words(
-            bytesOf(pixels, row, n),
-            bytes.subarray(from, from + n * 4),
+            bytesOf(pixels, row, run),
+            bytes.subarray(from, from + run * 4),
             kind,
             !littleEndian,
           ) >> 2
         : 0;
-      if (done === n) {
+      if (done === run) {
         continue;
       }
 
@@ -1392,7 +1382,19 @@ export class BitmapStore {
             : new Uint32Array(bytes.slice(at, at + count * 4).buffer);
       }
 
-      setRun(pixels, row + done, words, k + done, n - done, swap, this.transparent);
+      setRun(pixels, row + done, words, k + done, run - done, swap, this.transparent);
+    }
+
+    if (tail !== 0) {
+      const row = (c.y + complete / c.width) * this.width + c.x;
+      const last = new DataView(bytes.buffer, bytes.byteOffset + at + complete * 4, tail * 4);
+      for (let i = 0; i < tail; i++) {
+        pixels[row + i] = last.getUint32(i * 4, littleEndian);
+      }
+
+      if (!this.transparent) {
+        this.holdsAlpha = true;
+      }
     }
 
     this.changed();

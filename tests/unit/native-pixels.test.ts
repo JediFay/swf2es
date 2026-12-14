@@ -13,7 +13,7 @@ import {
   WORDS_SOLID,
   WORDS_UNMULTIPLY,
 } from "@swf2es/native/render";
-import { BitmapStore, premultiply, unmultiply } from "../../packages/player/dist/bitmap/bitmap.js";
+import { BitmapStore, premultiply, readColor } from "../../packages/player/dist/bitmap/bitmap.js";
 import { applyFilter } from "../../packages/player/dist/bitmap/filters.js";
 import { bitmapKernel } from "../../packages/player/dist/bitmap/kernel.js";
 import {
@@ -765,7 +765,7 @@ test("words are made pixels and values four at a time as one at a time, in eithe
       const kinds: [number, (w: number) => number][] = [
         [WORDS_SOLID, (w) => (value(w) | 0xff000000) >>> 0],
         [WORDS_PREMULTIPLY, (w) => premultiply(value(w))],
-        [WORDS_UNMULTIPLY, (w) => value(unmultiply(w))],
+        [WORDS_UNMULTIPLY, (w) => value(readColor(w))],
         [WORDS_PLAIN, (w) => value(w)],
       ];
       for (const [kind, one] of kinds) {
@@ -859,11 +859,15 @@ test("words the module refuses or traps on are made by the store's own loops, fr
               const v = Math.floor(r() * 2 ** 32);
               values.push(v);
               view.setUint32(i * 4, v, little);
-              expected.setPixel32(
-                rect.x + (i % rect.width),
-                rect.y + Math.floor(i / rect.width),
-                v,
-              );
+              const x = rect.x + (i % rect.width);
+              const y = rect.y + Math.floor(i / rect.width);
+              if (i >= count - rect.width && i < count - 2) {
+                // AIR leaves the incomplete row straight. It still converts
+                // the two final words written separately with setPixel32.
+                expected.pixels[y * w + x] = v;
+              } else {
+                expected.setPixel32(x, y, v);
+              }
             }
 
             // An instance of its own for each, made under the proxy.

@@ -262,13 +262,13 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     "getPixel",
     2,
     (store, args, v) =>
-      store.avm1Pixel(avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0) & 0xffffff,
+      store.getPixel32(avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0) & 0xffffff,
   );
   method(
     "getPixel32",
     2,
     (store, args, v) =>
-      store.avm1Pixel(avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0) | 0,
+      store.getPixel32(avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0) | 0,
   );
   method("setPixel", 3, (store, args, v) => {
     store.setPixel(

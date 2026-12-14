@@ -195,16 +195,16 @@ fn copied(dst: [*]u32, src: [*]const u32, p: Rows, comptime reads_dest: bool, ct
             while (i + 4 <= p.w) : (i += 4) {
                 const input: Four = s[i..][0..4].*;
                 const current: Four = if (reads_dest) d[i..][0..4].* else @splat(0);
-                const a = if (p.source_opaque != 0) input else unmultiplyFour(input);
-                const b = if (reads_dest and transparent) unmultiplyFour(current) else current;
+                const a = if (p.source_opaque != 0) input else readFour(input);
+                const b = if (reads_dest and transparent) readFour(current) else current;
                 const out = ctx.four(a, b);
                 d[i..][0..4].* = if (transparent) premultiplyFour(out) else out | @as(Four, @splat(0xff000000));
             }
         }
 
         while (i < p.w) : (i += 1) {
-            const a = if (p.source_opaque != 0) s[i] else unmultiply(s[i]);
-            const b = if (!reads_dest) 0 else if (transparent) unmultiply(d[i]) else d[i];
+            const a = if (p.source_opaque != 0) s[i] else readColor(s[i]);
+            const b = if (!reads_dest) 0 else if (transparent) readColor(d[i]) else d[i];
             d[i] = keep(transparent, ctx.one(a, b));
         }
     }
@@ -405,9 +405,22 @@ fn premultiplyFour(v: @Vector(4, u32)) @Vector(4, u32) {
         ((g + (g >> @splat(8))) & @as(V, @splat(0xff00)));
 }
 
-/// `unmultiply` four pixels at a time: each one's reciprocal looked up, then its channels
-/// multiplied by it together.
-fn unmultiplyFour(v: @Vector(4, u32)) @Vector(4, u32) {
+/// BitmapData reads pack the channels even when one exceeds 255, as with
+/// a short setPixels. The matrix filters use color.unmultiply instead.
+fn readColor(pixel: u32) u32 {
+    const a = pixel >> 24;
+    if (a == 255) return pixel;
+    const k = color.reciprocal[a];
+    var out = pixel & 0xff000000;
+    inline for (.{ 0, 8, 16 }) |shift| {
+        const c = (pixel >> shift) & 255;
+        out |= ((c * k + 127) >> 8) << shift;
+    }
+    return out;
+}
+
+/// `readColor` four pixels at a time.
+fn readFour(v: @Vector(4, u32)) @Vector(4, u32) {
     // Solid pixels, as most of an image's are, are their values.
     if (@reduce(.And, v >= @as(@Vector(4, u32), @splat(0xff000000)))) return v;
     const a: [4]u32 = v >> @splat(24);
@@ -415,7 +428,7 @@ fn unmultiplyFour(v: @Vector(4, u32)) @Vector(4, u32) {
     var out = v & @as(@Vector(4, u32), @splat(0xff000000));
     inline for (.{ 0, 8, 16 }) |shift| {
         const c = (v >> @splat(shift)) & @as(@Vector(4, u32), @splat(0xff));
-        const channel: @Vector(4, u32) = @min((c * k + @as(@Vector(4, u32), @splat(127))) >> @splat(8), @as(@Vector(4, u32), @splat(255)));
+        const channel = (c * k + @as(@Vector(4, u32), @splat(127))) >> @splat(8);
         out |= channel << @splat(shift);
     }
 
@@ -428,7 +441,7 @@ fn wordOne(w: u32, comptime kind: WordKind, comptime swap: bool) u32 {
     const made = switch (kind) {
         .solid => value | 0xff000000,
         .premultiply => premultiply(value),
-        .unmultiply => unmultiply(value),
+        .unmultiply => readColor(value),
         .plain => value,
     };
     return if (swap and (kind == .unmultiply or kind == .plain)) @byteSwap(made) else made;
@@ -440,7 +453,7 @@ fn wordFour(v: @Vector(4, u32), comptime kind: WordKind, comptime swap: bool) @V
     const made = switch (kind) {
         .solid => value | @as(@Vector(4, u32), @splat(0xff000000)),
         .premultiply => premultiplyFour(value),
-        .unmultiply => unmultiplyFour(value),
+        .unmultiply => readFour(value),
         .plain => value,
     };
     return if (swap and (kind == .unmultiply or kind == .plain)) @byteSwap(made) else made;
@@ -1143,9 +1156,9 @@ test "premultiplying without a division rounds as the division does, for every a
             try std.testing.expectEqual(premultiply(argb), four[0]);
             try std.testing.expectEqual(premultiply(argb), four[3]);
             // Whatever a store holds, premultiplied or not.
-            const back = unmultiplyFour(@splat(argb));
-            try std.testing.expectEqual(unmultiply(argb), back[0]);
-            try std.testing.expectEqual(unmultiply(argb), back[2]);
+            const back = readFour(@splat(argb));
+            try std.testing.expectEqual(readColor(argb), back[0]);
+            try std.testing.expectEqual(readColor(argb), back[2]);
         }
     }
 }
@@ -1172,7 +1185,7 @@ test "words four at a time are words one at a time, of every kind and in either 
             e.* = switch (kind) {
                 .solid => value | 0xff000000,
                 .premultiply => premultiply(value),
-                .unmultiply => if (swap) @byteSwap(unmultiply(p)) else unmultiply(p),
+                .unmultiply => if (swap) @byteSwap(readColor(p)) else readColor(p),
                 .plain => value,
             };
         }

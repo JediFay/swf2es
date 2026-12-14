@@ -759,7 +759,29 @@ test("setPixels and setVector set what setPixel32 does a pixel at a time, whatev
   }
 });
 
-test("setPixels of bytes that run out sets the pixels they hold, moves past those alone, then throws EOFError", () => {
+test("reading a short setPixels row can carry one channel into the next", () => {
+  const box = make("flash.geom::Rectangle", 0, 0, 2, 1);
+  for (const transparent of [true, false]) {
+    const b = make("flash.display::BitmapData", 2, 1, transparent, 0);
+    const input = wordBytes([0x41b06a43], true, 3);
+    assert.equal(
+      errorOf(() => call(b, "setPixels", box, input)),
+      2030,
+    );
+    assert.equal(get(input, "position"), 7);
+    assert.equal(pixelsOf(b)[0], 0x41b06a43);
+    const value = transparent ? 0x43b3a107 : 0x41b06a43;
+    assert.equal(call(b, "getPixel32", 0, 0), value);
+    assert.equal(call(b, "getPixel", 0, 0), value & 0xffffff);
+    const out = call(b, "getPixels", box);
+    set(out, "position", 0);
+    assert.equal(call(out, "readUnsignedInt"), value);
+    const v = call(b, "getVector", box) as { $a: number[] };
+    assert.equal(v.$a[0], value);
+  }
+});
+
+test("setPixels converts only complete rows before EOFError and consumes whole words", () => {
   let seed = 100;
   for (const [w, h, rects] of SHAPES) {
     for (const transparent of [true, false]) {
@@ -782,8 +804,14 @@ test("setPixels of bytes that run out sets the pixels they hold, moves past thos
           const words = all.slice(0, held);
           const set32 = cut === 0 ? held : held - 1;
           const expected = make("flash.display::BitmapData", w, h, transparent, 0x80402010);
-          for (let i = 0; i < set32; i++) {
+          const complete = set32 - (set32 % cw);
+          for (let i = 0; i < complete; i++) {
             call(expected, "setPixel32", x0 + (i % cw), y0 + Math.floor(i / cw), words[i]);
+          }
+
+          // adl leaves these words straight, even their alpha on an opaque store.
+          for (let i = complete; i < set32; i++) {
+            pixelsOf(expected)[(y0 + Math.floor(i / cw)) * w + x0 + (i % cw)] = words[i];
           }
 
           for (const [little, junk] of [

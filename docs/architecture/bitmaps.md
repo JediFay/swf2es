@@ -41,7 +41,10 @@ on first use then raises the engine's RangeError.
 `dispose` empties the store.
 Subsequent reads, including its dimensions, throw 2015. A second
 `dispose` does nothing. A `Bitmap` that already held the data keeps its
-reported bounds until reassignment and draws nothing.
+reported bounds until reassignment and draws nothing. Both operands of
+`compare` must be live. A disposed BitmapData passed as a source to
+`draw` or `drawWithQuality`, or as the target of `hitTest`, raises
+ArgumentError 2005.
 
 ## Rectangles and copies
 
@@ -124,6 +127,15 @@ bitmaps pass through a reusable 256 KiB scratch buffer. Opaque Vector
 writes, short runs and refused work use JS loops. `getVector` allocates
 its packed array of doubles at the final length.
 
+If a ByteArray ends partway through a row, `setPixels` consumes the
+complete words and throws EOFError 2030. Only complete rows have been
+converted. The partial row retains the original ARGB words, even on an
+opaque bitmap. When a transparent bitmap holds a channel above its
+alpha, AIR divides the channels and combines them with bitwise OR. Any
+overflow can set bits in the next channel. The single-pixel and bulk
+getters, histogram, comparison and channel operations all see that
+colour. Composition can still need saturated channels.
+
 ## Pixel operations
 
 The `bitmap-ops` player case and the corpus check these rules against
@@ -160,8 +172,7 @@ its far edge, and two opaque bitmaps can hit where their edges touch.
 A first point, or a second bitmap's point, that would place its bitmap
 beyond int's range raises ArgumentError 1508.
 
-`histogram` reuses four sets of counters and builds a 64 KiB table for
-unmultiplying byte pairs on its first nonuniform scan. A uniform bitmap
+`histogram` reuses four sets of counters. A uniform bitmap
 needs just four bin updates. `floodFill` extends horizontal spans, checking
 the previous row again only where a span extends beyond its parent.
 
@@ -201,6 +212,12 @@ negative base is taken as its magnitude. For stitching, AIR fits each
 frequency to its own side, using the y frequency for both y candidates.
 
 ## Drawing into a bitmap
+
+After checking the source, `drawWithQuality` checks the quality name
+before the blend mode. Both names are case-sensitive, even for an
+empty source. An invalid quality raises ArgumentError 2004 and an
+invalid blend mode raises 2008. A BitmapData draw has no blend shader,
+so `shader` draws like `normal`.
 
 `draw` and `drawWithQuality` take one of two paths. A
 BitmapData or a Bitmap drawn is composited on the CPU, by `drawBitmap`

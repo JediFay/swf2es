@@ -11,6 +11,7 @@ import {
   BitmapStore,
   noticesRead,
   premultiply,
+  readColor,
   unmultiply,
 } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawBitmap } from "../../../../packages/player/dist/bitmap/composite.js";
@@ -51,6 +52,11 @@ test("every alpha and channel premultiplies as the division does, and divides ba
         ((a << 24) | (f(c) << 16) | (f(255 - c) << 8) | f(c ^ 0x5a)) >>> 0;
       assert.equal(premultiply(argb), of(scaled), argb.toString(16));
       assert.equal(unmultiply(argb), of(divided), argb.toString(16));
+      assert.equal(
+        readColor(argb),
+        of((v) => (v * k + 127) >> 8),
+        argb.toString(16),
+      );
     }
   }
 });
@@ -1574,7 +1580,7 @@ test("a histogram counts every stored byte and keeps its results across later sc
   const bins = histogram(b, rect);
   const expected = Array.from({ length: 4 }, () => new Array<number>(256).fill(0));
   for (const word of pixels) {
-    const p = b.unmultiplied(word);
+    const p = readColor(word);
     expected[0][(p >>> 16) & 255]++;
     expected[1][(p >>> 8) & 255]++;
     expected[2][p & 255]++;
