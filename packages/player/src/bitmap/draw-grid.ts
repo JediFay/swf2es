@@ -267,7 +267,7 @@ export class DrawGrid {
    * even on some translations, e.g. a Bitmap with snapping disabled. */
   place(
     input: Affine,
-    source: BitmapStore,
+    source: Pick<BitmapStore, "width" | "height">,
     quality: BitmapQuality,
     smooth: boolean,
     snapping: string | undefined,
@@ -362,6 +362,10 @@ export class DrawGrid {
       bounds.y = m.ty;
       bounds.width = width;
       bounds.height = height;
+      // A Bitmap with snapping disabled and a move over the source
+      // still use the outline. Keep its far edges exact as well.
+      job.corners[2] = job.corners[4] = (m.tx + width) * samples;
+      job.corners[5] = job.corners[7] = (m.ty + height) * samples;
     }
 
     const inverse = job.inverse;
