@@ -1397,7 +1397,7 @@ export class BitmapKernel {
     bins: Uint32Array,
   ): boolean {
     if (
-      !fits(pixels, stride, region) ||
+      !fits(pixels, stride, region, region.x, region.y) ||
       bins.length !== 1024 ||
       region.width * region.height > 0xffffffff
     ) {
@@ -1424,7 +1424,7 @@ export class BitmapKernel {
   ): CopyProgress {
     const progress: CopyProgress = { row: 0, matches: 0 };
     if (
-      !fits(into, intoWidth, region) ||
+      !fits(into, intoWidth, region, region.x, region.y) ||
       !fits(from, fromWidth, region, sx, sy) ||
       (into === from && intoWidth !== fromWidth) ||
       (op.op === "palette" &&
@@ -1454,7 +1454,7 @@ export class BitmapKernel {
     adds: readonly number[],
     opaque = false,
   ): boolean {
-    if (!fits(pixels, width, region)) {
+    if (!fits(pixels, width, region, region.x, region.y)) {
       return false;
     }
 
@@ -1572,8 +1572,8 @@ function fits(
   pixels: Uint32Array,
   stride: number,
   region: PixelRegion,
-  x = region.x,
-  y = region.y,
+  x: number,
+  y: number,
 ): boolean {
   const { width, height } = region;
   return (
