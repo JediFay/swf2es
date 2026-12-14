@@ -36,7 +36,11 @@ export interface DrawJob {
   height: number;
   /** composite's, unscaled at whole pixels (tx, ty), rather than drawBitmap's through the matrix. */
   moved: boolean;
-  /** The matrix's inverse: a, b, c, d, tx, ty. */
+  /** Samples per side of a destination pixel. */
+  samples?: number;
+  /** The projected outline in subpixels, in drawing order. */
+  corners?: Float64Array;
+  /** From integer destination coordinates to source samples. */
   inverse: Float64Array;
   /** The prepared colour transform, multipliers in 256ths then offsets, red, green, blue, alpha. */
   transform: Float64Array;
@@ -50,12 +54,18 @@ export const DRAW_SMOOTH = 1;
 export const DRAW_TRANSFORM = 2;
 export const DRAW_OPAQUE = 4;
 export const DRAW_SKIP_ZERO_ALPHA = 8;
+export const DRAW_BEST = 16;
+export const DRAW_SOURCE_OPAQUE = 32;
+/** Use BitmapData.colorTransform on sampled pixels. A snapshot of a
+ * display object takes the scalar colour transform of a layer. */
+export const DRAW_BITMAP_TRANSFORM = 64;
+export const DRAW_CLEAR_BORDER = 128;
 
 // draw.zig's results.
 const INVALID = 0;
 const WRITTEN = 2;
-/** draw.zig's DrawParams: 14 doubles, then 14 words. */
-const PARAMS = 168;
+/** draw.zig's DrawParams: 14 doubles, 14 words, then the outline. */
+const PARAMS = 232;
 /** The most a draw copies in, its source's rows and its area; a larger one is drawn by the caller. */
 const DRAWN_BYTES = 32 << 20;
 /** The input a new instance takes first. */
@@ -69,6 +79,10 @@ const KEEP_BYTES = 16 << 20;
  * then copies into the store.
  */
 export type DrawResult = "refused" | "untouched" | "written";
+
+function positive(n: number): boolean {
+  return n >>> 0 === n && n !== 0;
+}
 
 export class DrawKernel {
   private wasm: DrawExports | null = null;
@@ -89,7 +103,7 @@ export class DrawKernel {
   drawn = 0;
 
   /** A job to fill for each draw. */
-  static job(): DrawJob {
+  static job(): DrawJob & { samples: number; corners: Float64Array } {
     return {
       source: new Uint32Array(0),
       sourceWidth: 0,
@@ -103,6 +117,10 @@ export class DrawKernel {
       width: 0,
       height: 0,
       moved: false,
+      samples: 4,
+      // Callers which supply just the inverse can still move a bitmap.
+      // Refuse a projection until they have filled in its outline.
+      corners: new Float64Array(8).fill(Number.NaN),
       inverse: new Float64Array(6),
       transform: new Float64Array(8),
       tx: 0,
@@ -158,10 +176,38 @@ export class DrawKernel {
 
   private run(job: DrawJob): DrawResult {
     const { sourceWidth: sw, sourceRows: rows, width: w, height: h } = job;
+    const { sourceHeight: sh, sourceTop: first, into, intoWidth, x, y, corners } = job;
+    const samples = job.samples ?? 4;
+    // The Zig checks see the staged rows and integer arguments. Check the
+    // original views and ranges here, before a clipped read could leave
+    // pixels behind from the preceding draw.
+    if (
+      !positive(sw) ||
+      !positive(sh) ||
+      !positive(rows) ||
+      !positive(w) ||
+      !positive(h) ||
+      !positive(intoWidth) ||
+      !positive(samples) ||
+      samples > 16 ||
+      first >>> 0 !== first ||
+      first + rows > sh ||
+      x >>> 0 !== x ||
+      y >>> 0 !== y ||
+      x + w > intoWidth ||
+      (y + h - 1) * intoWidth + x + w > into.length ||
+      job.flags >>> 0 !== job.flags ||
+      job.inverse.length !== 6 ||
+      job.transform.length !== 8 ||
+      (job.moved ? (job.tx | 0) !== job.tx || (job.ty | 0) !== job.ty : corners?.length !== 8)
+    ) {
+      return "refused";
+    }
+
     const sourceBytes = sw * rows * 4;
     const areaBytes = w * h * 4;
     if (
-      job.source.length !== sw * job.sourceHeight ||
+      job.source.length !== sw * sh ||
       sourceBytes + areaBytes > DRAWN_BYTES ||
       !this.room(PARAMS + sourceBytes + areaBytes)
     ) {
@@ -178,7 +224,6 @@ export class DrawKernel {
     transferRows(words, src >> 2, sw, job.source, top, sw, sw, rows);
 
     const base = this.area >> 2;
-    const { into, intoWidth, x, y } = job;
     transferRows(words, base, w, into, y * intoWidth + x, intoWidth, w, h);
 
     const d = p >> 3;
@@ -198,7 +243,11 @@ export class DrawKernel {
     ints[i + 10] = job.ty;
     words[i + 11] = job.sourceTop;
     words[i + 12] = rows;
-    words[i + 13] = 0;
+    words[i + 13] = samples;
+    if (!job.moved && corners) {
+      doubles.set(corners, d + 21);
+    }
+
     const result = job.moved ? wasm.compositePixels(p) : wasm.drawPixels(p);
     if (result === INVALID) {
       return "refused";

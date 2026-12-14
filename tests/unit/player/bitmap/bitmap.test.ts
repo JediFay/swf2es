@@ -3,6 +3,7 @@
 // makes its pixels only when used, and its reads of words, bounds and a
 // texture's bytes.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -605,10 +606,10 @@ test("a draw that covers no pixel leaves a store the GPU drew last where it is",
   assert.equal(reads, 1);
 });
 
-test("a drawn bitmap covers each pixel by the samples of its 16 inside it, whatever the matrix", () => {
-  // An opaque white source drawn into a clear store leaves each pixel's alpha
-  // at its coverage, which the row passes take as whole without sampling
-  // where the matrix says all 16 lie inside: here counted sample by sample.
+test("alpha coverage of 64 projected bitmaps matches AIR at every pixel", () => {
+  // A white source over clear exposes the coverage of the projected
+  // outline. adl ran the same 64 matrices and source sizes at high quality.
+  const hash = createHash("sha256");
   let seed = 7;
   const random = () => {
     seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
@@ -643,34 +644,16 @@ test("a drawn bitmap covers each pixel by the samples of its 16 inside it, whate
     const store = new BitmapStore(48, 48, true, 0);
     drawBitmap(store, source, m, null, "normal", null, false, true);
 
-    // drawBitmap's own rule: the translation snapped down to quarter pixels.
-    const tx = Math.floor(m.tx * 4) / 4;
-    const ty = Math.floor(m.ty * 4) / 4;
-    const det = m.a * m.d - m.b * m.c;
-    const ia = m.d / det;
-    const ib = -m.b / det;
-    const ic = -m.c / det;
-    const id = m.a / det;
-    const itx = -(ia * tx + ic * ty);
-    const ity = -(ib * tx + id * ty);
-    for (let y = 0; y < store.height; y++) {
-      for (let x = 0; x < store.width; x++) {
-        let hits = 0;
-        for (let k = 0; k < 16; k++) {
-          const px = x + ((k & 3) + 0.5) / 4;
-          const py = y + ((k >> 2) + 0.5) / 4;
-          const sx = ia * px + ic * py + itx;
-          const sy = ib * px + id * py + ity;
-          if (sx >= 0 && sy >= 0 && sx < source.width && sy < source.height) {
-            hits++;
-          }
-        }
-
-        const alpha = store.pixels[y * store.width + x] >>> 24;
-        assert.equal(alpha, Math.round((255 * hits) / 16), `${JSON.stringify(m)} at ${x}, ${y}`);
-      }
-    }
+    const expected = new BitmapStore(48, 48, true, 0);
+    referenceDraw(expected, source, m, null, "normal", null, false, true);
+    assert.deepEqual(store.pixels, expected.pixels, JSON.stringify(m));
+    hash.update(Uint8Array.from(store.pixels, (p) => p >>> 24));
   }
+
+  assert.equal(
+    hash.digest("hex"),
+    "2d97f2d58d8b3ced180e07732050b70ac710da144f23a828d65d5fd29312dd6b",
+  );
 });
 
 test("draw rounds blend channels as AIR does for two translucent colours and exact high ties", () => {

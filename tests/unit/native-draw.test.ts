@@ -6,6 +6,7 @@
 // what it leaves to the JS (a disposed source, numbers too far out), a
 // trap, and the instance let go of when its players end or it goes idle.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { DrawKernel } from "@swf2es/native/render";
 import { BitmapStore } from "../../packages/player/dist/bitmap/bitmap.js";
@@ -128,6 +129,42 @@ test("the kernel draws what a draw a pixel at a time draws, every pixel", () => 
   assert.ok(kernel.drawn - before > 400 && skipped + kernel.drawn - before === 600);
 });
 
+test("a plain move skips the border check and a sampled Bitmap remembers it", (t) => {
+  const kernel = drawKernel();
+  assert.ok(kernel);
+  let src = new BitmapStore(3, 3, true, 0);
+  const draw = (a: number, tx: number) => {
+    const dest = new BitmapStore(2, 3, true, 0);
+    const m = { a, b: 0, c: 0, d: 1, tx, ty: 0 };
+    drawBitmap(dest, src, m, null, "normal", null, false, false, "bitmap", 23, 4, "never");
+
+    return dest.readable;
+  };
+  // A plain move skips the border check. The next draw sees the red edge.
+  draw(1, 0);
+  src.setPixel32(0, 1, 0xffff0000);
+  const native = t.mock.method(kernel, "draw");
+  const actual = draw(0.02, 0.5);
+  assert.equal(native.mock.callCount(), 1);
+  assert.equal(native.mock.calls[0].result, "untouched");
+  native.mock.restore();
+  assert.deepEqual(actual, new Uint32Array(6));
+
+  const fallback = t.mock.method(kernel, "draw", () => "refused" as const);
+  assert.deepEqual(draw(0.02, 0.5), actual);
+  fallback.mock.restore();
+
+  // With the clear border remembered the sampler visits the bounding
+  // rectangle even when both edges hit the centre of one pixel.
+  src = new BitmapStore(3, 3, true, 0);
+  draw(1.02, 0);
+  src.setPixel32(0, 1, 0xffff0000);
+  const sampled = draw(0.02, 0.5);
+  assert.equal(sampled[2], 0xffff0000);
+  t.mock.method(kernel, "draw", () => "refused" as const);
+  assert.deepEqual(draw(0.02, 0.5), sampled);
+});
+
 test("smoothed minification draws the bilinear interior natively and composites every edge once", (t) => {
   const kernel = drawKernel();
   assert.ok(kernel);
@@ -149,6 +186,148 @@ test("smoothed minification draws the bilinear interior natively and composites 
     assert.equal(into.version, 1);
     assert.equal(expected.version, 1);
   }
+});
+
+test("the native and JS tint paths match adl on every alpha and channel value", (t) => {
+  const kernel = drawKernel();
+  assert.ok(kernel);
+  const source = new BitmapStore(256, 256, true, 0);
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      source.setPixel32(x, y, (y << 24) | (x << 16) | ((255 - x) << 8) | ((3 * x + y) & 255));
+    }
+  }
+
+  // In adl draw the grid with each transform onto clear pixels. Use
+  // threshold with copySource into an opaque store to read the stored
+  // words, and hash their bytes in ARGB order.
+  const cases: [ColorTransformValues, string][] = [
+    [
+      { rMul: 0.9, gMul: 1.3, bMul: 1, aMul: 1.05, rAdd: 3, gAdd: -17, bAdd: 0, aAdd: -6 },
+      "20f8d53f941563fba1b83b7122eafdc129f835a08dab145ecbbaacc00b3e10a7",
+    ],
+    [
+      { rMul: 1, gMul: 1, bMul: 1, aMul: 0.75, rAdd: 0, gAdd: 3, bAdd: -3, aAdd: 20 },
+      "574b7ada0ec5b7def3bbcb7e2caba28d104ba0f67f3e5cc68e2cb1b5850afa44",
+    ],
+    [
+      { rMul: -1, gMul: -1.35, bMul: 2.1, aMul: 1, rAdd: 255, gAdd: 255, bAdd: 12, aAdd: 0 },
+      "8f2a07e826590c6a57abef113b66ae6fd0a58796f5b9072fb52fa2b0dd2dc3ad",
+    ],
+  ];
+  const m = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  for (const [ct, expected] of cases) {
+    const native = new BitmapStore(256, 256, true, 0);
+    const js = new BitmapStore(256, 256, true, 0);
+    const before: number = kernel.drawn;
+    drawBitmap(native, source, m, ct, "normal", null, false);
+    assert.equal(kernel.drawn, before + 1);
+
+    const refused = t.mock.method(kernel, "draw", () => "refused" as const);
+    drawBitmap(js, source, m, ct, "normal", null, false);
+    refused.mock.restore();
+    assert.deepEqual(js.readable, native.readable);
+
+    const pixels = native.readable;
+    const bytes = Buffer.alloc(pixels.length * 4);
+    for (let i = 0; i < pixels.length; i++) {
+      bytes.writeUInt32BE(pixels[i], i * 4);
+    }
+
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), expected);
+  }
+});
+
+test("reading a texture can start another draw without replacing the active grid", (t) => {
+  const kernel = drawKernel();
+  assert.ok(kernel);
+  const r = random(319);
+  const src = store(r, 17, 15, true);
+  const gpu = new BitmapStore(17, 15, true, 0);
+  const into = store(r, 25, 30, true);
+  const expected = copy(into);
+  const m = { a: 1.2, b: 0.25, c: -0.375, d: 0.9, tx: 6, ty: 0.5 };
+  drawBitmap(expected, src, m, null, "normal", null, true);
+  const nested = new BitmapStore(2, 1, false, 0);
+  gpu.drawnOnGpu({
+    version: 0,
+    read() {
+      const other = new BitmapStore(1, 1, false, 0xff8844ee);
+      drawBitmap(
+        nested,
+        other,
+        { a: 1, b: 0, c: 0, d: 1, tx: 1, ty: 0 },
+        null,
+        "normal",
+        null,
+        false,
+      );
+      return src.readable.slice();
+    },
+    copy: () => false,
+    fill: () => false,
+    destroy() {},
+  });
+
+  const draw = t.mock.method(kernel, "draw");
+  drawBitmap(into, gpu, m, null, "normal", null, true);
+  assert.equal(nested.getPixel32(1, 0), 0xff8844ee);
+  assert.deepEqual(into.readable, expected.readable);
+  assert.equal(draw.mock.callCount(), 2);
+
+  const first = draw.mock.calls[0].arguments[0];
+  const second = draw.mock.calls[1].arguments[0];
+  assert.notEqual(first, second);
+  for (const job of [first, second]) {
+    assert.equal(job.source.length, 0);
+    assert.equal(job.into.length, 0);
+  }
+});
+
+test("an invalid grid or a short input cannot reuse a previous draw's scratch", () => {
+  const kernel = new DrawKernel();
+  const job = DrawKernel.job();
+  Object.assign(job, {
+    source: new Uint32Array(4).fill(0xff112233),
+    sourceWidth: 2,
+    sourceHeight: 2,
+    sourceRows: 2,
+    into: new Uint32Array(4),
+    intoWidth: 2,
+    width: 2,
+    height: 2,
+  });
+  job.inverse.set([1, 0, 0, 1, 0.5, 0.5]);
+  // An inverse without an outline is not enough to sample an edge.
+  assert.equal(kernel.draw(job), "refused");
+  job.corners.set([0, 0, 8, 0, 8, 8, 0, 8]);
+  assert.equal(kernel.draw(job), "written");
+
+  for (const change of [
+    { sourceTop: -1 },
+    { sourceTop: 1 },
+    { sourceHeight: 0x100000002 },
+    { samples: 3 },
+    { samples: 0x100000004 },
+    { width: 2.5 },
+    { intoWidth: 1 },
+    { x: 1 },
+    { y: -1 },
+    { into: job.into.subarray(1) },
+    { source: job.source.subarray(1) },
+    { corners: job.corners.subarray(1) },
+    { inverse: job.inverse.subarray(1) },
+    { inverse: Float64Array.of(1, 0, 0, 1, 1e30, 0) },
+    { corners: Float64Array.of(0, 0, 8, 0, 8, 8, 0, Infinity) },
+  ]) {
+    assert.equal(kernel.draw({ ...job, ...change }), "refused");
+  }
+
+  assert.equal(kernel.drawn, 1);
+  assert.deepEqual(job.into, new Uint32Array(4));
+  assert.equal(kernel.draw(job), "written");
+  kernel.writeBack(job, job.into);
+  assert.deepEqual(job.into, job.source);
 });
 
 test("tiny clipped draws halve only the source texels they need and reuse them until a write", (t) => {
@@ -312,9 +491,17 @@ test("a disposed source and a matrix reaching too far are left to the JS, as it 
 test("a draw that throws in the kernel is refused, and the next is drawn by a new instance", () => {
   const kernel = drawKernel() as DrawKernel;
   const job = DrawKernel.job();
-  Object.assign(job, { sourceWidth: 2, sourceHeight: 1, sourceRows: 1, width: 1, height: 1 });
+  Object.assign(job, {
+    sourceWidth: 2,
+    sourceHeight: 1,
+    sourceRows: 1,
+    intoWidth: 1,
+    width: 1,
+    height: 1,
+  });
   job.source = new Uint32Array(2);
   job.into = {
+    length: 2,
     subarray() {
       throw new Error("a trap");
     },

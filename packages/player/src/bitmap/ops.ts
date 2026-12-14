@@ -131,7 +131,7 @@ export function colorTransform(
 
 // adl narrows through a signed int. Values outside its range (including
 // infinities) and NaN leave the low 16 bits zero.
-function coefficient(n: number): number {
+export function coefficient(n: number): number {
   return n >= -0x80000000 && n < 0x80000000 ? (n << 16) >> 16 : 0;
 }
 
