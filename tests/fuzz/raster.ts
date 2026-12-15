@@ -43,6 +43,7 @@ import assert from "node:assert/strict";
 import {
   RASTER_GL_ALPHA_MASK,
   RASTER_GL_OVER,
+  RASTER_MESH,
   RASTER_MIRROR,
   RASTER_RADIAL,
   RASTER_REPEAT,
@@ -1895,6 +1896,7 @@ function words(): void {
   const fills = random() < 0.8 ? below(4) : word();
   const plausible = random() < 0.9;
   if (plausible) {
+    const params = 18;
     memory[base] = 1 + below(40);
     memory[base + 1] = 1 + below(40);
     memory[base + 2] = random() < 0.97 ? 1 << below(3) : below(8);
@@ -1905,30 +1907,36 @@ function words(): void {
     floats[base + 7] = -1;
     floats[base + 8] = 1;
     memory[base + 10] = random() < 0.97 ? below(2) : word();
-    memory[base + 11] = random() < 0.97 ? input + 68 : address();
+    memory[base + 11] = random() < 0.97 ? input + params * 4 : address();
     memory[base + 12] = fills;
     for (let i = 13; i < 17; i++) {
       floats[base + i] = random() < 0.9 ? [0, 1, 0.5][below(3)] : (random() - 0.5) * 1e9;
     }
 
+    floats[base + 17] = random() < 0.9 ? 1 << below(3) : [0, -1, NaN, Infinity][below(4)];
     for (let k = 0; k < fills && k < 4; k++) {
-      const at = base + 17 + k * 19;
+      const at = base + params + k * 19;
       for (let i = 0; i < 4; i++) {
         memory[at + i] = address();
       }
 
       memory[at + 4] = random() < 0.97 ? below(12) : word();
       memory[at + 5] = random() < 0.97 ? below(24) : word();
-      memory[at + 6] = random() < 0.97 ? below(32) : word();
+      const mesh = random() < 0.2;
+      memory[at + 6] = mesh
+        ? RASTER_MESH | (below(8) & (RASTER_SMOOTH | RASTER_REPEAT))
+        : random() < 0.97
+          ? below(32)
+          : word();
       // Texels in the input or none, and a texture within what is kept, across its end or
       // anywhere, of a size that fits there or not.
-      memory[at + 7] = random() < 0.5 ? 0 : address();
+      memory[at + 7] = mesh || random() < 0.5 ? address() : 0;
       const side = () => (random() < 0.9 ? 1 + below(8) : random() < 0.5 ? 0 : word());
       const where = random();
       let texture = 0;
       if (where > 0.95) {
         texture = random() < 0.5 ? address() : word();
-      } else if (where > 0.7) {
+      } else if (mesh || where > 0.7) {
         texture = kept + below(keeping + 8);
       }
 

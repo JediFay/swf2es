@@ -151,15 +151,22 @@ test("a mesh needs both UVs and a texture, and never uses an ordinary fill's rad
   const { positions, indices } = rectangle(0, 0, 1, 1);
   const texture = textureOf(1, 2, RED_BLUE);
   const out = Uint32Array.of(7);
-  const attempt = (flags: number, uv: Float32Array | null, tex: RasterTexture | null) => {
+  const attempt = (
+    flags: number,
+    uv: Float32Array | null,
+    tex: RasterTexture | null,
+    values: Float32Array | Uint32Array = new Float32Array(4).fill(1),
+  ) => {
     kernel.begin(target(1, 1));
-    kernel.fill(positions, new Float32Array(4).fill(1), indices, row(), 0, flags, uv, tex);
+    kernel.fill(positions, values, indices, row(), 0, flags, uv, tex);
 
     return kernel.finish(out);
   };
   assert.ok(!attempt(RASTER_MESH, positions, null));
   assert.ok(!attempt(RASTER_MESH, null, texture));
   assert.ok(!attempt(RASTER_MESH | RASTER_RADIAL, positions, texture));
+  assert.ok(!attempt(RASTER_MESH, positions, texture, new Uint32Array(4)));
+  assert.ok(!attempt(0, positions, texture, new Float32Array(4)));
   assert.equal(out[0], 7);
   assert.ok(attempt(RASTER_MESH, positions, texture));
   assert.equal(out[0], RED);

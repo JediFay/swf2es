@@ -530,8 +530,12 @@ export class RasterKernel {
     const at = row * ROW_FLOATS;
     const whole = Number.isInteger(row) && at >= 0 && at + ROW_FLOATS <= rows.length;
     const sampled = texture ? texels : null;
+    // The geometry cache stores these words verbatim. Converting between
+    // integer and float on a miss would change a later hit's interpretation.
+    const format = flags & RASTER_MESH ? "Float32Array" : "Uint32Array";
     if (
       positions.length !== colors.length * 2 ||
+      colors[Symbol.toStringTag] !== format ||
       !whole ||
       !counted(masks) ||
       (blend !== null && (scissor === null || !validRect(scissor, false))) ||
