@@ -34,7 +34,11 @@ of each kind of object is in modules of its own under
 
 - `parts.ts`: a shape layer's fills and lines as the renderer's
   geometries, shared by every instance that draws the layer, and let go
-  of once undrawn (`partsOf`, `dropUndrawn`);
+  of once undrawn (`partsOf`, `dropUndrawn`). A drawing's identity and
+  version track replacements. The renderer remembers up to nine
+  variants, enough for a mirrored list and four recent nine-slice
+  sizes per facing. Older sizes can go while their geometry still
+  serves the current frame.
 - `fills.ts` and `strokes.ts`: fills tessellated, and lines built, by
   `@swf2es/native/render`, a layer in one call; `lines.ts` keeps a
   layer's lines by the stretch they were built for;
