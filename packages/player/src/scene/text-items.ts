@@ -18,7 +18,8 @@ import {
 } from "@swf2es/render";
 import { concatColorInto, IDENTITY_COLOR } from "../display/color.js";
 import { makeRoom, moveLast, same } from "../display/value-lists.js";
-import { cssFont, type DeviceItem } from "../text/fonts.js";
+import type { DeviceFontProvider } from "../text/device-fonts.js";
+import { browserFonts, cssFont, type DeviceItem, measurements } from "../text/fonts.js";
 import { DeviceGlyphs, GLYPH_MOST, PHASES, plainText } from "./device-glyphs.js";
 import type { Parts } from "./parts.js";
 import { deviceRasterScale, type TextItem } from "./text.js";
@@ -57,6 +58,7 @@ const WHITE = 0xffffffff;
  * rasterized at (deviceRasterScale).
  */
 interface DeviceRun {
+  providerId: number;
   glyphs: GeometryHandle | null;
   generation: number;
   pens: number[] | null;
@@ -90,14 +92,12 @@ export class TextItems {
   private readonly runs = new Map<string, DeviceRun[]>();
   /** How many texts' runs are kept before those let go of are next looked for. */
   private sweepAt = RUN_KEYS;
-  /** The canvas device text is rasterized on, made as first needed. */
-  private textCanvas: { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D } | null =
-    null;
+  private browser: DeviceFontProvider | null | undefined;
   private readonly glyphs: DeviceGlyphs;
   /** The frame the glyph atlas filled in, after which it is emptied; -1 while it has room. */
   private fullAt = -1;
   private runsRasterized = 0;
-  /** Device text's runs left out, with no document to make the canvas they are rasterized on. */
+  /** Device text runs the host could not rasterize. */
   private undrawn = 0;
 
   constructor(
@@ -113,7 +113,7 @@ export class TextItems {
     return this.runs.size;
   }
 
-  /** How many runs of device text it left out, for want of a document to make its canvas. */
+  /** How many runs of device text the host could not rasterize. */
   get undrawnRuns(): number {
     return this.undrawn;
   }
@@ -252,12 +252,17 @@ export class TextItems {
    * drawn, for every colour it is drawn in. Null for nothing to draw.
    */
   private deviceRun(item: DeviceItem, resolution: number): DeviceRun | null {
-    // Rasterized on a canvas, which only a document makes: in node or Deno it is not drawn.
-    if (typeof document === "undefined") {
+    if (!item.provider && this.browser === undefined) {
+      this.browser = browserFonts();
+    }
+
+    const provider = item.provider ?? this.browser;
+    if (!provider) {
       this.undrawn++;
       return null;
     }
 
+    const providerId = measurements(item.provider).id;
     // The atlas that filled in a frame before is emptied as this one starts, before any run on it
     // is drawn, which leaves them stale with its generation.
     if (this.fullAt >= 0 && this.fullAt !== this.textures.frame) {
@@ -272,6 +277,7 @@ export class TextItems {
     for (let i = runs ? runs.length - 1 : -1; i >= 0; i--) {
       const run = (runs as DeviceRun[])[i];
       if (
+        run.providerId === providerId &&
         run.family === item.family &&
         run.rtl === item.rtl &&
         same(run.size, item.size) &&
@@ -288,54 +294,71 @@ export class TextItems {
       }
     }
 
-    const glyphed = this.glyphRun(item, resolution);
+    const glyphed = this.glyphRun(item, resolution, provider, providerId);
     if (glyphed !== undefined) {
       return glyphed && this.keepRun(item, glyphed);
     }
 
-    if (!this.textCanvas) {
-      const canvas = document.createElement("canvas");
-      const context = canvas.getContext("2d", { willReadFrequently: true });
-      if (!context) {
+    let scale = raster;
+    let left = 0;
+    let width = 0;
+    let height = 0;
+    let font = "";
+    for (let tries = 0; tries < 2; tries++) {
+      font = cssFont(item.family, item.size * scale, item.bold, item.italic);
+      const m = provider.measureText(font, item.text, item.letterSpacing * scale, item.rtl);
+      if (!m) {
+        this.undrawn++;
         return null;
       }
 
-      this.textCanvas = { canvas, context };
-    }
-
-    const { canvas, context } = this.textCanvas;
-    let scale = raster;
-    let size = { left: 0, width: 0, height: 0 };
-    for (let tries = 0; tries < 2; tries++) {
-      size = this.measureRun(context, item, scale);
-      const most = Math.max(size.width, size.height);
+      // One texel spare around the ink, including any left overhang.
+      left = Math.max(0, Math.ceil(m.actualBoundingBoxLeft)) + 1;
+      const right = Math.max(m.width, Math.ceil(m.actualBoundingBoxRight));
+      width = Math.ceil(left + right) + 1;
+      height = Math.ceil((item.ascent + item.descent) * scale) + 2;
+      const most = Math.max(width, height);
       if (most <= TEXT_MOST) {
         break;
       }
 
-      scale *= TEXT_MOST / most;
+      // The two gutters stay one texel each. Allow another texel on
+      // each side for rounding the scaled ink outwards.
+      scale *= (TEXT_MOST - 4) / (most - 2);
     }
 
-    const { left, width, height } = size;
-    if (item.size <= 0 || width <= 2 || height <= 2 || width > TEXT_MOST || height > TEXT_MOST) {
+    if (!(width <= TEXT_MOST && height <= TEXT_MOST)) {
+      this.undrawn++;
+      return null;
+    }
+    if (!(item.size > 0 && width > 2 && height > 2)) {
       return null;
     }
 
-    canvas.width = width;
-    canvas.height = height;
-    this.runsRasterized++;
-    this.fontAt(context, item, scale);
-    context.fillStyle = "#ffffff";
-    context.textBaseline = "alphabetic";
-    context.fillText(item.text, left, item.ascent * scale + 1);
-    const pixels = new Uint8Array(context.getImageData(0, 0, width, height).data.buffer);
+    const data = provider.rasterize(font, item.text, {
+      width,
+      height,
+      x: left,
+      y: item.ascent * scale + 1,
+      letterSpacing: item.letterSpacing * scale,
+      rtl: item.rtl,
+    });
+    if (!data || data.length !== width * height * 4) {
+      this.undrawn++;
+      return null;
+    }
 
-    // The canvas gives straight colour; textures hold it premultiplied.
+    this.runsRasterized++;
+    // The browser gives this run its own image. A host may reuse its bytes on the next call.
+    const pixels = item.provider
+      ? new Uint8Array(data.length)
+      : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     for (let i = 0; i < pixels.length; i += 4) {
-      const alpha = pixels[i + 3];
-      pixels[i] = Math.round((pixels[i] * alpha) / 255);
-      pixels[i + 1] = Math.round((pixels[i + 1] * alpha) / 255);
-      pixels[i + 2] = Math.round((pixels[i + 2] * alpha) / 255);
+      const alpha = data[i + 3];
+      pixels[i] = Math.round((data[i] * alpha) / 255);
+      pixels[i + 1] = Math.round((data[i + 1] * alpha) / 255);
+      pixels[i + 2] = Math.round((data[i + 2] * alpha) / 255);
+      pixels[i + 3] = alpha;
     }
 
     const handle = this.textures.add(width, height, pixels, TEXT_IDLE_FRAMES);
@@ -344,6 +367,7 @@ export class TextItems {
       this.textures.provide(handle.id, () => pixels);
     }
     return this.keepRun(item, {
+      providerId,
       glyphs: null,
       generation: 0,
       pens: null,
@@ -371,7 +395,12 @@ export class TextItems {
    * draw; undefined for a run drawn rasterized, of other characters, too
    * large, or past what the atlas holds this frame.
    */
-  private glyphRun(item: DeviceItem, resolution: number): DeviceRun | null | undefined {
+  private glyphRun(
+    item: DeviceItem,
+    resolution: number,
+    provider: DeviceFontProvider,
+    providerId: number,
+  ): DeviceRun | null | undefined {
     const text = item.text;
     const pens = item.pens;
     if (
@@ -389,6 +418,7 @@ export class TextItems {
       item.bold,
       item.italic,
     );
+    const key = providerId === 0 ? font : `${providerId}:${font}`;
     // On the baseline as the rasterized run has it, a texel below its ascent.
     const baseline = Math.round(item.ascent * resolution) + 1;
     // A quad a character at most, those of no ink left out.
@@ -404,7 +434,7 @@ export class TextItems {
         phase = 0;
       }
 
-      const cell = this.glyphs.cell(font, phase, text[i]);
+      const cell = this.glyphs.cell(provider, key, font, phase, text[i]);
       if (cell === undefined) {
         if (this.glyphs.full) {
           this.fullAt = this.textures.frame;
@@ -451,6 +481,7 @@ export class TextItems {
     });
     this.geometries.idleWithin(glyphs.id, GLYPHS_IDLE_FRAMES);
     return {
+      providerId,
       glyphs,
       generation: this.glyphs.generation,
       pens,
@@ -524,38 +555,6 @@ export class TextItems {
     } else if (run.handle && this.textures.alive(run.handle)) {
       this.textures.remove(run.handle.id);
     }
-  }
-
-  /** The run's font and spacing set on the canvas at `scale` canvas pixels a stage pixel. */
-  private fontAt(context: CanvasRenderingContext2D, item: DeviceItem, scale: number): void {
-    // A previous measurement may have left this shared canvas in RTL.
-    // The pen always denotes the left edge, even for an RTL run.
-    if (item.rtl === undefined) {
-      context.direction = "inherit";
-      context.textAlign = "start";
-    } else {
-      context.direction = item.rtl ? "rtl" : "ltr";
-      context.textAlign = "left";
-    }
-    context.font = cssFont(item.family, item.size * scale, item.bold, item.italic);
-    context.letterSpacing = `${item.letterSpacing * scale}px`;
-  }
-
-  /** The texels a run takes at `scale`: its ink left of its origin, and its whole width and height, a texel spare round. */
-  private measureRun(
-    context: CanvasRenderingContext2D,
-    item: DeviceItem,
-    scale: number,
-  ): { left: number; width: number; height: number } {
-    this.fontAt(context, item, scale);
-    const m = context.measureText(item.text);
-    const left = Math.max(0, Math.ceil(m.actualBoundingBoxLeft)) + 1;
-    const right = Math.max(m.width, Math.ceil(m.actualBoundingBoxRight));
-    return {
-      left,
-      width: Math.ceil(left + right) + 1,
-      height: Math.ceil((item.ascent + item.descent) * scale) + 2,
-    };
   }
 }
 

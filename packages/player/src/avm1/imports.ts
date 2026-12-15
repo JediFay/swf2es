@@ -22,6 +22,7 @@ import {
   walkImports,
 } from "../imports.js";
 import type { CaptureSession } from "../media/capture-session.js";
+import type { DeviceFontProvider } from "../text/device-fonts.js";
 
 /** An imported SWF and what it imports in turn, which its VM takes first. */
 export interface Avm1Imported extends Imported {
@@ -52,6 +53,7 @@ export class Avm1Imports {
     private readonly read: (url: string) => Promise<Swf | null>,
     private readonly decodeImage: ImageDecode | null,
     private readonly capture?: CaptureSession,
+    private readonly deviceFonts?: DeviceFontProvider,
   ) {}
 
   /** The imports of `swf`, at `url`, each fetched and read with its own; none for a SWF of none. */
@@ -83,7 +85,7 @@ export class Avm1Imports {
       return null;
     }
 
-    const library = readLibrary(swf);
+    const library = readLibrary(swf, this.deviceFonts);
     const ready = this.capture?.prepareActions(swf, library.actions);
     await decodeImages(library, this.decodeImage);
     if (ready) {

@@ -14,6 +14,7 @@ import {
   type ApiVersionOption,
   Avm1,
   builtinLibrary,
+  type DeviceFontProvider,
   type Drawer,
   type ExternalInterfaceHost,
   type FetchHost,
@@ -98,6 +99,8 @@ export interface NodePlayOptions
   externalInterface?: ExternalInterfaceHost;
   /** BitmapData.draw's renderer for display objects. A cpuDrawer can also render the stage on demand. */
   drawer?: Drawer | null;
+  /** Measure and draw device fonts, for example with canvasFonts(createCanvas). */
+  deviceFonts?: DeviceFontProvider;
   /** The fetch of what the SWF loads: nodeFetchHost, judged as Flash judged it, by default. */
   fetch?: FetchHost;
   /**
@@ -477,6 +480,7 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
       externalInterface: options.externalInterface,
       storage: options.storage ?? memoryStorage(),
       platform: options.platform,
+      deviceFonts: options.deviceFonts,
       realTime: options.manual ? null : undefined,
       audio: null,
       navigate: null,

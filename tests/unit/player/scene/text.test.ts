@@ -2,12 +2,42 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TextObject } from "../../../../packages/player/dist/display/display.js";
+import { DeviceGlyphs } from "../../../../packages/player/dist/scene/device-glyphs.js";
 import {
   deviceRasterScale,
   deviceTextResolution,
   fieldItems,
   overruns,
 } from "../../../../packages/player/dist/scene/text.js";
+import { Textures } from "../../../../packages/render/dist/index.js";
+
+test("declined and incomplete glyphs never claim space on the page", () => {
+  const glyphs = new DeviceGlyphs(new Textures());
+  const state = glyphs as unknown as { page: Uint8Array };
+  const provider = {
+    measureText: () => ({
+      width: 248,
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: 248,
+      actualBoundingBoxAscent: 248,
+      actualBoundingBoxDescent: 0,
+    }),
+    rasterize: (_font: string, char: string) =>
+      char === "A" ? null : char === "B" ? new Uint8Array(4) : new Uint8Array(250 * 250 * 4),
+  };
+  const font = "248px serif";
+  for (let i = 0; i < 80; i++) {
+    assert.equal(glyphs.cell(provider, font, font, 0, i % 2 ? "A" : "B"), undefined);
+  }
+
+  assert.equal(glyphs.rasterized, 0);
+  assert.equal(glyphs.full, false);
+  assert.equal(state.page.byteLength, 0);
+  const first = glyphs.cell(provider, font, font, 0, "C");
+  assert.ok(first);
+  assert.deepEqual([first.x, first.y], [0, 0]);
+  assert.equal(state.page.byteLength, 1024 * 256 * 4);
+});
 
 test("device text resolves its largest stretch, including skew, reflection and screen pixels", () => {
   assert.equal(deviceTextResolution([1, 0, 0, 1], 1), 1);

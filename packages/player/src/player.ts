@@ -23,6 +23,7 @@ import { TouchInput } from "./input/touch.js";
 import type { AudioHost } from "./media/audio.js";
 import { soundHostOf, streamFrames, warmAudioFor } from "./media/sounds.js";
 import type { Scripting } from "./scripting.js";
+import type { DeviceFontProvider } from "./text/device-fonts.js";
 
 /** Ordinary frames one advance() may run at most, however fast the SWF and slow the display. */
 const MAX_FRAMES_PER_CALL = 5;
@@ -135,9 +136,14 @@ export class Player {
     readonly bytes: Uint8Array,
     readonly scripting: Scripting | null = null,
     readonly avm1: Avm1 | null = null,
+    /** For a player without scripts. With scripts the VM supplies the fonts. */
+    deviceFonts?: DeviceFontProvider,
   ) {
     this.swf = readSwf(bytes);
-    this.library = readLibrary(this.swf);
+    this.library = readLibrary(
+      this.swf,
+      scripting ? scripting.deviceFonts : avm1 ? avm1.deviceFonts : deviceFonts,
+    );
     // The audio device opens while the page waits for the movie, not at its first sound.
     warmAudioFor(scripting?.audio ?? avm1?.audio ?? null, this.library);
     this.width = Math.round((this.swf.frameSize.xMax - this.swf.frameSize.xMin) / 20);

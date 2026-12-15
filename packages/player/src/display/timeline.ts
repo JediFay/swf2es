@@ -54,6 +54,7 @@ import {
 } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
 import type { BitmapStore } from "../bitmap/bitmap.js";
+import type { DeviceFontProvider } from "../text/device-fonts.js";
 import { FontSet } from "../text/fonts.js";
 import type { DisplayObject, MovieClip } from "./display.js";
 import type { Rect } from "./geometry.js";
@@ -1036,7 +1037,7 @@ function timelineOf(
 }
 
 /** The characters a SWF defines, and its root timeline. */
-export function readLibrary(swf: Swf): Library {
+export function readLibrary(swf: Swf, deviceFonts?: DeviceFontProvider): Library {
   const characters = new Map<number, Character>();
   // An AVM1 SWF's action blocks, which its places' clip actions are among.
   const actions = isAs3(swf) ? null : readActions(swf);
@@ -1052,7 +1053,7 @@ export function readLibrary(swf: Swf): Library {
     into,
   );
   into.store.seal();
-  const fonts = new FontSet();
+  const fonts = new FontSet(deviceFonts);
   for (const c of characters.values()) {
     if (c.type === "font") {
       fonts.add(c.font);

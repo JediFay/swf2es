@@ -101,4 +101,11 @@ export {
   playerglobalLibrary,
   Scripting,
 } from "./scripting.js";
+export {
+  canvasFonts,
+  type DeviceFontBox,
+  type DeviceFontCanvas,
+  type DeviceFontMetrics,
+  type DeviceFontProvider,
+} from "./text/device-fonts.js";
 export type { FromWorker, ToWorker, WorkerInit } from "./workers/protocol.js";

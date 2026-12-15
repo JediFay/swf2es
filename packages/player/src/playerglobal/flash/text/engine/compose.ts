@@ -3,6 +3,7 @@
 // position, even for a surrogate pair or a CRLF.
 import type { avm2 } from "@swf2es/runtime";
 import type { LineDrawing } from "../../../../display/textline.js";
+import type { DeviceFontProvider } from "../../../../text/device-fonts.js";
 import type { DeviceItem } from "../../../../text/fonts.js";
 import { deviceMetrics } from "../../../../text/fonts.js";
 import { contentLength } from "./ContentElement.js";
@@ -557,6 +558,7 @@ export function compose(
   width: number,
   offset: number,
   fit: boolean,
+  provider?: DeviceFontProvider,
 ): Composition {
   const root = block.$content;
   const length = contentLength(root);
@@ -628,7 +630,7 @@ export function compose(
     const bold = font?.fontWeight === "bold";
     const italic = font?.fontPosture === "italic";
     const size = Number.isFinite(format.fontSize) ? format.fontSize || 12 : 0;
-    const metrics = deviceMetrics(family, size, bold, italic);
+    const metrics = deviceMetrics(family, size, bold, italic, provider);
     const spacing = format.trackingLeft + format.trackingRight;
     const base = cursor?.position ?? 0;
     const until = base + text.length;
@@ -866,7 +868,7 @@ export function compose(
     const bold = font?.fontWeight === "bold";
     const italic = font?.fontPosture === "italic";
     const size = Number.isFinite(format.fontSize) ? format.fontSize || 12 : 0;
-    const metrics = deviceMetrics(family, size, bold, italic);
+    const metrics = deviceMetrics(family, size, bold, italic, provider);
     const shift = format.baselineShift;
     // The first face at the largest size supplies all the baselines.
     // Baseline shifts move ink, leaving those positions alone.
@@ -923,6 +925,7 @@ export function compose(
           start = i;
           run = {
             kind: "device",
+            provider,
             firstAtom: atom,
             text: "",
             family,

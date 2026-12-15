@@ -71,6 +71,7 @@ import {
   stopTimelineSounds,
   timelineSoundsOf,
 } from "../media/sounds.js";
+import type { DeviceFontProvider } from "../text/device-fonts.js";
 import { type BindingHost, VariableBindings } from "./bindings.js";
 import { Avm1Capture } from "./capture.js";
 import { RegisteredClasses } from "./classes.js";
@@ -238,6 +239,8 @@ export interface Avm1Options {
   storage?: SharedObjectStorage;
   /** What plays the timeline's sounds and Sound's: the browser's Web Audio by default; null for none. */
   audio?: AudioHost | null;
+  /** Device text measurement and rendering. The browser uses its canvas by default. */
+  deviceFonts?: DeviceFontProvider;
   /** Without a host, Camera.get() and Microphone.get() return null. */
   capture?: CaptureHost | null;
   /** A movie loaded by AS3 shares its player's device list. */
@@ -497,6 +500,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** SharedObject's writes of what its scripts changed, as the player goes: none before attach. */
   private sharedObjects: { flush(version: number): void } | null = null;
   readonly audio: AudioHost | null;
+  readonly deviceFonts?: DeviceFontProvider;
   /** What the timeline's sounds, and Sound's, play by. */
   readonly sounds: SoundHost;
   /** Sound's side: its transforms, the sounds it decodes and those that ended. */
@@ -558,11 +562,17 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       options.base ?? this.url,
       options.sendToUrl ?? true,
     );
+    this.deviceFonts = options.deviceFonts;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
     const decode = options.decodeImage === undefined ? decodeImage : options.decodeImage;
     this.loads = new MovieLoads(this, decode);
     this.capture = new Avm1Capture(this, options.capture ?? null, options.captureSession);
-    this.imports = new Avm1Imports((url) => this.readImport(url), decode, this.capture.session);
+    this.imports = new Avm1Imports(
+      (url) => this.readImport(url),
+      decode,
+      this.capture.session,
+      this.deviceFonts,
+    );
     this.external = new ExternalCalls(this, options.externalInterface ?? null);
     this.media = new Avm1Sounds(this, this.audio, options.mixer ?? null);
     this.sounds = this.media.sounds;

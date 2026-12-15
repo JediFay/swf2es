@@ -161,7 +161,7 @@ export class Imports {
     domain: avm2.Domain,
     imports: ImportEdge<Linking>[],
   ): Linking {
-    const library = readLibrary(swf);
+    const library = readLibrary(swf, this.s.deviceFonts);
     library.domain = domain;
 
     try {

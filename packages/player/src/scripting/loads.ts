@@ -618,7 +618,7 @@ export class Loads {
 
   /** An AVM1 SWF's library: its timelines play by themselves, with no AS3 objects but the root's. */
   private avm1Library(swf: Swf, domain: avm2.Domain): Library {
-    const library = readLibrary(swf);
+    const library = readLibrary(swf, this.s.deviceFonts);
     library.domain = domain;
     warmAudioFor(this.s.audio, library);
     return library;
@@ -1215,7 +1215,7 @@ export class Loads {
       return () => this.complete(load, swf, library, null, null, imports);
     }
 
-    const library = readLibrary(swf);
+    const library = readLibrary(swf, this.s.deviceFonts);
     library.domain = load.domain;
     // Its sounds' device opens as it arrives, before the frame that shows it.
     warmAudioFor(this.s.audio, library);
@@ -1486,6 +1486,7 @@ export class Loads {
         fetch: s.fetch ?? undefined,
         socket: s.socket ?? undefined,
         audio: s.audio,
+        deviceFonts: s.deviceFonts,
         mixer: sharedMixerOf(s),
         captureSession: s.captureSession,
         quality: s,
