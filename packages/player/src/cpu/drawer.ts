@@ -1,9 +1,12 @@
 import type { RasterThreadHost } from "@swf2es/native/render";
 import { CpuBackend } from "@swf2es/render/cpu";
 import type { BitmapStore } from "../bitmap/bitmap.js";
+import { stageSamples } from "../bitmap/draw.js";
 import { BitmapOutput } from "../bitmap/output.js";
+import { encodePngRows } from "../bitmap/png.js";
 import type { DisplayObject } from "../display/displayobject.js";
 import type { Drawer } from "../hosts.js";
+import type { Player } from "../player.js";
 import { RenderView } from "../scene/view.js";
 
 type Affine = { a: number; b: number; c: number; d: number; tx: number; ty: number };
@@ -40,14 +43,50 @@ export interface CpuDrawerOptions {
   threads?: RasterThreadHost;
 }
 
+export interface CpuStageOptions {
+  /** Output pixels per stage pixel, 1 by default. Each side rounds to the nearest pixel. */
+  scale?: number;
+  /** Draw over transparent black instead of the SWF's stage colour. */
+  transparent?: boolean;
+  /** Override the player's current quality for this frame alone. */
+  quality?: "LOW" | "MEDIUM" | "HIGH" | "BEST";
+}
+
+/** A stage image the caller owns, independent of later frames and the drawer. */
+export class CpuFrame {
+  constructor(
+    readonly width: number,
+    readonly height: number,
+    readonly transparent: boolean,
+    /** The view encountered device text it could not rasterize on this frame. */
+    readonly missingDeviceText: boolean,
+    /** Premultiplied 0xAARRGGBB words, left to right from the top row. */
+    readonly pixels: Uint32Array,
+  ) {}
+
+  /**
+   * The frame as a PNG, with alpha where the stage was transparent.
+   * As in PNGEncoderOptions, fastCompression skips row filtering and
+   * uses the fastest deflate level. This can produce larger files.
+   */
+  png(options?: { fastCompression?: boolean }): Uint8Array {
+    return encodePngRows(
+      this.pixels,
+      this.width,
+      this.height,
+      this.transparent,
+      options?.fastCompression ?? false,
+    );
+  }
+}
+
 /**
- * BitmapData.draw of display objects on the CPU, for a host with no GPU,
+ * Stage frames and BitmapData.draw on the CPU, for a host with no GPU,
  * such as node or Deno: a RenderView of no canvas over a CpuBackend, which
  * walks and plans each draw as the WebGL view does and draws its commands
  * in native's raster kernel. A host sets it as both scripting's and AVM1's
- * drawer (Scripting.drawer, Avm1.drawer). What the CPU backend does not
- * draw yet is drawn as nothing and counted, as there is no GPU to send it
- * to.
+ * drawer (Scripting.drawer, Avm1.drawer). Unsupported commands count
+ * in `unsupported` and give a transparent bitmap draw or a null stage frame.
  */
 export class CpuDrawer implements Drawer {
   /** Not drawn into stores at the display's resolution: those are a GPU view's own. */
@@ -63,6 +102,7 @@ export class CpuDrawer implements Drawer {
    * while it held an instance.
    */
   private busy = false;
+  private rendered = false;
   private idleFrames = 0;
 
   constructor(options: CpuDrawerOptions = {}) {
@@ -75,18 +115,14 @@ export class CpuDrawer implements Drawer {
   }
 
   private openView(): RenderView {
-    // The stage's size, colour and samples are a stage frame's, which it never draws. Its
-    // quality stays HIGH: in a draw only a ShaderFilter's whole-pixel smoothing reads it
-    // (WHOLE_ALIASED at LOW), which the CPU does not run.
+    // BitmapData draws supply their own size. Only a stage render needs the player's.
     this.view ??= new RenderView({ width: 1, height: 1, backend: this.backend });
     return this.view;
   }
 
   /**
-   * Draws that drew less than asked: those that asked for what the CPU
-   * backend does not draw (meshes or shader fills, for example),
-   * drawn as nothing; and those whose device text was left out,
-   * which no canvas rasterizes in node, drawn without it.
+   * Draws that needed an unsupported command such as a shader fill,
+   * and draws that omitted device text because the host could not draw it.
    */
   get unsupported(): number {
     return this.undrawn;
@@ -140,6 +176,57 @@ export class CpuDrawer implements Drawer {
   /** Whether the drawer holds kernel or shared memory till idle (`frame`). */
   get held(): boolean {
     return this.backend.held;
+  }
+
+  /**
+   * Draw the current stage without advancing the player. A draw past the
+   * rasterizer's limits or needing an unsupported command returns null.
+   * Missing device text is counted in unsupported and the rest is drawn.
+   */
+  render(player: Player, options: CpuStageOptions = {}): CpuFrame | null {
+    const { originX, originY, background } = player;
+    const scale = options.scale ?? 1;
+    if (!Number.isFinite(scale) || scale <= 0) {
+      throw new RangeError("Stage scale must be finite and positive");
+    }
+
+    const width = Math.max(1, Math.round(player.width * scale));
+    const height = Math.max(1, Math.round(player.height * scale));
+    const side = Math.max(width, height);
+    const backend = this.backend;
+    if (player.width < 1 || player.height < 1 || side > backend.textureLimit) {
+      backend.filteredRects.length = 0;
+      this.tooLarge++;
+      return null;
+    }
+
+    const view = this.openView();
+    const quality = options.quality ?? player.quality;
+    let grid = stageSamples(quality);
+    while (grid > 1 && side * grid > backend.textureLimit) {
+      grid /= 2;
+    }
+
+    view.resize(width, height, grid);
+    view.quality = quality;
+    view.background = background;
+    view.transparent = options.transparent ?? false;
+    view.highlight = player.focusHighlight();
+    view.setViewport(originX, originY, player.width, player.height);
+    view.scale = scale;
+    view.screenScale = scale;
+    const unsupported = backend.unsupported;
+    const texts = view.undrawnTexts;
+    this.busy = true;
+    view.render(player.stage);
+    this.rendered = true;
+    const missingDeviceText = view.undrawnTexts !== texts;
+    if (backend.unsupported !== unsupported || missingDeviceText) {
+      this.undrawn++;
+    }
+
+    const pixels = backend.takeFrame(!view.transparent);
+    return pixels && new CpuFrame(width, height, view.transparent, missingDeviceText, pixels);
   }
 
   /** `o` through `m` into a `width` by `height` bitmap at `samples` a side: premultiplied ARGB. */
@@ -211,7 +298,12 @@ export class CpuDrawer implements Drawer {
    * IDLE_FRAMES of them, its memory with it, the next draw making another.
    */
   frame(): void {
-    this.view?.endFrame();
+    // A stage render already ended its registries' frame.
+    if (!this.rendered) {
+      this.view?.endFrame();
+    }
+
+    this.rendered = false;
     if (!this.backend.held) {
       this.idleFrames = 0;
       this.busy = false;
@@ -233,13 +325,14 @@ export class CpuDrawer implements Drawer {
   destroy(): void {
     const view = this.view;
     this.view = null;
+    this.rendered = false;
     view?.destroy();
   }
 }
 
 /**
- * A drawer of display objects into BitmapData on the CPU (CpuDrawer), for
- * a host to set as `scripting.drawer` and `player.avm1.drawer`.
+ * A CPU drawer for stage frames and BitmapData, for a host to set
+ * as `scripting.drawer` and `player.avm1.drawer`.
  */
 export function cpuDrawer(options: CpuDrawerOptions = {}): CpuDrawer {
   return new CpuDrawer(options);

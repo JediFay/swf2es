@@ -167,6 +167,8 @@
 // draw posts to them (bench-node.ts). --digest adds a digest of every draw's
 // pixels, which must be the same at every count of threads, and is for a
 // change to the kernel that means to keep them to compare with one before.
+// --node --stage times a stage capture each frame (--digest hashes it). It accepts
+// a scene or --swf FILE. --resolution R sets its output pixels per stage pixel.
 //
 // --drawer gpu|cpu|auto selects the WebGL view (default), a CPU drawer
 // for BitmapData draws, or the WebGL view's automatic choice. The stage
@@ -353,6 +355,10 @@ if (drawerName !== "gpu" && drawerName !== "auto" && drawerName !== "cpu") {
 
 if (args.includes("--node") && drawerAt >= 0 && drawerName !== "cpu") {
   throw new Error("--node draws on the CPU only");
+}
+
+if (args.includes("--stage") && !args.includes("--node")) {
+  throw new Error("--stage needs --node");
 }
 
 const drawer = drawerName === "gpu" ? undefined : drawerName;
@@ -2556,7 +2562,36 @@ if (checkout) {
   }
 }
 
+async function inNode(input: Uint8Array | string): Promise<never> {
+  // The benchmark page drives these scenes after loading the SWF.
+  for (const flag of ["--toggle", "--toggle-branches", "--toggle-static", "--hover", "--idle"]) {
+    if (args.includes(flag)) {
+      throw new Error(`${flag} needs the browser benchmark`);
+    }
+  }
+
+  const threads = args.includes("--threads")
+    ? args[args.indexOf("--threads") + 1].split(",").map(Number)
+    : [0, 1, 3, 7];
+  const stage = args.includes("--stage") || typeof input === "string";
+  await benchNode(input, {
+    frames,
+    warmup: WARMUP,
+    threads,
+    runs: option("runs", 3),
+    json: args.includes("--json"),
+    digest: args.includes("--digest"),
+    stageScale: stage ? option("resolution", 1) : undefined,
+  });
+  // benchNode sets exitCode where the runs drew different pixels.
+  process.exit(process.exitCode ?? 0);
+}
+
 if (args.includes("--swf")) {
+  if (args.includes("--node")) {
+    await inNode(args[args.indexOf("--swf") + 1]);
+  }
+
   await playFile(args[args.indexOf("--swf") + 1]);
   process.exit(0);
 }
@@ -2896,19 +2931,7 @@ if (args.includes("--write-swf")) {
 }
 
 if (args.includes("--node")) {
-  const threads = args.includes("--threads")
-    ? args[args.indexOf("--threads") + 1].split(",").map(Number)
-    : [0, 1, 3, 7];
-  await benchNode(swf, {
-    frames,
-    warmup: WARMUP,
-    threads,
-    runs: option("runs", 3),
-    json: args.includes("--json"),
-    digest: args.includes("--digest"),
-  });
-  // benchNode sets exitCode where the runs drew different pixels.
-  process.exit(process.exitCode ?? 0);
+  await inNode(swf);
 }
 
 const result = await benchPlayer(swf, frames, {

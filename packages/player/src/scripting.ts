@@ -104,6 +104,7 @@ import { UncaughtErrors } from "./scripting/uncaught.js";
 import { type ParentLink, Workers } from "./scripting/workers.js";
 import { fetchWhile } from "./signals.js";
 import { type StageScaleMode, stageAlignment } from "./stage.js";
+import type { DeviceFontProvider } from "./text/device-fonts.js";
 
 // For index.ts, which reaches playerglobal only through here.
 export { airLibrary, builtinLibrary, playerglobalLibrary };
@@ -324,6 +325,7 @@ export class Scripting {
   /** air.net.WebSocket's client: the global WebSocket's by default, null for none. */
   readonly webSocket: WebSocketHost | null;
   readonly audio: AudioHost | null;
+  readonly deviceFonts?: DeviceFontProvider;
   readonly captureSession: CaptureSession;
 
   get captureLifetime(): AbortController {
@@ -561,6 +563,8 @@ export class Scripting {
       socket?: SocketHost;
       webSocket?: WebSocketHost | null;
       audio?: AudioHost | null;
+      /** Device text measurement and rendering. The browser uses its canvas by default. */
+      deviceFonts?: DeviceFontProvider;
       navigate?: Navigate | null;
       fileHost?: FileHost | null;
       /** Where scripts' writes to the clipboard go outside a copy event: the browser's by default, null for none. */
@@ -669,6 +673,7 @@ export class Scripting {
       : null;
     this.onUncaught = options.onUncaught ?? null;
     this.captureSession = new CaptureSession(options.capture ?? null);
+    this.deviceFonts = options.deviceFonts;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
     this.navigate = options.navigate === undefined ? browserNavigate() : options.navigate;

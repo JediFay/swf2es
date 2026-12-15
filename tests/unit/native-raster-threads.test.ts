@@ -23,6 +23,7 @@ import {
   type RasterTexture,
   type RasterThread,
   type RasterThreadHost,
+  serveRasterThread,
 } from "@swf2es/native/render";
 import { nodeRasterThreads } from "@swf2es/player-hosts/node";
 
@@ -448,6 +449,64 @@ function texturedPixel(
       texture,
     );
 }
+
+test("a worker overtaken while copying a reused texture cannot keep the wrong version", () => {
+  type Draw = Parameters<RasterKernel["drawShared"]>[0];
+  const draws: Draw[] = [];
+  const worker = new RasterKernel();
+  const late = inline(1, (message) => {
+    const draw = message as Draw;
+    draws.push(draw);
+    if (draws.length === 3) {
+      worker.drawShared(draws[1] as Draw);
+      worker.drawShared(draw);
+    }
+  });
+  const kernel = new RasterKernel({ threads: { ...late.host, minSamples: 0 } });
+  const red = [texturedPixel(0, 1, 1, Uint8Array.of(255, 0, 0, 255))];
+  const blue = [texturedPixel(0, 2, 1, Uint8Array.of(0, 0, 255, 255))];
+  const steady = texturedPixel(0, 1, 2, Uint8Array.of(0, 255, 0, 255));
+  try {
+    drawScene(worker, onePixel, [steady]);
+    assert.equal(drawScene(kernel, onePixel, [...red, steady])[0], 0xff00ff00);
+    const first = draws[0] as Draw;
+    const texture = first.textures[0];
+    assert.ok(texture?.pixels);
+
+    // The caller has closed the claims. Let the worker check the first
+    // draw's sequence, then post the next just before it reads the pixels.
+    let replaced = false;
+    worker.drawShared({
+      ...first,
+      textures: [
+        {
+          ...texture,
+          get pixels() {
+            if (!replaced) {
+              replaced = true;
+              assert.equal(drawScene(kernel, onePixel, blue)[0], 0xff0000ff);
+            }
+
+            return texture.pixels;
+          },
+        },
+        ...first.textures.slice(1),
+      ],
+    });
+
+    assert.equal(draws[1]?.textures[0].pixels, texture.pixels);
+    assert.ok(worker.holdsTexture(2, 1, 1));
+
+    // The second draw is stale by the time the worker gets to it.
+    // Revisit the first version. Only the worker draws this pixel.
+    assert.equal(drawScene(kernel, onePixel, red)[0], 0xffff0000);
+    assert.equal(kernel.threadBands, 1);
+    assert.equal(draws[2]?.textures[0].pixels, texture.pixels);
+  } finally {
+    kernel.dispose();
+    worker.dispose();
+  }
+});
 
 test("trimming a shared texture drops the worker's copy with it", () => {
   const held: boolean[] = [];
@@ -1177,6 +1236,227 @@ test("a host that cannot start a thread leaves the kernel drawing alone", async 
   kernel.dispose();
 });
 
+test("a supersampled draw shares a larger texture only after two uses of the same pixels", () => {
+  let posted = 0;
+  const threads = inline(1, (message, worker) => {
+    posted++;
+    worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]);
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 1 } });
+  const alone = new RasterKernel();
+  const check = (samples: number, side: number, version: number, share: boolean) => {
+    const target = { ...onePixel, samples };
+    const pixels = new Uint8Array(side * side * 4).fill(255);
+    pixels[0] = version * 32 + side;
+    const steps = [texturedPixel(0, version, 1, pixels, side)];
+    const expected = drawScene(alone, target, steps);
+    const before = posted;
+
+    for (let i = 0; i < 3; i++) {
+      assert.deepEqual(drawScene(kernel, target, steps), expected);
+      assert.equal(posted, before + Number(share && i === 2));
+    }
+  };
+
+  // Two copies of four bytes a texel. At eight bytes per sample the
+  // third draw fits only at the higher qualities.
+  check(1, 1, 1, false);
+  check(2, 2, 1, true);
+  check(4, 4, 1, true);
+  check(4, 4, 2, true);
+  check(4, 5, 2, true);
+  check(4, 6, 2, false); // 18 bytes per sample, even after reuse.
+  kernel.dispose();
+});
+
+test("a repeated upload uses the workers it fits and still drops textures on the others", async () => {
+  const waiting: { ready(): void; failed(): void }[] = [];
+  const posts: number[] = [];
+  const host: RasterThreadHost = {
+    threads: 4,
+    minSamples: 1,
+    start(receive, failed) {
+      const id = waiting.length;
+      let deliver: (message: unknown) => void;
+      serveRasterThread({
+        listen(handler) {
+          deliver = handler;
+        },
+        post(reply) {
+          waiting.push({ ready: () => receive(reply), failed });
+        },
+      });
+
+      return {
+        post(message) {
+          if (typeof message === "object" && message !== null && "seq" in message) {
+            posts.push(id);
+          }
+
+          deliver(message);
+        },
+        terminate() {},
+      };
+    },
+  };
+  const kernel = new RasterKernel({ threads: host });
+  const target = { ...onePixel, samples: 4 };
+  const big = [texturedPixel(0, 1, 2, new Uint8Array(64).fill(255), 4)];
+  const drawBig = (expected: number[]) => {
+    assert.equal(drawScene(kernel, target, big)[0], 0xffffffff);
+    assert.deepEqual(posts.splice(0), expected);
+  };
+  const drawSmall = (rgba: Uint8Array, color: number) => {
+    const steps = [texturedPixel(0, 1, 1, rgba)];
+    assert.equal(drawScene(kernel, { ...target, width: 2 }, steps)[0], color);
+  };
+
+  try {
+    const loading = kernel.startThreads();
+    waiting[2]?.ready();
+    drawBig([]);
+    drawBig([]);
+    drawBig([2]);
+
+    // The 256-byte budget fits three copies besides the shared one.
+    // Threads still starting can take the other slots in readiness order.
+    waiting[1]?.ready();
+    waiting[3]?.ready();
+    waiting[0]?.ready();
+    assert.equal(await loading, 4);
+    drawBig([2, 1, 3]);
+
+    drawSmall(Uint8Array.of(255, 0, 0, 255), 0xffff0000);
+    assert.deepEqual(posts.splice(0), [2, 1, 3, 0]);
+    kernel.dropTexture(1);
+    drawBig([2, 1, 3]);
+
+    // Only the skipped worker remains. If it missed the drop, reusing
+    // the same id, generation and version would draw red again.
+    waiting[2]?.failed();
+    drawBig([1, 3, 0]);
+    waiting[1]?.failed();
+    waiting[3]?.failed();
+    drawSmall(Uint8Array.of(0, 0, 255, 255), 0xff0000ff);
+    assert.deepEqual(posts, [0]);
+  } finally {
+    kernel.dispose();
+  }
+});
+
+test("a larger draw can afford more copies of a partially shared texture", () => {
+  let posts = 0;
+  const threads = inline(3, (message, worker) => {
+    posts++;
+    worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]);
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 1 } });
+  const steps = [texturedPixel(0, 1, 1, new Uint8Array(100).fill(255), 5)];
+  const draw = (width: number, expected: number, fills = steps) => {
+    const before = posts;
+    assert.equal(drawScene(kernel, { ...onePixel, width, samples: 4 }, fills)[0], 0xffffffff);
+    assert.equal(posts - before, expected);
+  };
+
+  try {
+    draw(1, 0);
+    draw(1, 0);
+    draw(1, 1);
+    draw(1, 1); // The next two copies fit 256 bytes but all four do not.
+    draw(2, 3); // At 512 bytes all four fit.
+    draw(1, 3); // All copies are now current.
+
+    // The fully shared texture costs nothing when the second grows.
+    const second = [texturedPixel(0, 1, 2, new Uint8Array(100).fill(255), 5)];
+    draw(1, 0, second);
+    draw(1, 0, second);
+    draw(1, 1, second);
+    draw(2, 3, [...steps, ...second]);
+    draw(1, 3, second);
+  } finally {
+    kernel.dispose();
+  }
+});
+
+test("a short-lived partial upload delays the next one until its pixels settle", () => {
+  let posts = 0;
+  const threads = inline(3, (message, worker) => {
+    posts++;
+    worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]);
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 1 } });
+  const target = { ...onePixel, samples: 4 };
+  const draws = (version: number, count: number, expected: number) => {
+    const pixels = new Uint8Array(100).fill(255);
+    pixels.fill(version, 0, 3);
+    const steps = [texturedPixel(0, version, 1, pixels, 5)];
+    const before = posts;
+    for (let i = 0; i < count; i++) {
+      assert.equal(drawScene(kernel, target, steps)[0], 0xff000000 + version * 0x010101);
+    }
+
+    assert.equal(posts - before, expected);
+  };
+
+  try {
+    // At 100 bytes per copy the 256-byte budget fits one worker.
+    draws(1, 3, 1);
+    draws(2, 3, 0);
+    draws(3, 4, 1);
+    draws(4, 6, 0);
+    draws(4, 1, 1);
+
+    // Eight previous uses suffice even after repeated replacements.
+    // Once reused, the next upload is back to the usual two uses.
+    draws(5, 8, 0);
+    draws(5, 9, 9);
+    draws(6, 3, 1);
+  } finally {
+    kernel.dispose();
+  }
+});
+
+test("a larger upload for reuse waits for recently used textures to go idle", async () => {
+  let posted = 0;
+  const dropped: number[] = [];
+  const threads = inline(1, (message, worker) => {
+    const draw = message as Parameters<RasterKernel["drawShared"]>[0];
+    worker.drawShared(draw);
+    dropped.push(...draw.drops);
+    posted++;
+    if (posted <= 2) {
+      // Fill the pool without allocating 16 MiB for each copy.
+      Object.defineProperty(draw.textures[0].pixels, "byteLength", { value: 16 << 20 });
+    }
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 1 } });
+  await kernel.startThreads();
+  const target = { ...onePixel, samples: 4 };
+  const red = [texturedPixel(0, 1, 1, Uint8Array.of(255, 0, 0, 255))];
+  const blue = [texturedPixel(0, 1, 2, Uint8Array.of(0, 0, 255, 255))];
+  const white = [texturedPixel(0, 1, 3, new Uint8Array(64).fill(255), 4)];
+
+  for (let i = 0; i < 8; i++) {
+    assert.equal(drawScene(kernel, target, white)[0], 0xffffffff);
+    assert.equal(drawScene(kernel, target, red)[0], 0xffff0000);
+    assert.equal(drawScene(kernel, target, blue)[0], 0xff0000ff);
+  }
+
+  // Only red and blue shared. Stop drawing blue. Red is older but
+  // still in use, so it must stay when white finally takes blue's room.
+  assert.equal(posted, 16);
+  for (let i = 0; i < 4; i++) {
+    assert.equal(drawScene(kernel, target, red)[0], 0xffff0000);
+    assert.equal(drawScene(kernel, target, white)[0], 0xffffffff);
+  }
+
+  assert.equal(posted, 20);
+  assert.equal(drawScene(kernel, target, white)[0], 0xffffffff);
+  assert.equal(posted, 21);
+  assert.deepEqual(dropped, [2]);
+  kernel.dispose();
+});
+
 test("a draw whose textures cost more to copy than its bands save is drawn alone", () => {
   let posted = 0;
   const threads = inline(1, (message, kernel) => {
@@ -1234,12 +1514,30 @@ test("a draw whose textures cost more to copy than its bands save is drawn alone
   assert.deepEqual(drawScene(kernel, target, steps), expected);
   assert.equal(posted, 0);
 
+  // The stage can amortize those 16 bytes a sample over repeated
+  // frames. Changing the bitmap makes that too much to share again.
+  const stage = { ...target, stageFrame: true };
+  assert.deepEqual(drawScene(kernel, stage, steps), expected);
+  assert.equal(posted, 1);
+  texture.version++;
+  pixels.fill(255);
+  assert.deepEqual(drawScene(kernel, stage, steps), drawScene(alone, stage, steps));
+  assert.equal(posted, 1);
+
+  // Four bytes a sample fit even on the first frame with new pixels.
+  texture.version++;
+  texture.width = 512;
+  texture.height = 256;
+  square.texels.set([0, 0, 512, 0, 512, 256, 0, 256]);
+  assert.deepEqual(drawScene(kernel, stage, steps), drawScene(alone, stage, steps));
+  assert.equal(posted, 2);
+
   // One of 128 by 128, 64 KB copied twice, is worth the copy.
-  texture.version = 2;
+  texture.version++;
   texture.width = 128;
   texture.height = 128;
   square.texels.set([0, 0, 128, 0, 128, 128, 0, 128]);
   assert.deepEqual(drawScene(kernel, target, steps), drawScene(alone, target, steps));
-  assert.equal(posted, 1);
+  assert.equal(posted, 3);
   kernel.dispose();
 });

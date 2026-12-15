@@ -6,7 +6,9 @@ import {
   RASTER_GL_OFF,
   RASTER_GL_OVER,
   RASTER_GL_SCREEN,
+  RASTER_MESH,
   RASTER_MIRROR,
+  RASTER_PLANE,
   RASTER_RADIAL,
   RASTER_REPEAT,
   RASTER_SMOOTH,
@@ -21,6 +23,7 @@ import {
 import type { Backend, Target } from "../backend.js";
 import {
   CLEAR,
+  COMPOSITE,
   type Commands,
   FILTER,
   HELD,
@@ -170,8 +173,8 @@ export interface CpuBackendOptions extends RasterKernelOptions {
  * run on resolved layers at one texel a pixel. Advanced text reads the
  * outlines uploaded for the draw, even as a stencil. `supports` says whether a
  * frame's commands ask for no more, and a draw whose commands ask for more
- * is drawn as nothing. It draws no stage frames and never loses what it
- * draws on.
+ * is drawn as nothing. A stage frame gives its resolved pixels to the host
+ * through `takeFrame`.
  *
  * A mask is counted as the WebGL backend counts it in its stencil
  * (drawMask): its draws' triangles, whatever their colours, textures and
@@ -195,8 +198,16 @@ export interface CpuBackendOptions extends RasterKernelOptions {
  * copies in what it names from the registry.
  */
 export class CpuBackend implements Backend {
-  /** The stage's samples a pixel, which no frame of its own is drawn with yet (execute). */
+  /** The CPU resolves a grid of samples supplied by the view, without multisampling. */
   samples = 1;
+  private framePixels: Uint32Array | null = null;
+  private frameClears = false;
+  private presenting = false;
+  /** Filters and planes kept by one view. A null records a refused plane, so
+   * the draw that needs it reports the refusal once, even through nested planes. */
+  private owner: Keeps | null = null;
+  private readonly kept = new Map<number, RasterTexture | null>();
+  private keptBytes = 0;
   readonly lost = false;
   readonly stale = false;
   readonly textureLimit: number;
@@ -227,8 +238,6 @@ export class CpuBackend implements Backend {
   private readonly named: number[] = [];
   /** Moves on with every output, so that no copy of one is taken for another's. */
   private outputVersion = 0;
-  /** The draw's outputs made so far, which their ids count. */
-  private outputs = 0;
   /** Bytes the nonempty chains need together, counted before recovering any pixels. */
   private outputBytes = 0;
   /**
@@ -360,6 +369,8 @@ export class CpuBackend implements Backend {
    * coming, as the player lets its draw kernel go once idle.
    */
   release(): void {
+    this.framePixels = null;
+    this.forgetKept();
     this.outlines = null;
     this.segments = 0;
     this.ramps.length = 0;
@@ -378,8 +389,9 @@ export class CpuBackend implements Backend {
     return this.height;
   }
 
-  /** Kept for the stage's frames, which are drawn nowhere yet: no canvas holds them smaller. */
+  /** The target's size in samples, including the host's supersampling grid. */
   resize(width: number, height: number): void {
+    this.framePixels = null;
     this.width = width;
     this.height = height;
   }
@@ -396,21 +408,104 @@ export class CpuBackend implements Backend {
   onRestore(_listener: () => void): void {}
 
   /**
-   * A stage's frame: presented nowhere, as it draws BitmapData's draws
-   * alone so far. What the registries added and removed is taken, as a
-   * frame on the GPU takes it, so that their lists do not grow.
+   * Take ownership of the last stage frame, top-down premultiplied ARGB.
+   * Null after a failed draw, resize, release or an earlier take.
    */
+  takeFrame(opaque = false): Uint32Array | null {
+    const pixels = this.framePixels;
+    this.framePixels = null;
+    // Erase and alpha need the real alpha for later blends. Only the
+    // final copy to an opaque surface discards it, as on a WebGL canvas.
+    if (pixels && opaque && this.frameClears) {
+      for (let i = 0; i < pixels.length; i++) {
+        pixels[i] |= 0xff000000;
+      }
+    }
+
+    return pixels;
+  }
+
+  /** Resolve the stage's sample grid in bands, as for a bitmap draw. */
   execute(
-    _commands: Commands,
-    _scene: SceneList,
-    _rows: Rows,
+    commands: Commands,
+    scene: SceneList,
+    rows: Rows,
     geometries: Geometries,
     textures: Textures,
-    _filters: Filters,
+    filters: Filters,
     keeps: Keeps,
-    _target: Target,
+    target: Target,
   ): void {
-    this.take(geometries, textures, keeps);
+    this.framePixels = null;
+    this.frameClears = commands.clearsTarget;
+    if (this.drains && this.owner !== keeps) {
+      this.forgetKept();
+      this.owner = keeps;
+    }
+
+    this.presenting = true;
+    try {
+      const { pixel, width, height } = target;
+      const n =
+        (pixel === 2 || pixel === 4) && width % pixel === 0 && height % pixel === 0 ? pixel : 1;
+      if (
+        !Number.isInteger(width) ||
+        !Number.isInteger(height) ||
+        width < 1 ||
+        height < 1 ||
+        Math.max(width, height) > this.textureLimit ||
+        (width / n) * (height / n) * 4 > OUTPUT_BYTES
+      ) {
+        this.filteredRects.length = 0;
+        this.take(geometries, textures, keeps);
+        this.refused++;
+        return;
+      }
+
+      this.framePixels = this.trySnapshotArgb(
+        commands,
+        scene,
+        rows,
+        geometries,
+        textures,
+        filters,
+        keeps,
+        target,
+        width / n,
+        height / n,
+        n,
+      );
+    } finally {
+      this.presenting = false;
+      // The view marked this frame's layers for reuse before the draw.
+      // On failure their pixels may still be the previous frame's.
+      if (!this.framePixels) {
+        this.forgetKept();
+      }
+    }
+  }
+
+  private forgetKept(): void {
+    this.owner?.lost();
+    this.owner = null;
+    for (const texture of this.kept.values()) {
+      if (texture) {
+        this.kernel.dropTexture(texture.id);
+      }
+    }
+
+    this.kept.clear();
+    this.keptBytes = 0;
+  }
+
+  private dropKept(id: number): void {
+    const old = this.kept.get(id);
+    if (old) {
+      this.kernel.dropTexture(old.id);
+      this.keptBytes -= old.width * old.height * 4;
+    }
+
+    this.kept.delete(id);
   }
 
   /**
@@ -418,8 +513,9 @@ export class CpuBackend implements Backend {
    * the draw's own target alone; STENCIL_PUSH and STENCIL_POP, including
    * meshes, which a mask covers as fills, and advanced text,
    * which covers its ink alone, each pop after a push on the same target.
-   * RUN draws normal blends, including advanced text with its outlines,
-   * excluding meshes, planes and shader fills. It draws entries whose
+   * RUN draws normal blends, including drawTriangles meshes, planes this
+   * backend drew and advanced text with its outlines. It excludes shader fills.
+   * It draws entries whose
    * geometries' arrays are held or whose geometries are gone (the GPU
    * draws nothing for those), and whose
    * textures, where they name any, are gone (nothing again) or hold bytes,
@@ -432,7 +528,8 @@ export class CpuBackend implements Backend {
    * program draws it is else its run's to say. LAYER_PUSH and LAYER_POP,
    * each pop after a push of its own, in any blend mode but a shader's
    * (KERNEL), and HOLD_PUSH, HOLD_POP and HELD, a held layer's content its
-   * draws, masks and the held layers before it. Filters run at one texel
+   * draws, masks and the held layers before it. COMPOSITE draws a kept
+   * output from the stage's earlier frame. Filters run at one texel
    * per pixel (chainRuns). A layer halved to whole pixels must lie on
    * whole pixels. False for any other command or flag, a geometry whose
    * arrays are released or a texture with no CPU source. What it accepts the
@@ -588,6 +685,23 @@ export class CpuBackend implements Backend {
           break;
         }
 
+        case COMPOSITE: {
+          const p = ops[at + 1];
+          const output = this.kept.get(params[p + 4]);
+          if (
+            !output ||
+            operandMode(ops[at + 2]) >= KERNEL ||
+            !onPixels(params, p, pixel) ||
+            output.width * pixel !== params[p + 2] ||
+            output.height * pixel !== params[p + 3]
+          ) {
+            return false;
+          }
+
+          this.outputBytes += output.width * output.height * 4;
+          break;
+        }
+
         case HELD:
           if (ops[at + 1] >= holds || operandMode(ops[at + 2]) >= KERNEL) {
             return false;
@@ -700,14 +814,51 @@ export class CpuBackend implements Backend {
       return new Uint32Array(0);
     }
 
+    const result = this.snapshotResult(
+      commands,
+      scene,
+      rows,
+      geometries,
+      textures,
+      filters,
+      target,
+      width,
+      height,
+      samples,
+      over,
+    );
+    if (result === undefined) {
+      this.unsupported++;
+      return null;
+    }
+    if (result === null) {
+      this.refused++;
+    }
+
+    return result;
+  }
+
+  /** A plane is a pass of a larger draw. Leave counting an unsupported
+   * source (undefined) or a refusal (null) to that draw. */
+  private snapshotResult(
+    commands: Commands,
+    scene: SceneList,
+    rows: Rows,
+    geometries: Geometries,
+    textures: Textures,
+    filters: Filters,
+    target: Target,
+    width: number,
+    height: number,
+    samples: number,
+    over?: Destination,
+  ): Uint32Array | null | undefined {
     try {
       if (!this.supports(commands, scene, rows, geometries, textures, filters, target)) {
-        this.unsupported++;
-        return null;
+        return undefined;
       }
 
       if (this.outputBytes >= OUTPUT_BYTES) {
-        this.refused++;
         return null;
       }
 
@@ -716,8 +867,7 @@ export class CpuBackend implements Backend {
       for (const id of this.needed) {
         const texture = textures.read(id);
         if (!texture || !readable(texture)) {
-          this.unsupported++;
-          return null;
+          return undefined;
         }
       }
 
@@ -811,7 +961,6 @@ export class CpuBackend implements Backend {
 
     // The filtered layers whose chains run, each drawn and filtered first, as the GPU's are.
     if (!this.filterAll(commands, scene, rows, geometries, textures, filters, holds, k)) {
-      this.refused++;
       return null;
     }
 
@@ -838,12 +987,7 @@ export class CpuBackend implements Backend {
       drawn = kernel.finish(pixels);
     }
     this.filteredPixels += this.coveredPixels(width, height);
-    if (!drawn) {
-      this.refused++;
-      return null;
-    }
-
-    return pixels;
+    return drawn ? pixels : null;
   }
 
   /** Count the pixels covered by one or more filtered layers, including overlaps only once. */
@@ -913,7 +1057,6 @@ export class CpuBackend implements Backend {
     from: number,
   ): boolean {
     const ops = commands.ops;
-    this.outputs = 0;
     for (let h = 0; h < holds; h++) {
       const first = this.holdFirst[h] as number;
       const end = this.holdEnd[h] as number;
@@ -955,9 +1098,25 @@ export class CpuBackend implements Backend {
           }
 
           break;
-        case LAYER_POP:
-          pushes.pop();
+        case LAYER_POP: {
+          const push = pushes.pop() as number;
+          const keep = ops[at + 3];
+          if (this.presenting && keep >= 0 && this.owner?.holds(keep)) {
+            this.dropKept(keep);
+            const output = this.layerOutputs.get(push);
+            const bytes = output ? output.width * output.height * 4 : 0;
+            if (output && this.keptBytes + bytes <= OUTPUT_BYTES) {
+              this.kept.set(keep, output);
+              this.keptBytes += bytes;
+            } else {
+              // An empty chain runs in the bands themselves. Draw it
+              // again, as for a layer that would exceed the cache budget.
+              this.owner.remove(keep);
+            }
+          }
+
           break;
+        }
         case FILTER: {
           const chain = ops[at + 1];
           const push = pushes[pushes.length - 1] as number;
@@ -1030,6 +1189,7 @@ export class CpuBackend implements Backend {
       width: w,
       height: h,
       samples: n,
+      pixel: target.pixel,
       view: this.filteredView,
       unit: this.unit,
       clear: 0,
@@ -1053,16 +1213,26 @@ export class CpuBackend implements Backend {
       return null;
     }
 
-    this.filteredRects.push(x / n, y / n, w, h);
-    // An id no registry's texture has, as the kernel keeps its copies by id.
+    // Inside a plane these are local supersampled texels. They give
+    // no rectangle in the pixels the checking drawer compares.
+    if (target.planeUnits === undefined) {
+      this.filteredRects.push(x / n, y / n, w, h);
+    }
+
+    return this.output(output, w, h);
+  }
+
+  private output(pixels: Uint32Array, width: number, height: number): RasterTexture {
+    // A kept output can be drawn beside one made this frame. Give each
+    // its own id, distinct also from the registry's non-negative ids.
     this.outputVersion++;
     return {
-      id: -1 - this.outputs++,
+      id: -this.outputVersion,
       generation: 0,
       version: this.outputVersion,
-      width: w,
-      height: h,
-      pixels: asRgba(output),
+      width,
+      height,
+      pixels: asRgba(pixels),
       fill: 0,
     };
   }
@@ -1097,10 +1267,19 @@ export class CpuBackend implements Backend {
       !filters ||
       !target ||
       !(chain >= 0 && chain + 1 < filters.chains.length) ||
-      target.filterPixel !== target.pixel ||
-      target.scale !== target.pixel ||
+      (target.planeUnits === undefined
+        ? target.filterPixel !== target.pixel
+        : target.filterPixel !== 1 ||
+          !(target.planeUnits > 0 && target.planeUnits <= target.scale)) ||
+      (!this.presenting && target.scale !== target.pixel) ||
       target.resolution !== 1 ||
-      !chainRuns(filters, chain, textures, this.needed)
+      !chainRuns(
+        filters,
+        chain,
+        textures,
+        this.needed,
+        Math.fround(target.planeUnits ?? target.scale / target.pixel),
+      )
     ) {
       return false;
     }
@@ -1242,14 +1421,18 @@ export class CpuBackend implements Backend {
         case LAYER_POP:
           this.popLayer(rows, ops[at + 1], ops[at + 2]);
           break;
+        case COMPOSITE:
         case HELD: {
           // Its content drawn into a layer of its own here, halved as its chain is planned, then
           // composited as the WebGL backend composites its output (compositeHeld).
+          const kept = ops[at] === COMPOSITE;
           const hold = ops[at + 1];
           const first = this.holdFirst[hold] as number;
-          const p = ops[first * 4 + 1];
+          const p = kept ? hold : ops[first * 4 + 1];
           const operand = ops[at + 2];
-          const output = this.heldOutputs[hold] ?? null;
+          const output = kept
+            ? (this.kept.get(params[p + 4]) as RasterTexture)
+            : (this.heldOutputs[hold] ?? null);
           this.pushLayer(
             params[p],
             params[p + 1],
@@ -1438,6 +1621,9 @@ export class CpuBackend implements Backend {
     return (
       !!data &&
       geometries.flat(id) &&
+      // BitmapData can mark shared geometry flat between stage frames.
+      // Keep rounding its layer to bytes as on the first frame.
+      !(this.presenting && data.multipleFills) &&
       !data.glyphs &&
       !samplesStage(data) &&
       (texture < 0 || !!textures.get(texture))
@@ -1522,6 +1708,10 @@ export class CpuBackend implements Backend {
       const snap = sampler & SNAP ? RASTER_SNAP : 0;
       const id = scene.texture[i];
       if (id < 0) {
+        if (sampler & (MESH | PLANE)) {
+          continue;
+        }
+
         kernel.fill(
           data.positions,
           data.colors,
@@ -1540,15 +1730,17 @@ export class CpuBackend implements Backend {
       }
 
       // A texture gone draws nothing, as on the GPU, which holds none for it then.
-      const texture = this.textureOf(textures, id);
+      const texture = sampler & PLANE ? this.kept.get(id) : this.textureOf(textures, id);
       if (texture) {
         kernel.fill(
           data.positions,
-          data.colors,
+          data.depths ?? data.colors,
           data.indices,
           rows.data,
           scene.row[i],
           snap |
+            (sampler & MESH ? RASTER_MESH : 0) |
+            (sampler & PLANE ? RASTER_PLANE : 0) |
             (sampler & SMOOTH ? RASTER_SMOOTH : 0) |
             (sampler & REPEAT ? RASTER_REPEAT : 0) |
             (sampler & MIRROR ? RASTER_MIRROR : 0) |
@@ -1618,22 +1810,65 @@ export class CpuBackend implements Backend {
     return false;
   }
 
-  /** A 3D object's bitmap is never drawn: PLANE, which would composite it, is not supported. */
+  /** Draw the object in its own space. The outer pass samples this
+   * bitmap through its projected quad, possibly on later frames too. */
   drawPlane(
-    _keep: number,
-    _commands: Commands,
-    _scene: SceneList,
-    _rows: Rows,
+    keep: number,
+    commands: Commands,
+    scene: SceneList,
+    rows: Rows,
     geometries: Geometries,
     textures: Textures,
-    _filters: Filters,
+    filters: Filters,
     keeps: Keeps,
-    _target: Target,
-    _width: number,
-    _height: number,
-    _samples: number,
+    target: Target,
+    width: number,
+    height: number,
+    samples: number,
   ): void {
     this.take(geometries, textures, keeps);
+    // In a shared view only WebGL owns the plane. Leave the entire
+    // draw to it instead of reading back the plane through a texture id.
+    if (!this.drains || !keeps.holds(keep)) {
+      return;
+    }
+
+    this.owner = keeps;
+    this.dropKept(keep);
+    const bytes = width * height * 4;
+    if (
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      width < 1 ||
+      height < 1 ||
+      (samples !== 1 && samples !== 2 && samples !== 4) ||
+      Math.max(width, height) > TEXTURE_SIDE ||
+      Math.max(width, height) * samples > this.textureLimit ||
+      this.keptBytes + bytes > OUTPUT_BYTES
+    ) {
+      this.kept.set(keep, null);
+      return;
+    }
+
+    this.filteredRects.length = 0;
+    const pixels = this.snapshotResult(
+      commands,
+      scene,
+      rows,
+      geometries,
+      textures,
+      filters,
+      target,
+      width,
+      height,
+      samples,
+    );
+    if (pixels === null) {
+      this.kept.set(keep, null);
+    } else if (pixels) {
+      this.kept.set(keep, this.output(pixels, width, height));
+      this.keptBytes += bytes;
+    }
   }
 
   /** The player's current outlines. The kernel copies just those used by each draw. */
@@ -1676,6 +1911,13 @@ export class CpuBackend implements Backend {
       textures.compactChanges();
       keeps.compactChanges();
       return;
+    }
+
+    if (this.owner && this.owner !== keeps) {
+      this.forgetKept();
+    }
+    for (const id of keeps.removed) {
+      this.dropKept(id);
     }
 
     geometries.added.length = 0;
@@ -1800,6 +2042,8 @@ export class CpuBackend implements Backend {
       width: this.drawWidth,
       height: this.drawHeight,
       samples: this.drawSamples,
+      pixel: (this.target as Target).pixel,
+      stageFrame: this.presenting,
       view: this.view,
       unit: this.unit,
       clear,
@@ -1849,9 +2093,11 @@ export class CpuBackend implements Backend {
         continue;
       }
 
-      // MESH, PLANE and SHADED are other programs' draws.
       const sampler = scene.sampler[i];
-      if (sampler & ~(SNAP | SAMPLING | RADIAL_FILL)) {
+      const mesh = (sampler & (MESH | PLANE)) !== 0;
+      const allowed =
+        sampler & PLANE ? PLANE : mesh ? MESH | REPEAT | SMOOTH : SNAP | SAMPLING | RADIAL_FILL;
+      if (sampler & ~allowed) {
         return false;
       }
 
@@ -1865,8 +2111,31 @@ export class CpuBackend implements Backend {
         continue;
       }
 
-      if ((data.glyphs && !this.outlines) || data.depths) {
+      if (mesh) {
+        if (
+          !data.depths ||
+          data.depths.length * 2 !== data.positions.length ||
+          data.texels?.length !== data.positions.length ||
+          data.glyphs
+        ) {
+          return false;
+        }
+      } else if ((data.glyphs && !this.outlines) || data.depths) {
         return false;
+      }
+
+      if (sampler & PLANE) {
+        // Keeps and Textures number their entries independently.
+        const output = this.kept.get(scene.texture[i]);
+        if (output === undefined) {
+          return false;
+        }
+
+        if (output === null) {
+          this.outputBytes = OUTPUT_BYTES;
+        }
+
+        continue;
       }
 
       const texture = scene.texture[i] < 0 ? null : textures.get(scene.texture[i]);
@@ -1874,7 +2143,7 @@ export class CpuBackend implements Backend {
         continue;
       }
 
-      if (!fits(texture)) {
+      if (!fits(texture) || (mesh && texture.line !== undefined)) {
         return false;
       }
       if (!texture.pixels && texture.fill === null && texture.recover) {

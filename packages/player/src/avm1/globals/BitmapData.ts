@@ -10,7 +10,7 @@
 import { avm1 } from "@swf2es/runtime";
 import { BitmapStore } from "../../bitmap/bitmap.js";
 import { type ColorTransformValues, drawBitmap } from "../../bitmap/composite.js";
-import { drawDisplayObject } from "../../bitmap/draw.js";
+import { drawDisplayObject, stageSamples } from "../../bitmap/draw.js";
 import {
   applyFilter,
   blurMisses,
@@ -183,18 +183,6 @@ function colorOf(o: Value): ColorTransformValues | null {
     : null;
 }
 
-/** Samples a side a display object is drawn at, by the stage's quality: Flash's 1, 2 and 4. */
-function samplesOf(quality: string): number {
-  switch (quality) {
-    case "LOW":
-      return 1;
-    case "MEDIUM":
-      return 2;
-    default:
-      return 4;
-  }
-}
-
 const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
 
 /** `flash.display.BitmapData`. */
@@ -356,7 +344,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
 
     // Without a renderer nothing is drawn: there is no other way to draw a display object.
     if (host.drawer !== null) {
-      drawDisplayObject(host.drawer, store, d, m, c, blend, clip, samplesOf(host.quality));
+      drawDisplayObject(host.drawer, store, d, m, c, blend, clip, stageSamples(host.quality));
     }
 
     return 0;

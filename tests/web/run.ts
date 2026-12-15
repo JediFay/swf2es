@@ -3034,7 +3034,7 @@ check(
   async (evaluate, send) => {
     // A touch screen the page has from here on: the players made before it saw none.
     await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-    const [left, top, touchAction] = await call<[number, number, string]>(
+    const [left, top, touchAction, tapHighlight] = await call<[number, number, string, string]>(
       evaluate,
       "touchPlayer()",
     );
@@ -3047,6 +3047,7 @@ check(
 
     // The page does not scroll or zoom under the SWF, which takes every touch as Flash's plug-in did.
     assert.equal(touchAction, "none");
+    assert.equal(tapHighlight, "rgba(0, 0, 0, 0)");
     assert.deepEqual(await call(evaluate, `touchCall("touchState")`), [
       true,
       5,
@@ -3054,7 +3055,7 @@ check(
       "finger",
     ]);
 
-    // In gesture mode, which recognizes no gestures here, a tap is the mouse's alone.
+    // In gesture mode a one-finger tap is the mouse's alone.
     await touch("touchStart", [[30, 30, 0]]);
     await touch("touchEnd", []);
     assert.deepEqual(await log(), [
@@ -3139,6 +3140,33 @@ check(
       "touchOut c primary 10,30 110,30 null",
       "touchRollOut c primary 10,30 110,30 null",
       "mouseUp c 10,30 false null",
+    ]);
+
+    // The pair must start in gesture mode and stay there through the pinch.
+    const pinch = async (changeMode: boolean) => {
+      await touch("touchStart", [
+        [30, 30, 0],
+        [50, 30, 1],
+      ]);
+      if (changeMode) {
+        await call(evaluate, `touchCall("setMode", "none")`);
+        await call(evaluate, `touchCall("setMode", "gesture")`);
+      }
+
+      await touch("touchMove", [
+        [30, 30, 0],
+        [70, 30, 1],
+      ]);
+      await touch("touchEnd", []);
+
+      return (await log()).filter((line) => line.startsWith("gesture"));
+    };
+    assert.deepEqual(await pinch(false), []);
+    assert.equal(await call(evaluate, `touchCall("setMode", "gesture")`), "gesture");
+    assert.deepEqual(await pinch(true), []);
+    assert.deepEqual(await pinch(false), [
+      "gestureZoom b begin 30,10 2,2",
+      "gestureZoom b end 30,10 1,1",
     ]);
     await call(evaluate, "touchDestroy()");
     await send("Emulation.setTouchEmulationEnabled", { enabled: false });

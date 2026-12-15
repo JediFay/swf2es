@@ -70,8 +70,12 @@ export interface RasterTarget {
   /** The bitmap's size in pixels. */
   width: number;
   height: number;
-  /** Samples a side of a pixel, 1, 2 or 4: the pixels are theirs halved, as the GPU's layer is. */
+  /** Samples a side of a pixel, 1, 2 or 4. */
   samples: number;
+  /** Samples a side of a Flash pixel for a mesh, even before a resolve. Defaults to samples. */
+  pixel?: number;
+  /** A stage frame, averaged in one pass and with its own budget for sharing textures. */
+  stageFrame?: boolean;
   /** The fill program's uView: clip space from stage pixels, a scale each way, then an offset. */
   view: ArrayLike<number>;
   /** Its uUnit: Flash's pixels a stage pixel, which a snapped fill's vertices are rounded in. */
@@ -132,6 +136,8 @@ interface Held {
   version: number;
   width: number;
   height: number;
+  /** Draws that have used this copy, including its initial upload. */
+  uses: number;
   /** Whether it is of one colour, and its copy the one texel; and then the colour. */
   solid: boolean;
   fill: number;
@@ -146,10 +152,8 @@ export interface RasterKernelOptions {
    */
   subpixelBits?: 4 | 8;
   /**
-   * Every sample shaded by the per-sample arithmetic, where a fill of one
-   * colour is else drawn as that colour wherever the two cannot differ, and
-   * one sample at a time, where textured fills are else shaded four sample
-   * rows at once: for tests, which hold the one to the other.
+   * Shade one sample at a time. Tests use this as a reference for constant
+   * fills, four rows shaded at once and nearest-neighbour strips.
    */
   exact?: boolean;
   /**
@@ -180,6 +184,10 @@ export const RASTER_MIRROR = 8;
  * comes to, no lower than the row's least.
  */
 export const RASTER_RADIAL = 16;
+/** A drawTriangles mesh. Each vertex carries a depth in place of its colour. */
+export const RASTER_MESH = 32;
+/** A projected object's bitmap, its coordinates in texels and its depth the inverse of w. */
+export const RASTER_PLANE = 64;
 
 /**
  * How a layer's pixels, or a fill's drawn straight in a blend mode, come
@@ -224,6 +232,7 @@ const TEXTURE_SIDE = 32767;
 // raster.zig's flags.
 const EXACT = 1;
 const ALONE = 2;
+const AVERAGE = 4;
 /** rasterDraw's answers: a draw refused as invalid, one memory ran out for, one set up. */
 const REFUSED = 0;
 const OUT_OF_MEMORY = 1;
@@ -234,8 +243,8 @@ const READY = 2;
  */
 const BAND_SAMPLES = 65536;
 const BAND_SAMPLES_ALONE = 262144;
-/** raster.zig's Params, 17 words, and FillParams, 19. */
-const PARAMS = 68;
+/** raster.zig's Params, 18 words, and FillParams, 19. */
+const PARAMS = 72;
 const FILL = 76;
 /** FillParams' op: a fill, a layer pushed, one popped (raster.zig's LayerOp); the coarseness above. */
 const OP_PUSH = 1;
@@ -320,6 +329,8 @@ export class RasterKernel {
   private width = 0;
   private height = 0;
   private samples = 1;
+  private pixel = 1;
+  private stageFrame = false;
   private destination: RasterDestination | null = null;
   private written = false;
   private stampKey: object | null = null;
@@ -333,8 +344,8 @@ export class RasterKernel {
   private count = 0;
   private glyphInput: GlyphInput | null = null;
   private readonly positions: Float32Array[] = [];
-  /** None for a mask's fill. */
-  private readonly colors: (Uint32Array | null)[] = [];
+  /** Depths for a mesh, none for a mask's fill. */
+  private readonly colors: (Uint32Array | Float32Array | null)[] = [];
   private readonly indices: Uint32Array[] = [];
   private readonly rows: Float32Array[] = [];
   private readonly rowAt: number[] = [];
@@ -460,6 +471,8 @@ export class RasterKernel {
     this.height = target.height;
     // No whole number, it would be another as a word: 0, which the module refuses.
     this.samples = target.samples >>> 0 === target.samples ? target.samples : 0;
+    this.pixel = target.pixel ?? this.samples;
+    this.stageFrame = target.stageFrame ?? false;
     this.view[0] = target.view[0] as number;
     this.view[1] = target.view[1] as number;
     this.view[2] = target.view[2] as number;
@@ -487,7 +500,12 @@ export class RasterKernel {
    * ramp, which is a line of a texture of many on the GPU, is given here as
    * a texture of its own, 256 by 1, which any line reads the one row of.
    * With RASTER_RADIAL and a focal point in the row, the texels are a radial
-   * gradient's places. The arrays, the texture's pixels among them, are
+   * gradient's places. With RASTER_MESH, pass Float32Array depths for
+   * `colors` and normalized u and v for `texels`. The mesh program reads
+   * its bitmap at the corner of each Flash pixel, in perspective.
+   * With RASTER_PLANE pass depths too, but coordinates in texels.
+   * It reads the bitmap smoothed at the centre of each Flash pixel.
+   * The arrays, the texture's pixels among them, are
    * read by `finish` or `tryOver`.
    *
    * `masks` is how many masks the fill lies within, those pushed before it
@@ -499,7 +517,7 @@ export class RasterKernel {
    */
   fill(
     positions: Float32Array,
-    colors: Uint32Array,
+    colors: Uint32Array | Float32Array,
     indices: Uint32Array,
     rows: Float32Array,
     row: number,
@@ -514,8 +532,12 @@ export class RasterKernel {
     const at = row * ROW_FLOATS;
     const whole = Number.isInteger(row) && at >= 0 && at + ROW_FLOATS <= rows.length;
     const sampled = texture ? texels : null;
+    // The geometry cache stores these words verbatim. Converting between
+    // integer and float on a miss would change a later hit's interpretation.
+    const format = flags & (RASTER_MESH | RASTER_PLANE) ? "Float32Array" : "Uint32Array";
     if (
       positions.length !== colors.length * 2 ||
+      colors[Symbol.toStringTag] !== format ||
       !whole ||
       !counted(masks) ||
       (blend !== null && (scissor === null || !validRect(scissor, false))) ||
@@ -861,6 +883,7 @@ export class RasterKernel {
       let written: boolean | null;
       const stamp =
         this.stampKey &&
+        !this.stageFrame &&
         this.count === 1 &&
         !this.invalid &&
         this.width * this.height <= STAMP_PIXELS
@@ -1163,7 +1186,13 @@ export class RasterKernel {
    * needed besides: or REFUSED, or OUT_OF_MEMORY. No address is either, as
    * the arena lies past the module's own data.
    */
-  private reserve(bytes: number, extra: number, alone: boolean): number {
+  private reserve(
+    bytes: number,
+    extra: number,
+    alone: boolean,
+    control?: Int32Array,
+    seq?: number,
+  ): number {
     if (alone) {
       for (const held of [...this.copies]) {
         if (!this.named.has(held.id)) {
@@ -1191,7 +1220,7 @@ export class RasterKernel {
     }
 
     if (this.named.size || this.gaps) {
-      const status = this.hold();
+      const status = this.hold(control, seq);
       if (status !== READY) {
         return status;
       }
@@ -1248,10 +1277,11 @@ export class RasterKernel {
     floats.set(this.view, p + 4);
     floats[p + 8] = this.unit;
     words[p + 9] = this.clear;
-    words[p + 10] = tall ? this.flags | ALONE : this.flags;
+    words[p + 10] = this.flags | (tall ? ALONE : 0) | (this.stageFrame ? AVERAGE : 0);
     words[p + 11] = fills;
     words[p + 12] = count;
     floats.set(this.stage, p + 13);
+    floats[p + 17] = this.pixel;
 
     let block = fills + count * FILL;
     if (this.glyphInput) {
@@ -1263,7 +1293,7 @@ export class RasterKernel {
     block += inline;
     for (let i = 0; i < count; i++) {
       const positions = this.positions[i] as Float32Array;
-      const colors = this.colors[i] as Uint32Array | null;
+      const colors = this.colors[i];
       const indices = this.indices[i] as Uint32Array;
       const f = (fills + i * FILL) >> 2;
       const texels = this.texels[i];
@@ -1281,7 +1311,11 @@ export class RasterKernel {
       } else {
         floats.set(positions, offset >> 2);
         if (colors) {
-          words.set(colors, color >> 2);
+          if ((this.fillFlags[i] as number) & (RASTER_MESH | RASTER_PLANE)) {
+            floats.set(colors, color >> 2);
+          } else {
+            words.set(colors, color >> 2);
+          }
         }
         words.set(indices, index >> 2);
         if (texels) {
@@ -1368,9 +1402,48 @@ export class RasterKernel {
     }
 
     const pool = this.poolOf();
+    if (!pool?.size) {
+      return null;
+    }
+
     // With no least, as tests ask, every draw is shared whatever its textures cost to copy.
-    const worth = least > 0 ? samples : Number.POSITIVE_INFINITY;
-    return pool && pool.size > 0 && pool.takes(this.named.values(), worth) ? pool : null;
+    let budget = Number.POSITIVE_INFINITY;
+    if (least > 0) {
+      budget = this.stageFrame ? 4 * samples : samples;
+    }
+
+    const repeated = this.stageFrame || this.samples >= 2 ? 16 * samples : 0;
+    if (pool.takes(this.named, budget, repeated)) {
+      return pool;
+    }
+
+    if (!repeated) {
+      return null;
+    }
+
+    // A larger upload must fit alongside recently shared textures.
+    // Alternating draws could otherwise evict each other's copies forever.
+    const uses = this.previousUses();
+    return uses >= (this.stageFrame ? 1 : 2) && pool.takes(this.named, budget, repeated, uses)
+      ? pool
+      : null;
+  }
+
+  /** How many times even the newest pixel texture has been used at this version. */
+  private previousUses(): number {
+    let uses = Number.POSITIVE_INFINITY;
+    for (const texture of this.named.values()) {
+      if (texture.pixels) {
+        const held = this.byId.get(texture.id);
+        if (!held || !copied(held, texture)) {
+          return 0;
+        }
+
+        uses = Math.min(uses, held.uses);
+      }
+    }
+
+    return uses;
   }
 
   /**
@@ -1532,9 +1605,9 @@ export class RasterKernel {
   }
 
   private drawPosted(draw: SharedDraw, control: Int32Array): void {
-    let input = this.reserve(draw.bytes, draw.extra, false);
+    let input = this.reserve(draw.bytes, draw.extra, false, control, draw.seq);
     if (input === OUT_OF_MEMORY && this.idle()) {
-      input = this.reserve(draw.bytes, draw.extra, true);
+      input = this.reserve(draw.bytes, draw.extra, true, control, draw.seq);
     }
 
     if (input === REFUSED || input === OUT_OF_MEMORY) {
@@ -1697,12 +1770,13 @@ export class RasterKernel {
    * is of another generation, version or size, copied in at the end.
    * A lost source refuses the draw, distinct from a shortage of memory.
    */
-  private hold(): number {
+  private hold(control?: Int32Array, seq?: number): number {
     const wasm = this.wasm as RasterExports;
     const stale: RasterTexture[] = [];
     for (const texture of this.named.values()) {
       const held = this.byId.get(texture.id);
       if (held && copied(held, texture)) {
+        held.uses++;
         continue;
       }
 
@@ -1792,6 +1866,7 @@ export class RasterKernel {
           version: texture.version,
           width: texture.width,
           height: texture.height,
+          uses: 1,
           solid: pixels === null,
           fill: 0,
           offset: end,
@@ -1806,6 +1881,7 @@ export class RasterKernel {
       held.version = texture.version;
       held.width = texture.width;
       held.height = texture.height;
+      held.uses = 1;
       held.solid = pixels === null;
       held.fill = held.solid ? texture.fill : 0;
       this.textureCopies++;
@@ -1817,6 +1893,17 @@ export class RasterKernel {
         const fill = texture.fill;
         words[at >> 2] = (fill & 0xff00ff00) | ((fill >>> 16) & 0xff) | ((fill & 0xff) << 16);
       }
+    }
+
+    // The caller can overwrite shared pixels before our first claim.
+    // Discard just the copies that may have read the next draw's bytes
+    // under this draw's versions, even if reserving the input would fail.
+    if (control && stale.length && Atomics.load(control, SEQ) !== seq) {
+      for (const texture of stale) {
+        this.dropTexture(texture.id);
+      }
+
+      return REFUSED;
     }
 
     return READY;

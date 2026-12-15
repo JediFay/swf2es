@@ -302,6 +302,9 @@ vec4 read(vec2 at, vec2 own) {
   if (any(lessThan(i, vec2(0.0))) || any(greaterThanEqual(i, size))) {
     if (uMode < 0.5) {
       i = mod(i, size);
+      // On some GPUs the quotient rounds just below an integer and mod
+      // returns a full period. Its texel is the first, past the seam.
+      i = mix(i, vec2(0.0), greaterThanEqual(i, size));
     } else if (uMode < 2.5) {
       i = clamp(i, vec2(0.0), size - 1.0);
     } else {

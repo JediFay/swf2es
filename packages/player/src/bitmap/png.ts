@@ -34,7 +34,6 @@ function crc32(bytes: Uint8Array, start: number, end: number): number {
 /** `rect` of the store, clipped to it and not empty, as a PNG file. */
 export function encodePng(store: BitmapStore, rect: PixelRect, fast: boolean): Uint8Array {
   const { x: x0, y: y0, width, height } = rect;
-  const channels = store.transparent ? 4 : 3;
   const pixels = store.drawable;
   // The rows the module reads: the store's own where the area is as wide as it, else gathered.
   let rows: Uint32Array;
@@ -48,6 +47,18 @@ export function encodePng(store: BitmapStore, rect: PixelRect, fast: boolean): U
     }
   }
 
+  return encodePngRows(rows, width, height, store.transparent, fast);
+}
+
+/** Whole rows of premultiplied ARGB, from a bitmap or a rendered stage. */
+export function encodePngRows(
+  rows: Uint32Array,
+  width: number,
+  height: number,
+  transparent: boolean,
+  fast: boolean,
+): Uint8Array {
+  const channels = transparent ? 4 : 3;
   const data = pngEncode(rows, width, height, channels, fast ? 1 : 6, !fast);
   const out = new Uint8Array(8 + 25 + 12 + data.length + 12);
   const view = new DataView(out.buffer);

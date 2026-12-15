@@ -2,6 +2,7 @@
 // resolution and at a quarter-texel phase, on one texture its runs sample:
 // a text that changes takes new quads, and no rasterizing nor texture.
 import { IDLE_FRAMES, type TextureHandle, type Textures } from "@swf2es/render";
+import type { DeviceFontProvider } from "../text/device-fonts.js";
 
 /** Phases a glyph is rasterized at across a texel: where its pen falls between texels, to a quarter. */
 export const PHASES = 4;
@@ -48,19 +49,25 @@ export class DeviceGlyphs {
   full = false;
   /** How many glyphs it has rasterized. */
   rasterized = 0;
-  private height = FIRST_HEIGHT;
-  private page = new Uint8Array(WIDTH * FIRST_HEIGHT * 4);
+  // A view that never gets a device glyph need not hold a 1 MiB page.
+  private height = 0;
+  private page = new Uint8Array(0);
   /** Each glyph's cell by its font, then phase and character; null for one with no ink. */
   private readonly cells = new Map<string, Map<string, GlyphCell | null>[]>();
   /** The font last asked for and its cells, as a run asks for each of its characters in one. */
   private font = "";
   private fontCells: Map<string, GlyphCell | null>[] = [];
+  /** Reuse the last font's maps until it places a glyph on the page. */
+  private scratch = false;
   /** The shelf being filled: its top, its height, and how far along it is filled. */
   private shelf = 0;
   private shelfHeight = 0;
   private along = 0;
   private handle: TextureHandle | null = null;
-  private canvas: { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D } | null = null;
+  /** Whether some of this page was filled by earlier draws. */
+  private carried = false;
+  /** Its predecessor, only while queued quads still name it. */
+  private retired: TextureHandle | null = null;
 
   constructor(private readonly textures: Textures) {}
 
@@ -69,6 +76,10 @@ export class DeviceGlyphs {
    * pixels stay here.
    */
   texture(): TextureHandle {
+    if (!this.height) {
+      this.grow();
+    }
+
     if (!this.handle || !this.textures.alive(this.handle)) {
       this.handle = this.textures.add(WIDTH, this.height, this.page, IDLE_FRAMES);
       if (this.textures.shared) {
@@ -85,20 +96,30 @@ export class DeviceGlyphs {
    * ink; undefined for one larger than GLYPH_MOST, or where the atlas is
    * `full`.
    */
-  cell(font: string, phase: number, char: string): GlyphCell | null | undefined {
-    if (font !== this.font) {
-      let cells = this.cells.get(font);
-      if (!cells) {
-        cells = [];
-        for (let i = 0; i < PHASES; i++) {
-          cells.push(new Map());
+  cell(
+    provider: DeviceFontProvider,
+    key: string,
+    font: string,
+    phase: number,
+    char: string,
+  ): GlyphCell | null | undefined {
+    if (key !== this.font) {
+      const cells = this.cells.get(key);
+      if (cells) {
+        this.fontCells = cells;
+      } else if (this.scratch) {
+        for (const entries of this.fontCells) {
+          entries.clear();
         }
-
-        this.cells.set(font, cells);
+      } else {
+        this.fontCells = [];
+        for (let i = 0; i < PHASES; i++) {
+          this.fontCells.push(new Map());
+        }
       }
 
-      this.font = font;
-      this.fontCells = cells;
+      this.font = key;
+      this.scratch = !cells;
     }
 
     const cells = this.fontCells[phase];
@@ -107,13 +128,11 @@ export class DeviceGlyphs {
       return known;
     }
 
-    const context = this.context();
-    if (!context) {
-      return null;
+    const m = provider.measureText(font, char, 0);
+    if (!m) {
+      return undefined;
     }
 
-    context.font = font;
-    const m = context.measureText(char);
     const ink = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
     if (!(ink > 0) || !(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent > 0)) {
       cells.set(char, null);
@@ -130,16 +149,33 @@ export class DeviceGlyphs {
       return undefined;
     }
 
+    const pixels = provider.rasterize(font, char, {
+      x: left + shift,
+      y: up,
+      width,
+      height,
+      letterSpacing: 0,
+    });
+    if (!pixels || pixels.length !== width * height * 4) {
+      return undefined;
+    }
+
+    // A provider can decline an individual glyph in favour of a whole run.
+    // Only spend atlas space once it has supplied the pixels.
     const place = this.place(width, height);
     if (!place) {
       this.full = true;
       return undefined;
     }
 
+    // The page bounds the number of saved fonts only when each has
+    // ink on it. Blank and declined glyphs alone can never fill it.
+    if (this.scratch) {
+      this.cells.set(key, this.fontCells);
+      this.scratch = false;
+    }
+
     this.rasterized++;
-    context.clearRect(0, 0, width, height);
-    context.fillText(char, left + shift, up);
-    const pixels = context.getImageData(0, 0, width, height).data;
     // The canvas gives straight colour; textures hold it premultiplied.
     const page = this.page;
     for (let row = 0; row < height; row++) {
@@ -165,10 +201,64 @@ export class DeviceGlyphs {
     return cell;
   }
 
-  /** Emptied, its cells forgotten and the generation moved on, for an atlas full. */
+  /** A nonempty page, free once every draw naming its cells has run. */
+  get reclaimable(): boolean {
+    const handle = this.handle;
+    return (
+      this.cells.size > 0 &&
+      (!handle || !this.textures.alive(handle) || !this.textures.usedSinceDrawn(handle.id))
+    );
+  }
+
+  /**
+   * Retry a run on a fresh page if old cells might have crowded it out.
+   * Only once per draw. Text beyond a fresh page can still use whole runs.
+   */
+  rollover(): boolean {
+    if (!this.carried) {
+      return false;
+    }
+
+    const handle = this.handle;
+    if (handle && this.textures.alive(handle) && this.textures.usedSinceDrawn(handle.id)) {
+      this.retired = handle;
+      if (this.textures.shared) {
+        const page = this.page;
+        this.textures.provide(handle.id, () => page);
+      }
+
+      this.handle = null;
+      this.height = 0;
+      this.page = new Uint8Array(0);
+    }
+
+    this.clear();
+    return true;
+  }
+
+  /** All quads planned for a frame or a standalone draw have been consumed. */
+  endDraw(): void {
+    if (this.retired) {
+      if (this.textures.alive(this.retired)) {
+        this.textures.remove(this.retired.id);
+      }
+      this.retired = null;
+    }
+
+    if (this.full) {
+      this.clear();
+    }
+
+    this.carried = this.cells.size > 0;
+  }
+
+  /** Forget every cell and invalidate the quads built for them. */
   clear(): void {
     this.cells.clear();
     this.font = "";
+    this.fontCells = [];
+    this.scratch = false;
+    this.carried = false;
     this.full = false;
     this.page.fill(0);
     this.shelf = 0;
@@ -206,33 +296,15 @@ export class DeviceGlyphs {
     return { x, y: this.shelf };
   }
 
-  /** The page twice as tall, its cells where they were. */
+  /** The first page or one twice as tall, its cells where they were. */
   private grow(): void {
-    const page = new Uint8Array(WIDTH * this.height * 2 * 4);
+    const height = this.height ? this.height * 2 : FIRST_HEIGHT;
+    const page = new Uint8Array(WIDTH * height * 4);
     page.set(this.page);
     this.page = page;
-    this.height *= 2;
+    this.height = height;
     if (this.handle && this.textures.alive(this.handle)) {
       this.textures.set(this.handle.id, WIDTH, this.height, this.page);
     }
-  }
-
-  /** The canvas glyphs are rasterized on, white on nothing, made as first needed. */
-  private context(): CanvasRenderingContext2D | null {
-    if (!this.canvas) {
-      const canvas = document.createElement("canvas");
-      canvas.width = GLYPH_MOST;
-      canvas.height = GLYPH_MOST;
-      const context = canvas.getContext("2d", { willReadFrequently: true });
-      if (!context) {
-        return null;
-      }
-
-      context.fillStyle = "#ffffff";
-      context.textBaseline = "alphabetic";
-      this.canvas = { canvas, context };
-    }
-
-    return this.canvas.context;
   }
 }

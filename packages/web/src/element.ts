@@ -231,6 +231,7 @@ export class Swf2esPlayerElement extends ElementBase {
     style.textContent =
       ":host { display: inline-block; position: relative; overflow: hidden; outline: none }" +
       " .box { position: absolute; inset: 0; overflow: hidden }" +
+      " .box > canvas { -webkit-tap-highlight-color: transparent }" +
       UNMUTE_STYLE +
       METER_STYLE;
     this.#sizing = document.createElement("style");

@@ -13,7 +13,10 @@ import { createServer, type Server } from "node:net";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { playInNode } from "@swf2es/player-hosts/node-play";
+import { cpuDrawer } from "../../../packages/player/dist/cpu/index.js";
+import type { DeviceFontProvider } from "../../../packages/player/dist/index.js";
 import { flashAssembler, script } from "../../avm1-script.ts";
+import { decodePng } from "../../player/image.ts";
 import { compiler } from "../../player/scripts.ts";
 import * as w from "../../swf-writer.ts";
 
@@ -37,6 +40,222 @@ function swfOf(name: string, source: string, frames = 1): Uint8Array {
     ],
   });
 }
+
+/** A host with rectangular glyphs and one shared buffer, including for whole runs. */
+function deviceFonts(advance: number, alpha: number) {
+  const buffer = new Uint8ClampedArray(32768);
+  const drawn: string[] = [];
+  const measured: string[] = [];
+  const provider: DeviceFontProvider = {
+    measureText(font, text) {
+      measured.push(text);
+      // BitmapData.draw asks for ink at the sample grid's resolution.
+      const scale = Number(/([\d.]+)px/.exec(font)?.[1]) / 12;
+      return {
+        width: advance * text.length * scale,
+        actualBoundingBoxLeft: 0,
+        actualBoundingBoxRight: advance * text.length * scale,
+        actualBoundingBoxAscent: 7 * scale,
+        actualBoundingBoxDescent: 2 * scale,
+        fontBoundingBoxAscent: 8 * scale,
+        fontBoundingBoxDescent: 2 * scale,
+      };
+    },
+    rasterize(_font, text, { width, height }) {
+      drawn.push(text);
+      const pixels = buffer.subarray(8, 8 + width * height * 4);
+      pixels.fill(255);
+      for (let i = 3; i < pixels.length; i += 4) {
+        pixels[i] = alpha;
+      }
+
+      return pixels;
+    },
+  };
+  return { provider, drawn, measured, buffer };
+}
+
+test("each player's device fonts measure fields and TextLines and draw their bitmaps and stage", async () => {
+  const movie = swfOf(
+    "DeviceFonts",
+    `package {
+    import flash.display.*;
+    import flash.text.*;
+    import flash.text.engine.*;
+    public class DeviceFonts extends Sprite {
+      public function DeviceFonts() {
+        var field:TextField = new TextField();
+        field.text = "XX";
+        field.textColor = 0xff0000;
+        addChild(field);
+        var line:TextLine = new TextBlock(new TextElement("XX", new ElementFormat())).createTextLine();
+        line.y = 30;
+        addChild(line);
+        trace(field.textWidth, line.textWidth);
+        var b:BitmapData = new BitmapData(60, 40, true, 0);
+        b.draw(this);
+        trace(b.getPixel32(4, 6) >>> 24, b.getPixel32(3, 26) >>> 24);
+      }
+    }
+  }`,
+  );
+  const drawer = cpuDrawer();
+  const runs = [deviceFonts(5, 255), deviceFonts(8, 128), deviceFonts(5, 64)].map((fonts) => {
+    const lines: string[] = [];
+    const play = playInNode(movie, {
+      manual: true,
+      drawer,
+      deviceFonts: fonts.provider,
+      trace: (line) => lines.push(line),
+    });
+    return { play, lines, fonts };
+  });
+  try {
+    await Promise.all(runs.map((r) => r.play.ready));
+    assert.deepEqual(
+      runs.map((r) => r.lines),
+      [
+        ["10 10", "255 255"],
+        ["16 16", "128 128"],
+        ["10 10", "64 64"],
+      ],
+    );
+
+    for (const i of [1, 0, 2, 0]) {
+      const { play, fonts } = runs[i];
+      assert.ok(play.player);
+      const frame = drawer.render(play.player, { transparent: true });
+      assert.ok(frame && !frame.missingDeviceText);
+      const alpha = [255, 128, 64][i];
+      assert.equal(frame.pixels[6 * frame.width + 4] >>> 24, alpha);
+      assert.equal(frame.pixels[26 * frame.width + 3] >>> 24, alpha);
+      const counts = [fonts.measured.length, fonts.drawn.length];
+      assert.ok(counts.every((n) => n > 0));
+      fonts.buffer.fill(0);
+      assert.deepEqual(drawer.render(play.player, { transparent: true })?.pixels, frame.pixels);
+      assert.deepEqual([fonts.measured.length, fonts.drawn.length], counts);
+    }
+
+    assert.equal(drawer.unsupported + drawer.refused, 0);
+  } finally {
+    for (const { play } of runs) {
+      play.stop();
+    }
+
+    drawer.destroy();
+  }
+});
+
+test("AVM1 getTextExtent and whole runs use the host, whose pixels may be scratch", async () => {
+  const movie = w.swf({
+    version: 8,
+    width: 80,
+    height: 40,
+    frameCount: 1,
+    tags: [
+      w.doAction([
+        ...script(
+          `this.createTextField("t", 5, 0, 0, 80, 40);
+        t.text = "a\\u0301";
+        trace(t.textWidth);
+        trace(new TextFormat().getTextExtent("XX").width);`,
+          8,
+        )(flashAssembler())
+          .end()
+          .bytes(),
+      ]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const drawer = cpuDrawer();
+  const fonts = deviceFonts(7, 192);
+  const lines: string[] = [];
+  const play = playInNode(movie, {
+    manual: true,
+    drawer,
+    deviceFonts: fonts.provider,
+    trace: (line) => lines.push(line),
+  });
+  try {
+    await play.ready;
+    assert.ok(play.player);
+    assert.deepEqual(lines, ["14", "14"]);
+    const frame = drawer.render(play.player, { transparent: true });
+    assert.ok(frame && !frame.missingDeviceText);
+    assert.deepEqual(fonts.drawn, ["a\u0301"]);
+    assert.equal(frame.pixels[6 * frame.width + 4] >>> 24, 192);
+    fonts.buffer.fill(0);
+    assert.deepEqual(drawer.render(play.player, { transparent: true })?.pixels, frame.pixels);
+    assert.equal(fonts.drawn.length, 1);
+  } finally {
+    play.stop();
+    drawer.destroy();
+  }
+});
+
+test("long runs leave room for their gutters and undrawable runs are reported", async () => {
+  const text = "a\u0301".repeat(900);
+  const movie = w.swf({
+    version: 8,
+    width: 80,
+    height: 40,
+    frameCount: 1,
+    tags: [
+      w.doAction([
+        ...script(
+          `this.createTextField("t", 5, 0, 0, 10000, 40); t.text = "${text}";`,
+          8,
+        )(flashAssembler())
+          .end()
+          .bytes(),
+      ]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const { measureText } = deviceFonts(5, 255).provider;
+  const widths: number[] = [];
+  const good: DeviceFontProvider = {
+    measureText,
+    rasterize(_font, run, { width, height }) {
+      assert.equal(run, text);
+      widths.push(width);
+      return new Uint8Array(width * height * 4).fill(255);
+    },
+  };
+  const fixed: DeviceFontProvider = {
+    ...good,
+    measureText: (_font, run) => measureText("12px serif", run, 0),
+  };
+  const drawer = cpuDrawer();
+  for (const host of [
+    good,
+    fixed,
+    { ...good, measureText: () => null },
+    { measureText, rasterize: () => null },
+    { measureText, rasterize: () => new Uint8Array(4) },
+  ]) {
+    const play = playInNode(movie, { manual: true, drawer, deviceFonts: host });
+    try {
+      await play.ready;
+      assert.ok(play.player);
+      const frame = drawer.render(play.player, { transparent: true });
+      assert.ok(frame);
+      assert.equal(frame.missingDeviceText, host !== good);
+      assert.equal(
+        frame.pixels.some((p) => p !== 0),
+        host === good,
+      );
+    } finally {
+      play.stop();
+    }
+  }
+
+  assert.equal(widths.length, 1);
+  assert.ok(widths[0] > 4000 && widths[0] <= 4096);
+  drawer.destroy();
+});
 
 const socketSwf = swfOf(
   "NodePlaySocket",
@@ -394,6 +613,57 @@ test("frames step by hand, and System.exit ends the player with its code", async
   assert.deepEqual(lines, ["frame 1", "frame 2", "frame 3"]);
 });
 
+test("the default reporter describes uncaught AS3 values and survives a throwing toString", async (t) => {
+  const swf = swfOf(
+    "NodePlayUncaught",
+    `package {
+  import flash.display.Sprite;
+  import flash.events.Event;
+  import flash.events.IOErrorEvent;
+  public class NodePlayUncaught extends Sprite {
+    private var frame:int = 0;
+    public function NodePlayUncaught() {
+      addEventListener(Event.ENTER_FRAME, entered);
+    }
+
+    private function entered(e:Event):void {
+      frame++;
+      if (frame == 1) {
+        dispatchEvent(new IOErrorEvent(IOErrorEvent.IO_ERROR, false, false, "Error #2032: missing music"));
+        return;
+      }
+      if (frame == 2) {
+        throw new BadDescription();
+      }
+      trace("still playing");
+    }
+  }
+}
+class BadDescription {
+  public function toString():String { throw "bad description"; }
+}`,
+  );
+  const messages: string[] = [];
+  t.mock.method(process.stderr, "write", (message: string) => {
+    messages.push(message);
+    return true;
+  });
+  const trace: string[] = [];
+  const play = playInNode(swf, { manual: true, trace: (line) => trace.push(line) });
+  const uncaught: unknown[] = [];
+  play.on("uncaught", (error) => uncaught.push(error));
+  try {
+    assert.equal(await play.step(3), 3);
+    assert.deepEqual(trace, ["still playing"]);
+    assert.equal(uncaught.length, 2);
+    assert.equal(messages.length, 2);
+    assert.match(messages[0], /#2044.*#2032.*missing music/);
+    assert.match(messages[1], /could not be described/);
+  } finally {
+    play.stop();
+  }
+});
+
 test("the frames option ends a real-time player once they have played", async () => {
   const started = performance.now();
   const { lines, code, frames } = await play(frameSwf, { frames: 4, fps: 50 });
@@ -410,6 +680,81 @@ test("frames stepped by hand end at exactly the frames option", async () => {
   assert.equal(await player.step(5), 2);
   assert.equal(await player.exited, 0);
   assert.equal(player.frames, 2);
+});
+
+test("a node stage capture follows the SWF's frame rectangle and survives later frames", async () => {
+  const swf = w.swf({
+    width: 8,
+    height: 6,
+    x: -3,
+    y: 1,
+    frameCount: 2,
+    tags: [
+      w.backgroundColor(0x0000ff),
+      w.shape({
+        version: 3,
+        id: 1,
+        bounds: [0, 40, 0, 40],
+        fills: [0x80ff0000],
+        paths: [
+          {
+            fill1: 1,
+            commands: [{ move: [0, 0] }, { line: [40, 0] }, { line: [40, 40] }, { line: [0, 40] }],
+          },
+        ],
+      }),
+      w.place({ character: 1, depth: 1, matrix: { tx: -20, ty: 60 } }),
+      w.showFrame(),
+      w.place({ move: true, depth: 1, matrix: { tx: 20, ty: 60 } }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const drawer = cpuDrawer();
+  const play = playInNode(swf, { manual: true, drawer });
+  try {
+    await play.ready;
+    const player = play.player;
+    assert.ok(player);
+    const before = play.frames;
+    const first = drawer.render(player, { transparent: true });
+    assert.ok(first);
+    assert.deepEqual([first.width, first.height, first.pixels.length], [8, 6, 48]);
+    assert.equal(first.pixels[0], 0);
+    assert.equal(first.pixels[2 * 8 + 2], 0x80800000);
+    assert.equal(first.missingDeviceText, false);
+
+    const small = drawer.render(player, { scale: 0.5 });
+    assert.ok(small);
+    assert.deepEqual([small.width, small.height], [4, 3]);
+    assert.equal(small.pixels[0], 0xff0000ff);
+    assert.equal(small.pixels[5], 0xff80007f);
+    assert.equal(play.frames, before);
+    assert.equal(await play.step(), 1);
+    const next = drawer.render(player, { transparent: true });
+    assert.ok(next);
+    assert.equal(next.pixels[2 * 8 + 2], 0);
+    assert.equal(next.pixels[2 * 8 + 4], 0x80800000);
+    assert.equal(drawer.unsupported + drawer.refused, 0);
+
+    play.stop();
+    drawer.destroy();
+    // The PNG unpremultiplies the caller's pixels without changing them.
+    const png = first.png();
+    const fast = first.png({ fastCompression: true });
+    assert.notDeepEqual(fast, png);
+    assert.deepEqual(first.png({ fastCompression: false }), png);
+    const { data } = decodePng(png);
+    assert.deepEqual(decodePng(fast).data, data);
+    assert.deepEqual(decodePng(small.png({ fastCompression: true })), decodePng(small.png()));
+    assert.deepEqual([...data.slice(0, 4)], [0, 0, 0, 0]);
+    assert.deepEqual([...data.slice(72, 76)], [255, 0, 0, 128]);
+    assert.equal(first.pixels[18], 0x80800000);
+    assert.equal(first.pixels[20], 0);
+  } finally {
+    play.stop();
+    drawer.destroy();
+  }
 });
 
 test("an AVM1 SWF stepped by hand has what it loaded before its next frame", async () => {

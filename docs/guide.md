@@ -61,7 +61,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.58"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.59"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -79,7 +79,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.58";
+import { configure } from "https://unpkg.com/swf2es@0.1.59";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -108,7 +108,7 @@ For a page with Flash `<object>` or `<embed>` tags, use this in
 `player.js` instead of creating a player yourself:
 
 ```js title="player.js"
-import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.58";
+import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.59";
 
 configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
 
@@ -126,7 +126,7 @@ plug-in detection and other options.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.58`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.59`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -532,7 +532,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.58/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.59/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -703,10 +703,10 @@ the page's scripts (`crossorigin` lets it load on a cross-origin isolated
 page whose policy is `require-corp`, too):
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.58/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.59/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.58";
+  import { watchFlash } from "https://unpkg.com/swf2es@0.1.59";
 
   watchFlash();
 </script>
@@ -953,8 +953,8 @@ player.destroy();
 
 Use `cpuDrawer()` for a SWF that calls `BitmapData.draw` on display
 objects. It draws into the SWF's bitmaps without a browser or GPU.
-There is no stage image. Pass the drawer at startup so the first frame
-and the document class can use it.
+Pass the drawer at startup so the first frame and the document class
+can use it. Stage images are available on request.
 
 ```ts
 import { cpuDrawer } from "@swf2es/player/cpu";
@@ -975,14 +975,117 @@ With a `Player` of your own, set `scripting.drawer` for ActionScript 3
 and `player.avm1.drawer` for AVM1 before calling `player.start()`.
 One drawer can serve both.
 
-The drawer handles shapes, bitmaps, gradients, embedded fonts including
-advanced text, masks, blend layers and filters. Device text needs a
-canvas and is left out in node. A draw that needs a mesh or shader the
-CPU cannot run gives a transparent image. Both count in `unsupported`.
+The drawer handles shapes, bitmaps, gradients, textured `drawTriangles`
+meshes, projected display objects such as a Sprite with `rotationY`,
+embedded fonts including advanced text, masks, blend layers and filters.
+Device text is left out in node by default. A draw that needs a shader
+the CPU cannot run gives a transparent image. Both count in `unsupported`.
 A draw beyond the rasterizer's size or memory limits counts in
 `refused`.
 
-For large bitmaps you can pass
+### Device fonts in node
+
+Pass a font provider at startup so the same fonts determine line
+breaks, the widths a script reads and the pixels in a capture.
+Embedded fonts work without a provider. The browser uses its canvas
+by default.
+
+For example, an application that installs `@napi-rs/canvas` can use
+its canvas for both measurement and drawing.
+
+```ts
+import { createCanvas } from "@napi-rs/canvas";
+import { canvasFonts } from "@swf2es/player";
+import { cpuDrawer } from "@swf2es/player/cpu";
+import { playInNode } from "@swf2es/player-hosts/node-play";
+
+const drawer = cpuDrawer();
+const deviceFonts = canvasFonts(createCanvas);
+const play = playInNode("movie.swf", { deviceFonts, drawer, manual: true });
+try {
+  await play.ready;
+  const frame = drawer.render(play.player!);
+  console.log(frame?.missingDeviceText);
+} finally {
+  play.stop();
+  drawer.destroy();
+}
+```
+
+With your own player, pass `deviceFonts` to `Scripting` or `Avm1`.
+For a movie without scripts you can use
+`new Player(bytes, null, null, deviceFonts)`. The provider can also be
+an object implementing `DeviceFontProvider` from `@swf2es/player`.
+Its synchronous `measureText` and `rasterize` methods take a CSS font
+and text. Return white text on transparent straight RGBA pixels.
+The player consumes the pixels before the next call, so the provider
+can reuse its buffer. Return `null` for text the host cannot supply.
+
+Install or register the fonts you need before playback. Measurements
+and glyphs are cached by provider. A different set of fonts needs a
+new provider. The available fonts and their metrics can differ from
+Flash's. Without a provider, node uses approximate measurements and
+reports missing text on the frame.
+
+### Save a stage frame in node
+
+Use the same drawer to capture the stage. With manual playback,
+`ready` gives you the first frame. Each `await play.step()` advances
+one frame. Calling `render` leaves the playhead where it is.
+
+```ts
+import { writeFile } from "node:fs/promises";
+import { cpuDrawer } from "@swf2es/player/cpu";
+import { playInNode } from "@swf2es/player-hosts/node-play";
+
+const drawer = cpuDrawer();
+const play = playInNode("movie.swf", { drawer, manual: true });
+try {
+  await play.ready;
+  const frame = drawer.render(play.player!, { scale: 0.5 });
+  if (!frame) {
+    throw new Error("The CPU could not draw this stage");
+  }
+  if (frame.missingDeviceText) {
+    console.warn("The image is missing device text");
+  }
+  await writeFile("thumbnail.png", frame.png());
+} finally {
+  play.stop();
+  drawer.destroy();
+}
+```
+
+By default the image has the SWF's size and background colour and
+uses the player's current quality. `scale` sets output pixels per
+stage pixel. `transparent: true` starts with transparent black.
+`quality` can override the quality for this image alone with `"LOW"`,
+`"MEDIUM"`, `"HIGH"` or `"BEST"`.
+
+The frame owns its `pixels`, a `Uint32Array` of premultiplied
+`0xAARRGGBB` words in rows from the top left, `width` by `height`.
+You can keep it after another render or after destroying the drawer.
+`frame.png()` encodes those pixels on demand. For frequent captures,
+try `frame.png({ fastCompression: true })`. It skips row filtering and
+usually encodes faster. Both modes preserve the same pixels. Files
+can grow considerably, especially for smooth gradients.
+
+For pixel comparisons, `cpuDrawer()` snaps triangle vertices to a
+sixteenth of a sample pixel, like SwiftShader. To compare with a GPU
+using eight subpixel bits, use `cpuDrawer({ subpixelBits: 8 })`.
+This changes edge coverage independently of the stage quality.
+
+A stage that needs an unsupported command, such as a Pixel Bender
+shader, returns `null` and increments
+`drawer.unsupported`. Missing device text also counts as unsupported
+and the rest of the stage is still drawn.
+
+If a frame exceeds a size or memory limit, `render` returns `null`
+and increments `drawer.refused`. This includes a resolved image over
+128 MiB or a blur wider than 255 pixels after scaling. Try a smaller
+`scale` for a thumbnail.
+
+For large stages or bitmaps you can pass
 `cpuDrawer({ threads: nodeRasterThreads() })`, importing
 `nodeRasterThreads` from `@swf2es/player-hosts/node`. It divides the
 image into bands and starts up to three additional threads on demand.

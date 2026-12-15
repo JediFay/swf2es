@@ -5,6 +5,8 @@
 // does not set, which its properties read and write as Flash converts them.
 import { avm1 } from "@swf2es/runtime";
 import { TextObject } from "../../display/display.js";
+import type { DeviceFontProvider } from "../../text/device-fonts.js";
+import { FontSet } from "../../text/fonts.js";
 import { applied, emptyFormat, type PartialFormat, scriptFormat } from "../../text/text.js";
 
 type Value = avm1.Value;
@@ -140,6 +142,7 @@ const PARAMETERS: (keyof PartialFormat)[] = [
 /** What a TextFormat needs of the movie. */
 export interface TextFormatHost {
   readonly realm: avm1.Realm;
+  readonly deviceFonts?: DeviceFontProvider;
 }
 
 /** A value of a format as a property gives it: null where it sets none, an array of tab stops. */
@@ -207,7 +210,7 @@ export function textFormatClass(host: TextFormatHost): {
     "getTextExtent",
     realm.method((self, args, version) => {
       const format = formats.get(self);
-      return format === undefined ? undefined : textExtent(format, args, version);
+      return format === undefined ? undefined : textExtent(format, args, version, host.deviceFonts);
     }),
     avm1.DONT_ENUM | avm1.DONT_DELETE,
   );
@@ -227,10 +230,19 @@ export function newTextFormat(proto: Obj, format: PartialFormat): Obj {
  * wrapped at a width where one is given: its first line's ascent and
  * descent, the text's width and height, and the field's.
  */
-function textExtent(format: PartialFormat, args: Value[], version: number): Obj {
+function textExtent(
+  format: PartialFormat,
+  args: Value[],
+  version: number,
+  deviceFonts?: DeviceFontProvider,
+): Obj {
   const text = avm1.stringOf(args[0], version);
   const width = args.length > 1 && args[1] !== undefined ? avm1.toNumber(args[1], version) : null;
   const field = new TextObject(null, true, null, version);
+  if (deviceFonts) {
+    field.fonts = new FontSet(deviceFonts);
+  }
+
   field.width = width ?? 0;
   field.wordWrap = width !== null;
   field.autoSize = "left";

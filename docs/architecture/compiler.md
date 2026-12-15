@@ -324,9 +324,17 @@ its checked entry, which counts and coerces them as above and calls the
 other. The factory gives the checked one, with the other on it as
 `$bound`, and the runtime keeps that under `$b<id>` beside `$m<id>` (the
 method itself where it has none). Bound calls of such a method call
-`$b<id>`; every other path, `*`, closures, `apply`, calls `$m<id>`.
-Whether a method has one is read from its signature, the same in its
-module and its callers'.
+`$b<id>`. Calls through `*`, closures and `apply` use `$m<id>`.
+
+The compiler also gives a method both entries when it takes one or more
+required parameters and the parameters and return value are all `int`,
+`uint`, `Number`, `Boolean` or `String`. Optional parameters, rest,
+`arguments` and constructors are excluded from this rule. Requiring a
+primitive result avoids a second function for every setter. The bound
+entry keeps `| 0` on signed integer parameters and `>>> 0` on unsigned
+ones so a JavaScript engine can see the integer arithmetic even when a
+sum overflows. Both rules use the signature alone, so the module that
+defines a method and those that call it agree.
 
 `callsuper` of a name the base class binds to a method, given a count
 the method takes, is bound as avmplus' JIT binds it (`OP_callsuperid`):
@@ -351,8 +359,8 @@ which the oracle's avmshell has off.
 Any other name, a method's among them, goes by name through `rt.getSuper`
 and `rt.setSuper`.
 
-A class's instance initializer has the two entries too, under the same
-rule, and the runtime keeps the second as `$binit` beside `$init`.
+A class's instance initializer has the two entries too under the rule
+for class-typed parameters. The runtime keeps the second as `$binit` beside `$init`.
 `super(...)`, whose arguments the verifier coerces to the base's
 constructor, calls it; and so does `new` of a known class constructed in
 place (see below), whose arguments the emitter coerces there to the

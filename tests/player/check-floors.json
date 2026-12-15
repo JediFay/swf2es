@@ -12,8 +12,8 @@
   "draw-objects": 8,
   "draw-root-blend": 15,
   "draw-scroll": 25,
-  "draw-triangles": 0,
-  "draw-triangles-culling": 2,
+  "draw-triangles": 1,
+  "draw-triangles-culling": 3,
   "filter-chain-edges": 28,
   "filter-distances": 32,
   "filter-edges-turned": 10,
@@ -35,5 +35,5 @@
   "text-line-reuse": 2,
   "text-snapshot-selection": 7,
   "text-spacing": 5,
-  "three-d-mixed": 0
+  "three-d-mixed": 1
 }

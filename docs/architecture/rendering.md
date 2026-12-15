@@ -12,7 +12,8 @@ renderer's.
 
 For `BitmapData.draw`, a view plans the object's subtree with the same
 geometry, rows and masks. The host can give the player a canvas-less
-view through `cpuDrawer()`. A WebGL view with `drawer: "auto"` can run
+view through `cpuDrawer()`. Its `render(player)` captures a stage frame
+using that view, including retained filter outputs. A WebGL view with `drawer: "auto"` can run
 a planned draw through a CPU backend of its own. Both backends in that
 view see the same resources. WebGL alone takes the registries' change
 lists. See [the renderer](../renderer.md#the-cpu-backend) for the commands
@@ -313,9 +314,10 @@ fill does. With `uvtData`, two or three numbers a vertex, only a bitmap
 fill draws, the triangles textured and its matrix ignored; any other fill
 draws nothing, nor its lines, though without a fill the lines draw. The
 textured triangles are a layer's `meshes`, drawn after its fills by the
-renderer's mesh program (`scene/shapes.ts`, `@swf2es/render`'s `MESH`):
-u·t, v·t and t a vertex, which the GPU interpolates straight and each
-pixel divides, so t is a perspective. adl maps u and v from 0 to 1 onto the bitmap's first texel's centre to
+renderer's mesh program (`scene/shapes.ts`, `@swf2es/render`'s `MESH`).
+WebGL and the CPU rasterizer interpolate u·t, v·t and t linearly and
+divide by t at the pixel corner for perspective. adl maps u and v
+from 0 to 1 onto the bitmap's first texel's centre to
 its last's, wrapped there when the fill repeats
 or clamped, a hair nearer 0 as its fixed-point steps come out, and
 samples once a pixel at the pixel's top left corner: the nearer texel,
@@ -598,9 +600,9 @@ bounds (filters' reach included) out to whole pixels, at 4 samples a
 side averaged down to a texel a pixel, as the stage's edges are
 anti-aliased, with a texel of nothing around, and kept as a kept output;
 in its place in its parent is a quad of the bitmap's four corners, each
-with the w its plane gives it, so that the GPU interpolates in
+with the w its plane gives it, so that both backends interpolate in
 perspective, which carries the blend mode. Where the samples would pass
-the GPU's largest texture or 4M texels, fewer are taken; past 2048
+the backend's largest texture or 4M texels, fewer are taken; past 2048
 texels a side, the bitmap holds less than a texel a pixel, and its lines
 and filters are made for the units it is drawn at. A 3D object in another draws its quad into the other's bitmap, by its
 plane in the other's space, so the two are drawn deepest first. Its
@@ -617,6 +619,15 @@ page does; the evidence for that last is mixed, edges matching better
 with it and magnified bitmaps no worse. A BitmapData's draw of an object
 on no stage projects what is in 3D in it as on a stage the bitmap's
 size, centred on it, as Flash does.
+
+Both backends smooth the four neighbouring texels within the bitmap's
+own dimensions. A larger pooled texture can contain pixels left by
+an earlier draw. Working in texels also keeps the result independent
+of the rounding that normalizing by that texture's size would add.
+The CPU drawer keeps the bitmap and the count of any missing device
+text across stage frames. A bitmap draw always makes its own planes
+and lets go of them once the outer draw finishes. In a WebGL view
+the GPU owns the planes, so its CPU companion leaves that draw to it.
 
 A 2D mask set on a 3D object clips the bitmap, in the object's space, as
 adl shows (`three-d-mask`). One in the object clips it there as it would a

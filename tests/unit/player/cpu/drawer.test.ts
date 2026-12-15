@@ -19,6 +19,7 @@ import { CpuDrawer, cpuDrawer } from "../../../../packages/player/dist/cpu/index
 import { BitmapObject } from "../../../../packages/player/dist/display/bitmapobject.js";
 import { Container } from "../../../../packages/player/dist/display/container.js";
 import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
+import { CONTENT } from "../../../../packages/player/dist/display/displayobject.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import { filterDefaults } from "../../../../packages/player/dist/display/filters.js";
 import type { Rect } from "../../../../packages/player/dist/display/geometry.js";
@@ -48,6 +49,417 @@ function square(paint: Paint = { type: "solid", color: RED }, x = 2, y = 3): Sha
   shape.drawing = drawing;
   return shape;
 }
+
+function deviceLabels(first: string, second: string): Uint8Array {
+  return w.swf({
+    width: 600,
+    height: 48,
+    frameCount: 1,
+    tags: [
+      w.fontName(1, "_sans"),
+      w.editText(2, first, 11200, 440, 0, { font: 1, fontHeight: 240 }),
+      w.editText(3, second, 11200, 440, 0, { font: 1, fontHeight: 240 }),
+      w.place({ depth: 1, character: 2 }),
+      w.place({ depth: 2, character: 3, matrix: { tx: 0, ty: 500 } }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+test("standalone snapshots release old glyph quads and whole runs without a stage frame", async () => {
+  const drawer = cpuDrawer();
+  const state = drawer as unknown as {
+    view: { geometries: { size: number }; textures: { size: number } };
+  };
+  const fonts = {
+    measureText: (_font: string, text: string) => ({
+      width: 6 * text.length,
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: 4,
+      actualBoundingBoxAscent: 6,
+      actualBoundingBoxDescent: 2,
+      fontBoundingBoxAscent: 8,
+      fontBoundingBoxDescent: 2,
+    }),
+    rasterize: (_font: string, _text: string, box: { width: number; height: number }) =>
+      new Uint8Array(box.width * box.height * 4).fill(255),
+  };
+  try {
+    for (let i = 0; i < 1100; i++) {
+      // One run on the atlas, one with a combining mark on its own
+      // texture. Switch to a fresh provider each time in the second half.
+      const swf = deviceLabels(`A${i}`, `A\u0301${i}`);
+      const player = new Player(swf, null, null, i < 550 ? fonts : { ...fonts });
+      try {
+        await player.start();
+        const image = drawer.snapshot(player.stage, identity, 56, 48, 1);
+        assert.equal(image[6 * 56 + 4] >>> 24, 255);
+        assert.equal(image[31 * 56 + 4] >>> 24, 255);
+      } finally {
+        player.destroy();
+      }
+    }
+
+    assert.equal(drawer.unsupported, 0);
+    // The sweep starts at 512 strings. Both registries reuse their ids.
+    assert.ok(state.view.geometries.size < 512);
+    assert.ok(state.view.textures.size < 512);
+  } finally {
+    drawer.destroy();
+  }
+});
+
+// Each cell is 250 by 250 with its gutters. Only 64 fit at once.
+const FULL_PAGE = Array.from({ length: 64 }, (_, i) => String.fromCharCode(i + 33)).join("");
+
+function largeDeviceFonts() {
+  const pixels = new Uint8Array(250 * 250 * 4).fill(255);
+  return {
+    measureText: (_font: string, text: string) => ({
+      width: 8 * text.length,
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: 248,
+      actualBoundingBoxAscent: 242,
+      actualBoundingBoxDescent: 6,
+      fontBoundingBoxAscent: 8,
+      fontBoundingBoxDescent: 2,
+    }),
+    rasterize: (_font: string, text: string) => (text.length === 1 ? pixels : null),
+  };
+}
+
+test("one movie's device glyphs cannot force the next snapshot into drawing whole runs", async () => {
+  const fonts = largeDeviceFonts();
+  const drawer = cpuDrawer();
+  const small = deviceLabels("ABC", "DE");
+  const hosts = Array.from({ length: 16 }, () => ({ ...fonts }));
+  async function draw(host: typeof fonts, swf = small) {
+    const player = new Player(swf, null, null, host);
+    try {
+      await player.start();
+      return drawer.snapshot(player.stage, identity, 600, 48, 1);
+    } finally {
+      player.destroy();
+    }
+  }
+
+  try {
+    for (let pass = 0; pass < 2; pass++) {
+      for (const host of hosts) {
+        const image = await draw(host);
+        assert.equal(image[6 * 600 + 4] >>> 24, 255);
+        assert.equal(image[31 * 600 + 4] >>> 24, 255);
+      }
+    }
+
+    assert.equal(drawer.unsupported, 0);
+
+    await draw(fonts, deviceLabels(FULL_PAGE, ""));
+    await draw(fonts, deviceLabels("ab", "cd"));
+    assert.equal(drawer.unsupported, 0);
+
+    // The first field still needs the old page while the second
+    // runs out of space on it. Both must survive the same pass.
+    const mixed = { ...fonts };
+    await draw(mixed, deviceLabels(FULL_PAGE, ""));
+    const fields = await draw(mixed, deviceLabels("AB", "cd"));
+    assert.equal(fields[6 * 600 + 4] >>> 24, 255);
+    assert.equal(fields[31 * 600 + 4] >>> 24, 255);
+    assert.equal(drawer.unsupported, 0);
+
+    // A run too large on its own can fall back. The next snapshot
+    // in the same frame should have an empty page to draw on.
+    const host = { ...fonts };
+    await draw(host, deviceLabels(`${FULL_PAGE}a`, ""));
+    assert.equal(drawer.unsupported, 1);
+    const image = await draw(host);
+    assert.equal(image[31 * 600 + 4] >>> 24, 255);
+    assert.equal(drawer.unsupported, 1);
+  } finally {
+    drawer.destroy();
+  }
+});
+
+test("a projected label and its filter retry the text crowded off a full page", async () => {
+  const player = new Player(deviceLabels(FULL_PAGE, "ab"), null, null, largeDeviceFonts());
+  const drawer = cpuDrawer();
+  try {
+    await player.start();
+    const [first, label] = player.root.children;
+    player.root.removeChild(label);
+    label.set3D("rotationY", 3);
+    const clip = new Container();
+    // Keep a nonempty filter output even when the label is missing.
+    clip.addChildAt(square(undefined, 25, 26), 0);
+    clip.addChildAt(label, 1);
+    clip.filters = [{ ...filterDefaults("blur"), blurX: 2, blurY: 2 }];
+    player.root.addChildAt(clip, 1);
+    const frame = drawer.render(player, { transparent: true });
+    assert.ok(frame?.missingDeviceText);
+    assert.equal(frame.pixels[31 * 600 + 4] >>> 24, 0);
+    assert.equal(drawer.filteredRects.length, 4);
+
+    // Nothing in the filter or the plane changed. The missing
+    // glyphs now fit, and the complete result can be kept again.
+    first.setVisible(false);
+    for (let i = 0; i < 2; i++) {
+      const next = drawer.render(player, { transparent: true });
+      assert.ok(next && !next.missingDeviceText);
+      assert.equal(next.pixels[31 * 600 + 4] >>> 24, 255);
+      assert.equal(drawer.filteredRects.length, i === 0 ? 4 : 0);
+    }
+
+    assert.equal(drawer.unsupported, 1);
+  } finally {
+    drawer.destroy();
+    player.destroy();
+  }
+});
+
+test("the stage grid follows quality and texture limits without changing bitmap draws", () => {
+  const player = new Player(
+    w.swf({ width: 10, height: 8, frameCount: 1, tags: [w.showFrame(), w.end()] }),
+  );
+  const shape = square(undefined, 1.3, 0);
+  player.stage.addChildAt(shape, 1);
+  const drawer = cpuDrawer({ textureLimit: 40 });
+  const first = drawer.render(player, { transparent: true });
+  assert.ok(first);
+  assert.equal(first.pixels[1], 0xbfbf0000);
+  assert.equal(
+    drawer.render(player, { quality: "MEDIUM", transparent: true })?.pixels[1],
+    0x80800000,
+  );
+  assert.equal(drawer.render(player, { quality: "LOW", transparent: true })?.pixels[1], RED);
+  assert.equal(player.quality, "HIGH");
+
+  // At 2× only two samples a side fit. The edge lies at 2.6 output pixels.
+  assert.equal(drawer.render(player, { scale: 2, transparent: true })?.pixels[2], 0x80800000);
+  // The same 12 of 16 samples round to 191 on stage and 192 over two halvings.
+  assert.equal(drawer.snapshot(shape, identity, 10, 8, 4)[1], 0xc0c00000);
+  assert.equal(drawer.render(player, { scale: 5 }), null);
+  assert.equal(drawer.refused, 1);
+  assert.equal(drawer.filteredRects.length, 0);
+  for (const scale of [0, -1, NaN, Infinity]) {
+    assert.throws(() => drawer.render(player, { scale }), RangeError);
+  }
+
+  assert.deepEqual(drawer.render(player, { transparent: true })?.pixels, first.pixels);
+  drawer.destroy();
+  assert.deepEqual(drawer.render(player, { transparent: true })?.pixels, first.pixels);
+  assert.equal(drawer.unsupported, 0);
+  player.destroy();
+  drawer.destroy();
+});
+
+test("an unchanged blended stage keeps its first capture's rounding", () => {
+  const player = new Player(
+    w.swf({
+      width: 20,
+      height: 20,
+      frameCount: 1,
+      tags: [w.backgroundColor(0x567890), w.showFrame(), w.end()],
+    }),
+  );
+  const drawer = cpuDrawer();
+  const shape = new ShapeObject(null);
+  const drawing = new Drawing();
+  for (const [x, color] of [
+    [0, 0x80e01018],
+    [10, 0xc0e02018],
+  ]) {
+    drawing.beginFill({ type: "solid", color });
+    drawing.drawRect(x, 3, 8, 16);
+    drawing.endFill();
+  }
+
+  shape.drawing = drawing;
+  shape.setBlendMode("multiply");
+  player.stage.addChildAt(shape, 1);
+  const first = drawer.render(player);
+  assert.ok(first);
+  assert.equal(first.pixels[4 * 20], 0xff51404e);
+  assert.deepEqual(drawer.render(player)?.pixels, first.pixels);
+  // BitmapData draws share the geometry and may mark it flat.
+  drawer.snapshot(player.stage, identity, 20, 20, 4);
+  assert.deepEqual(drawer.render(player)?.pixels, first.pixels);
+  player.destroy();
+  drawer.destroy();
+});
+
+test("the stage keeps a child's clip until the filtered sprite changes", (t) => {
+  const player = new Player(
+    w.swf({ width: 40, height: 24, frameCount: 1, tags: [w.showFrame(), w.end()] }),
+  );
+  const drawer = cpuDrawer();
+  t.after(() => {
+    player.destroy();
+    drawer.destroy();
+  });
+  const filtered = new Container();
+  const holder = new Container();
+  const child = new ShapeObject(null);
+  const mask = square();
+  player.stage.addChildAt(filtered, 1);
+  player.stage.addChildAt(holder, 2);
+  filtered.addChildAt(child, 0);
+  holder.addChildAt(mask, 0);
+  filtered.filters = [filterDefaults("colorMatrix")];
+  child.setMask(mask);
+  const paint = (color: number) => {
+    const drawing = new Drawing();
+    drawing.beginFill({ type: "solid", color });
+    drawing.drawRect(0, 0, 32, 20);
+    drawing.endFill();
+    child.drawing = drawing;
+    child.invalidate(CONTENT);
+  };
+  const sample = () => {
+    const frame = drawer.render(player, { transparent: true });
+    assert.ok(frame);
+    drawer.frame();
+    return [frame.pixels[8 * 40 + 7], frame.pixels[8 * 40 + 21]];
+  };
+
+  // AIR and FP32 both keep the old clip on screen when only the
+  // external mask moves. A fresh rasterization would move it early.
+  paint(RED);
+  assert.deepEqual(sample(), [RED, 0]);
+  holder.setMatrix({ ...identity, tx: 14 });
+  assert.deepEqual(sample(), [RED, 0]);
+  paint(0xff00ff00);
+  assert.deepEqual(sample(), [0, 0xff00ff00]);
+});
+
+test("a second drawer cannot reuse a layer whose changes the first one saw and cleared", () => {
+  const player = new Player(
+    w.swf({ width: 40, height: 30, frameCount: 1, tags: [w.showFrame(), w.end()] }),
+  );
+  const shape = square();
+  shape.filters = [filterDefaults("blur")];
+  player.stage.addChildAt(shape, 1);
+  const drawers = [cpuDrawer(), cpuDrawer()];
+  for (const drawer of drawers) {
+    assert.equal(drawer.render(player)?.pixels[8 * 40 + 7], RED);
+  }
+
+  const green = 0xff00ff00;
+  shape.drawing = square({ type: "solid", color: green }).drawing;
+  shape.invalidate(CONTENT);
+  for (const drawer of drawers) {
+    assert.equal(drawer.render(player)?.pixels[8 * 40 + 7], green);
+    drawer.destroy();
+  }
+
+  player.destroy();
+});
+
+test("filters at a stage scale cover the pixel centres in the scaled box", () => {
+  const player = new Player(
+    w.swf({ width: 40, height: 30, frameCount: 1, tags: [w.showFrame(), w.end()] }),
+  );
+  const drawer = cpuDrawer();
+  const shape = square(undefined, 10, 10);
+  player.stage.addChildAt(shape, 1);
+  const row = (scale: number) => {
+    shape.invalidate(CONTENT);
+    const frame = drawer.render(player, { scale, transparent: true });
+    assert.ok(frame);
+    const from = Math.floor(15 * scale) * frame.width;
+    return frame.pixels.subarray(from, from + frame.width);
+  };
+  const right = (pixels: Uint32Array) =>
+    pixels.length - pixels.slice().reverse().findIndex(Boolean);
+
+  // The bitmap extends one stage pixel beyond this Shape. Its right and
+  // bottom edges may be fractional, or several texels past the layer.
+  shape.filters = [
+    { ...filterDefaults("convolution"), matrixX: 1, matrixY: 1, matrix: [1], divisor: 1 },
+  ];
+  for (const scale of [0.5, 0.75, 1, 1.25, 1.5, 2, 3]) {
+    const pixels = row(scale);
+    assert.equal(pixels[Math.floor(15 * scale)], RED);
+    assert.equal(pixels.findIndex(Boolean), Math.floor(10 * scale));
+    assert.equal(right(pixels), 20 * scale);
+  }
+
+  // The box ends at 15.75. Its last centre (15.5) reads clear,
+  // but a tap past it clamps to the centre at 14.5 on both axes.
+  const clamped = {
+    ...filterDefaults("convolution"),
+    matrixX: 3,
+    matrixY: 1,
+    matrix: [0, 0, 1],
+    divisor: 1,
+    clamp: true,
+    preserveAlpha: false,
+  };
+  shape.filters = [clamped];
+  assert.deepEqual([...row(0.75).subarray(13, 17)], [RED, 0, RED, RED]);
+
+  // The other end clamps to the first covered pixel, before the solid fill.
+  shape.filters = [{ ...clamped, matrix: [1, 0, 0] }];
+  const left = row(0.75);
+  assert.ok(left[8]);
+  assert.deepEqual([...left.subarray(6, 9)], [left[8], left[8], left[8]]);
+
+  // A tap above or left of the box clamps its other axis too, even
+  // when that axis alone would read its last, transparent pixel.
+  shape.filters = [{ ...clamped, matrixY: 3, matrix: [1, 0, 0, 0, 0, 0, 0, 0, 0] }];
+  shape.invalidate(CONTENT);
+  const corner = drawer.render(player, { scale: 0.75, transparent: true });
+  assert.ok(corner);
+  const at = (x: number, y: number) => corner.pixels[y * corner.width + x];
+  assert.ok(at(8, 8));
+  assert.equal(at(6, 6), at(8, 8));
+  assert.equal(at(7, 16), at(8, 12));
+  assert.equal(at(16, 7), at(12, 8));
+  assert.equal(at(8, 16), 0);
+  assert.equal(at(16, 8), 0);
+
+  const matrix = filterDefaults("colorMatrix");
+  matrix.matrix[19] = 255;
+  shape.filters = [
+    { ...filterDefaults("dropShadow"), distance: 1, angle: 0, blurX: 0, blurY: 0, alpha: 0 },
+    matrix,
+  ];
+  // The shadow grows the box to 16.75. Its last centre is 16.5.
+  assert.equal(right(row(0.75)), 17);
+
+  shape.filters = [
+    {
+      ...filterDefaults("gradientGlow"),
+      type: "full",
+      blurX: 4,
+      blurY: 4,
+      distance: 0,
+      colors: [0x0000ff, 0x0000ff],
+      alphas: [1, 1],
+      ratios: [0, 255],
+    },
+  ];
+  for (const scale of [1, 2, 3]) {
+    const pixels = row(scale);
+    assert.equal(pixels.findIndex(Boolean), 8 * scale);
+    assert.equal(right(pixels), 23 * scale);
+  }
+
+  // A disabled axis stays disabled however large its unit.
+  shape.filters = [{ ...filterDefaults("blur"), blurX: 1, blurY: 0 }];
+  assert.deepEqual([...row(3).subarray(29, 31)], [0, RED]);
+  shape.filters = [{ ...filterDefaults("blur"), blurX: 160, blurY: 0, quality: 0 }];
+  assert.equal(row(2)[20], RED);
+  assert.equal(drawer.refused + drawer.unsupported, 0);
+
+  shape.filters = [{ ...filterDefaults("blur"), blurX: 160, blurY: 0 }];
+  shape.invalidate(CONTENT);
+  assert.equal(drawer.render(player, { scale: 2 }), null);
+  assert.equal(drawer.refused, 1);
+  assert.ok(drawer.render(player));
+  player.destroy();
+  drawer.destroy();
+});
 
 test("a Shape drawn into a BitmapData is drawn on the CPU and composited into the store", () => {
   const drawer = cpuDrawer();
@@ -538,6 +950,47 @@ test("a distant shadow cannot allocate a layer larger than the raster arena", ()
   }
 });
 
+test("successive bitmap draws release their planes without waiting for a stage frame", () => {
+  const drawer = cpuDrawer();
+  const state = drawer as unknown as {
+    view: { keeps: { count: number } };
+    backend: { textureBytes: number; keptBytes: number };
+  };
+  for (let i = 0; i < 10; i++) {
+    const source = new Container();
+    const shape = square();
+    shape.set3D("rotationY", 3);
+    source.addChildAt(shape, 0);
+    assert.equal(drawer.snapshot(source, identity, 20, 20, 1)[8 * 20 + 7], RED);
+    assert.equal(state.view.keeps.count, 0);
+    // The next draw takes the removals, even if its own plane reuses an id.
+    assert.equal(state.backend.keptBytes, 12 * 12 * 4);
+    assert.equal(state.backend.textureBytes, state.backend.keptBytes);
+  }
+
+  drawer.snapshot(square(), identity, 20, 20, 1);
+  assert.equal(state.backend.keptBytes, 0);
+  assert.equal(state.backend.textureBytes, 0);
+  assert.equal(drawer.unsupported + drawer.refused, 0);
+  drawer.destroy();
+});
+
+test("a projected filter's texels do not count as filtered pixels of the final draw", () => {
+  const source = new Container();
+  const shape = square();
+  shape.filters = [{ ...filterDefaults("blur"), blurX: 2, blurY: 2 }];
+  shape.set3D("rotationY", 3);
+  source.addChildAt(shape, 0);
+  for (const textureLimit of [20, 100]) {
+    const drawer = cpuDrawer({ textureLimit });
+    assert.equal(drawer.snapshot(source, identity, 20, 20, 1)[8 * 20 + 7], RED);
+    assert.equal(drawer.filteredPixels, 0);
+    assert.deepEqual(drawer.filteredRects, []);
+    assert.equal(drawer.unsupported + drawer.refused, 0);
+    drawer.destroy();
+  }
+});
+
 test("a draw's filtered layers are its own, none for one too large to draw", () => {
   const drawer = cpuDrawer({ textureLimit: 40 });
   const blurred = new Container();
@@ -682,6 +1135,47 @@ t.text = "WWWW"; b.draw(t); trace(px(b, 2, 5));
 b.draw(this); trace(px(b, 15, 10));`);
   assert.deepEqual(lines, ["0", `${RED}`]);
   assert.equal(drawer.unsupported, 2);
+  for (let i = 0; i < 3; i++) {
+    const frame = drawer.render(player);
+    assert.ok(frame?.missingDeviceText);
+    assert.equal(frame.pixels[10 * frame.width + 15], RED);
+    assert.equal(drawer.unsupported, 3 + i);
+  }
+
+  player.destroy();
+  drawer.destroy();
+});
+
+test("a projected bitmap reports missing text on reuse until it is drawn without the text", async () => {
+  const { drawer, player } = await avm1Play(`a.createTextField("t", 5, 0, 0, 40, 20);
+a.t.text = "WWWW";`);
+  const clip = player.root.children[0];
+  assert.ok(clip instanceof Container);
+  clip.set3D("rotationY", 3);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(drawer.render(player)?.missingDeviceText, true);
+    assert.equal(drawer.unsupported, i + 1);
+  }
+
+  assert.equal(clip.children[1].name, "t");
+  clip.removeChild(clip.children[1]);
+  assert.equal(drawer.render(player)?.missingDeviceText, false);
+  assert.equal(drawer.render(player)?.missingDeviceText, false);
+  assert.equal(drawer.unsupported, 3);
+  player.destroy();
+  drawer.destroy();
+});
+
+test("a kept filter reports the device text left out when it was drawn", async () => {
+  const { drawer, player } = await avm1Play(`a.createTextField("t", 5, 0, 0, 40, 20);
+a.t.text = "WWWW";
+a.filters = [new flash.filters.BlurFilter()];`);
+  for (let i = 0; i < 3; i++) {
+    assert.ok(drawer.render(player)?.missingDeviceText);
+    assert.equal(drawer.filteredRects.length, i === 0 ? 4 : 0);
+    assert.equal(drawer.unsupported, i + 1);
+  }
+
   player.destroy();
   drawer.destroy();
 });

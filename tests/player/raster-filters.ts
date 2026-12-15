@@ -545,7 +545,7 @@ const { value, exception } = await withPage(
     // pixel past its right and bottom. Probe both a texture edge and a
     // clear margin on each axis, with filters that read that extra pixel.
     const edges = { solid: [1,1], edge: [1,1], whole: [1,1] };
-    for (const [w,h] of [[10,10], [16,10], [10,16], [16,16], [129,128]]) {
+    for (const [w,h] of [[10,10], [11,12], [16,10], [10,16], [16,16], [129,128]]) {
       const map = new BitmapStore(w, h, true, 0xffc0c080);
       const shift = (scaleX, scaleY, mode) => ({
         ...filterDefaults("displacementMap"), mapBitmap: { $store: map },
@@ -555,7 +555,9 @@ const { value, exception } = await withPage(
         ...filterDefaults("convolution"), matrixX, matrixY, matrix: [0,0,1], divisor: 1,
         preserveAlpha: false, clamp: true,
       });
-      const probes = [tap(3,1), tap(1,3), shift(4,4,"wrap"), shift(-4,0,"wrap"),
+      // Two pixels from the last texel is exactly one period. On the
+      // 11 by 12 layer both periods (12 and 13) test inexact reciprocals.
+      const probes = [tap(3,1), tap(1,3), shift(4,4,"wrap"), shift(-4,0,"wrap"), shift(8,8,"wrap"),
         shift(8,0,"clamp"), shift(8,0,"ignore"), shift(8,0,"color")];
       for (const n of [1,2,4]) {
         for (const probe of probes) {
@@ -653,7 +655,7 @@ for (const example of result.examples) {
 }
 
 console.log(`  unpadded layers, ${result.probes} draws, ${result.edges.length} differ`);
-assert.equal(result.probes, 105, "five layer sizes at three rates with seven filters");
+assert.equal(result.probes, 144, "six layer sizes at three rates with eight filters");
 assert.equal(result.leftOut, 0, "the CPU backend drew every draw");
 assert.ok(result.held > result.cases / 10 && result.nested > result.cases / 3, "held and nested");
 for (const kind of [

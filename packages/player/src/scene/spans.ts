@@ -95,6 +95,7 @@ const lastWalks = new WeakMap<object, { spans: number; walk: number }>();
 export class Spans {
   /** Its number, which its spans carry: a number, so that what it spans holds no view. */
   private readonly id = ++made;
+  private last: { spans: number; walk: number } | null = null;
   /** The stage's walks begun, the one under way the last. */
   private frame = 0;
   /** Whether the frame before's spans may be read: it walked to its end, at this generation. */
@@ -113,6 +114,11 @@ export class Spans {
   /** Each of the frame before's draws' geometry's generation and texture's, or -1. */
   private geometryGenerations = new Int32Array(1024);
   private textureGenerations = new Int32Array(1024);
+
+  /** Another view cleared this list's flags since our last walk. */
+  get superseded(): boolean {
+    return this.last !== null && this.last.spans !== this.id;
+  }
 
   /**
    * A stage's walk of the display list under `top`, its topmost object,
@@ -135,6 +141,7 @@ export class Spans {
       lastWalks.set(top, last);
     }
 
+    this.last = last;
     last.spans = this.id;
     last.walk = this.frame + 1;
     this.usable = this.ended && mine && generation === this.generation;

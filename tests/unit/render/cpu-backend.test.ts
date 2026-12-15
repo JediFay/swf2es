@@ -160,6 +160,223 @@ const BLUE = 0xff0000ff;
 /** Two texels, red and blue: premultiplied RGBA bytes. */
 const RED_BLUE = [255, 0, 0, 255, 0, 0, 255, 255];
 
+function execute(f: Frame, target: Target, background = 0): void {
+  plan(f.scene, background, f.commands);
+  f.backend.execute(
+    f.commands,
+    f.scene,
+    f.rows,
+    f.geometries,
+    f.textures,
+    f.filters,
+    f.keeps,
+    target,
+  );
+}
+
+test("a stage frame is taken once and never left over after failure or resize", () => {
+  const f = frame();
+  const { backend } = f;
+  const small = drawTarget(2, 1, 4);
+  execute(f, small, RED);
+  const first = backend.takeFrame();
+  assert.deepEqual(first, Uint32Array.of(RED, RED));
+  assert.equal(backend.takeFrame(), null);
+  execute(f, small, BLUE);
+  backend.resize(8, 4);
+  assert.equal(backend.takeFrame(), null);
+
+  execute(f, small, BLUE);
+  // Within the limit on each side, but the result alone exceeds 128 MiB.
+  execute(f, drawTarget(16384, 4096));
+  assert.equal(backend.takeFrame(), null);
+  assert.equal(backend.refused, 1);
+  execute(f, small, BLUE);
+  fill(f, rectangle(0, 0, 2, 1), undefined, null, SHADED);
+  execute(f, small);
+  assert.equal(backend.takeFrame(), null);
+  assert.equal(backend.unsupported, 1);
+
+  f.scene.reset();
+  const layer = f.scene.layerBegin();
+  f.scene.layerRect(layer, 0, 0, 4, 4);
+  fill(f, rectangle(0, 0, 1, 1));
+  f.scene.layerEnd(ERASE, -1);
+  execute(f, small, RED);
+  assert.deepEqual(backend.takeFrame(true), Uint32Array.of(0xff000000, RED));
+  execute(f, small, RED);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(0, RED));
+  backend.destroy();
+  assert.deepEqual(first, Uint32Array.of(RED, RED));
+});
+
+test("a moved filter keeps its pixels beside new filters until removal, failure or release", () => {
+  const f = frame();
+  const { backend, keeps, scene } = f;
+  const target = drawTarget(2, 1, 2);
+  const filtered = (id: number, x: number, rgba: number) => {
+    const layer = scene.layerBegin(0, id);
+    scene.layerRect(layer, 2 * x, 0, 2, 2);
+    fill(f, rectangle(x, 0, x + 1, 1, rgba));
+    f.filters.add(BLUR, [0, 0, 1, 1]);
+    scene.layerEnd(NORMAL, -1, f.filters.close());
+  };
+  const red = keeps.add();
+  filtered(red.id, 0, 0xff0000ff);
+  execute(f, target);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(RED, 0));
+  scene.reset();
+  f.filters.reset();
+  const blue = keeps.add();
+  filtered(blue.id, 0, 0xffff0000);
+  scene.keptLayer(red.id, NORMAL, -1, 2, 0, 2, 2);
+  execute(f, target);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(BLUE, RED));
+  assert.equal(backend.filteredPixels, 2);
+
+  // The number alone must never recover a removed output.
+  keeps.remove(red.id);
+  const recycled = keeps.add();
+  assert.equal(recycled.id, red.id);
+  scene.reset();
+  scene.keptLayer(recycled.id, NORMAL, -1, 0, 0, 2, 2);
+  execute(f, target);
+  assert.equal(backend.takeFrame(), null);
+  assert.equal(backend.unsupported, 1);
+  assert.equal(keeps.alive(blue), false);
+
+  scene.reset();
+  const fresh = keeps.add();
+  filtered(fresh.id, 0, 0xffff0000);
+  execute(f, target);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(BLUE, 0));
+  backend.release();
+  assert.equal(keeps.alive(fresh), false);
+  backend.destroy();
+});
+
+/** Draw the current scene into a plane and start the scene that will show it. */
+function planeContent(f: Frame, keep: number, width = 2, height = 1, n = 4) {
+  const { backend, scene, commands, rows, geometries, textures, filters, keeps } = f;
+  const target = { ...drawTarget(width, height, n), filterPixel: 1, planeUnits: n };
+  plan(scene, 0, commands);
+  backend.drawPlane(
+    keep,
+    commands,
+    scene,
+    rows,
+    geometries,
+    textures,
+    filters,
+    keeps,
+    target,
+    width,
+    height,
+    n,
+  );
+  scene.reset();
+  filters.reset();
+}
+
+function planeQuad(f: Frame, id: number, x = 0) {
+  const quad = {
+    ...textured(0, 0, 2, 1),
+    colors: new Uint32Array(0),
+    depths: new Float32Array(4).fill(1),
+  };
+  fill(f, quad, [1, 0, 0, 1, x, 0], null, PLANE, id);
+}
+
+test("planes read pixel centres, retain their content and replace it independently of texture ids", () => {
+  const f = frame();
+  const { backend, keeps, scene } = f;
+  const keep = keeps.add(0);
+  const t = f.textures.addFilled(2, 1, WHITE);
+  assert.equal(keep.id, t.id);
+  fill(f, rectangle(0, 0, 1, 1, 0xff0000ff));
+  fill(f, rectangle(1, 0, 2, 1, 0xffff0000));
+  planeContent(f, keep.id);
+  planeQuad(f, keep.id);
+  const target = drawTarget(3, 1, 4);
+  execute(f, target);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(RED, BLUE, 0));
+  const copies = backend.textureCopies;
+  scene.reset();
+  planeQuad(f, keep.id, 1);
+  execute(f, target);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(0, RED, BLUE));
+  assert.equal(backend.textureCopies, copies);
+
+  scene.reset();
+  fill(f, rectangle(0, 0, 2, 1, 0xffff0000));
+  planeContent(f, keep.id);
+  planeQuad(f, keep.id);
+  const parent = keeps.add(0);
+  planeContent(f, parent.id);
+  planeQuad(f, parent.id);
+  assert.deepEqual(draw(f, 2, 1, 2), [BLUE, BLUE]);
+  assert.equal(backend.refused + backend.unsupported, 0);
+
+  keeps.remove(parent.id);
+  assert.equal(keeps.add().id, parent.id);
+  execute(f, target);
+  assert.equal(backend.takeFrame(), null);
+  assert.equal(backend.unsupported, 1);
+  assert.ok(!keeps.alive(keep));
+  backend.destroy();
+});
+
+test("a missing or refused plane never shows stale or unrelated pixels", () => {
+  const f = frame();
+  const { backend, keeps } = f;
+  const keep = keeps.add(0);
+  fill(f, rectangle(0, 0, 2, 1));
+  planeContent(f, keep.id);
+  fill(f, rectangle(0, 0, 2, 1), undefined, null, SHADED);
+  planeContent(f, keep.id);
+  planeQuad(f, keep.id);
+  assert.deepEqual(draw(f, 2, 1), [0, 0]);
+  assert.equal(backend.unsupported, 1);
+
+  f.scene.reset();
+  planeContent(f, keep.id, 16384, 4096, 1);
+  planeQuad(f, keep.id);
+  const parent = keeps.add(0);
+  planeContent(f, parent.id);
+  planeQuad(f, parent.id);
+  execute(f, drawTarget(2, 1));
+  assert.equal(backend.takeFrame(), null);
+  assert.equal(backend.refused, 1);
+  assert.equal(backend.unsupported, 1);
+  assert.ok(!keeps.alive(parent));
+
+  f.scene.reset();
+  const live = keeps.add(0);
+  fill(f, rectangle(0, 0, 2, 1, 0xff0000ff));
+  planeContent(f, live.id);
+  planeQuad(f, live.id);
+  assert.deepEqual(draw(f, 2, 1), [RED, RED]);
+  assert.ok(keeps.alive(live));
+  backend.release();
+  assert.ok(!keeps.alive(live));
+  backend.destroy();
+});
+
+test("a WebGL companion leaves projected bitmaps and pending texture uploads to their owner", () => {
+  const f = frame({ drainsRegistries: false });
+  const keep = f.keeps.add(0);
+  const texture = f.textures.addFilled(2, 1, RED);
+  assert.equal(texture.id, keep.id);
+  fill(f, rectangle(0, 0, 2, 1));
+  planeContent(f, keep.id);
+  planeQuad(f, keep.id);
+  assert.ok(!supports(f));
+  assert.equal(f.backend.textureCopies, 0);
+  assert.ok(f.textures.pending.length > 0);
+  f.backend.destroy();
+  assert.ok(f.keeps.alive(keep));
+});
+
 /** A two-pixel square with hard cutoffs. Half a pixel back cancels the grid's x offset. */
 function glyphBox(alpha: number): GeometryData {
   const box = rectangle(0, 0, 4, 4);
@@ -421,6 +638,23 @@ test("it supports CLEAR and RUN of fills, snapped or not, of one colour or a tex
   assert.ok(!supports(f));
 });
 
+test("a mesh uses only its own texture and a missing texture draws nothing", () => {
+  const f = frame();
+  const data = {
+    ...textured(0, 0, 2, 1, [0, 0, 1, 0, 1, 1, 0, 1]),
+    colors: new Uint32Array(0),
+    depths: Float32Array.of(1, 4, 4, 1),
+  };
+  const texture = f.textures.add(2, 2, Uint8Array.from([...RED_BLUE, ...RED_BLUE]));
+  fill(f, data, undefined, null, MESH, texture.id);
+  fill(f, data, undefined, null, MESH);
+  assert.ok(supports(f));
+  assert.deepEqual(draw(f, 2, 1, 4), [RED, BLUE]);
+  f.textures.remove(texture.id);
+  assert.deepEqual(draw(f, 2, 1, 4), [0, 0]);
+  assert.equal(f.backend.unsupported + f.backend.refused, 0);
+});
+
 test("it refuses every other command, flag and kind of fill", () => {
   const refused = (build: (f: Frame) => void, why: string) => {
     const f = frame();
@@ -432,6 +666,12 @@ test("it refuses every other command, flag and kind of fill", () => {
   for (const sampler of [MESH, PLANE, SHADED]) {
     refused((f) => fill(f, rectangle(0, 0, 1, 1), undefined, null, sampler), `sampler ${sampler}`);
   }
+
+  const mesh = { ...textured(0, 0, 1, 1), depths: new Float32Array(4) };
+  refused((f) => fill(f, mesh, undefined, null, MESH | RADIAL_FILL), "a radial mesh");
+  refused((f) => {
+    fill(f, { ...mesh, depths: new Float32Array(3) }, undefined, null, MESH);
+  }, "a missing depth");
 
   // Textures that are no bytes of their own: a host's image; a kernel's floats; and bytes for
   // fewer texels than its size, or a side past the kernel's.

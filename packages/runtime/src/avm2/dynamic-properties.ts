@@ -291,17 +291,17 @@ export class ArgumentsProperties extends DynamicProperties {
     super.clear();
   }
 
-  override values(): IterableIterator<Value> {
+  override values(): ReturnType<DynamicProperties["values"]> {
     this.settle();
     return super.values();
   }
 
-  override entries(): IterableIterator<[string, Value]> {
+  override entries(): ReturnType<DynamicProperties["entries"]> {
     this.settle();
     return super.entries();
   }
 
-  override [Symbol.iterator](): IterableIterator<[string, Value]> {
+  override [Symbol.iterator](): ReturnType<DynamicProperties[typeof Symbol.iterator]> {
     this.settle();
     return super[Symbol.iterator]();
   }

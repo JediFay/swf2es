@@ -41,8 +41,16 @@ import { isAs3, readSwf } from "../../packages/format/dist/index.js";
 import { cases } from "./cases.ts";
 import { FILTERED_FURTHEST, FILTERED_TOLERANCE, KEPT_PIXELS, TOLERANCE } from "./check-drawer.ts";
 import { type DrawerResult, runPlayer } from "./chrome.ts";
-import { compareImages, decodePng, differenceImage, encodePng, type Image } from "./image.ts";
-import { buildJobs, traced, traceLines, traceMismatch, traceReference } from "./jobs.ts";
+import { differenceImage, encodePng, type Image } from "./image.ts";
+import {
+  buildJobs,
+  frameMismatch,
+  frameReference,
+  traced,
+  traceLines,
+  traceMismatch,
+  traceReference,
+} from "./jobs.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const args = process.argv.slice(2);
@@ -128,6 +136,10 @@ const CPU_CASES = [
   // Advanced anti-aliased glyphs from embedded fonts.
   "short-text-field",
   "text-advanced-draw",
+  // Perspective bitmap meshes.
+  "draw-triangles",
+  "draw-triangles-culling",
+  "three-d-mixed",
 ];
 
 /**
@@ -213,7 +225,6 @@ for (const name of Object.keys(floors)) {
     throw new Error(`check-floors.json: ${name} is not in CHECK_CASES`);
   }
 }
-const reference = (name: string, frame: number) => `${here}references/${name}/frame-${frame}.png`;
 
 const { jobs, scripts } = buildJobs(chosen, gaps);
 /** Whether `swf` is an AVM1 SWF; one that does not read is not. */
@@ -251,7 +262,7 @@ if (update) {
     rmSync(`${here}references/${c.name}`, { recursive: true, force: true });
     mkdirSync(`${here}references/${c.name}`, { recursive: true });
     for (const [frame, png] of r.images) {
-      writeFileSync(reference(c.name, frame), png);
+      writeFileSync(frameReference(c.name, frame), png);
     }
 
     if (traced(c)) {
@@ -302,25 +313,9 @@ if (update) {
         continue;
       }
 
-      const expected = readFileSync(reference(c.name, frame));
-      const a = decodePng(actual);
-      const e = decodePng(expected);
-      const d = compareImages(a, e, c.tolerance);
-      if (d.outliers <= c.maxOutliers) {
-        continue;
-      }
-
-      problems.push(
-        d.sizeDiffers
-          ? `frame ${frame}: ${a.width}×${a.height}, not ${e.width}×${e.height}`
-          : `frame ${frame}: ${d.outliers} outliers (allowed ${c.maxOutliers}), max difference ${d.maxDifference}`,
-      );
-      const out = `${here}out/${c.name}`;
-      mkdirSync(out, { recursive: true });
-      writeFileSync(`${out}/frame-${frame}.png`, actual);
-      writeFileSync(`${out}/frame-${frame}.flash.png`, expected);
-      if (!d.sizeDiffers) {
-        writeFileSync(`${out}/frame-${frame}.difference.png`, encodePng(differenceImage(a, e)));
+      const mismatch = frameMismatch(c, frame, actual, `${here}out/${c.name}`);
+      if (mismatch) {
+        problems.push(mismatch);
       }
     }
 

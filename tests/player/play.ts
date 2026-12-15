@@ -9,7 +9,7 @@ import type { Avm1Options, Player, Scripting } from "@swf2es/player";
 type ScriptingOptions = NonNullable<ConstructorParameters<typeof Scripting>[1]>;
 
 /** Whether `error` is the player's report of an ErrorEvent no listener heard, Error #2044. */
-function unheardEvent(rt: Scripting["rt"], error: unknown): boolean {
+export function unheardEvent(rt: Scripting["rt"], error: unknown): boolean {
   try {
     return rt.getProperty(error as never, rt.publicName("errorID")) === 2044;
   } catch {

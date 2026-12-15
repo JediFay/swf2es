@@ -566,6 +566,11 @@ export class PointerInput implements Pointer {
     return taken;
   }
 
+  /** A gesture that starts at the primary touch uses its mouse press's pick. */
+  get pressTarget(): DisplayObject | null {
+    return this.pressed;
+  }
+
   /** Whether the left button is down after a press the player took, which keeps the mouse its own wherever it goes. */
   get captured(): boolean {
     return this.held;

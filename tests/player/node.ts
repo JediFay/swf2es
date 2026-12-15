@@ -1,23 +1,18 @@
-// Plays the player's scripted cases in node, with no browser and no GPU,
-// and checks their traces against Flash's in references/: the cases built
-// as run.ts builds them (jobs.ts), played as the test page plays them
-// (play.ts), each frame left undrawn, as a host leaves a frame it does not
-// draw, and BitmapData's draws of display objects drawn on the CPU
-// (@swf2es/player/cpu), what it does not draw yet drawn as nothing. Every
-// traced case runs, and must trace as Flash did, but those in NOT_IN_NODE,
-// whose traces depend on what node lacks: they must not, so that one node
-// has learnt to play is taken off the list.
-// The CPU drawer's slices take cases off it as node learns to draw them
-// (docs/cpu-raster.md, section 6).
+// Play in node without a browser or GPU. The CPU drawer renders both
+// BitmapData draws and stage captures. Compare against Flash's traces and
+// PNGs with the browser runner's budgets (jobs.ts). A known gap must fail
+// in the expected way, so it leaves the list as soon as it works.
 //
 // Cases are not torn down between them, as the page tears none down
 // between the jobs of a document: each player is let go, its timers on
 // the frame clock (realTime null), which nothing ticks once it is done,
 // and process.exit ends the worker threads left.
 //
-//   node tests/player/node.ts [--threads N] [case...]   check the cases, or those named
-import { readFileSync } from "node:fs";
+//   node tests/player/node.ts [--threads N] [--canvas MODULE] [case...]
+// With a host's canvas module, check the device-ink traces too.
+import { readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
@@ -25,6 +20,7 @@ import { readSwf } from "@swf2es/format";
 import {
   Avm1,
   airLibrary,
+  canvasFonts,
   type FetchHost,
   Player,
   responseBytes,
@@ -32,9 +28,19 @@ import {
   type SocketHost,
 } from "@swf2es/player";
 import { type CpuDrawer, cpuDrawer } from "@swf2es/player/cpu";
+import { RenderView } from "@swf2es/player/scene";
 import { nodeRasterThreads, nodeWorkerHost } from "@swf2es/player-hosts/node";
 import { cases } from "./cases.ts";
-import { buildJobs, type CaseJob, traced, traceLines, traceMismatch } from "./jobs.ts";
+import { compareImages, decodePng } from "./image.ts";
+import {
+  buildJobs,
+  type CaseJob,
+  frameMismatch,
+  frameReference,
+  traced,
+  traceLines,
+  traceMismatch,
+} from "./jobs.ts";
 import { libraryAbcs } from "./libraries.ts";
 import {
   avm1Options,
@@ -47,6 +53,19 @@ import {
 } from "./play.ts";
 import { contentType } from "./serve.ts";
 
+// --threads N shares every draw with N threads besides the case's own, however small.
+const { values, positionals: names } = parseArgs({
+  options: { threads: { type: "string" }, canvas: { type: "string" } },
+  allowPositionals: true,
+});
+const threads = Number(values.threads ?? 0);
+if (!Number.isInteger(threads) || threads < 0) {
+  throw new Error(`--threads takes a count of threads, not ${values.threads}`);
+}
+
+const deviceFonts = values.canvas
+  ? canvasFonts((await import(values.canvas)).createCanvas)
+  : undefined;
 const SOUND =
   "waits for a sound's end: node has no audio host (browserAudioHost needs AudioContext), so the sound never ends";
 
@@ -54,12 +73,83 @@ const DEVICE_TEXT = "reads the ink of TextLine's device glyphs, which need a can
 
 /** The traced cases node does not play as Chrome does, each with why. */
 const NOT_IN_NODE: Record<string, string> = {
-  "text-direction": DEVICE_TEXT,
-  "text-line": DEVICE_TEXT,
-  "text-line-reuse": DEVICE_TEXT,
-  "text-spacing": DEVICE_TEXT,
   "avm1-sound-lockroot": SOUND,
 };
+if (!deviceFonts) {
+  for (const name of ["text-direction", "text-line", "text-line-reuse", "text-spacing"]) {
+    NOT_IN_NODE[name] = DEVICE_TEXT;
+  }
+}
+
+/** Frames that must report an unsupported command. Check the other frames of each case. */
+const UNSUPPORTED: Record<string, number[]> = {
+  // Pixel Bender.
+  "shader-filters": [3],
+  "shader-blends": [3],
+  "shader-fills": [3],
+};
+
+const out = fileURLToPath(new URL("./out/node/", import.meta.url));
+let compared = 0;
+let unsupported = 0;
+let different = 0;
+
+function capture(job: CaseJob, player: Player, drawer: CpuDrawer, frame: number): void {
+  if (!job.capture.includes(frame)) {
+    player.undrawn();
+    return;
+  }
+
+  const before = drawer.unsupported;
+  const refusals = drawer.refused;
+  const image = drawer.render(player, { scale: job.shown ? job.zoom : 1 });
+  if (drawer.refused !== refusals) {
+    throw new Error(`frame ${frame}: refused`);
+  }
+
+  if (UNSUPPORTED[job.name]?.includes(frame)) {
+    if (image || drawer.unsupported !== before + 1) {
+      throw new Error(`frame ${frame}: expected an unsupported draw, check UNSUPPORTED`);
+    }
+
+    unsupported++;
+    return;
+  }
+
+  if (!image) {
+    throw new Error(`frame ${frame}: not drawn`);
+  }
+
+  // These two frames have device glyphs without ink. Their pixels still have to match.
+  const noGlyphs = !deviceFonts && job.name === "filter-menu" && (frame === 3 || frame === 4);
+  if (image.missingDeviceText !== noGlyphs || drawer.unsupported !== before + Number(noGlyphs)) {
+    throw new Error(`frame ${frame}: unexpected device text count`);
+  }
+
+  const png = image.png();
+  // The same SWF passes as blend-fills. Its duplicate asks for a WebGL
+  // multisampled surface in addition to the grid that both hosts draw.
+  // Pin the exact discrepancy of its edges, including any improvement.
+  if (job.name === "blend-fills-antialias") {
+    const expected = readFileSync(frameReference(job.name, frame));
+    const d = compareImages(decodePng(png), decodePng(expected), job.tolerance);
+    if (d.outliers === 280 && d.maxDifference === 76 && d.outliers > job.maxOutliers) {
+      different++;
+      return;
+    }
+
+    if (d.outliers <= job.maxOutliers) {
+      throw new Error(`frame ${frame}: matches Flash, remove the multisampling exception`);
+    }
+  }
+
+  const mismatch = frameMismatch(job, frame, png, out + job.name);
+  if (mismatch) {
+    throw new Error(mismatch);
+  }
+
+  compared++;
+}
 
 // A case's System.gc collects before the next frame (play.ts), as on the page, whose Chrome is
 // launched with --expose-gc: the weak-listeners case traces what a collection took.
@@ -68,32 +158,28 @@ if (!("gc" in globalThis)) {
   Object.assign(globalThis, { gc: runInNewContext("gc") });
 }
 
-// --threads N draws every draw into a bitmap on N threads besides the case's own, however small,
-// which must trace what one thread draws.
-const args = process.argv.slice(2);
-const threadsAt = args.indexOf("--threads");
-const threads = threadsAt < 0 ? 0 : Number(args[threadsAt + 1]);
-if (!Number.isInteger(threads) || threads < 0) {
-  throw new Error(`--threads takes a count of threads, not ${args[threadsAt + 1]}`);
-}
-
-const names = threadsAt < 0 ? args : args.filter((_, i) => i !== threadsAt && i !== threadsAt + 1);
-
-for (const name of [...Object.keys(NOT_IN_NODE), ...names]) {
+for (const name of [...Object.keys(NOT_IN_NODE), ...Object.keys(UNSUPPORTED), ...names]) {
   const c = cases.find((c) => c.name === name);
-  if (!c || !traced(c)) {
-    throw new Error(`${name}: no traced case of that name`);
+  if (!c || (!traced(c) && !c.capture.length) || (name in NOT_IN_NODE && !traced(c))) {
+    throw new Error(`${name}: no such case with a trace or captures`);
+  }
+
+  if (UNSUPPORTED[name]?.some((frame) => !c.capture.includes(frame))) {
+    throw new Error(`${name}: a frame in UNSUPPORTED is no longer captured`);
   }
 }
 
 // As run.ts: a known gap runs only when named.
-const chosen = cases.filter((c) => (names.length ? names.includes(c.name) : traced(c) && !c.gap));
+const chosen = cases.filter((c) =>
+  names.length ? names.includes(c.name) : (traced(c) || c.capture.length) && !c.gap,
+);
 const { jobs } = buildJobs(chosen);
 
 // As the page has it under SWF2ES_CHECKED (chrome.ts): the player checks its own shortcuts too.
 if (process.env.SWF2ES_CHECKED) {
   Scripting.checkRounds = true;
   Scripting.checkPicks = true;
+  RenderView.checkSpans = true;
 }
 
 /** The threads every case's drawer draws on, with --threads: each drawer starts its own. */
@@ -180,6 +266,7 @@ async function play(job: CaseJob, trace: string[], playing: Playing): Promise<st
           collections,
         ),
         air: job.air,
+        deviceFonts,
         apiVersion: job.apiVersion,
         swfVersion: swf.header.version,
         realTime: null,
@@ -195,6 +282,7 @@ async function play(job: CaseJob, trace: string[], playing: Playing): Promise<st
       avm1Codegen ??= createCodegen(codegenWasm);
       avm1 = new Avm1(await avm1Codegen, {
         ...avm1Options(job.swf, trace, uncaught, fileName),
+        deviceFonts,
         fetch: caseFetch(job),
         socket: silentSockets,
         navigate: null,
@@ -223,7 +311,9 @@ async function play(job: CaseJob, trace: string[], playing: Playing): Promise<st
     player.quality = (job.quality ?? "high").toUpperCase();
     await player.start();
     stop();
-    await playFrames(player, scripting, job.frames, stop, collections, () => player.undrawn());
+    await playFrames(player, scripting, job.frames, stop, collections, (frame) => {
+      capture(job, player, d, frame);
+    });
     return null;
   } catch (e) {
     return describe(e, scripting);
@@ -258,13 +348,17 @@ let passed = 0;
 let threadBands = 0;
 let listedFailed = 0;
 for (const job of jobs) {
+  if (job.capture.length) {
+    rmSync(out + job.name, { recursive: true, force: true });
+  }
+
   const { trace, error } = await playInTime(job);
   const problems: string[] = [];
   if (error) {
     problems.push(error);
   }
 
-  const mismatch = traceMismatch(traceLines(job.name), trace);
+  const mismatch = traced(job) ? traceMismatch(traceLines(job.name), trace) : null;
   if (mismatch) {
     problems.push(mismatch);
   }
@@ -288,7 +382,11 @@ for (const job of jobs) {
 
 const listed = jobs.filter((job) => job.name in NOT_IN_NODE).length;
 console.log(
-  `${passed} of ${jobs.length - listed} cases traced as Flash traced them in node, and ${listedFailed} of NOT_IN_NODE's ${listed} did not, as listed${threads ? `; ${threadBands} bands drawn on the ${threads} threads besides each case's own` : ""}`,
+  `${passed} of ${jobs.length - listed} cases passed in node, ${listedFailed} of ${listed} traces differed as listed. ` +
+    `${compared} frames matched Flash, ${unsupported} unsupported, ${different} differed as listed.` +
+    (threads
+      ? ` ${threadBands} bands drawn on the ${threads} threads besides each case's own.`
+      : ""),
 );
 // Workers' threads and the player's timers may still hold the process.
 process.exit(failed ? 1 : 0);

@@ -1310,10 +1310,13 @@ async function touchPlayer() {
   await p.ready;
   await frames(2);
   const box = p.getBoundingClientRect();
+  const style = getComputedStyle(p.shadowRoot?.querySelector("canvas") as Element);
+
   return [
     box.left,
     box.top,
-    getComputedStyle(p.shadowRoot?.querySelector("canvas") as Element).touchAction,
+    style.touchAction,
+    style.getPropertyValue("-webkit-tap-highlight-color"),
   ];
 }
 

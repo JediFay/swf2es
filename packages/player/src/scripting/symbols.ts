@@ -386,7 +386,7 @@ export class Symbols {
       constructPlaced: null,
       uncaught: null,
       removing: null,
-      fonts: new FontSet(),
+      fonts: new FontSet(this.s.deviceFonts),
     };
     for (let t: SymbolTraits | null = traits; t; t = t.base as SymbolTraits | null) {
       // A display object's class bound to data has no display of it.

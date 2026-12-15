@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/web",
-  "version": "0.1.58",
+  "version": "0.1.59",
   "description": "Plays SWFs on any web page: the <swf2es-player> element, replaceFlash and ExternalInterface",
   "keywords": [
     "swf",
