@@ -1141,7 +1141,6 @@ export class WebGLBackend implements Backend {
     height: number,
     samples: number,
   ): void {
-    const gl = this.gl;
     const layer = this.drawSampled(
       commands,
       scene,
@@ -1155,23 +1154,10 @@ export class WebGLBackend implements Backend {
       height,
       samples,
     );
-    // Clear past the bitmap, which a layer taken may be larger than: its quad's smoothing reads
-    // half a texel past its edges.
-    this.state.bindFramebuffer(layer.framebuffer);
-    this.state.stencil(null);
-    this.state.colorMask(15);
-    gl.clearColor(0, 0, 0, 0);
-    for (const [x, y, w, h] of [
-      [width, 0, layer.width - width, layer.height],
-      [0, height, width, layer.height - height],
-    ]) {
-      if (w > 0 && h > 0) {
-        this.state.scissor([x, y, w, h]);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-      }
-    }
-
-    this.state.scissor(null);
+    // A halving pass can reuse a larger texture. The mesh program filters
+    // within the bitmap's bounds, independently of the pool's previous user.
+    layer.width = width;
+    layer.height = height;
     this.pool.keep(keep, layer);
   }
 

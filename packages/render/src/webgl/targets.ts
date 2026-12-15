@@ -18,7 +18,7 @@ export interface Layer {
   stencil: WebGLRenderbuffer | null;
   /**
    * The size it is used as, which filters read it as a texture of: its
-   * texture's, or less where a filter's target takes a larger one (takeLayer).
+   * texture's, or less for a filter target or a 3D object's bitmap.
    */
   width: number;
   height: number;
