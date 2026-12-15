@@ -225,6 +225,14 @@ draw, a trial includes submission and the next read of that version, through
 conversion to ARGB. A missing read returns the object to ordinary readback
 training. Unread CPU uploads still count toward the four-upload switch. A
 plain draw's comparisons also require the same destination pixel count.
+A new draw key can also start on the CPU for a stamp of at most 4,096
+supersampled pixels into at least one megapixel (1,048,576 pixels) of
+recently edited CPU data. This only applies when WebGL needs a pixel upload.
+A draw that samples GPU-only, released, or large non-solid sources stays
+on the ordinary policy. An up-to-date destination texture can take the
+draw immediately. If
+the stage displays a CPU result, it uploads the final pixels then. A key that
+returned to WebGL after unread uploads still needs readbacks to switch again.
 Checked runs use the existing eligibility rules because drawing their extra
 reference would distort the CPU timing.
 

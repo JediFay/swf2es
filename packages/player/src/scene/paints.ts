@@ -167,6 +167,16 @@ export class Paints {
     return this.gradientTexture(paint, stopColor);
   }
 
+  /** A CPU-resident store whose current pixels WebGL would have to upload. */
+  needsPixelUpload(store: BitmapStore): boolean {
+    if (store.newerOnGpu || store.releasedPixels || store.solidPixel !== null) {
+      return false;
+    }
+
+    const kept = this.stores.get(store);
+    return !kept || kept.version !== store.version || !this.textures.alive(kept.handle);
+  }
+
   /**
    * `store`'s texture, its pixels as drawn (`drawable`) uploaded again if
    * they changed since, converted into the bytes the texture keeps (Textures'

@@ -2500,7 +2500,7 @@ export class RenderView implements Drawer {
     const start = choice && !this.checked ? performance.now() : 0;
     const drawn = this.drawAlone(o, m, width, height, samples, (n) => {
       area = width * height * n * n;
-      if (choice && this.companion && choice.prefers(o, store, area)) {
+      if (choice && this.companion && choice.prefers(o, store, area, this.paints)) {
         const output = choice.output(store, x, y);
         const pixels = this.snapshotOnCpu(
           this.companion,

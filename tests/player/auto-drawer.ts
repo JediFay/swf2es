@@ -120,6 +120,82 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       direct.destroy();
     }
 
+    // A small first draw can stay with the recently edited pixels. The
+    // same draw into a current texture, or into a fresh bitmap, starts on GL.
+    const stamps = new RenderView({ ...auto, checked: false });
+    assert(await stamps.drawerReady, "no automatic stamp drawer");
+    try {
+      const edited = (width = 1024) => {
+        const dst = new BitmapStore(width, 1024, true, 0x88336699);
+        dst.setPixel32(0, 0, 0xff804020);
+        return dst;
+      };
+      const target = edited();
+      const key = object();
+      const texture = stamps.paints.storeTexture;
+      stamps.paints.storeTexture = function(store, idle) {
+        assert(store !== target, "requested a destination texture for a CPU stamp");
+        return texture.call(this, store, idle);
+      };
+      draw(stamps, key, target);
+      stamps.paints.storeTexture = texture;
+      assert(!target.newerOnGpu && stamps.drawerCounts.cpu === 1, "uploaded the whole stamp destination");
+      same(target, draw(reference, key, edited()).readable);
+      const current = edited();
+      stamps.render(new BitmapObject(current));
+      assert(draw(stamps, key, current).newerOnGpu, "reused CPU choice on a current texture");
+      const fresh = new BitmapStore(1024, 1024, true, 0);
+      assert(draw(stamps, object(), fresh).newerOnGpu, "trained from an untouched store");
+
+      // An existing texture becomes stale on a CPU edit. Two different
+      // stamps then reach the next display, along with the untouched pixels.
+      const reused = edited();
+      const control = edited();
+      const display = new BitmapObject(reused);
+      stamps.render(display);
+      for (const dst of [reused, control]) dst.setPixel32(512, 512, 0xff307090);
+      const stamp = object();
+      for (const x of [3, 10]) {
+        assert(stamps.drawInto(reused, stamp, m, x, 1, 5, 4, 2), "CPU stamp refused");
+        assert(reference.drawInto(control, stamp, m, x, 1, 5, 4, 2), "reference stamp refused");
+        assert(!reused.newerOnGpu, "uploaded the stale destination");
+        same(reused, control.readable);
+      }
+      const uploads = stamps.drawerCounts.uploads;
+      stamps.render(display);
+      assert(stamps.drawerCounts.uploads === uploads, "counted a read stamp as unread");
+      assert(draw(stamps, stamp, reused).newerOnGpu, "missed current texture after display");
+      same(reused, draw(reference, stamp, control).readable);
+
+      const source = draw(stamps, object(), new BitmapStore(32, 32, true, 0));
+      assert(source.newerOnGpu, "missing GPU source fixture");
+      const sampled = draw(stamps, new BitmapObject(source), edited());
+      assert(source.newerOnGpu && sampled.newerOnGpu, "read the GPU source for a clipped stamp");
+
+      const image = new Uint32Array(32 * 32).fill(0xff427597);
+      const library = new BitmapStore(32, 32, false, 0, image, () => image);
+      const sprite = new BitmapObject(library);
+      stamps.render(sprite);
+      assert(library.releasedPixels, "missing released source fixture");
+      assert(draw(stamps, sprite, edited()).newerOnGpu && library.releasedPixels, "decoded a released source for a stamp");
+      const largeSource = new BitmapObject(edited());
+      stamps.render(largeSource);
+      assert(draw(stamps, largeSource, edited()).newerOnGpu, "copied a large source for a clipped stamp");
+
+      // Four CPU results shown without a script read must still switch the
+      // source to WebGL, even when the next destination needs an upload.
+      const shownKey = object();
+      for (let i = 0; i < 4; i++) {
+        // Different sizes keep a timing trial from interrupting the upload streak.
+        const dst = draw(stamps, shownKey, edited(1024 + i));
+        assert(!dst.newerOnGpu, "stopped before four unread uploads");
+        stamps.render(new BitmapObject(dst));
+      }
+      assert(draw(stamps, shownKey, edited()).newerOnGpu, "ignored the four-upload switch");
+    } finally {
+      stamps.destroy();
+    }
+
     // A rotating set of keys. A late read older than the last sixteen
     // writes must not tip the prior, and a GPU destination takes precedence.
     const history = new RenderView(auto);
