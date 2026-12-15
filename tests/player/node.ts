@@ -66,10 +66,8 @@ const NOT_IN_NODE: Record<string, string> = {
 
 /** Frames that must report an unsupported command. Check the other frames of each case. */
 const UNSUPPORTED: Record<string, number[]> = {
-  // Perspective meshes.
-  "draw-triangles": [1, 2],
-  "draw-triangles-culling": [1, 2],
   // A 3D plane, even where one object among 2D ones uses it.
+  "draw-triangles-culling": [1, 2],
   "filtered-colors": [1, 2],
   "flip-zero-scale": [1],
   "three-d-layer": [1],
