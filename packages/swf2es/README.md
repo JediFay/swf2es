@@ -9,18 +9,18 @@ modules that loads from a CDN, with nothing to install or build. A page
 that has a bundler installs `@swf2es/web` instead.
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.58"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.59"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
 
-jsDelivr serves it too, at `https://cdn.jsdelivr.net/npm/swf2es@0.1.58`.
+jsDelivr serves it too, at `https://cdn.jsdelivr.net/npm/swf2es@0.1.59`.
 The module exports what `@swf2es/web` does. To call it, import it from the
 same URL, so that the page has one copy:
 
 ```html
 <script type="module">
-  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.58";
+  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.59";
 
   // Optional: compiled modules are kept in IndexedDB for the next visit in
   // 64 MiB by default; a large game may want more, and `cache: false` keeps none.
@@ -50,7 +50,7 @@ load `dist/plugin.js`, a classic script that lists the plug-in alone
 (1.8 KB), before it, in each frame that looks:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.58/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.59/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 ```
 
@@ -71,7 +71,7 @@ Name a version in the URL. Until 1.0, a minor release (0.2) may change
 what a page sees, so pin at least the minor version: unpkg's
 `swf2es@0.1` takes 0.1's fixes as they are released, and redirects to the
 exact version, whose files the page then loads together. On jsDelivr, pin
-the exact version (`swf2es@0.1.58`): it serves a range without
+the exact version (`swf2es@0.1.59`): it serves a range without
 redirecting, so the files the main one loads later would come from
 whatever version the range names by then.
 
