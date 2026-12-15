@@ -1067,6 +1067,11 @@ export class BitmapStore {
     // Distinct source and destination columns need no scratch, but
     // writes can still change a mask row the next iteration will read.
     const bottomUp = up && (!shared || d.y === ay);
+    const first = mask ? Math.max(0, -ax) : 0;
+    const past = mask ? Math.min(d.width, maskWidth - ax) : d.width;
+    const count = past - first;
+    const replace = replaces || !blend;
+    const forceAlpha = mask && source === this && this.holdsAlpha ? 0xff000000 : 0;
     for (let r = copied; r < d.height; r++) {
       const row = bottomUp ? d.height - 1 - r : r;
       const to = (d.y + row) * this.width + d.x;
@@ -1091,23 +1096,32 @@ export class BitmapStore {
         from = ((row - shift) % slots) * d.width;
       }
 
-      for (let c = 0; c < d.width; c++) {
-        const i = reverse ? d.width - 1 - c : c;
+      // Save aliased rows above even when this row falls outside the mask.
+      const my = ay + row;
+      if (mask && (my < 0 || my >= maskHeight)) {
+        continue;
+      }
+
+      const maskFrom = my * maskWidth + ax;
+      for (let c = 0; c < count; c++) {
+        const i = reverse ? past - 1 - c : first + c;
         let p = read[from + i];
         if (mask) {
-          const mx = ax + i;
-          const my = ay + row;
-          if (mx < 0 || my < 0 || mx >= maskWidth || my >= maskHeight) {
+          const a = mask[maskFrom + i] >>> 24;
+          if (a === 0) {
+            if (replace) {
+              into[to + i] = 0;
+            }
             continue;
           }
 
-          p = scale(
-            source === this && this.holdsAlpha ? p | 0xff000000 : p,
-            mask[my * maskWidth + mx] >>> 24,
-          );
+          p |= forceAlpha;
+          if (a !== 255) {
+            p = scale(p, a);
+          }
         }
 
-        into[to + i] = replaces ? p : this.composite(p, into[to + i], mergeAlpha);
+        into[to + i] = replace || p >>> 24 === 255 ? p : over(p, into[to + i]);
       }
     }
 
