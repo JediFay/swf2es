@@ -12,7 +12,8 @@ renderer's.
 
 For `BitmapData.draw`, a view plans the object's subtree with the same
 geometry, rows and masks. The host can give the player a canvas-less
-view through `cpuDrawer()`. A WebGL view with `drawer: "auto"` can run
+view through `cpuDrawer()`. Its `render(player)` captures a stage frame
+using that view, including retained filter outputs. A WebGL view with `drawer: "auto"` can run
 a planned draw through a CPU backend of its own. Both backends in that
 view see the same resources. WebGL alone takes the registries' change
 lists. See [the renderer](../renderer.md#the-cpu-backend) for the commands

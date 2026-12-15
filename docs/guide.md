@@ -953,8 +953,8 @@ player.destroy();
 
 Use `cpuDrawer()` for a SWF that calls `BitmapData.draw` on display
 objects. It draws into the SWF's bitmaps without a browser or GPU.
-There is no stage image. Pass the drawer at startup so the first frame
-and the document class can use it.
+Pass the drawer at startup so the first frame and the document class
+can use it. Stage images are available on request.
 
 ```ts
 import { cpuDrawer } from "@swf2es/player/cpu";
@@ -982,7 +982,57 @@ CPU cannot run gives a transparent image. Both count in `unsupported`.
 A draw beyond the rasterizer's size or memory limits counts in
 `refused`.
 
-For large bitmaps you can pass
+### Save a stage frame in node
+
+Use the same drawer to capture the stage. With manual playback,
+`ready` gives you the first frame. Each `await play.step()` advances
+one frame. Calling `render` leaves the playhead where it is.
+
+```ts
+import { writeFile } from "node:fs/promises";
+import { cpuDrawer } from "@swf2es/player/cpu";
+import { playInNode } from "@swf2es/player-hosts/node-play";
+
+const drawer = cpuDrawer();
+const play = playInNode("movie.swf", { drawer, manual: true });
+try {
+  await play.ready;
+  const frame = drawer.render(play.player!, { scale: 0.5 });
+  if (!frame) {
+    throw new Error("The CPU could not draw this stage");
+  }
+  if (frame.missingDeviceText) {
+    console.warn("The image is missing device text");
+  }
+  await writeFile("thumbnail.png", frame.png());
+} finally {
+  play.stop();
+  drawer.destroy();
+}
+```
+
+By default the image has the SWF's size and background colour and
+uses the player's current quality. `scale` sets output pixels per
+stage pixel. `transparent: true` starts with transparent black.
+`quality` can override the quality for this image alone with `"LOW"`,
+`"MEDIUM"`, `"HIGH"` or `"BEST"`.
+
+The frame owns its `pixels`, a `Uint32Array` of premultiplied
+`0xAARRGGBB` words in rows from the top left, `width` by `height`.
+You can keep it after another render or after destroying the drawer.
+`frame.png()` encodes those pixels on demand.
+
+A stage that needs an unsupported command, such as a perspective mesh,
+a 3D plane or a Pixel Bender shader, returns `null` and increments
+`drawer.unsupported`. Missing device text also counts as unsupported
+and the rest of the stage is still drawn.
+
+If a frame exceeds a size or memory limit, `render` returns `null`
+and increments `drawer.refused`. This includes a resolved image over
+128 MiB or a blur wider than 255 pixels after scaling. Try a smaller
+`scale` for a thumbnail.
+
+For large stages or bitmaps you can pass
 `cpuDrawer({ threads: nodeRasterThreads() })`, importing
 `nodeRasterThreads` from `@swf2es/player-hosts/node`. It divides the
 image into bands and starts up to three additional threads on demand.

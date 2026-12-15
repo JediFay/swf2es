@@ -36,9 +36,16 @@ bitmaps, gradients, embedded text, masks, blend layers and filters.
 such as a shader fill. `refused` counts draws beyond the rasterizer's
 limits. Call `drawer.destroy()` when finished.
 
+For a stage image in node, call `drawer.render(player)` after
+`await player.start()` or any later tick. This returns a frame with
+`width`, `height`, premultiplied ARGB `pixels` and a `png()` encoder,
+or `null` on an unsupported command or a refusal. A frame missing
+device text sets `missingDeviceText`. Use `{ scale: 0.5 }` for a
+thumbnail or `{ transparent: true }` to omit the background colour.
+
 A WebGL view defaults to `drawer: "auto"` and can use the CPU for
 bitmap draws followed by pixel reads. Set `drawer: "gpu"` to force
-WebGL for bitmap draws. The stage always uses WebGL.
+WebGL for bitmap draws. That view's stage always uses WebGL.
 
 `@swf2es/player/libraries` gives the ABCs a SWF's ActionScript 3 links
 against without the rest of the player: `builtinLibrary` (avmplus'

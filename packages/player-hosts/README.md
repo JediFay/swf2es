@@ -51,7 +51,10 @@ npm install @swf2es/player-hosts
 - `@swf2es/player-hosts/node-play`: `playInNode(swf, options)`, a SWF
   played headless in node, in real time or stepped by hand, its traces on
   stdout and as events, until `fscommand("quit")`, `System.exit` or
-  `stop()`; and `nodeFetchHost()`, the fetch it loads through, node's
+  `stop()`. Pass a `cpuDrawer()` from `@swf2es/player/cpu` as `drawer`
+  for BitmapData draws and call `drawer.render(play.player!)` after
+  `await play.ready` to capture a stage frame.
+  `nodeFetchHost()` is the fetch it loads through, node's
   HTTP and file system judged by a `NodeNetwork`, each request sent to the
   address it was judged at.
 - `@swf2es/player-hosts/policy`: Flash's cross-domain policy files, URL

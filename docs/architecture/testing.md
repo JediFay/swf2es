@@ -168,11 +168,14 @@ the SWF is recorded by `--update` beside its frames, and the player's
 must match it line for line, as the conformance cases must match
 avmshell's.
 
-The same traces are checked in node, with no browser and no GPU
-(`tests/player/node.ts`): every traced case is built as `run.ts` builds
-it (`jobs.ts`) and played as the page plays it (`play.ts`, which the page
-shares), each frame left undrawn, its draws into bitmaps drawn on the CPU
-(`@swf2es/player/cpu`), and its trace held to Flash's. The cases whose
+Node checks the same traces and stage captures without a browser or GPU.
+`tests/player/node.ts` builds cases as `run.ts` does (`jobs.ts`) and
+plays them as the page does (`play.ts`). The CPU drawer draws into
+bitmaps and captures the requested stages. Both runners compare PNGs
+with `frameMismatch`, using the same Flash references and tolerances.
+Node writes differences under `out/node/<case>/`. `UNSUPPORTED` names
+the individual captures that must report an unsupported command. A
+resource refusal always fails. The cases whose
 traces need what node lacks are in `NOT_IN_NODE`. Four read device
 glyphs that need a canvas, and one waits for the audio host to report
 the end of a sound. These run too. When one starts passing it must
