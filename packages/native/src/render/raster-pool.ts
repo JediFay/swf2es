@@ -66,6 +66,14 @@ export interface SharedTexture {
   pixels: SharedArrayBuffer | null;
 }
 
+interface PostedTexture extends SharedTexture {
+  usedAt: number;
+  /** Copies budgeted in readiness order, including threads still starting. */
+  slots: number;
+  /** Previous uses needed before another upload to part of the pool. */
+  wait: number;
+}
+
 /**
  * A draw posted to the threads: its input as raster.zig's Params and the
  * fills' blocks, every address in it counted from its start, and a fill's
@@ -102,6 +110,12 @@ const CONTROL_WORDS = 4;
  * caller's instance's copies.
  */
 const SHARED_TEXTURE_BYTES = 32 << 20;
+/** Four competing requests between uses when five large textures alternate. */
+const KEEP_ATTEMPTS = 4;
+/** A partial upload needs about three reuses to pay for itself on a narrow strip. */
+const UPLOAD_USES = 3;
+/** Even after several short-lived uploads, let a steady texture through after eight uses. */
+const MAX_WAIT = 8;
 /** Each band's state, its first row and its rows: drawn by a thread, failed there, drawn by the caller. */
 export const BAND_WORDS = 3;
 export const DRAWN = 1;
@@ -155,14 +169,18 @@ function endThread(thread: RasterThread): void {
 /** The caller's side: the threads, the shared memory a draw is posted in, and the textures' copies there. */
 export class RasterPool {
   private readonly threads: RasterThread[] = [];
-  /** The threads that said they can draw, and so are posted draws. */
+  /** Shared draws go to the first threads in readiness order that the upload budget covers. */
   private readonly ready = new Set<RasterThread>();
   private control = new Int32Array(new SharedArrayBuffer(CONTROL_WORDS * 4));
   private input = new SharedArrayBuffer(0);
   /** The output the threads draw their bands into, and the bands' states, as the last draw posted holds them. */
   output = new Uint32Array(new SharedArrayBuffer(0));
   states = new Int32Array(new SharedArrayBuffer(0));
-  private readonly shared = new Map<number, SharedTexture>();
+  private readonly shared = new Map<number, PostedTexture>();
+  /** How many threads the upload budget allows for the next draw. */
+  private posting = 0;
+  /** Count requests for a larger upload, including those waiting for room. */
+  private attempt = 0;
   private drops: number[] = [];
   private seq = 0;
   /** Whether a thread kept a band past STALL_MS, after which no draw is shared again. */
@@ -246,7 +264,7 @@ export class RasterPool {
     }
   }
 
-  /** How many threads are posted draws: those that said they can draw. */
+  /** How many threads are available for draws. */
   get size(): number {
     return this.stalled ? 0 : this.ready.size;
   }
@@ -413,9 +431,15 @@ export class RasterPool {
   private send(message: SharedDraw | typeof RELEASE): void {
     // Even if a later post fails, the caller must settle every band a
     // thread already claimed before reusing the shared input and output.
+    let remaining = this.posting;
     for (const thread of this.ready) {
       try {
-        thread.post(message);
+        if (message === RELEASE || remaining-- > 0) {
+          thread.post(message);
+        } else if (message.drops.length) {
+          // A worker skipping this draw may still hold a discarded id.
+          thread.post(message.drops);
+        }
       } catch {
         this.lose(thread);
         endThread(thread);
@@ -440,15 +464,24 @@ export class RasterPool {
   }
 
   /**
-   * Whether a draw naming `textures` should be shared: not where their
-   * pixels together pass SHARED_TEXTURE_BYTES, nor where those to copy
-   * anew (the shared copy, then one into each thread's instance) exceed
-   * the caller's copy budget in bytes.
+   * Choose the threads for a draw, or return false to draw it alone.
+   * Charge one shared copy and one per worker for fresh textures. For
+   * the higher budget (`uses` prior uses of the same pixels), preserve
+   * recently shared textures even if this draw does not name them.
    */
-  takes(textures: Iterable<SharedTextureSource>, budget: number): boolean {
+  takes(
+    textures: ReadonlyMap<number, SharedTextureSource>,
+    ordinary: number,
+    repeated: number,
+    uses = 0,
+  ): boolean {
+    const workers = this.threads.length;
+    let common = workers;
     let all = 0;
+    let partial = 0;
     let fresh = 0;
-    for (const texture of textures) {
+    let wait = 0;
+    for (const texture of textures.values()) {
       if (!texture.pixels) {
         // A lazy texture may have bytes only in the caller's instance.
         if (texture.load) {
@@ -460,20 +493,59 @@ export class RasterPool {
 
       const bytes = texture.width * texture.height * 4;
       all += bytes;
-      if (!this.current(texture)) {
+      const held = this.shared.get(texture.id);
+      if (!held || !this.current(held, texture)) {
         fresh += bytes;
+        wait = Math.max(wait, held?.wait ?? 0);
+      } else if (held.slots < workers) {
+        partial += bytes;
+        common = Math.min(common, held.slots);
       }
     }
 
-    return all <= SHARED_TEXTURE_BYTES && fresh * (this.ready.size + 1) <= budget;
+    if (all > SHARED_TEXTURE_BYTES) {
+      return false;
+    }
+
+    // Include threads still starting so a late reply can take its slot.
+    const budget = uses ? repeated : ordinary;
+    let slots = workers;
+    if (fresh * (workers + 1) > budget) {
+      slots = Math.floor(budget / fresh) - 1;
+      if (slots < 1 || (slots < this.ready.size && uses < Math.max(1, wait))) {
+        return false;
+      }
+    }
+
+    // Charge all copies of a partial texture to expand, or identical
+    // small draws would eventually fill the pool. Fully shared ones
+    // already cover every thread.
+    if (common < slots) {
+      const fit = Math.floor(Math.max(ordinary, repeated) / (partial + fresh)) - 1;
+      slots = Math.min(slots, Math.max(common, fit));
+    }
+
+    if (uses) {
+      this.attempt++;
+      for (const texture of this.shared.values()) {
+        if (
+          texture.pixels &&
+          this.attempt - texture.usedAt <= KEEP_ATTEMPTS &&
+          !textures.has(texture.id)
+        ) {
+          all += texture.pixels.byteLength;
+        }
+      }
+    }
+
+    this.posting = slots;
+    return all <= SHARED_TEXTURE_BYTES;
   }
 
-  /** Whether `texture`'s shared copy is of its generation, version and size. */
-  private current(texture: SharedTextureSource): boolean {
-    const held = this.shared.get(texture.id);
+  /** Whether the shared copy has the requested generation, version and size. */
+  private current(held: PostedTexture, texture: SharedTextureSource): boolean {
     const solid = texture.pixels === null;
     return (
-      held !== undefined &&
       held.generation === texture.generation &&
       held.version === texture.version &&
       held.width === texture.width &&
@@ -494,14 +566,21 @@ export class RasterPool {
       bytes += texture.pixels ? texture.pixels.byteLength : 0;
     }
 
-    for (const [id, texture] of this.shared) {
-      if (bytes <= SHARED_TEXTURE_BYTES) {
-        return;
-      }
-
-      if (!named.has(id) && texture.pixels) {
-        bytes -= texture.pixels.byteLength;
-        this.drop(id);
+    // Evict the copies that takes left out first. An ordinary upload
+    // may still need room that recently used textures occupy.
+    for (let pass = 0; pass < 2 && bytes > SHARED_TEXTURE_BYTES; pass++) {
+      for (const texture of this.shared.values()) {
+        if (
+          texture.pixels &&
+          !named.has(texture.id) &&
+          (pass === 1 || this.attempt - texture.usedAt > KEEP_ATTEMPTS)
+        ) {
+          bytes -= texture.pixels.byteLength;
+          this.drop(texture.id);
+          if (bytes <= SHARED_TEXTURE_BYTES) {
+            return;
+          }
+        }
       }
     }
   }
@@ -510,8 +589,15 @@ export class RasterPool {
   private share(texture: SharedTextureSource): SharedTexture {
     const held = this.shared.get(texture.id);
     const solid = texture.pixels === null;
-    if (held && this.current(texture)) {
+    if (held && this.current(held, texture)) {
+      held.usedAt = this.attempt;
+      held.slots = Math.max(held.slots, this.posting);
+      held.wait = Math.max(0, held.wait - 1);
       return held;
+    }
+
+    if (held && held.slots > this.posting) {
+      this.drops.push(texture.id);
     }
 
     let pixels: SharedArrayBuffer | null = null;
@@ -521,7 +607,11 @@ export class RasterPool {
       new Uint8Array(pixels).set(texture.pixels.subarray(0, bytes));
     }
 
-    const copy: SharedTexture = {
+    // Back off if we keep replacing a large upload before it earns
+    // back the copy cost. Each reuse above shortens the next wait.
+    const wait =
+      this.posting < this.threads.length ? Math.min(MAX_WAIT, (held?.wait ?? 0) + UPLOAD_USES) : 0;
+    const copy = {
       id: texture.id,
       generation: texture.generation,
       version: texture.version,
@@ -529,6 +619,9 @@ export class RasterPool {
       height: texture.height,
       fill: solid ? texture.fill : 0,
       pixels,
+      usedAt: this.attempt,
+      slots: this.posting,
+      wait,
     };
     this.shared.set(texture.id, copy);
     return copy;
