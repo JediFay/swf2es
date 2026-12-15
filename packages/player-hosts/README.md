@@ -76,6 +76,12 @@ play.on("trace", (line) => console.error("[swf]", line));
 process.exitCode = await play.exited;
 ```
 
+To measure and draw device fonts in node, pass
+`deviceFonts: canvasFonts(createCanvas)` to `playInNode`. Import
+`canvasFonts` from `@swf2es/player` and `createCanvas` from an optional
+canvas package such as `@napi-rs/canvas`. The same provider handles
+layout, bitmap draws and stage captures.
+
 ```js
 import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";
 import { chainCaches, precompiledModules } from "@swf2es/player-hosts/precompiled";

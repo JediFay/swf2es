@@ -67,8 +67,8 @@ clipped inside the gutter: a character of an embedded font as its glyph's
 fill, a shape made once for the glyph and shared by every character
 drawn in it, scaled to its size, tinted its colour, and moved by its
 pair's kerning (its boundaries stay); a run of a device font in one
-format as one item on the line's baseline (`scene/text.ts`), which a
-canvas rasterizes white and its row colours. A device font
+format as one item on the line's baseline (`scene/text.ts`), which the
+host rasterizes white and its row colours. A device font
 (`_sans`, `_serif`, `_typewriter`) is the browser's of that kind, any
 other by its name; where the machine has no such font, a serif one, as
 Flash's default is, unless the name is a well-known sans-serif or
@@ -177,8 +177,24 @@ place, size or bounds are asked, it is drawn or hit, or the frame is
 drawn, and is by the `autoSize` of then: a label given its text and then
 `autoSize` right keeps the right edge it had before the text
 (`text-autosize-later`, `text-autosize-text-later`). A device font's
-metrics are the browser's font's, measured by the host, which Flash's
-own system fonts differ from.
+metrics come from the host, whose fonts may differ from Flash's.
+
+The optional `DeviceFontProvider` belongs to the player. The VM passes
+it to each library's `FontSet`, including imports and loaded movies.
+`deviceMetrics` caches advances by provider, family, size and style.
+The renderer keys its runs and glyphs by a provider id so a shared
+drawer can switch players without retaining their providers or mixing
+the glyphs. A provider receives a CSS font, text and spacing. It can
+return a view into scratch memory. The renderer copies the ink into
+its atlas or a run's texture, premultiplying as it goes. Raster
+threads receive these pixels. Flash Workers have their own VMs and
+do not inherit host callbacks.
+
+`canvasFonts` adapts a host's 2D canvas factory. It uses one canvas
+on demand, resetting the font, spacing and direction after a resize.
+The browser keeps its own measurement and drawing canvases by default.
+Without a host in node, layout uses approximate advances and a draw
+reports the omitted runs.
 
 Static text (DefineText, DefineText2) is a `StaticText`: its records'
 glyphs where the authoring tool put them, each record keeping the font,
@@ -248,7 +264,7 @@ with more than 65,536 regions raises `MemoryError` #1000. Recreating a
 line can run a child's removal listeners, so the player checks for mirror
 changes again before attaching the new regions.
 
-Device text uses the same canvas measurements as the player's other text.
+Device text uses the same font provider as the player's other text.
 For baselines and `getFontMetrics`, the player uses ratios measured in AIR
 for common faces. A font description caches its resolved face until a
 setter changes it. Metrics returned to a script are separate objects.

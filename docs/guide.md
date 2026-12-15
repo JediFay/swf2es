@@ -976,11 +976,55 @@ and `player.avm1.drawer` for AVM1 before calling `player.start()`.
 One drawer can serve both.
 
 The drawer handles shapes, bitmaps, gradients, embedded fonts including
-advanced text, masks, blend layers and filters. Device text needs a
-canvas and is left out in node. A draw that needs a mesh or shader the
+advanced text, masks, blend layers and filters. Device text is left
+out in node by default. A draw that needs a mesh or shader the
 CPU cannot run gives a transparent image. Both count in `unsupported`.
 A draw beyond the rasterizer's size or memory limits counts in
 `refused`.
+
+### Device fonts in node
+
+Pass a font provider at startup so the same fonts determine line
+breaks, the widths a script reads and the pixels in a capture.
+Embedded fonts work without a provider. The browser uses its canvas
+by default.
+
+For example, an application that installs `@napi-rs/canvas` can use
+its canvas for both measurement and drawing.
+
+```ts
+import { createCanvas } from "@napi-rs/canvas";
+import { canvasFonts } from "@swf2es/player";
+import { cpuDrawer } from "@swf2es/player/cpu";
+import { playInNode } from "@swf2es/player-hosts/node-play";
+
+const drawer = cpuDrawer();
+const deviceFonts = canvasFonts(createCanvas);
+const play = playInNode("movie.swf", { deviceFonts, drawer, manual: true });
+try {
+  await play.ready;
+  const frame = drawer.render(play.player!);
+  console.log(frame?.missingDeviceText);
+} finally {
+  play.stop();
+  drawer.destroy();
+}
+```
+
+With your own player, pass `deviceFonts` to `Scripting` or `Avm1`.
+For a movie without scripts you can use
+`new Player(bytes, null, null, deviceFonts)`. The provider can also be
+an object implementing `DeviceFontProvider` from `@swf2es/player`.
+Its synchronous `measureText` and `rasterize` methods take a CSS font
+and text. Return white text on transparent straight RGBA pixels.
+The player consumes the pixels before the next call, so the provider
+can reuse its buffer. Return `null` for text the host cannot supply.
+
+Install or register the fonts you need before playback. Measurements
+and glyphs are cached by provider. A different set of fonts needs a
+new provider. The available fonts and their metrics can differ from
+Flash's. Without a provider, node uses approximate measurements and
+reports missing text on the frame.
 
 ### Save a stage frame in node
 

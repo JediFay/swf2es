@@ -67,9 +67,8 @@ Never, or only when asked for:
 - The stage's display-resolution textures (`DisplayBitmaps`, #1187): they
   are the WebGL view's own, drawn by `drawTexels`, and stay on the GPU
   whichever drawer drew the store.
-- Device text in node, which has no canvas to rasterize it
-  (`scene/device-glyphs.ts` makes one with `document`): not drawn, and
-  counted as unsupported; a host hook may supply glyph rasters later.
+- Discovering and drawing system fonts in node without a host. An
+  optional `DeviceFontProvider` can supply both metrics and pixels.
 
 ## 2. Where it plugs in
 
@@ -699,7 +698,12 @@ position and finds the signed distance to the outline at the centre of
 that Flash pixel, as `glyphsFragment` does. Multiplying the inverse matrix
 by a single reciprocal matters. Dividing each of its entries separately
 can pick the other edge at a corner and change the stretch there. Device
-text uses a canvas in the browser and is left out in node.
+text uses the browser's canvas by default. In node a host can pass
+`deviceFonts` to `playInNode` or to the VM at startup. The provider
+supplies the same metrics to fields and TextLines and the same ink
+to bitmap and stage draws. Its glyphs and runs use the existing
+texture path, including when threads draw the bands. Without the
+provider the drawer reports missing ink and draws the rest.
 
 **A path rasterizer, as an alternative for fills.** `validate.zig` already
 finds each scanline's crossings and decides coverage under even-odd and
@@ -1298,6 +1302,10 @@ clamped bias cases on both sides of the target.
    `references/<case>/`. The browser and node share `frameMismatch`
    and the same tolerances. An unsupported frame must report the
    missing command, and other captures of the same case still run.
+   With `--canvas MODULE` the runner takes `createCanvas` from that
+   module and also checks the four traces that read device ink.
+   With an external installation of `@napi-rs/canvas` 1.2.1, all
+   four matched with and without three raster threads.
 4. **Fuzzing:** a new `tests/fuzz/raster.ts` after `tests/fuzz/tessellate.ts`:
    random triangles, slivers, shared edges, huge and non-finite positions,
    against an independent point-in-triangle reference in TypeScript. Each
