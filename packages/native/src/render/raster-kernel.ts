@@ -70,8 +70,10 @@ export interface RasterTarget {
   /** The bitmap's size in pixels. */
   width: number;
   height: number;
-  /** Samples a side of a pixel, 1, 2 or 4: the pixels are theirs halved, as the GPU's layer is. */
+  /** Samples a side of a pixel, 1, 2 or 4. */
   samples: number;
+  /** Average all samples at once for the stage. By default halve as for BitmapData.draw. */
+  average?: boolean;
   /** The fill program's uView: clip space from stage pixels, a scale each way, then an offset. */
   view: ArrayLike<number>;
   /** Its uUnit: Flash's pixels a stage pixel, which a snapped fill's vertices are rounded in. */
@@ -224,6 +226,7 @@ const TEXTURE_SIDE = 32767;
 // raster.zig's flags.
 const EXACT = 1;
 const ALONE = 2;
+const AVERAGE = 4;
 /** rasterDraw's answers: a draw refused as invalid, one memory ran out for, one set up. */
 const REFUSED = 0;
 const OUT_OF_MEMORY = 1;
@@ -320,6 +323,7 @@ export class RasterKernel {
   private width = 0;
   private height = 0;
   private samples = 1;
+  private average = false;
   private destination: RasterDestination | null = null;
   private written = false;
   private stampKey: object | null = null;
@@ -460,6 +464,7 @@ export class RasterKernel {
     this.height = target.height;
     // No whole number, it would be another as a word: 0, which the module refuses.
     this.samples = target.samples >>> 0 === target.samples ? target.samples : 0;
+    this.average = target.average ?? false;
     this.view[0] = target.view[0] as number;
     this.view[1] = target.view[1] as number;
     this.view[2] = target.view[2] as number;
@@ -861,6 +866,7 @@ export class RasterKernel {
       let written: boolean | null;
       const stamp =
         this.stampKey &&
+        !this.average &&
         this.count === 1 &&
         !this.invalid &&
         this.width * this.height <= STAMP_PIXELS
@@ -1248,7 +1254,7 @@ export class RasterKernel {
     floats.set(this.view, p + 4);
     floats[p + 8] = this.unit;
     words[p + 9] = this.clear;
-    words[p + 10] = tall ? this.flags | ALONE : this.flags;
+    words[p + 10] = this.flags | (tall ? ALONE : 0) | (this.average ? AVERAGE : 0);
     words[p + 11] = fills;
     words[p + 12] = count;
     floats.set(this.stage, p + 13);
