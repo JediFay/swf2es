@@ -438,10 +438,11 @@ at `"none"` and keep it there whatever a script sets, after checking the
 value (TypeError #2007 for null, ArgumentError #2008 for a name not
 MultitouchInputMode's), and the player does the same (the `touch-natives`
 case); with one, it starts at `"gesture"`, as Adobe's reference has
-Flash start, and takes every mode. No gesture is recognized:
-`supportsGestureEvents` is false and `supportedGestures` null, so gesture
-mode leaves touches to the mouse, and scripts can only make and dispatch
-the gesture events themselves.
+Flash start, and takes every mode. Without a touch screen
+`supportsGestureEvents` is false and `supportedGestures` null. With one,
+[Multitouch](https://airsdk.dev/reference/actionscript/3.0/flash/ui/Multitouch.html)
+reports the gesture event names in a fresh string vector in any mode.
+One contact allows a swipe and two allow all six gestures.
 
 `bindPointer` sends the pointer events whose `pointerType` is `"touch"`
 to `input/touch.ts`; a pen is a mouse. The browser's primary touch, the
@@ -484,6 +485,31 @@ reference's ("the first point of contact dispatches a mouse event and a
 touch event") and the W3C's, touch first; Ruffle dispatches no
 TouchEvent. Nor could the TouchEvents' own order: a move before its hover
 is the mouse's, measured, taken over.
+
+In gesture mode `input/gestures.ts` recognizes touchscreen contacts.
+The browser handles trackpad gestures itself. The event fields and
+phases follow Adobe's [TransformGestureEvent](https://airsdk.dev/reference/actionscript/3.0/flash/events/TransformGestureEvent.html),
+[GestureEvent](https://airsdk.dev/reference/actionscript/3.0/flash/events/GestureEvent.html)
+and [PressAndTapGestureEvent](https://airsdk.dev/reference/actionscript/3.0/flash/events/PressAndTapGestureEvent.html).
+The thresholds and target choices below are the player's own. Neither
+reference runtime here has a touch screen to measure them on.
+
+- One finger moving at least 40 stage units along an axis in at most
+  500 ms swipes on the object it pressed. The dominant axis gives the
+  direction, positive right or down.
+- Two fingers landing within 150 ms and lifting within 300 ms of the
+  first press tap at their initial midpoint. Hold the first for at least
+  300 ms and tap with the second within 300 ms of its own press for
+  a press and tap. Both local points are relative to the first finger's
+  target. Moving either finger more than six stage units rules out a tap.
+  These gestures and swipes use one event with phase `all`.
+- For a pair, each flush measures both fingers together. Once the
+  largest of the midpoint displacement, separation change and arc length
+  reaches six stage units, it chooses pan, zoom or rotate until one lifts.
+  The initial midpoint picks the target. The `begin` and `update`
+  events report incremental stage offsets, scale ratios or degrees
+  clockwise. The `end` event adds no motion. A cancellation or a third
+  finger ends a transform without a tap. Changing modes forgets the pair.
 
 `Sprite.startTouchDrag(touchPointID, lockCenter, bounds)` is `startDrag`
 for one touch point: the sprite follows that point's begins and moves,

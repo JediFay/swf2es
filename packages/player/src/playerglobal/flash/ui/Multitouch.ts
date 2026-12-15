@@ -1,6 +1,5 @@
 // flash.ui.Multitouch: the host's touch screen, and how the player hands
-// its touches to scripts (input/touch.ts). Gestures are not recognized, so
-// the player reports none, as Flash does where the system has none.
+// its touches to scripts (input/touch.ts and input/gestures.ts).
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../scripting.js";
 
@@ -27,7 +26,8 @@ export function multitouchNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("ArgumentError", 2008, "inputMode");
       }
 
-      if (s.maxTouchPoints > 0) {
+      if (s.maxTouchPoints > 0 && mode !== s.inputMode) {
+        s.touch?.resetGesture();
         s.inputMode = mode as typeof s.inputMode;
       }
     }
@@ -37,11 +37,28 @@ export function multitouchNatives(s: Scripting): avm2.Natives {
     }
 
     static get supportsGestureEvents(): boolean {
-      return false;
+      return s.maxTouchPoints > 0;
     }
 
     static get supportedGestures(): Value {
-      return null;
+      if (!s.maxTouchPoints) {
+        return null;
+      }
+
+      const gestures = s.rt.resolve(s.rt.vector("String")).$it.instance();
+      gestures.$a =
+        s.maxTouchPoints === 1
+          ? ["gestureSwipe"]
+          : [
+              "gestureSwipe",
+              "gesturePan",
+              "gestureZoom",
+              "gestureRotate",
+              "gestureTwoFingerTap",
+              "gesturePressAndTap",
+            ];
+
+      return gestures;
     }
 
     static get maxTouchPoints(): number {

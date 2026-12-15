@@ -11,6 +11,7 @@ import type { Container, DisplayObject } from "../display/display.js";
 import { apply, invert } from "../display/geometry.js";
 import { dispatchEvent } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
+import { Gesture } from "./gestures.js";
 import { pointerTarget } from "./hit-test.js";
 import type { PointerInput, PointerState } from "./pointer.js";
 
@@ -42,8 +43,11 @@ export class TouchInput {
   private readonly points = new Map<number, Point>();
   /** Each point's latest move, handled at the next flush as the pointer's are. */
   private readonly moved = new Map<number, TouchState>();
+  /** A point may move twice. Map order alone cannot tell which modifiers are current. */
+  private latest: TouchState | null = null;
   /** The point that moves the mouse, until it ends. */
   private primary: number | null = null;
+  private gesture: Gesture | null = null;
 
   constructor(
     private readonly stage: Container,
@@ -59,7 +63,14 @@ export class TouchInput {
 
   /** A move to handle at the next flush, as PointerInput.post. */
   post(t: TouchState): void {
-    this.moved.set(t.id, t);
+    const point = this.points.get(t.id);
+    if (point) {
+      this.moved.set(t.id, t);
+      if (this.gesture) {
+        this.gesture.sample(point, t);
+        this.latest = t;
+      }
+    }
   }
 
   flush(): void {
@@ -67,25 +78,83 @@ export class TouchInput {
       return;
     }
 
+    const latest = this.latest;
+    if (latest && this.moved.size === 1) {
+      this.moved.clear();
+      this.latest = null;
+      this.step("move", latest);
+      this.gesture?.move(latest, this.points.size);
+      return;
+    }
+
     const moves = [...this.moved.values()];
     this.moved.clear();
+    this.latest = null;
+
     for (const t of moves) {
-      this.handle("move", t);
+      this.step("move", t);
     }
+
+    // Read the pair together, so a pan cannot look like a pinch halfway through.
+    if (latest) {
+      this.gesture?.move(latest, this.points.size);
+    }
+  }
+
+  /** Multitouch changed modes. Never resume a gesture across the change. */
+  resetGesture(): void {
+    this.latest = null;
+    this.gesture = null;
+  }
+
+  private cancelGesture(t: TouchState): void {
+    const gesture = this.gesture;
+    this.gesture = null;
+    gesture?.cancel(t);
+  }
+
+  private target(x: number, y: number): DisplayObject | null {
+    const s = this.scripting;
+    return pointerTarget(
+      this.stage,
+      x,
+      y,
+      s.stageViewportWidth || s.stageWidth,
+      s.stageViewportHeight || s.stageHeight,
+      undefined,
+      s.stageViewportX,
+      s.stageViewportY,
+    );
   }
 
   /** A touch begun, moved, lifted or taken back by the browser ("cancel"), which ends it without a tap or a click. */
   handle(type: "begin" | "move" | "end" | "cancel", t: TouchState): void {
     if (type === "move") {
-      this.moved.delete(t.id);
-    } else {
-      this.flush();
+      if (this.gesture) {
+        if (!this.points.has(t.id)) {
+          return;
+        }
+
+        this.post(t);
+        this.flush();
+      } else {
+        this.moved.delete(t.id);
+        this.step(type, t);
+      }
+
+      return;
     }
 
+    this.flush();
+    this.step(type, t);
+  }
+
+  private step(type: "begin" | "move" | "end" | "cancel", t: TouchState): void {
     let point = this.points.get(t.id);
     if (type === "begin") {
       // An id begun again whose end never came: what it was over hears it go first.
       if (point) {
+        this.cancelGesture(t);
         this.drop(t.id, point, t);
       }
 
@@ -102,18 +171,46 @@ export class TouchInput {
       return;
     }
 
+    const moved = point.x !== t.x || point.y !== t.y;
     point.x = t.x;
     point.y = t.y;
     // What the point drags follows it first, as the mouse's drag does, whatever the input mode.
     this.pointer.dragTouch(t.id, t.x, t.y);
     const primary = this.primary === t.id;
     const s = this.scripting;
-    if (s.inputMode === "touchPoint") {
-      this.touchEvents(type, t, point, primary);
+    if (s.inputMode !== "gesture") {
+      this.resetGesture();
+      if (s.inputMode === "touchPoint") {
+        this.touchEvents(type, t, point, primary);
+      }
+    } else if (type === "cancel") {
+      this.cancelGesture(t);
+    } else if (type === "begin") {
+      if (this.points.size === 1 && primary) {
+        this.gesture = new Gesture(s, this.stage, point, t);
+      } else if (this.gesture && !this.gesture.paired && s.maxTouchPoints >= 2) {
+        const first = this.gesture.first;
+        const target = this.target((first.x + t.x) / 2, (first.y + t.y) / 2);
+        this.gesture.join(point, target, t);
+      } else {
+        this.cancelGesture(t);
+      }
+    } else if (type === "end") {
+      if (moved && this.gesture) {
+        this.gesture.sample(point, t);
+        this.gesture.move(t, this.points.size);
+      }
+
+      if (this.gesture && !this.gesture.end(t, point, this.points.size)) {
+        this.gesture = null;
+      }
     }
 
     if (primary && (s.inputMode !== "touchPoint" || s.mapTouchToMouse)) {
       this.mouse(type, t);
+      if (type === "begin" && this.gesture) {
+        this.gesture.pressed = this.pointer.pressTarget;
+      }
     }
 
     if (type === "end" || type === "cancel") {
@@ -182,16 +279,7 @@ export class TouchInput {
     primary: boolean,
   ): void {
     const s = this.scripting;
-    const target = pointerTarget(
-      this.stage,
-      t.x,
-      t.y,
-      s.stageViewportWidth || s.stageWidth,
-      s.stageViewportHeight || s.stageHeight,
-      undefined,
-      s.stageViewportX,
-      s.stageViewportY,
-    );
+    const target = this.target(t.x, t.y);
     // The empty stage takes the point's events, but no one is over it, as for the mouse.
     const over = target === this.stage ? null : target;
     // A move first, then the hover, in the mouse's order.

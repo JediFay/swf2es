@@ -309,5 +309,12 @@ export function bindCanvasPointer(
     canvas.removeEventListener("pointerleave", leave);
     page.removeEventListener("pointercancel", cancel);
     canvas.removeEventListener("wheel", wheel);
+
+    // A view can be rebound to the same player after these fingers lift.
+    for (const t of touches.values()) {
+      player.touch?.handle("cancel", t);
+    }
+
+    touches.clear();
   };
 }

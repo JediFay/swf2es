@@ -6,6 +6,7 @@ package
 	import flash.events.Event;
 	import flash.events.MouseEvent;
 	import flash.events.TouchEvent;
+	import flash.events.TransformGestureEvent;
 	import flash.external.ExternalInterface;
 	import flash.system.Capabilities;
 	import flash.system.System;
@@ -86,6 +87,10 @@ package
 				}
 			}
 
+			stage.addEventListener(TransformGestureEvent.GESTURE_ZOOM, function(e:TransformGestureEvent):void
+				{
+					log.push(e.type + " " + nameOf(e.target) + " " + e.phase + " " + e.localX + "," + e.localY + " " + e.scaleX + "," + e.scaleY);
+				});
 			stage.addEventListener(Event.MOUSE_LEAVE, heard);
 			stage.addEventListener(TouchEvent.TOUCH_MOVE, function(e:TouchEvent):void
 				{
