@@ -205,7 +205,7 @@ first player loads:
 
 The packages are ES modules, so serve them with a bundler or an import map
 for `@swf2es/*` (`tests/player/serve.ts` has one), the renderer's
-`@swf2es/player/scene`, `@swf2es/render/webgl`, `@swf2es/render/ramps`
+`@swf2es/player/scene`, `@swf2es/render/cpu`, `@swf2es/render/webgl`, `@swf2es/render/ramps`
 and `@swf2es/context3d/device` among them.
 
 ### Compiled module cache

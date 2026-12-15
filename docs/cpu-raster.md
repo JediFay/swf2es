@@ -43,8 +43,8 @@ in wasm SIMD.
   `applyFilter` kernels, and differ from the GPU's within a stated
   tolerance (section 5).
 - Available without a GPU or a canvas in node and Deno. A WebGL host
-  can also opt into using the CPU for draws whose pixels the script
-  reads back. The default browser and desktop path stays on WebGL.
+  can use the CPU for draws whose pixels the script reads back. Browser
+  and desktop stages use WebGL.
 
 The kernel draws solid fills and lines, per-vertex colour, colour
 transforms, the normal blend, and the 1, 2 and 4 sample grids. It also
@@ -203,7 +203,7 @@ the smallest budget of the streak or of the qualifying reads for a
 fresh key. This discounts a slow first shader compile. Count the area
 at the samples actually taken after fitting the texture limit. Snapshots
 that already need the CPU pixels use the 6 Mi ceiling directly. The
-default GPU path takes no timings.
+forced GPU path takes no timings.
 
 On a Ryzen 9 9950X3D under Chrome for Testing 159.0.8154.6,
 `bench.ts --readback 500` took 5.33 million samples and the script

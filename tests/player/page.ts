@@ -2424,6 +2424,7 @@ async function displayBitmapsSwf(
     fillTessellator: await fillTessellator(),
     bitmapResolution: mode,
   });
+  await view.drawerReady;
   view.quality = player.quality;
   scripting.drawer = view;
   try {

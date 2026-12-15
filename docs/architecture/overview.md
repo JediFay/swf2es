@@ -203,7 +203,8 @@ list. `@swf2es/player/cpu` is a canvas-less `RenderView` over
 `@swf2es/render/cpu` for BitmapData's draws in node. By default a WebGL view
 dynamically imports a companion CPU backend for draws
 likely to be read back. Only these two drawers import the CPU backend.
-Set `drawer: "gpu"` to skip the companion import. The player’s index and workers load neither drawer.
+Set `drawer: "gpu"` to skip the companion import. The player's index and workers
+load neither drawer.
 The stage stays on WebGL. The [rasterizer design](../cpu-raster.md)
 covers the CPU's input, memory limits, optional drawing threads and
 comparison with SwiftShader.
