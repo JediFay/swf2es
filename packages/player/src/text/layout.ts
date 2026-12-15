@@ -112,7 +112,13 @@ function heightOf(field: LayoutField, format: CharFormat): { ascent: number; des
 
   // Flash measures a nonpositive device font at one pixel.
   const deviceSize = Math.max(1, size);
-  const m = deviceMetrics(format.font, deviceSize, format.bold, format.italic);
+  const m = deviceMetrics(
+    format.font,
+    deviceSize,
+    format.bold,
+    format.italic,
+    field.fonts?.deviceFonts,
+  );
   return { ascent: Math.trunc(m.ascent * TWIPS), descent: Math.trunc(m.descent * TWIPS) };
 }
 
@@ -175,7 +181,7 @@ function measure(field: LayoutField, code: number, format: CharFormat, previous:
     return { font, glyph, advance, pen, run: false, kern, ascent, descent, shown: true };
   }
 
-  const m = deviceMetrics(format.font, size, format.bold, format.italic);
+  const m = deviceMetrics(format.font, size, format.bold, format.italic, field.fonts?.deviceFonts);
   const advance = twips(m.advance(String.fromCharCode(code)), size, size) + spacing;
   return {
     font: null,
@@ -257,7 +263,13 @@ export function layoutText(field: LayoutField): TextLayout {
           m.pen = 4 * Math.trunc((m.ascent + m.descent) / 2);
         } else {
           const f = formats[i];
-          const metrics = deviceMetrics(f.font, sizeOf(f), f.bold, f.italic);
+          const metrics = deviceMetrics(
+            f.font,
+            sizeOf(f),
+            f.bold,
+            f.italic,
+            field.fonts?.deviceFonts,
+          );
           m.pen = 4 * Math.round(metrics.averageWidth) * TWIPS;
         }
       }

@@ -865,6 +865,7 @@ export class RenderView implements Drawer {
     this.geometries.endFrame();
     this.parts.endFrame();
     this.textures.endFrame();
+    this.textItems.endDraw();
     this.keeps.endFrame();
   }
 
@@ -1772,6 +1773,10 @@ export class RenderView implements Drawer {
       this.scene.layerEnd(mode, layerRow, this.filterLayers.chainOf(fitted, this.filters));
       if (output) {
         output.undrawnTexts = this.undrawnTexts - undrawnBefore;
+        if (this.textItems.retryMissing(output.undrawnTexts)) {
+          output.keeping = false;
+        }
+
         output.pad = fitted.padding;
         output.solid = fitted.solid;
         this.filterLayers.ranLayer(output, layer);
@@ -2188,8 +2193,8 @@ export class RenderView implements Drawer {
         keep.id,
       );
       if (!this.snapshotting) {
-        k.unkeepable = unkeepable;
         k.undrawnTexts = this.undrawnTexts - before;
+        k.unkeepable = unkeepable || this.textItems.retryMissing(k.undrawnTexts);
       }
     }
 
@@ -2760,6 +2765,7 @@ export class RenderView implements Drawer {
       drawn.length = 0;
       // What the pass named is drawn: none of it is named by a draw to come (usedSinceDrawn).
       this.textures.executed();
+      this.textItems.endDraw();
     }
   }
 

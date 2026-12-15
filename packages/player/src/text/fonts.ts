@@ -1,11 +1,13 @@
 // The fonts a field's text is laid out in (docs/architecture/text.md, "Text"):
-// a SWF's embedded fonts, found by name, and the browser's for a device
-// font, measured on a canvas where there is one.
+// a SWF's embedded fonts, found by name, and the host's for a device font.
 import type { Font } from "@swf2es/format";
+import { canvasFonts, type DeviceFontProvider } from "./device-fonts.js";
 
 /** A SWF's embedded fonts: DefineFont through 3, by name. */
 export class FontSet {
   private readonly byName = new Map<string, Font[]>();
+
+  constructor(readonly deviceFonts?: DeviceFontProvider) {}
 
   add(font: Font): void {
     const fonts = this.byName.get(font.name);
@@ -100,24 +102,30 @@ export interface DeviceMetrics {
   readonly averageWidth: number;
 }
 
-let canvas:
-  | { context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D }
-  | null
-  | undefined;
-
-function context(): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
-  if (canvas === undefined) {
-    canvas = null;
-    if (typeof OffscreenCanvas !== "undefined") {
-      const c = new OffscreenCanvas(1, 1).getContext("2d");
-      canvas = c ? { context: c } : null;
-    } else if (typeof document !== "undefined") {
-      const c = document.createElement("canvas").getContext("2d");
-      canvas = c ? { context: c } : null;
-    }
+/** The browser's canvas, where present. Node needs no substitute global document. */
+export function browserFonts(): DeviceFontProvider | null {
+  if (typeof document === "undefined") {
+    return null;
   }
 
-  return canvas?.context ?? null;
+  return canvasFonts((width, height) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  });
+}
+
+let browserMetrics: DeviceFontProvider | null | undefined;
+function measurer(): DeviceFontProvider | null {
+  if (browserMetrics === undefined) {
+    browserMetrics =
+      typeof OffscreenCanvas === "undefined"
+        ? browserFonts()
+        : canvasFonts((width, height) => new OffscreenCanvas(width, height));
+  }
+
+  return browserMetrics;
 }
 
 /**
@@ -125,8 +133,31 @@ function context(): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
  * four slots. Layout asks for them for every character, mostly of the
  * format it asked for last, which `last` answers before any map.
  */
-const measured = new Map<string, Map<number, (DeviceMetrics | undefined)[]>>();
-const last = { font: "", size: Number.NaN, style: -1, metrics: null as DeviceMetrics | null };
+class Measurements {
+  readonly measured = new Map<string, Map<number, (DeviceMetrics | undefined)[]>>();
+  readonly last = { font: "", size: Number.NaN, style: -1, metrics: null as DeviceMetrics | null };
+  constructor(readonly id: number) {}
+}
+
+const defaults = new Measurements(0);
+const byProvider = new WeakMap<DeviceFontProvider, Measurements>();
+let nextId = 1;
+
+/** Render caches can hold the id without keeping a player or its provider alive. */
+export function measurements(provider?: DeviceFontProvider): Measurements {
+  if (!provider) {
+    return defaults;
+  }
+
+  let m = byProvider.get(provider);
+  if (!m) {
+    m = new Measurements(nextId++);
+    byProvider.set(provider, m);
+  }
+
+  return m;
+}
+
 // Canvas has no average character width. Estimate it with the legacy OpenType
 // OS/2 xAvgCharWidth weights for lowercase Latin letters and a space.
 const AVERAGE_WEIGHTS = [
@@ -143,7 +174,7 @@ export function cssFont(font: string, size: number, bold: boolean, italic: boole
 }
 
 /**
- * A device font's metrics: the browser's, from its canvas, where there is
+ * A device font's metrics: the host's, from its provider, where there is
  * one; else (node) a stand-in, half the size a character, ascent 0.9 and
  * descent 0.2 of it. Flash's system fonts are neither.
  */
@@ -152,7 +183,9 @@ export function deviceMetrics(
   size: number,
   bold: boolean,
   italic: boolean,
+  provider?: DeviceFontProvider,
 ): DeviceMetrics {
+  const { measured, last } = measurements(provider);
   const style = (bold ? 1 : 0) | (italic ? 2 : 0);
   if (last.metrics !== null && last.style === style && last.size === size && last.font === font) {
     return last.metrics;
@@ -172,23 +205,21 @@ export function deviceMetrics(
 
   let metrics = styles[style];
   if (metrics) {
-    remember(font, size, style, metrics);
+    remember(last, font, size, style, metrics);
     return metrics;
   }
 
-  const c = context();
-  if (c) {
-    const css = cssFont(font, size, bold, italic);
+  const c = provider ?? measurer();
+  const css = c && cssFont(font, size, bold, italic);
+  const box = c && css ? c.measureText(css, "Mg", 0) : null;
+  if (c && css && box) {
     const widths = new Map<string, number>();
-    c.font = css;
-    const box = c.measureText("Mg");
     let average: number | undefined;
     metrics = {
       advance: (char) => {
         let w = widths.get(char);
         if (w === undefined) {
-          c.font = css;
-          w = c.measureText(char).width;
+          w = c.measureText(css, char, 0)?.width ?? size / 2;
           // A combining sequence in a TextLine can be an arbitrary
           // string. Keep only the single-character advances across SWFs.
           if (char.length === 1) {
@@ -223,11 +254,17 @@ export function deviceMetrics(
   }
 
   styles[style] = metrics;
-  remember(font, size, style, metrics);
+  remember(last, font, size, style, metrics);
   return metrics;
 }
 
-function remember(font: string, size: number, style: number, metrics: DeviceMetrics): void {
+function remember(
+  last: Measurements["last"],
+  font: string,
+  size: number,
+  style: number,
+  metrics: DeviceMetrics,
+): void {
   last.font = font;
   last.size = size;
   last.style = style;
@@ -240,6 +277,7 @@ function remember(font: string, size: number, style: number, metrics: DeviceMetr
  */
 export interface DeviceItem {
   kind: "device";
+  provider?: DeviceFontProvider;
   /** Resolved by the Text Engine for mixed-direction lines. */
   rtl?: boolean;
   text: string;

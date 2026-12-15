@@ -44,6 +44,13 @@ or `null` on an unsupported command or a refusal. A frame missing
 device text sets `missingDeviceText`. Use `{ scale: 0.5 }` for a
 thumbnail or `{ transparent: true }` to omit the background colour.
 
+For device fonts in node, pass `deviceFonts` when you construct
+`Scripting` or `Avm1`. One `DeviceFontProvider` measures and draws the
+text. For example, use `canvasFonts(createCanvas)` with `canvasFonts`
+from `@swf2es/player` and `createCanvas` from your own installation of
+`@napi-rs/canvas`. The browser uses its canvas by default. Embedded
+fonts need no provider.
+
 A WebGL view defaults to `drawer: "auto"` and can use the CPU for
 bitmap draws followed by pixel reads. Set `drawer: "gpu"` to force
 WebGL for bitmap draws. That view's stage always uses WebGL.

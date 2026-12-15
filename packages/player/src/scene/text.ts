@@ -470,7 +470,8 @@ function deviceRun(
   const f = first.format;
   // As layout sizes it: a size below nothing is none.
   const size = Math.max(0, f.size);
-  const metrics = deviceMetrics(f.font, size, f.bold, f.italic);
+  const provider = o.fonts?.deviceFonts;
+  const metrics = deviceMetrics(f.font, size, f.bold, f.italic, provider);
   let text = made?.text;
   let pens = made?.pens;
   if (text === undefined || pens === undefined) {
@@ -488,6 +489,7 @@ function deviceRun(
 
   const item: DeviceItem = {
     kind: "device",
+    provider,
     text,
     family: f.font,
     size,

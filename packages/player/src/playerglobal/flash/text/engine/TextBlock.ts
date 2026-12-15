@@ -281,7 +281,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       }
 
       this.$hasMirrors ??= hasMirrors(s, this.$content);
-      const data = compose(this, begin, width, offset, fit);
+      const data = compose(this, begin, width, offset, fit, s.deviceFonts);
       switch (data) {
         case "unformatted":
           reportUnformatted(s);

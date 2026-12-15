@@ -105,7 +105,7 @@ export function fontDescriptionNatives(s: Scripting): avm2.Natives {
     }
 
     // A missing face resolves to the same fallback metrics on every sample.
-    const font = deviceMetrics(fontName, 48, bold, italic);
+    const font = deviceMetrics(fontName, 48, bold, italic, s.deviceFonts);
     const sample = ["M", "W", "i", "1", "@"];
     if (s.platform.os === "Linux") {
       const substitutes: Record<string, string> = {
@@ -115,14 +115,14 @@ export function fontDescriptionNatives(s: Scripting): avm2.Natives {
       };
       const substitute = substitutes[fontName.toLowerCase()];
       if (substitute) {
-        const mapped = deviceMetrics(substitute, 48, bold, italic);
+        const mapped = deviceMetrics(substitute, 48, bold, italic, s.deviceFonts);
         if (sample.every((char) => font.advance(char) === mapped.advance(char))) {
           return false;
         }
       }
     }
 
-    const fallback = deviceMetrics("__swf2es_missing_font__", 48, bold, italic);
+    const fallback = deviceMetrics("__swf2es_missing_font__", 48, bold, italic, s.deviceFonts);
     return sample.some((char) => font.advance(char) !== fallback.advance(char));
   };
 

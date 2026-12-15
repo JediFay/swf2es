@@ -8,9 +8,11 @@
 // the frame clock (realTime null), which nothing ticks once it is done,
 // and process.exit ends the worker threads left.
 //
-//   node tests/player/node.ts [--threads N] [case...]   check the cases, or those named
+//   node tests/player/node.ts [--threads N] [--canvas MODULE] [case...]
+// With a host's canvas module, check the device-ink traces too.
 import { readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
@@ -18,6 +20,7 @@ import { readSwf } from "@swf2es/format";
 import {
   Avm1,
   airLibrary,
+  canvasFonts,
   type FetchHost,
   Player,
   responseBytes,
@@ -50,6 +53,19 @@ import {
 } from "./play.ts";
 import { contentType } from "./serve.ts";
 
+// --threads N shares every draw with N threads besides the case's own, however small.
+const { values, positionals: names } = parseArgs({
+  options: { threads: { type: "string" }, canvas: { type: "string" } },
+  allowPositionals: true,
+});
+const threads = Number(values.threads ?? 0);
+if (!Number.isInteger(threads) || threads < 0) {
+  throw new Error(`--threads takes a count of threads, not ${values.threads}`);
+}
+
+const deviceFonts = values.canvas
+  ? canvasFonts((await import(values.canvas)).createCanvas)
+  : undefined;
 const SOUND =
   "waits for a sound's end: node has no audio host (browserAudioHost needs AudioContext), so the sound never ends";
 
@@ -57,12 +73,13 @@ const DEVICE_TEXT = "reads the ink of TextLine's device glyphs, which need a can
 
 /** The traced cases node does not play as Chrome does, each with why. */
 const NOT_IN_NODE: Record<string, string> = {
-  "text-direction": DEVICE_TEXT,
-  "text-line": DEVICE_TEXT,
-  "text-line-reuse": DEVICE_TEXT,
-  "text-spacing": DEVICE_TEXT,
   "avm1-sound-lockroot": SOUND,
 };
+if (!deviceFonts) {
+  for (const name of ["text-direction", "text-line", "text-line-reuse", "text-spacing"]) {
+    NOT_IN_NODE[name] = DEVICE_TEXT;
+  }
+}
 
 /** Frames that must report an unsupported command. Check the other frames of each case. */
 const UNSUPPORTED: Record<string, number[]> = {
@@ -104,7 +121,7 @@ function capture(job: CaseJob, player: Player, drawer: CpuDrawer, frame: number)
   }
 
   // These two frames have device glyphs without ink. Their pixels still have to match.
-  const noGlyphs = job.name === "filter-menu" && (frame === 3 || frame === 4);
+  const noGlyphs = !deviceFonts && job.name === "filter-menu" && (frame === 3 || frame === 4);
   if (image.missingDeviceText !== noGlyphs || drawer.unsupported !== before + Number(noGlyphs)) {
     throw new Error(`frame ${frame}: unexpected device text count`);
   }
@@ -140,16 +157,6 @@ if (!("gc" in globalThis)) {
   setFlagsFromString("--expose-gc");
   Object.assign(globalThis, { gc: runInNewContext("gc") });
 }
-
-// --threads N shares every draw with N threads besides the case's own, however small.
-const args = process.argv.slice(2);
-const threadsAt = args.indexOf("--threads");
-const threads = threadsAt < 0 ? 0 : Number(args[threadsAt + 1]);
-if (!Number.isInteger(threads) || threads < 0) {
-  throw new Error(`--threads takes a count of threads, not ${args[threadsAt + 1]}`);
-}
-
-const names = threadsAt < 0 ? args : args.filter((_, i) => i !== threadsAt && i !== threadsAt + 1);
 
 for (const name of [...Object.keys(NOT_IN_NODE), ...Object.keys(UNSUPPORTED), ...names]) {
   const c = cases.find((c) => c.name === name);
@@ -259,6 +266,7 @@ async function play(job: CaseJob, trace: string[], playing: Playing): Promise<st
           collections,
         ),
         air: job.air,
+        deviceFonts,
         apiVersion: job.apiVersion,
         swfVersion: swf.header.version,
         realTime: null,
@@ -274,6 +282,7 @@ async function play(job: CaseJob, trace: string[], playing: Playing): Promise<st
       avm1Codegen ??= createCodegen(codegenWasm);
       avm1 = new Avm1(await avm1Codegen, {
         ...avm1Options(job.swf, trace, uncaught, fileName),
+        deviceFonts,
         fetch: caseFetch(job),
         socket: silentSockets,
         navigate: null,

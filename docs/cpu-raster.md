@@ -68,9 +68,8 @@ Never, or only when asked for:
 - The stage's display-resolution textures (`DisplayBitmaps`, #1187): they
   are the WebGL view's own, drawn by `drawTexels`, and stay on the GPU
   whichever drawer drew the store.
-- Device text in node, which has no canvas to rasterize it
-  (`scene/device-glyphs.ts` makes one with `document`): not drawn, and
-  counted as unsupported; a host hook may supply glyph rasters later.
+- Discovering and drawing system fonts in node without a host. An
+  optional `DeviceFontProvider` can supply both metrics and pixels.
 
 ## 2. Where it plugs in
 
@@ -700,7 +699,21 @@ position and finds the signed distance to the outline at the centre of
 that Flash pixel, as `glyphsFragment` does. Multiplying the inverse matrix
 by a single reciprocal matters. Dividing each of its entries separately
 can pick the other edge at a corner and change the stretch there. Device
-text uses a canvas in the browser and is left out in node.
+text uses the browser's canvas by default. In node a host can pass
+`deviceFonts` to `playInNode` or to the VM at startup. The provider
+supplies the same metrics to fields and TextLines and the same ink
+to bitmap and stage draws. Its glyphs and runs use the existing
+texture path, including when threads draw the bands. Without the
+provider the drawer reports missing ink and draws the rest.
+
+Sharing a drawer between 768 consecutive movies with fresh canvas
+providers held the glyph page at 1 MiB, down from 16 MiB. All 768
+captures matched a fresh drawer. Two had differed when old cells
+forced a field to fall back to a whole run. In a separate test of
+3,600 standalone snapshots with distinct labels, the run cache
+peaked at 513 entries with either one provider or a new one per
+snapshot, for both glyphs and shaped runs. Before the sweep counted
+these draws the registry retained 3,600 geometries or textures.
 
 **A path rasterizer, as an alternative for fills.** `validate.zig` already
 finds each scanline's crossings and decides coverage under even-odd and
@@ -1299,6 +1312,10 @@ clamped bias cases on both sides of the target.
    `references/<case>/`. The browser and node share `frameMismatch`
    and the same tolerances. An unsupported frame must report the
    missing command, and other captures of the same case still run.
+   With `--canvas MODULE` the runner takes `createCanvas` from that
+   module and also checks the four traces that read device ink.
+   With an external installation of `@napi-rs/canvas` 1.2.1, all
+   four matched with and without three raster threads.
 4. **Fuzzing:** a new `tests/fuzz/raster.ts` after `tests/fuzz/tessellate.ts`:
    random triangles, slivers, shared edges, huge and non-finite positions,
    against an independent point-in-triangle reference in TypeScript. Each
@@ -1797,8 +1814,9 @@ Decided on 2026-12-05:
 5. **Textures: one shared `Paints` pixel source,** not separate registries
    for the CPU backend: a second registry would mean a second set of
    tessellations and uploads for the same art.
-6. **Device text in node: not drawn,** with a host hook for glyph rasters
-   later; no new dependency.
+6. **Device text in node.** An optional host supplies both measurements
+   and pixels. Applications choose their font library. The player adds
+   no dependency and reports missing text when no provider is available.
 7. **Memory.** The CPU backend runs in a wasm instance of its own,
    with its own 128 MiB ceiling apart from the tessellators'.
    `drawAlone` halves n only to fit the texture limit. At memory

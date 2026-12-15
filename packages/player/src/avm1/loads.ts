@@ -27,6 +27,7 @@ import {
 import type { FetchResult } from "../hosts.js";
 import { warmAudioFor } from "../media/sounds.js";
 import type { Pieces } from "../pieces.js";
+import type { DeviceFontProvider } from "../text/device-fonts.js";
 import type { Avm1 } from "./avm1.js";
 import { formRequest } from "./globals/LoadVars.js";
 import type { Gathered } from "./imports.js";
@@ -48,7 +49,11 @@ type Arrival =
   | { type: "unknown"; status: number };
 
 /** What `result`'s bytes are, read and decoded as far as a frame needs them. */
-async function arrive(result: FetchResult, decode: ImageDecode | null): Promise<Arrival> {
+async function arrive(
+  result: FetchResult,
+  decode: ImageDecode | null,
+  deviceFonts?: DeviceFontProvider,
+): Promise<Arrival> {
   const bytes = result.bytes;
   const status = result.status;
   if (bytes === null) {
@@ -70,7 +75,7 @@ async function arrive(result: FetchResult, decode: ImageDecode | null): Promise<
   let library: Library;
   try {
     swf = readSwf(bytes);
-    library = readLibrary(swf);
+    library = readLibrary(swf, deviceFonts);
   } catch {
     return { type: "unknown", status };
   }
@@ -243,7 +248,7 @@ export class MovieLoads {
           load.url = result.url;
         }
 
-        const a = await arrive(result, this.decodeImage);
+        const a = await arrive(result, this.decodeImage, this.movie.deviceFonts);
         if (a.type !== "swf") {
           return a;
         }

@@ -66,7 +66,7 @@ export interface PlaneState {
   rect: PixelRect | null;
   scrolled: boolean;
   filters: readonly FilterRecord[];
-  /** Whether its pass placed a 3D object or an outside mask, which move as all above does. */
+  /** Whether its pass placed a 3D object or outside mask, or lacked room for text. */
   unkeepable: boolean;
   /** Device text missing from the bitmap, still missing when it is reused. */
   undrawnTexts: number;
