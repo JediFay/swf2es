@@ -3034,7 +3034,7 @@ check(
   async (evaluate, send) => {
     // A touch screen the page has from here on: the players made before it saw none.
     await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-    const [left, top, touchAction] = await call<[number, number, string]>(
+    const [left, top, touchAction, tapHighlight] = await call<[number, number, string, string]>(
       evaluate,
       "touchPlayer()",
     );
@@ -3047,6 +3047,7 @@ check(
 
     // The page does not scroll or zoom under the SWF, which takes every touch as Flash's plug-in did.
     assert.equal(touchAction, "none");
+    assert.equal(tapHighlight, "rgba(0, 0, 0, 0)");
     assert.deepEqual(await call(evaluate, `touchCall("touchState")`), [
       true,
       5,
