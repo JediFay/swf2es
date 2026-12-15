@@ -1095,9 +1095,15 @@ Keep that extra pixel in the logical box for sampling, wrapping and
 clamping. WebGL rounds each texture side up to a multiple of 16 through
 128, then 128. The extra pixel reads clear in the unused margin or
 repeats the last texel where the layer fills the texture. Only the
-part inside the layer is written. All 105 unpadded probes in
+part inside the layer is written. The original 105 unpadded probes in
 `raster-filters.ts` matched both SwiftShader and a Radeon RX 7900 XTX
 at one, two and four samples a side.
+
+For displacement in wrap mode, a tap exactly one period away must read
+the first texel. On integrated Radeon graphics, `mod` could return the
+period itself, reading a clear texel outside the box. Mapping that
+endpoint to zero made all 144 expanded probes match on SwiftShader
+and the integrated Radeon, including 12- and 13-texel periods.
 
 When the object itself misses the destination, the layer's padding
 can still reach it. The two insets can then leave a box of zero or
