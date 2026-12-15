@@ -469,6 +469,11 @@ const Transform = struct {
         };
     }
 
+    fn plain(t: *const Transform) bool {
+        return @reduce(.And, t.mul == @as(F4, @splat(1))) and
+            @reduce(.And, t.add == @as(F4, @splat(0)));
+    }
+
     /// The fragment shader on a straight colour: transformed, clamped, premultiplied.
     inline fn shade(t: *const Transform, color: F4) F4 {
         const c = clamp01(color * t.mul + t.add);
@@ -805,6 +810,10 @@ const Sampler = struct {
         }
     }
 
+    inline fn nearest(u: f32, size: i32, wrap: Wrap) u32 {
+        return (turn(u, wrap) * @as(u32, @intCast(size))) >> 16;
+    }
+
     /// The two texels about coordinate `u` of `size`, and the second's weight.
     fn about(u: f32, size: i32, wrap: Wrap) struct { i32, i32, f32 } {
         var c = u;
@@ -854,8 +863,8 @@ const Sampler = struct {
         const u = tx / s.fw;
         const v = ty / s.fh;
         if (!s.smooth) {
-            const x = (turn(u, s.wrap) * @as(u32, @intCast(s.width))) >> 16;
-            const y = (turn(v, s.wrap) * @as(u32, @intCast(s.height))) >> 16;
+            const x = nearest(u, s.width, s.wrap);
+            const y = nearest(v, s.height, s.wrap);
             return s.texel(@intCast(x), @intCast(y)) * @as(F4, @splat(inv_ff00));
         }
 
@@ -1921,6 +1930,118 @@ fn texturedRows(comptime smooth: bool, comptime radial: bool, e: *const Textured
     }
 }
 
+/// Two channels times k / 255, rounded. Each product plus its rounding
+/// bias and high byte fits in 16 bits, so the two lanes stay separate.
+inline fn scalePair(d: u32, k: u32) u32 {
+    const mask = 0x00ff00ff;
+    const p = (d & mask) * k + 0x00800080;
+    return ((p + ((p >> 8) & mask)) >> 8) & mask;
+}
+
+/// True for a fully opaque span. Only then can another row use its result
+/// over a different background. Texels are RGBA, the band holds ARGB words.
+fn nearestSpan(src_row: [*]const u8, dest: []u32, columns: []const u16) bool {
+    var common: u32 = 0xffffffff;
+    for (dest, columns) |*d, x| {
+        const word = std.mem.readInt(u32, src_row[@as(usize, x) * 4 ..][0..4], .little);
+        const a = word >> 24;
+        common &= word;
+        if (a == 255) {
+            d.* = (word & 0xff00ff00) | ((word & 0xff) << 16) | ((word >> 16) & 0xff);
+        } else if (a != 0) {
+            // Straightening and clamping then premultiplying gives min(c, a).
+            // d * (255 - a) / 255 is at least 1/510 away from a half,
+            // more than the shader's f32 roundoff.
+            const red = @min(word & 255, a);
+            const green = @min((word >> 8) & 255, a);
+            const blue = @min((word >> 16) & 255, a);
+            const src = (a << 24) | (red << 16) | (green << 8) | blue;
+            const inv = 255 - a;
+            d.* = src + (scalePair(d.*, inv) | (scalePair(d.* >> 8, inv) << 8));
+        }
+    }
+    return common >> 24 == 255;
+}
+
+/// For independent axes compute the source x once per column and y once
+/// per row of a strip. Even the widest band uses just 2 KiB of stack.
+fn nearestFlat(e: *const Textured, band: *Band, from: i32, to: i32) void {
+    const s = &e.sampler;
+    const strip_width = 1024;
+    var columns: [strip_width]u16 = undefined;
+    const top: usize = @intCast(from - band.top);
+    const bottom: usize = @intCast(to - band.top);
+    var min_x: i32 = band.hi;
+    var max_x: i32 = band.lo;
+    for (band.left[top..bottom], band.right[top..bottom]) |left, right| {
+        if (right <= left) continue;
+        min_x = @min(min_x, left);
+        max_x = @max(max_x, right);
+    }
+    while (min_x < max_x) : (min_x += strip_width) {
+        const end_x = @min(max_x, min_x + strip_width);
+        const coords = columns[0..@intCast(end_x - min_x)];
+        for (coords, 0..) |*column, k| {
+            const xf = @as(f32, @floatFromInt(min_x + @as(i32, @intCast(k)))) - e.planes.x0;
+            const tx = xf * e.ta[0] + e.tc[0];
+            column.* = @intCast(Sampler.nearest(tx / s.fw, s.width, s.wrap));
+        }
+        var previous: ?u32 = null;
+        var left: i32 = 0;
+        var right: i32 = 0;
+        var y = from;
+        while (y < to) : (y += 1) {
+            const at: usize = @intCast(y - band.top);
+            const l = @max(min_x, band.left[at]);
+            const r = @min(end_x, band.right[at]);
+            if (l >= r) {
+                previous = null;
+                continue;
+            }
+            const yf = @as(f32, @floatFromInt(y)) - e.planes.y0;
+            const ty = e.tc[1] + yf * e.tb[1];
+            const tile_y = Sampler.nearest(ty / s.fh, s.height, s.wrap);
+            const row = s.texels[tile_y * @as(u32, @intCast(s.width)) * 4 ..];
+            const cols = coords[@intCast(l - min_x)..@intCast(r - min_x)];
+            const dest = band.row(y)[@intCast(l + band.x)..@intCast(r + band.x)];
+            const a = @max(l, left);
+            const b = @min(r, right);
+            const all_opaque = if (previous == tile_y and a < b) overlap: {
+                const first: usize = @intCast(a - l);
+                const end: usize = @intCast(b - l);
+                @memcpy(dest[first..end], band.row(y - 1)[@intCast(a + band.x)..@intCast(b + band.x)]);
+                // A widening triangle can add samples on both sides.
+                const before = first == 0 or nearestSpan(row, dest[0..first], cols[0..first]);
+                const after = end == dest.len or nearestSpan(row, dest[end..], cols[end..]);
+                break :overlap before and after;
+            } else nearestSpan(row, dest, cols);
+            left = l;
+            right = r;
+            previous = if (all_opaque) tile_y else null;
+        }
+    }
+}
+
+fn tryNearest(v: *const Viewport, t: *const Target, scene: *const Scene, band: *Band, poly: *const Poly, fill: *const Fill) bool {
+    const from = @max(poly.y_min, band.top);
+    const to = @min(poly.y_max, band.bottom);
+    if (from >= to) return true;
+
+    const colors: [3]u32 = @splat(0xffffffff);
+    inline for (0..3) |c| {
+        if (fill.colors[fill.indices[poly.tri + c]] != 0xffffffff) return false;
+    }
+    const transform = Transform.of(fill.row);
+    if (!transform.plain()) return false;
+    // Test the actual interpolants. A tiny cross term can change the
+    // nearest texel. White vertices give the colour planes w's slopes.
+    const e = @call(.never_inline, Textured.of, .{ v, t, fill, poly, colors, transform, &fill.texture.? });
+    if (e.ta[1] != 0 or e.tb[0] != 0 or e.planes.wa != 0 or e.planes.wb != 0) return false;
+    spans(v, scene, band, poly, from, to);
+    @call(.never_inline, nearestFlat, .{ &e, band, from, to });
+    return true;
+}
+
 /// A textured fill's polygon within the band, its samples shaded four rows at a time (Poly.lanes).
 fn fillRows(v: *const Viewport, into: *const Target, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly) void {
     const from = @max(poly.y_min, band.top);
@@ -2042,8 +2163,7 @@ fn meshRows(comptime plane: bool, first: Exact, t: *const Target, band: *Band, f
     const sampler = Sampler.of(&fill.texture.?, if (plane) SMOOTH else fill.flags);
     // Multiplication by the reciprocal is exact on the usual sample grids.
     const inverse_pixel = if (t.pixel == 4 or t.pixel == 2 or t.pixel == 1) 1 / t.pixel else 0;
-    const plain = @reduce(.And, first.transform.mul == @as(F4, @splat(1))) and
-        @reduce(.And, first.transform.add == @as(F4, @splat(0)));
+    const plain = first.transform.plain();
     const centred = plane and t.pixel == 1 and t.stage[0] == @floor(t.stage[0]) and t.stage[1] == @floor(t.stage[1]);
     var top = first;
     var bottom = top;
@@ -2849,6 +2969,9 @@ inline fn drawPoly(v: *const Viewport, t: *const Target, scene: *const Scene, fi
     } else if (fill.blend != null) {
         @call(.never_inline, blendPoly, .{ v, t, scene, fills, band, poly });
     } else if (poly.lanes and !exact_only) {
+        // Keep this case out of fillRows so its smoothed loops compile as before.
+        if (fill.flags & (SMOOTH | RADIAL) == 0 and fill.row[1] == 0 and fill.row[2] == 0 and
+            @call(.never_inline, tryNearest, .{ v, t, scene, band, poly, fill })) return;
         // Apart from fillPoly, whose loops of one colour then compile as they did alone: beside
         // the lanes, bench.ts --readback's opaque fills drew 6% slower.
         @call(.never_inline, fillRows, .{ v, t, scene, fills, band, poly });
@@ -3861,6 +3984,60 @@ fn entriesOf(comptime n: usize, out: *const [n]u32) [n]u32 {
     var read: [n]u32 = undefined;
     for (out, &read) |pixel, *entry| entry.* = if (pixel >> 24 == 0xff) (pixel >> 16) & 0xff else 999;
     return read;
+}
+
+test "a pair of channels scales independently to the nearest 255th" {
+    for (0..256) |i| {
+        const x: u32 = @intCast(i);
+        const y = 255 - x;
+        for (0..256) |j| {
+            const k: u32 = @intCast(j);
+            const lo = (x * k + 127) / 255;
+            const hi = (y * k + 127) / 255;
+            try testing.expectEqual(lo | (hi << 16), scalePair(x | (y << 16), k));
+        }
+    }
+}
+
+test "nearest strips reuse only opaque samples as a triangle widens over a changing background" {
+    const w = 2051;
+    const h = 16;
+    const actual = try testing.allocator.alloc(u32, w * h);
+    defer testing.allocator.free(actual);
+    const expected = try testing.allocator.alloc(u32, w * h);
+    defer testing.allocator.free(expected);
+    const rect = rectangle(0, 0, w, h);
+    const background: Fill = .{
+        .positions = &rect,
+        .colors = &.{ 0xff1562af, 0xff1562af, 0x40376118, 0x40376118 },
+        .indices = &quad,
+        .row = &identity,
+    };
+    // The same texel row spans the whole triangle. Its centre is opaque,
+    // then both edges reach translucent, clear and overbright texels.
+    const bytes = [_]u8{
+        19, 88, 17, 0,   78, 4, 97, 254, 1,   120, 63, 128, 22, 234, 99, 255,
+        61, 93, 1,  255, 0,  3, 5,  1,   255, 2,   10, 64,  87, 0,   23, 255,
+    };
+    for ([_]u32{ 1, 4 }) |n| {
+        for ([_]u32{ 0, REPEAT, MIRROR }) |wrap| {
+            const triangle: Fill = .{
+                .positions = &.{ 0, 16, 1024, 0, 2048, 16 },
+                .colors = white4[0..3],
+                .indices = &.{ 0, 1, 2 },
+                .row = &identity,
+                .flags = wrap,
+                .texels = &.{ 12, 1, 4, 0, -4, 1 },
+                .texture = .{ .texels = &bytes, .width = 8, .height = 1 },
+            };
+            const fills = [_]Fill{ background, triangle };
+            var t = target(w, h, n);
+            try draw(testing.allocator, &t, &fills, actual, band_samples_alone);
+            t.flags = EXACT;
+            try draw(testing.allocator, &t, &fills, expected, band_samples);
+            try testing.expectEqualSlices(u32, expected, actual);
+        }
+    }
 }
 
 test "textured fills draw four rows at a time as one sample at a time" {

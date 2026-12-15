@@ -30,6 +30,8 @@ const names = [
   "clear",
   "solid",
   "solid2",
+  "nearest",
+  "nearestAlpha",
   "varied",
   "varied2",
   "filtered",
@@ -126,6 +128,27 @@ async function measure(dir: string | null): Promise<Result[]> {
           }
           m.tx = 0;
           view.destroy();
+        } else if (name === "nearest" || name === "nearestAlpha") {
+          // A moving window wide enough to cross several strips. At four
+          // samples a side only the opaque bitmap can reuse a previous row.
+          const cpu = cpuDrawer();
+          const store = new BitmapStore(1288, 64, true, 0);
+          const pixels = store.pixels;
+          const alpha = name === "nearestAlpha" ? 0x80000000 : 0xff000000;
+          for (let i = 0; i < pixels.length; i++) {
+            pixels[i] = alpha | (Math.imul(i, 0x369daf) & 0x7f7f7f);
+          }
+          store.changed();
+          const source = new BitmapObject(store);
+          const move = { ...m };
+          measure(name, 4, i => {
+            move.tx = -i;
+            return cpu.snapshot(source, move, 1280, 64, 4);
+          });
+          if (cpu.unsupported || cpu.refused) {
+            throw new Error("bitmap draw refused");
+          }
+          cpu.destroy();
         } else if (name === "varied" || name === "varied2") {
           // A control for the 4 by 4 resolve. A smoothed bitmap sample
           // generally differs from all its neighbours.
