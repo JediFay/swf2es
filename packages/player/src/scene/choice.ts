@@ -4,6 +4,7 @@
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import { BitmapOutput } from "../bitmap/output.js";
 import type { DisplayObject } from "../display/displayobject.js";
+import type { Paints } from "./paints.js";
 
 // See docs/benchmarks.md. A pair of reads then a run of uploads kept
 // choosing the wrong backend for both halves at 2 and 8.
@@ -127,6 +128,7 @@ export class DrawChoice {
   private readonly sources: BitmapStore[] = [];
   private walking = false;
   private usedCpu = false;
+  private gpuSource = false;
 
   /** Counts for the player tests and bench.ts. */
   cpu = 0;
@@ -137,7 +139,7 @@ export class DrawChoice {
   fallbacks = 0;
 
   /** A snapshot already needs its pixels on the CPU. Only plain draws leave them on the GPU. */
-  prefers(o: DisplayObject, store: BitmapStore | null, samples: number): boolean {
+  prefers(o: DisplayObject, store: BitmapStore | null, samples: number, paints?: Paints): boolean {
     if (!store) {
       const trial = this.snapshots.get(o);
       return samples <= SAMPLE_BUDGET && (!trial?.similar(samples) || trial.prefersCpu());
@@ -167,7 +169,18 @@ export class DrawChoice {
       mode.trial = undefined;
     }
 
-    const eligible = mode.cpu && samples <= mode.budget;
+    // A cold key can avoid uploading an entire recently edited CPU bitmap
+    // for a small draw. Recheck the destination each time. A key that
+    // switched to WebGL still needs ordinary readback evidence to return.
+    const eligible =
+      (mode.cpu && samples <= mode.budget) ||
+      ((mode.last === 0 || mode.cpu) &&
+        !this.gpuSource &&
+        samples <= 4096 &&
+        store.width * store.height >= 1024 * 1024 &&
+        store.version > 0 &&
+        store.lastRead >= store.version - 1 &&
+        paints?.needsPixelUpload(store) === true);
     mode.testing = !!(
       eligible &&
       mode.trial?.similar(samples, store.width * store.height) &&
@@ -294,6 +307,11 @@ export class DrawChoice {
 
   /** A store taken for a texture. A bitmap draw may still take it on the CPU. */
   source(store: BitmapStore): void {
+    // A clipped stamp can still need every pixel of a GPU-only source on
+    // the CPU. Keep such draws on the ordinary readback policy.
+    if (this.walking && store.newerOnGpu) {
+      this.gpuSource = true;
+    }
     const write = this.writes.get(store);
     if (write?.version === store.version) {
       if (this.walking) {
@@ -317,6 +335,7 @@ export class DrawChoice {
   begin(): void {
     this.walking = true;
     this.usedCpu = false;
+    this.gpuSource = false;
   }
 
   drawnOnCpu(): void {
