@@ -2138,12 +2138,15 @@ export class RenderView implements Drawer {
     // Let go of on the first frame it is not drawn: one not drawn on the frame before is drawn
     // anew, and a timeline makes 3D objects anew as it plays. BitmapData.draw's apart, in its
     // colour and at its quality, which the stage's bitmap must not take.
-    const keeps = this.snapshotting ? this.planes.drawnBitmaps : this.planes.keptBitmaps;
-    let keep = keeps.get(o);
+    let keep = this.snapshotting ? undefined : this.planes.keptBitmaps.get(o);
     const alive = keep !== undefined && this.keeps.alive(keep);
     if (!keep || !alive) {
       keep = this.keeps.add(0);
-      keeps.set(o, keep);
+      if (this.snapshotting) {
+        this.planes.drawnBitmaps.push(keep.id);
+      } else {
+        this.planes.keptBitmaps.set(o, keep);
+      }
     }
 
     this.keeps.use(keep.id);
@@ -2169,8 +2172,11 @@ export class RenderView implements Drawer {
       k.width === width &&
       k.height === height &&
       (full ? k.colored && sameColor(k.color, full) : !k.colored);
-    if (!same) {
-      k.unkeepable = this.drawPlaneContent(
+    if (same) {
+      this.keptUndrawn += k.undrawnTexts;
+    } else {
+      const before = this.undrawnTexts;
+      const unkeepable = this.drawPlaneContent(
         o,
         full,
         left,
@@ -2181,6 +2187,10 @@ export class RenderView implements Drawer {
         height,
         keep.id,
       );
+      if (!this.snapshotting) {
+        k.unkeepable = unkeepable;
+        k.undrawnTexts = this.undrawnTexts - before;
+      }
     }
 
     if (!this.snapshotting) {
@@ -2236,6 +2246,7 @@ export class RenderView implements Drawer {
       resolution: 1,
       pixel: samples,
       filterPixel: 1,
+      planeUnits: samples * texels,
     };
     this.scene = pass.scene;
     this.rows = pass.rows;
@@ -2244,7 +2255,7 @@ export class RenderView implements Drawer {
     this.target = target;
     this.scale = samples;
     // Filters at the bitmap's units of the object's pixels, which a large object has fewer of.
-    this.filterUnits = samples * texels;
+    this.filterUnits = target.planeUnits;
     this.resolution = 1;
     this.screenScale = 1;
     this.drawRoot = o;
@@ -2272,6 +2283,8 @@ export class RenderView implements Drawer {
       this.walk(o, full, false);
       measureLayers(this.scene, this.rows, this.geometries, target);
       plan(this.scene, 0, this.commands);
+      // This pass runs before the outer frame uploads its outlines.
+      this.uploadOutlines();
       this.backend.drawPlane(
         keep,
         this.commands,
@@ -2738,6 +2751,13 @@ export class RenderView implements Drawer {
       this.paints.choice?.end();
       allowResets(true);
       this.restorePass(stage);
+      // Even if there is no stage frame between two draws, the next
+      // draw must have room for a different set of projected objects.
+      const drawn = this.planes.drawnBitmaps;
+      for (let i = 0; i < drawn.length; i++) {
+        this.keeps.remove(drawn[i]);
+      }
+      drawn.length = 0;
       // What the pass named is drawn: none of it is named by a draw to come (usedSinceDrawn).
       this.textures.executed();
     }

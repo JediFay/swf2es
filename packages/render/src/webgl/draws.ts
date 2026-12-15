@@ -227,6 +227,8 @@ export class Draws {
   /** The row and mode (REPEAT, SMOOTH) the mesh program was told last, -1 for none. */
   private meshRow = -1;
   private meshMode = -1;
+  private meshWidth = 0;
+  private meshHeight = 0;
   /**
    * Advanced text's program (GeometryData.glyphs), where it takes its row, view, Flash's
    * pixels a stage pixel and its text's slot in the glyph tables (GlyphTables), and the row
@@ -1153,12 +1155,8 @@ export class Draws {
   private drawMesh(scene: SceneList, i: number, place: Place): boolean {
     const id = scene.texture[i];
     const plane = (scene.sampler[i] & PLANE) !== 0;
-    const texture =
-      id < 0
-        ? null
-        : plane
-          ? (this.pool.keptLayer(id)?.texture ?? null)
-          : (this.gpu.textures[id] ?? null);
+    const layer = plane && id >= 0 ? this.pool.keptLayer(id) : null;
+    const texture = id < 0 ? null : plane ? layer?.texture : this.gpu.textures[id];
     if (!texture) {
       return false;
     }
@@ -1181,20 +1179,23 @@ export class Draws {
     }
 
     const mode = scene.sampler[i] & (REPEAT | SMOOTH | PLANE);
-    if (mode !== this.meshMode) {
+    const width = layer?.width ?? 0;
+    const height = layer?.height ?? 0;
+    if (mode !== this.meshMode || width !== this.meshWidth || height !== this.meshHeight) {
       this.meshMode = mode;
+      this.meshWidth = width;
+      this.meshHeight = height;
       gl.uniform3i(
         this.meshModeLocation,
-        mode & REPEAT ? 1 : 0,
-        mode & SMOOTH ? 1 : 0,
-        mode & PLANE ? 1 : 0,
+        layer ? width : mode & REPEAT ? 1 : 0,
+        layer ? height : mode & SMOOTH ? 1 : 0,
+        plane ? 1 : 0,
       );
     }
 
     state.bindTexture(TEXTURE_UNIT, texture);
-    // A plane's bitmap smoothed; a mesh's read texel by texel, but through a sampler without
-    // mipmaps, as a texture with none needs.
-    state.bindSampler(TEXTURE_UNIT, this.gpu.sampler(plane ? SMOOTH | CLAMP : CLAMP));
+    // Both paths fetch individual texels, through a sampler without mipmaps.
+    state.bindSampler(TEXTURE_UNIT, this.gpu.sampler(CLAMP));
     gl.drawElements(gl.TRIANGLES, place.indices, gl.UNSIGNED_INT, place.indexStart * 4);
     return true;
   }

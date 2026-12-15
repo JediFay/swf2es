@@ -12,6 +12,7 @@ import {
   RASTER_GL_MULTIPLY,
   RASTER_GL_OFF,
   RASTER_GL_OVER,
+  RASTER_MESH,
   RASTER_MIRROR,
   RASTER_RADIAL,
   RASTER_REPEAT,
@@ -50,7 +51,7 @@ function rectangle(x0: number, y0: number, x1: number, y1: number) {
 interface Drawn {
   positions: Float32Array;
   indices: Uint32Array;
-  colors?: Uint32Array;
+  colors?: Uint32Array | Float32Array;
   row?: Float32Array;
   flags?: number;
   texels?: Float32Array;
@@ -110,6 +111,66 @@ const RED = 0xffff0000;
 const BLUE = 0xff0000ff;
 /** Two texels, red and blue. */
 const RED_BLUE = [255, 0, 0, 255, 0, 0, 255, 255];
+
+test("a mesh reads the corner of the Flash pixel in perspective at every sample count", () => {
+  const kernel = new RasterKernel();
+  const texture = textureOf(1, 2, [...RED_BLUE, ...RED_BLUE]);
+  const mesh = textured(texture, 0, 0, 4, 1, RASTER_MESH, [0, 0, 1, 0, 1, 1, 0, 1]);
+  const depths = Float32Array.of(1, 1, 1, 1);
+  mesh.colors = depths;
+  for (const n of [1, 2, 4]) {
+    const into = target(4, 1, n);
+    // At u = 0.5 Flash takes the lower texel. With four times the depth
+    // on the right, even the second pixel starts past the midpoint.
+    depths.fill(1);
+    assert.deepEqual(draw(kernel, into, [mesh]), [RED, RED, RED, BLUE]);
+    depths.set([1, 4, 4, 1]);
+    assert.deepEqual(draw(kernel, into, [mesh]), [RED, BLUE, BLUE, BLUE]);
+    assert.deepEqual(draw(kernel, into, [{ ...mesh, texture: textureOf(2, 2, RED_BLUE) }]), [
+      RED,
+      RED,
+      RED,
+      RED,
+    ]);
+  }
+
+  const into = target(4, 1);
+  mesh.flags = RASTER_MESH | RASTER_REPEAT;
+  mesh.texels = Float32Array.of(1, 0, 2, 0, 2, 1, 1, 1);
+  depths.fill(1);
+  assert.deepEqual(draw(kernel, into, [mesh]), [BLUE, RED, RED, BLUE]);
+  for (const depth of [0, Number.NaN, Infinity, -Infinity]) {
+    depths.fill(depth);
+    assert.deepEqual(draw(kernel, into, [mesh]), new Array(4).fill(depth === 0 ? RED : BLUE));
+    assert.deepEqual(draw(kernel, into, [{ ...mesh, flags: RASTER_MESH }]), [RED, RED, RED, RED]);
+  }
+});
+
+test("a mesh needs both UVs and a texture, and never uses an ordinary fill's radial mode", () => {
+  const kernel = new RasterKernel();
+  const { positions, indices } = rectangle(0, 0, 1, 1);
+  const texture = textureOf(1, 2, RED_BLUE);
+  const out = Uint32Array.of(7);
+  const attempt = (
+    flags: number,
+    uv: Float32Array | null,
+    tex: RasterTexture | null,
+    values: Float32Array | Uint32Array = new Float32Array(4).fill(1),
+  ) => {
+    kernel.begin(target(1, 1));
+    kernel.fill(positions, values, indices, row(), 0, flags, uv, tex);
+
+    return kernel.finish(out);
+  };
+  assert.ok(!attempt(RASTER_MESH, positions, null));
+  assert.ok(!attempt(RASTER_MESH, null, texture));
+  assert.ok(!attempt(RASTER_MESH | RASTER_RADIAL, positions, texture));
+  assert.ok(!attempt(RASTER_MESH, positions, texture, new Uint32Array(4)));
+  assert.ok(!attempt(0, positions, texture, new Float32Array(4)));
+  assert.equal(out[0], 7);
+  assert.ok(attempt(RASTER_MESH, positions, texture));
+  assert.equal(out[0], RED);
+});
 
 test("immutable geometry follows the textures in the instance and moves with each draw's row", () => {
   const kernel = new RasterKernel();
@@ -443,7 +504,7 @@ test("what is no draw is refused, and its pixels left as they were", () => {
   assert.ok(!attempt(target(2, 2, 2.5)), "two and a half samples a side");
   assert.ok(!attempt(target(2, 2), fill.positions, 2), "a row past the rows");
   assert.ok(!attempt(target(2, 2), fill.positions, 0.5), "half a row");
-  assert.ok(!attempt(target(2, 2), fill.positions, 0, 32), "a flag that is none");
+  assert.ok(!attempt(target(2, 2), fill.positions, 0, 2 ** 31), "a flag that is none");
   assert.deepEqual(Array.from(out), [7, 7, 7, 7]);
 
   // Numbers that are none, and indices past the vertices, draw nothing and are no trap.
@@ -976,7 +1037,7 @@ test("a draw the module refuses as invalid keeps the textures of draws before", 
   const out = new Uint32Array(1).fill(7);
   const fill = rectangle(0, 0, 1, 1);
   for (const [into, flags] of [
-    [target(1, 1), 32],
+    [target(1, 1), 2 ** 31],
     [target(1, 1, 3), 0],
   ] as const) {
     kernel.begin(into);
@@ -1159,8 +1220,8 @@ test("a fill's flags past the kernel's are refused, and rows and places of no nu
     return kernel.finish(out);
   };
   const texels = [0, 0, 1, 0, 1, 1, 0, 1];
-  assert.ok(!attempt(32, gradientRow(0, 0), texels), "a flag the kernel has none of");
-  assert.ok(!attempt(RASTER_RADIAL | 64, gradientRow(0, 0), texels));
+  assert.ok(!attempt(2 ** 31, gradientRow(0, 0), texels), "a flag the kernel has none of");
+  assert.ok(!attempt(RASTER_RADIAL | (2 ** 30), gradientRow(0, 0), texels));
   assert.deepEqual(Array.from(out), [7, 7, 7, 7]);
 
   // No number, or none finite, for a line, a focal point or a place: drawn, whatever it reads.

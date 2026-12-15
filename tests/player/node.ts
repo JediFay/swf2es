@@ -83,26 +83,6 @@ if (!deviceFonts) {
 
 /** Frames that must report an unsupported command. Check the other frames of each case. */
 const UNSUPPORTED: Record<string, number[]> = {
-  // Perspective meshes.
-  "draw-triangles": [1, 2],
-  "draw-triangles-culling": [1, 2],
-  // A 3D plane, even where one object among 2D ones uses it.
-  "filtered-colors": [1, 2],
-  "flip-zero-scale": [1],
-  "three-d-layer": [1],
-  "three-d-flip": [1, 2, 3, 4, 5, 6, 7],
-  "three-d-scene": [1],
-  "three-d-nested-turn": [1, 4],
-  "three-d-blend-turn": [1, 3],
-  "three-d-mixed": [1],
-  "three-d-projection": [1],
-  "three-d-mask": [1],
-  "three-d-mask-moving": [1, 2, 4],
-  "three-d-matrix-silent": [1, 3],
-  "three-d-mask-handover": [1, 2, 3, 4],
-  "three-d-filter-blend": [1],
-  "three-d-matrix": [1],
-  "three-d-bounds": [2],
   // Pixel Bender.
   "shader-filters": [3],
   "shader-blends": [3],

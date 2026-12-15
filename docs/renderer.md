@@ -603,8 +603,19 @@ at the centre of each Flash pixel. A stencil counts only covered samples,
 even when the ink is transparent. Masks, blend layers, held layers and
 filters use the same commands as WebGL.
 
-`supports` checks the frame's commands and sources. It excludes meshes
-outside masks, planes, geometry with depths, shader fills, shader
+For `drawTriangles` meshes the CPU interpolates u·t, v·t and t, then
+divides at the Flash pixel's top left. The vertex's depth takes the
+place of its colour in the geometry buffer. As in WebGL a mesh in a
+stencil contributes only the area its triangles cover.
+
+For a projected object (`PLANE`), the same interpolation reads a
+bitmap at the Flash pixel's centre. The CPU first draws its contents
+in their own space, including masks, blends and filters. The bitmap
+is a kept output. A WebGL view owns its planes on the GPU, so the
+companion CPU backend declines that draw without reading back a texture.
+
+`supports` checks the frame's commands and sources. It excludes
+depths on ordinary fills, shader fills, shader
 filters and blends, a host's image, a kernel's floats and geometry
 whose arrays the GPU let go of after upload. A draw
 that asks more is drawn as nothing and counted (`unsupported`; one the

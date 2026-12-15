@@ -51,15 +51,16 @@ transforms, the normal blend, and the 1, 2 and 4 sample grids. It also
 draws gradients and bitmap fills, masks and scroll rectangles, blend
 layers, filters and advanced text.
 
-Phase 6 adds [stage capture in node](guide.md#save-a-stage-frame-in-node).
-`drawTriangles` meshes (`MESH`) and a CPU stage for desktop or browser
-hosts without usable WebGL remain separate work. The kernel can already
+Phase 6 adds [stage capture in node](guide.md#save-a-stage-frame-in-node),
+`drawTriangles` meshes (`MESH`) and projected objects (`PLANE`).
+A CPU stage for desktop or browser
+hosts without usable WebGL remains separate work. The kernel can
 share the bands of either a stage or a BitmapData draw among threads
 (section 4, "Threads").
 
 Never, or only when asked for:
 
-- 3D planes (`PLANE`, `WebGLBackend.drawPlane`), depth arrays, Stage3D and video
+- Stage3D and video
   textures (`Textures.addSource`, a host image no CPU code can read).
 - Pixel Bender fills, filters and blends (`SHADED`, `KERNEL`, the
   `SHADER` filter): the CPU interpreter in `bitmap/pixel-bender.ts` could
@@ -631,8 +632,8 @@ checks both sets of pixels on the same random inputs. It uses JS references
 for those differences and compares the shared convolution and displacement
 paths directly inside the object's box.
 
-Kept outputs occur only on stage. The CPU backend retains its own
-filtered pixels by `Keeps` id, removing expired ids before reusing any.
+The CPU backend retains its own filtered pixels and projected bitmaps
+by `Keeps` id, removing expired ids before reusing any.
 A `COMPOSITE` can place those pixels beside new filter outputs. Each
 output has its own texture id, separate from the registry's ids. The
 backend forgets them on failure or release, invalidating the handles
@@ -1669,8 +1670,69 @@ matched 433 of 473 captures. 31 needed planes, four needed meshes and
 three needed shaders. Two were `blend-fills-antialias`, a WebGL
 multisampling variant of `blend-fills`. The CPU grid matched the plain
 case and had 280 channels past 32, up to 76, on each of the variant's
-two frames. The runner checks those counts. Perspective meshes remain
-open.
+two frames. The runner checks those counts.
+
+**Perspective meshes.** The CPU reads `drawTriangles` UVT data through
+the existing geometry blocks. A vertex's depth takes the colour word as
+it does on the GPU. The kernel interpolates (u·t, v·t, t), moves to the
+Flash pixel's top left and divides there. The Flash pixel size travels
+with the draw because a layer or a snapshot of the unresolved samples
+can have a different sample count. SwiftShader takes both derivatives
+from the top left of each 2 × 2 group of fragments. Taking the nearest
+neighbour of each fragment instead changed which texel some draws read.
+Sharing the slopes across two columns cut a 128 × 128 quad at four
+samples a side from 6.5 to 4.7 ms nearest and 8.0 to 6.2 ms smoothed
+in node, with the same pixels in two runs.
+
+`tests/player/raster-mesh.ts` checks the samples and the resolved
+pixels against SwiftShader. All 10,304,000 channels of 600 scenes
+matched, including masks, colour transforms, signed depths and
+non-finite coordinates. On the integrated Radeon, 298,115 channels
+differed, 168,997 by more than one, up to 255. In the same scenes
+without the non-finite and extreme UV inputs, 5,132 differed by
+more than one. Hardware comparisons are diagnostic. Both triangle
+fixtures pass in Chrome with the CPU drawer, four bitmap draws
+checked at zero tolerance. Node matches 435 of 473 captures.
+`draw-triangles-culling` also turns a shape in 3D, so both of its
+stage captures need the projected bitmaps below.
+
+**Projected objects.** A standalone CPU drawer renders an object's
+contents first, deepest object first for nested projections. Its
+filters run on the sample grid, at `samples × texels` units per local
+pixel. Filtering precedes the successive halvings that produce its
+bitmap. These local rectangles do not grant any additional filter
+tolerance in the outer draw. Stage frames can reuse the bitmap while
+the object turns. A snapshot releases all its planes when it ends,
+even if there is no intervening stage frame. A shared WebGL view
+keeps its planes on the GPU.
+
+The mesh kernel reads this bitmap at the Flash pixel's centre. The
+WebGL shader and the CPU both clamp the four bilinear taps in texel
+space. Normalizing by the size of a pooled texture allowed its old
+pixels to bleed into the edges and could change a channel by one
+even after clearing them. On the one-sample grid at an integer
+origin the fragment is already centred. The shader can skip the
+derivatives for the entire draw.
+
+All 1,717,318,400 channels matched SwiftShader in 50,000 meshes and
+50,000 projected bitmaps, before and after the resolve. For 600
+projected bitmaps alone on the integrated Radeon, 1,251 of 10,304,000
+channels differed by more than one, up to 250. As for meshes, these
+hardware results are diagnostic. Node now matches 468 of 473 captures,
+including the 33 that still needed projections, on the caller's thread
+and with three workers. Three shader captures and the two multisampling
+differences above remain.
+
+On the Ryzen 9 9950X3D a 128 × 128 mesh at four samples a side
+took 4.74 → 3.16 ms nearest and 6.22 → 4.82 ms smoothed with an
+opaque texture, 4.68 → 4.56 and 6.18 → 6.12 ms with varying alpha
+(Node 24, interleaved with the mesh-only build). Specializing the two
+sampling rules once per polygon keeps the choice out of the texture
+lookup. With identity colour, an opaque sample can overwrite the
+destination directly. The WebGL fix costs some time. A 1280 × 720
+projected quad on the one-sample grid took 0.395 → 0.404 ms on the
+integrated Radeon and 2.82 → 3.19 ms in SwiftShader, medians of 12
+alternating pairs in Chrome 159.
 
 **Done**, and `cpu-raster` merged into `dev` by a pull request with a
 merge commit, when:
@@ -1841,6 +1903,14 @@ Decided on 2026-12-05:
     (+6,205 raw, +2,342 gzip, +2,080 Brotli). First decode and compile
     in Chrome took 0.825 → 0.850 ms (medians of 31 alternating runs,
     interquartile ranges 0.77–0.93 and 0.795–0.97 ms).
+    Perspective meshes grew `render.wasm` from 318,522 to 321,895
+    bytes (+3,373 raw, +1,200 gzip, +951 Brotli). First decode and
+    compile in Chrome 159 took 2.4 ms before and after (31 alternating
+    fresh pages each, interquartile ranges 2.3–2.5 ms for both).
+    Projected bitmaps grew `render.wasm` from 321,895 to 323,924 bytes
+    (+2,029 raw, +480 gzip, +210 Brotli). First decode and compile
+    by the same method took 2.3 ms before and after, interquartile
+    ranges 2.2–2.4 ms for both.
 13. **References for new cases are drawn locally** (decided 2026-12-05):
     adl runs on a developer's machine (`node tests/player/run.ts --update`,
     `oracle/flash.ts`), not in CI, so whoever adds a case draws its
@@ -1869,7 +1939,8 @@ Decided on 2026-12-05:
     these textures in the raster instance. Drop JS references to
     borrowed pixels and temporary outputs when the draw ends, including
     on a refusal or exception. A stage image and the set of outputs kept
-    across stage frames each have a 128 MiB limit. Idle release also covers filter memory
+    by the view each have a 128 MiB limit. Projected objects share
+    the latter budget with filters. Idle release also covers filter memory
     and shared buffers left after a lost raster instance.
 
     A texture id, generation and version identify the pixels only

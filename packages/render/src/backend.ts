@@ -34,6 +34,8 @@ export interface Target {
    * pixels before their chains run, as Flash filters them (planChain).
    */
   filterPixel: number;
+  /** A 3D object's bitmap runs filters at its samples, this many per pixel of the object. */
+  planeUnits?: number;
 }
 
 /**
