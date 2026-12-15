@@ -309,7 +309,8 @@ export class RasterPool {
     }
 
     this.seq = seq;
-    // Before the input is written over: a thread that copied it meanwhile finds the draw gone.
+    // Before overwriting the input or textures. A thread copying
+    // either meanwhile finds the draw gone and discards the copy.
     Atomics.store(this.control, SEQ, seq);
     Atomics.store(this.control, DONE, 0);
     Atomics.store(this.control, CLAIM, tagOf(seq));
@@ -585,10 +586,9 @@ export class RasterPool {
     }
   }
 
-  /** `texture`'s shared copy, made anew where it is of another generation, version or size. */
+  /** Refresh a changed texture in place if its shared copy is the same size. */
   private share(texture: SharedTextureSource): SharedTexture {
     const held = this.shared.get(texture.id);
-    const solid = texture.pixels === null;
     if (held && this.current(held, texture)) {
       held.usedAt = this.attempt;
       held.slots = Math.max(held.slots, this.posting);
@@ -596,15 +596,16 @@ export class RasterPool {
       return held;
     }
 
+    const { id, generation, version, width, height, pixels: source } = texture;
     if (held && held.slots > this.posting) {
-      this.drops.push(texture.id);
+      this.drops.push(id);
     }
 
     let pixels: SharedArrayBuffer | null = null;
-    if (texture.pixels) {
-      const bytes = texture.width * texture.height * 4;
-      pixels = new SharedArrayBuffer(bytes);
-      new Uint8Array(pixels).set(texture.pixels.subarray(0, bytes));
+    if (source) {
+      const bytes = width * height * 4;
+      pixels = held?.pixels?.byteLength === bytes ? held.pixels : new SharedArrayBuffer(bytes);
+      new Uint8Array(pixels).set(source.subarray(0, bytes));
     }
 
     // Back off if we keep replacing a large upload before it earns
@@ -612,18 +613,18 @@ export class RasterPool {
     const wait =
       this.posting < this.threads.length ? Math.min(MAX_WAIT, (held?.wait ?? 0) + UPLOAD_USES) : 0;
     const copy = {
-      id: texture.id,
-      generation: texture.generation,
-      version: texture.version,
-      width: texture.width,
-      height: texture.height,
-      fill: solid ? texture.fill : 0,
+      id,
+      generation,
+      version,
+      width,
+      height,
+      fill: source ? 0 : texture.fill,
       pixels,
       usedAt: this.attempt,
       slots: this.posting,
       wait,
     };
-    this.shared.set(texture.id, copy);
+    this.shared.set(id, copy);
     return copy;
   }
 }

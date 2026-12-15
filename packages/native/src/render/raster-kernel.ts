@@ -1171,7 +1171,13 @@ export class RasterKernel {
    * needed besides: or REFUSED, or OUT_OF_MEMORY. No address is either, as
    * the arena lies past the module's own data.
    */
-  private reserve(bytes: number, extra: number, alone: boolean): number {
+  private reserve(
+    bytes: number,
+    extra: number,
+    alone: boolean,
+    control?: Int32Array,
+    seq?: number,
+  ): number {
     if (alone) {
       for (const held of [...this.copies]) {
         if (!this.named.has(held.id)) {
@@ -1199,7 +1205,7 @@ export class RasterKernel {
     }
 
     if (this.named.size || this.gaps) {
-      const status = this.hold();
+      const status = this.hold(control, seq);
       if (status !== READY) {
         return status;
       }
@@ -1579,9 +1585,9 @@ export class RasterKernel {
   }
 
   private drawPosted(draw: SharedDraw, control: Int32Array): void {
-    let input = this.reserve(draw.bytes, draw.extra, false);
+    let input = this.reserve(draw.bytes, draw.extra, false, control, draw.seq);
     if (input === OUT_OF_MEMORY && this.idle()) {
-      input = this.reserve(draw.bytes, draw.extra, true);
+      input = this.reserve(draw.bytes, draw.extra, true, control, draw.seq);
     }
 
     if (input === REFUSED || input === OUT_OF_MEMORY) {
@@ -1744,7 +1750,7 @@ export class RasterKernel {
    * is of another generation, version or size, copied in at the end.
    * A lost source refuses the draw, distinct from a shortage of memory.
    */
-  private hold(): number {
+  private hold(control?: Int32Array, seq?: number): number {
     const wasm = this.wasm as RasterExports;
     const stale: RasterTexture[] = [];
     for (const texture of this.named.values()) {
@@ -1867,6 +1873,17 @@ export class RasterKernel {
         const fill = texture.fill;
         words[at >> 2] = (fill & 0xff00ff00) | ((fill >>> 16) & 0xff) | ((fill & 0xff) << 16);
       }
+    }
+
+    // The caller can overwrite shared pixels before our first claim.
+    // Discard just the copies that may have read the next draw's bytes
+    // under this draw's versions, even if reserving the input would fail.
+    if (control && stale.length && Atomics.load(control, SEQ) !== seq) {
+      for (const texture of stale) {
+        this.dropTexture(texture.id);
+      }
+
+      return REFUSED;
     }
 
     return READY;

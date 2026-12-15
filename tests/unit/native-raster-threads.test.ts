@@ -450,6 +450,64 @@ function texturedPixel(
     );
 }
 
+test("a worker overtaken while copying a reused texture cannot keep the wrong version", () => {
+  type Draw = Parameters<RasterKernel["drawShared"]>[0];
+  const draws: Draw[] = [];
+  const worker = new RasterKernel();
+  const late = inline(1, (message) => {
+    const draw = message as Draw;
+    draws.push(draw);
+    if (draws.length === 3) {
+      worker.drawShared(draws[1] as Draw);
+      worker.drawShared(draw);
+    }
+  });
+  const kernel = new RasterKernel({ threads: { ...late.host, minSamples: 0 } });
+  const red = [texturedPixel(0, 1, 1, Uint8Array.of(255, 0, 0, 255))];
+  const blue = [texturedPixel(0, 2, 1, Uint8Array.of(0, 0, 255, 255))];
+  const steady = texturedPixel(0, 1, 2, Uint8Array.of(0, 255, 0, 255));
+  try {
+    drawScene(worker, onePixel, [steady]);
+    assert.equal(drawScene(kernel, onePixel, [...red, steady])[0], 0xff00ff00);
+    const first = draws[0] as Draw;
+    const texture = first.textures[0];
+    assert.ok(texture?.pixels);
+
+    // The caller has closed the claims. Let the worker check the first
+    // draw's sequence, then post the next just before it reads the pixels.
+    let replaced = false;
+    worker.drawShared({
+      ...first,
+      textures: [
+        {
+          ...texture,
+          get pixels() {
+            if (!replaced) {
+              replaced = true;
+              assert.equal(drawScene(kernel, onePixel, blue)[0], 0xff0000ff);
+            }
+
+            return texture.pixels;
+          },
+        },
+        ...first.textures.slice(1),
+      ],
+    });
+
+    assert.equal(draws[1]?.textures[0].pixels, texture.pixels);
+    assert.ok(worker.holdsTexture(2, 1, 1));
+
+    // The second draw is stale by the time the worker gets to it.
+    // Revisit the first version. Only the worker draws this pixel.
+    assert.equal(drawScene(kernel, onePixel, red)[0], 0xffff0000);
+    assert.equal(kernel.threadBands, 1);
+    assert.equal(draws[2]?.textures[0].pixels, texture.pixels);
+  } finally {
+    kernel.dispose();
+    worker.dispose();
+  }
+});
+
 test("trimming a shared texture drops the worker's copy with it", () => {
   const held: boolean[] = [];
   const threads = inline(1, (message, worker) => {
