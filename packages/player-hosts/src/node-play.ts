@@ -571,12 +571,27 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
 
   private uncaught(error: unknown): void {
     this.emit("uncaught", error);
-    const report =
-      this.options.onUncaught === undefined
-        ? (e: unknown) =>
-            process.stderr.write(`swf2es: uncaught: ${(e as Error)?.stack ?? String(e)}\n`)
-        : this.options.onUncaught;
-    report?.(error);
+    const report = this.options.onUncaught;
+    if (report !== undefined) {
+      report?.(error);
+      return;
+    }
+
+    // An AS3 event or thrown object may have no JavaScript toString.
+    // Its own can throw too. A reporter failure becomes another uncaught error.
+    let text: string;
+    try {
+      text =
+        error instanceof Error
+          ? (error.stack ?? String(error))
+          : this.scripting
+            ? this.scripting.rt.toString(error as never)
+            : String(error);
+    } catch {
+      text = "an error that could not be described";
+    }
+
+    process.stderr.write(`swf2es: uncaught: ${text}\n`);
   }
 }
 
