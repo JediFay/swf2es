@@ -121,6 +121,50 @@ test("an unchanged blended stage keeps its first capture's rounding", () => {
   drawer.destroy();
 });
 
+test("the stage keeps a child's clip until the filtered sprite changes", (t) => {
+  const player = new Player(
+    w.swf({ width: 40, height: 24, frameCount: 1, tags: [w.showFrame(), w.end()] }),
+  );
+  const drawer = cpuDrawer();
+  t.after(() => {
+    player.destroy();
+    drawer.destroy();
+  });
+  const filtered = new Container();
+  const holder = new Container();
+  const child = new ShapeObject(null);
+  const mask = square();
+  player.stage.addChildAt(filtered, 1);
+  player.stage.addChildAt(holder, 2);
+  filtered.addChildAt(child, 0);
+  holder.addChildAt(mask, 0);
+  filtered.filters = [filterDefaults("colorMatrix")];
+  child.setMask(mask);
+  const paint = (color: number) => {
+    const drawing = new Drawing();
+    drawing.beginFill({ type: "solid", color });
+    drawing.drawRect(0, 0, 32, 20);
+    drawing.endFill();
+    child.drawing = drawing;
+    child.invalidate(CONTENT);
+  };
+  const sample = () => {
+    const frame = drawer.render(player, { transparent: true });
+    assert.ok(frame);
+    drawer.frame();
+    return [frame.pixels[8 * 40 + 7], frame.pixels[8 * 40 + 21]];
+  };
+
+  // AIR and FP32 both keep the old clip on screen when only the
+  // external mask moves. A fresh rasterization would move it early.
+  paint(RED);
+  assert.deepEqual(sample(), [RED, 0]);
+  holder.setMatrix({ ...identity, tx: 14 });
+  assert.deepEqual(sample(), [RED, 0]);
+  paint(0xff00ff00);
+  assert.deepEqual(sample(), [0, 0xff00ff00]);
+});
+
 test("a second drawer cannot reuse a layer whose changes the first one saw and cleared", () => {
   const player = new Player(
     w.swf({ width: 40, height: 30, frameCount: 1, tags: [w.showFrame(), w.end()] }),

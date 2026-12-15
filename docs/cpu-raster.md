@@ -641,6 +641,12 @@ so the view redraws them. The GPU's companion owns none of these
 handles. A `SHADER` filter sends a bitmap draw to the GPU and is
 unsupported in node.
 
+Reuse can affect visible pixels. In AIR and Flash Player 32, moving
+the external mask of a child inside a filtered sprite left its clip
+where it was on screen. Changing the sprite's contents made the clip
+move. A fresh draw can already show the new clip. Check such changes
+on the running stage as well as against individual captures.
+
 The CPU stage runs filters at the image's output pixels. Blur axes
 of one stage pixel or less stay disabled at any scale. The gradient
 region scales with the stage, and the convolution and colour matrix
