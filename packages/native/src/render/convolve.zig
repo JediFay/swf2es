@@ -15,7 +15,10 @@ pub const Flags = packed struct(u32) {
     preserve_alpha: bool = false,
     /// The destination is transparent: premultiply the colour by the alpha.
     premultiply: bool = false,
-    unused: u28 = 0,
+    /// A scaled display filter supplied the clamped taps in a one-pixel
+    /// border. The fixed-point interior still uses the original box.
+    border: bool = false,
+    unused: u27 = 0,
 };
 
 /// One call's inputs, written by bitmap.ts at the start of the input region.
@@ -265,6 +268,7 @@ fn convolveLines(gpa: std.mem.Allocator, p: *const Params, pixels: []const u32, 
 
     const fixed_scale = integerKernel(matrix, p.divisor);
     const scale = @as(f64, @floatFromInt(fixed_scale orelse 0)) / 65536;
+    const edge: i32 = if (p.flags.border) 2 else 1;
     var filled: usize = 0;
     for (0..p.h) |y| {
         const sy = g.y + @as(i32, @intCast(y));
@@ -277,14 +281,15 @@ fn convolveLines(gpa: std.mem.Allocator, p: *const Params, pixels: []const u32, 
         for (sums) |sum| @memset(sum, 0);
         // The pixels whose taps all lie in the bitmap, x from x1 to before x2,
         // sum a tap at a time along the row; the rest a pixel at a time.
+        const fixed_row = fixed_scale != null and sy >= edge and sy < g.sh - edge;
         const row_inside = sy >= g.hy and sy <= g.sh - g.rows + g.hy;
         const x1: usize, const x2: usize = span: {
             if (!row_inside) break :span .{ 0, 0 };
-            const lo = @min(g.w, @max(0, g.hx - g.x));
-            const hi = @max(lo, @min(g.w, g.sw - g.cols + g.hx + 1 - g.x));
+            const margin = if (fixed_row and p.flags.border) edge else 0;
+            const lo = @min(g.w, @max(0, @max(g.hx, margin) - g.x));
+            const hi = @max(lo, @min(g.w, g.sw - @max(g.cols - g.hx - 1, margin) - g.x));
             break :span .{ @intCast(lo), @intCast(hi) };
         };
-        const fixed_row = fixed_scale != null and sy >= 1 and sy < g.sh - 1;
         if (x2 > x1) {
             for (0..matrix.len) |k| {
                 const t = g.tap(matrix, p.divisor, k, fixed_row) orelse continue;
@@ -294,7 +299,7 @@ fn convolveLines(gpa: std.mem.Allocator, p: *const Params, pixels: []const u32, 
         }
         for (out[y * width ..][0..width], 0..) |*pixel, x| {
             const sx = g.x + @as(i32, @intCast(x));
-            const fixed = fixed_row and sx >= 1 and sx < g.sw - 1;
+            const fixed = fixed_row and sx >= edge and sx < g.sw - edge;
             if (x < x1 or x >= x2) {
                 for (0..matrix.len) |k| {
                     const t = g.tap(matrix, p.divisor, k, fixed) orelse continue;
@@ -403,6 +408,33 @@ test "a tap past the edge reads the edge when clamping, else the filter's colour
         defer std.testing.allocator.free(out);
         try std.testing.expectEqualSlices(u32, &case.expected, out);
     }
+}
+
+test "a supplied clamp border does not extend the fixed-point interior" {
+    const gpa = std.testing.allocator;
+    var bitmap: [5 * 4]u32 = undefined;
+    var prng: std.Random.DefaultPrng = .init(546);
+    randomBitmap(prng.random(), &bitmap);
+    var padded: [7 * 6]u32 = undefined;
+    for (0..6) |y| {
+        for (0..7) |x| {
+            const row: usize = @min(y -| 1, 3);
+            padded[y * 7 + x] = bitmap[row * 5 + @min(x -| 1, 4)];
+        }
+    }
+
+    // The ninth tap reads the centre for interior pixels alone.
+    const weights = [_]f64{ 0, 0, 0, 0, 1, 0, 0, 0, 1 };
+    var plain = rectParams(5, 4, -1, -1, 7, 6, 3, 3, opaque_flags);
+    plain.divisor = 2;
+    var border = testParams(7, 6, 3, 3, opaque_flags);
+    border.divisor = 2;
+    border.flags.border = true;
+    const expected = try convolve(gpa, &plain, &bitmap, &weights);
+    defer gpa.free(expected);
+    const actual = try convolve(gpa, &border, &padded, &weights);
+    defer gpa.free(actual);
+    try std.testing.expectEqualSlices(u32, expected, actual);
 }
 
 test "inconsistent params are rejected" {
