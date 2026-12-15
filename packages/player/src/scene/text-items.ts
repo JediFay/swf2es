@@ -133,11 +133,20 @@ export class TextItems {
   }
 
   endDraw(): void {
-    this.draw++;
-    for (let i = 0; i < this.dropped.length; i++) {
-      this.dropRun(this.dropped[i]);
+    // Bitmap draws can run thousands of times before any device text.
+    if (this.hosts.length === 0) {
+      return;
     }
-    this.dropped.length = 0;
+
+    this.draw++;
+    if (this.dropped.length) {
+      for (const run of this.dropped) {
+        this.dropRun(run);
+      }
+
+      this.dropped.length = 0;
+    }
+
     this.glyphs.endDraw();
   }
 
