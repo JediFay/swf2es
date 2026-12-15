@@ -122,7 +122,9 @@ pub const MIRROR: u32 = 8;
 pub const RADIAL: u32 = 16;
 /// A drawTriangles mesh, with a float depth in each vertex's colour word.
 pub const MESH: u32 = 32;
-const fill_flags = SNAP | SMOOTH | REPEAT | MIRROR | RADIAL | MESH;
+/// A 3D object's bitmap, interpolated as MESH but sampled like an ordinary smoothed bitmap.
+pub const PLANE: u32 = 64;
+const fill_flags = SNAP | SMOOTH | REPEAT | MIRROR | RADIAL | MESH | PLANE;
 /// A texel's u at or below which a vertex samples the stage's pixel (geometry.ts, TARGET_TEXEL, halved).
 const stage_texel: f32 = -5e29;
 /// A draw's flag: every sample shaded by the per-sample arithmetic, never as a fill of one colour,
@@ -222,7 +224,7 @@ pub const Stencil = struct {
 };
 
 /// A geometry drawn under a row: positions two floats a vertex, colours
-/// straight RGBA with red lowest (float depths for MESH), indices three a triangle, and the row's
+/// straight RGBA with red lowest (float depths for MESH and PLANE), indices three a triangle, and the row's
 /// 16 floats (rows.ts): the transform, then the colour transform. With a
 /// texture, its texels' colours times the vertices', read where the
 /// vertices' texels say, two floats a vertex in the texture's texels, or
@@ -1944,12 +1946,16 @@ fn fillRows(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
     }
 }
 
-/// drawTriangles' mesh program (webgl/programs.ts). The texture runs
+/// The mesh program (webgl/programs.ts). For drawTriangles the texture runs
 /// from the first texel's centre to the last's, with a bias towards
 /// zero at ties and whole turns. Even smoothed, the four texels mixed
 /// are those within this turn.
 const Mesh = struct {
-    fn coordinate(uv: f32, size: f32, wrap: Wrap) f32 {
+    fn coordinate(uv: f32, size: f32, wrap: Wrap, comptime plane: bool) f32 {
+        // A projected bitmap's coordinates are already in texels, with
+        // the first texel centred at 0.5. Clamp even a non-finite quotient.
+        if (plane) return if (uv > 0.5) @min(uv - 0.5, size - 1) else 0;
+
         const biased = if (uv == 0) 0 else uv - std.math.copysign(@as(f32, 1.0 / 16384.0), uv);
         // SwiftShader's fract keeps its result below 1. A non-finite
         // varying thus reads the last texel repeated, the first clamped.
@@ -1969,11 +1975,27 @@ const Mesh = struct {
         return a + (b - a) * @as(F4, @splat(f));
     }
 
-    fn read(s: *const Sampler, uvt: F4) F4 {
+    inline fn blend(dest: *u32, shown: F4, transform: Transform, plain: bool) void {
+        // With no colour transform an opaque texel replaces the destination
+        // outright. It needs neither division by alpha nor a destination read.
+        if (plain and shown[3] == 1) {
+            dest.* = pack(shown * @as(F4, @splat(255.0)));
+            return;
+        }
+
+        if (shown[3] == 0) return;
+
+        var color = shown / @as(F4, @splat(shown[3]));
+        color[3] = shown[3];
+        const src = transform.shade(color);
+        dest.* = pack(over(src, @splat(1 - src[3]), dest.*));
+    }
+
+    fn read(s: *const Sampler, uvt: F4, comptime plane: bool) F4 {
         // Flash shows just the first texel of a bitmap one texel high.
-        if (s.height == 1 or uvt[2] == 0) return texel(s, 0, 0);
-        const x = coordinate(uvt[0] / uvt[2], s.fw, s.wrap);
-        const y = coordinate(uvt[1] / uvt[2], s.fh, s.wrap);
+        if ((!plane and s.height == 1) or uvt[2] == 0) return texel(s, 0, 0);
+        const x = coordinate(uvt[0] / uvt[2], s.fw, s.wrap, plane);
+        const y = coordinate(uvt[1] / uvt[2], s.fh, s.wrap, plane);
         if (!s.smooth) return texel(s, @intFromFloat(x + 0.5), @intFromFloat(y + 0.5));
 
         const x0: i32 = @intFromFloat(x);
@@ -1988,7 +2010,7 @@ const Mesh = struct {
 };
 
 /// Interpolate (u*t, v*t, t) at the fragment, then move to the Flash pixel's
-/// corner by the shader's derivatives. SwiftShader takes both from the
+/// corner (centre for a plane) by the shader's derivatives. SwiftShader takes both from the
 /// top left of each 2 by 2 quad, even at a clipped edge or under a mask.
 fn meshPoly(v: *const Viewport, t: *const Target, scene: *const Scene, band: *Band, poly: *const Poly, fill: *const Fill) void {
     const from = @max(poly.y_min, band.top);
@@ -2005,8 +2027,25 @@ fn meshPoly(v: *const Viewport, t: *const Target, scene: *const Scene, band: *Ba
         p[i] = .{ fill.texels[k * 2] * depth, fill.texels[k * 2 + 1] * depth, depth, 0 };
     }
 
-    const sampler = Sampler.of(&fill.texture.?, fill.flags);
-    var top = Exact.varying(&s, p[0], p[1], p[2], Transform.of(fill.row));
+    const first = Exact.varying(&s, p[0], p[1], p[2], Transform.of(fill.row));
+    if (fill.flags & PLANE != 0) {
+        meshRows(true, first, t, band, fill, from, to);
+    } else {
+        meshRows(false, first, t, band, fill, from, to);
+    }
+}
+
+/// Specialize the addressing mode once per polygon. Testing it per
+/// coordinate also slows draws that never use a projected bitmap.
+fn meshRows(comptime plane: bool, first: Exact, t: *const Target, band: *Band, fill: *const Fill, from: i32, to: i32) void {
+    const bias: f32 = if (plane) 0.5 else 0;
+    const sampler = Sampler.of(&fill.texture.?, if (plane) SMOOTH else fill.flags);
+    // Multiplication by the reciprocal is exact on the usual sample grids.
+    const inverse_pixel = if (t.pixel == 4 or t.pixel == 2 or t.pixel == 1) 1 / t.pixel else 0;
+    const plain = @reduce(.And, first.transform.mul == @as(F4, @splat(1))) and
+        @reduce(.And, first.transform.add == @as(F4, @splat(0)));
+    const centred = plane and t.pixel == 1 and t.stage[0] == @floor(t.stage[0]) and t.stage[1] == @floor(t.stage[1]);
+    var top = first;
     var bottom = top;
     var y = from;
     while (y < to) : (y += 1) {
@@ -2016,7 +2055,7 @@ fn meshPoly(v: *const Viewport, t: *const Target, scene: *const Scene, band: *Ba
         top.row(y & ~@as(i32, 1));
         bottom.row(y | 1);
         const fy = t.stage[1] + t.stage[2] * (@as(f32, @floatFromInt(y)) + 0.5);
-        const dy = (@floor(fy / t.pixel) * t.pixel - fy) * t.stage[2];
+        const dy = ((@floor(fy / t.pixel) + bias) * t.pixel - fy) * t.stage[2];
         var x = band.left[offset];
         while (x < band.right[offset]) {
             // Share the derivatives across two columns. At an odd left edge
@@ -2034,16 +2073,11 @@ fn meshPoly(v: *const Viewport, t: *const Target, scene: *const Scene, band: *Ba
                 if (fill.stencil.used() and counts[i] != fill.stencil.depth) continue;
 
                 const fx = (@as(f32, @floatFromInt(x)) + 0.5) + t.stage[0];
-                const dx = @floor(fx / t.pixel) * t.pixel - fx;
+                const dx = (@floor(if (inverse_pixel != 0) fx * inverse_pixel else fx / t.pixel) + bias) * t.pixel - fx;
                 const at = pair[@intCast(x - left)];
-                const uvt = at + ddx * @as(F4, @splat(dx)) + y_step;
-                const shown = Mesh.read(&sampler, uvt);
-                if (shown[3] == 0) continue;
-
-                var color = shown / @as(F4, @splat(shown[3]));
-                color[3] = shown[3];
-                const src = top.transform.shade(color);
-                row[i] = pack(over(src, @splat(1 - src[3]), row[i]));
+                const uvt = if (centred) at else at + ddx * @as(F4, @splat(dx)) + y_step;
+                const shown = Mesh.read(&sampler, uvt, plane);
+                Mesh.blend(&row[i], shown, top.transform, plain);
             }
         }
     }
@@ -2443,9 +2477,10 @@ const Drawing = struct {
             const colored = fill.op == .fill and fill.stencil.op == .keep;
             if (fill.positions.len % 2 != 0 or (colored and fill.positions.len != fill.colors.len * 2)) return error.InvalidParams;
             if (fill.flags & ~fill_flags != 0) return error.InvalidParams;
-            if (fill.flags & MESH != 0) {
+            if (fill.flags & (MESH | PLANE) != 0) {
                 if (!colored or fill.blend != null or fill.texture == null or fill.texels.len != fill.positions.len) return error.InvalidParams;
-                if (fill.flags & ~(MESH | SMOOTH | REPEAT) != 0 or !(t.pixel > 0) or !std.math.isFinite(t.pixel)) return error.InvalidParams;
+                if (fill.flags != PLANE and fill.flags & ~(MESH | SMOOTH | REPEAT) != 0) return error.InvalidParams;
+                if (!(t.pixel > 0) or !std.math.isFinite(t.pixel)) return error.InvalidParams;
             }
             if (fill.texels.len != 0 and fill.texels.len != fill.positions.len) return error.InvalidParams;
             if (fill.texture) |texture| {
@@ -2809,7 +2844,7 @@ inline fn drawPoly(v: *const Viewport, t: *const Target, scene: *const Scene, fi
         @call(.never_inline, glyphPoly, .{ v, scene, band, poly, fill });
     } else if (poly.kind == .mask) {
         @call(.never_inline, maskPoly, .{ v, scene, fills, band, poly });
-    } else if (fill.flags & MESH != 0) {
+    } else if (fill.flags & (MESH | PLANE) != 0) {
         @call(.never_inline, meshPoly, .{ v, t, scene, band, poly, fill });
     } else if (fill.blend != null) {
         @call(.never_inline, blendPoly, .{ v, t, scene, fills, band, poly });

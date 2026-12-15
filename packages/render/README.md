@@ -7,7 +7,8 @@ the planner that turns it into commands, a WebGL 2 backend at
 `@swf2es/render/cpu`, over
 [`@swf2es/native`](https://www.npmjs.com/package/@swf2es/native)'s raster
 kernel. This backend draws shapes, bitmaps, gradients, perspective
-meshes, embedded text, masks, blend layers and filters. After `execute`, use
+meshes, projected 3D objects, embedded text, masks, blend layers and
+filters. After `execute`, use
 `takeFrame()` once to take the frame's premultiplied ARGB pixels.
 Hosts using the player can call `cpuDrawer().render(player)` from
 `@swf2es/player/cpu`. `new CpuBackend({ textureLimit })` limits the

@@ -255,6 +255,128 @@ test("a moved filter keeps its pixels beside new filters until removal, failure 
   backend.destroy();
 });
 
+/** Draw the current scene into a plane and start the scene that will show it. */
+function planeContent(f: Frame, keep: number, width = 2, height = 1, n = 4) {
+  const { backend, scene, commands, rows, geometries, textures, filters, keeps } = f;
+  const target = { ...drawTarget(width, height, n), filterPixel: 1, planeUnits: n };
+  plan(scene, 0, commands);
+  backend.drawPlane(
+    keep,
+    commands,
+    scene,
+    rows,
+    geometries,
+    textures,
+    filters,
+    keeps,
+    target,
+    width,
+    height,
+    n,
+  );
+  scene.reset();
+  filters.reset();
+}
+
+function planeQuad(f: Frame, id: number, x = 0) {
+  const quad = {
+    ...textured(0, 0, 2, 1),
+    colors: new Uint32Array(0),
+    depths: new Float32Array(4).fill(1),
+  };
+  fill(f, quad, [1, 0, 0, 1, x, 0], null, PLANE, id);
+}
+
+test("planes read pixel centres, retain their content and replace it independently of texture ids", () => {
+  const f = frame();
+  const { backend, keeps, scene } = f;
+  const keep = keeps.add(0);
+  const t = f.textures.addFilled(2, 1, WHITE);
+  assert.equal(keep.id, t.id);
+  fill(f, rectangle(0, 0, 1, 1, 0xff0000ff));
+  fill(f, rectangle(1, 0, 2, 1, 0xffff0000));
+  planeContent(f, keep.id);
+  planeQuad(f, keep.id);
+  const target = drawTarget(3, 1, 4);
+  execute(f, target);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(RED, BLUE, 0));
+  const copies = backend.textureCopies;
+  scene.reset();
+  planeQuad(f, keep.id, 1);
+  execute(f, target);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(0, RED, BLUE));
+  assert.equal(backend.textureCopies, copies);
+
+  scene.reset();
+  fill(f, rectangle(0, 0, 2, 1, 0xffff0000));
+  planeContent(f, keep.id);
+  planeQuad(f, keep.id);
+  const parent = keeps.add(0);
+  planeContent(f, parent.id);
+  planeQuad(f, parent.id);
+  assert.deepEqual(draw(f, 2, 1, 2), [BLUE, BLUE]);
+  assert.equal(backend.refused + backend.unsupported, 0);
+
+  keeps.remove(parent.id);
+  assert.equal(keeps.add().id, parent.id);
+  execute(f, target);
+  assert.equal(backend.takeFrame(), null);
+  assert.equal(backend.unsupported, 1);
+  assert.ok(!keeps.alive(keep));
+  backend.destroy();
+});
+
+test("a missing or refused plane never shows stale or unrelated pixels", () => {
+  const f = frame();
+  const { backend, keeps } = f;
+  const keep = keeps.add(0);
+  fill(f, rectangle(0, 0, 2, 1));
+  planeContent(f, keep.id);
+  fill(f, rectangle(0, 0, 2, 1), undefined, null, SHADED);
+  planeContent(f, keep.id);
+  planeQuad(f, keep.id);
+  assert.deepEqual(draw(f, 2, 1), [0, 0]);
+  assert.equal(backend.unsupported, 1);
+
+  f.scene.reset();
+  planeContent(f, keep.id, 16384, 4096, 1);
+  planeQuad(f, keep.id);
+  const parent = keeps.add(0);
+  planeContent(f, parent.id);
+  planeQuad(f, parent.id);
+  execute(f, drawTarget(2, 1));
+  assert.equal(backend.takeFrame(), null);
+  assert.equal(backend.refused, 1);
+  assert.equal(backend.unsupported, 1);
+  assert.ok(!keeps.alive(parent));
+
+  f.scene.reset();
+  const live = keeps.add(0);
+  fill(f, rectangle(0, 0, 2, 1, 0xff0000ff));
+  planeContent(f, live.id);
+  planeQuad(f, live.id);
+  assert.deepEqual(draw(f, 2, 1), [RED, RED]);
+  assert.ok(keeps.alive(live));
+  backend.release();
+  assert.ok(!keeps.alive(live));
+  backend.destroy();
+});
+
+test("a WebGL companion leaves projected bitmaps and pending texture uploads to their owner", () => {
+  const f = frame({ drainsRegistries: false });
+  const keep = f.keeps.add(0);
+  const texture = f.textures.addFilled(2, 1, RED);
+  assert.equal(texture.id, keep.id);
+  fill(f, rectangle(0, 0, 2, 1));
+  planeContent(f, keep.id);
+  planeQuad(f, keep.id);
+  assert.ok(!supports(f));
+  assert.equal(f.backend.textureCopies, 0);
+  assert.ok(f.textures.pending.length > 0);
+  f.backend.destroy();
+  assert.ok(f.keeps.alive(keep));
+});
+
 /** A two-pixel square with hard cutoffs. Half a pixel back cancels the grid's x offset. */
 function glyphBox(alpha: number): GeometryData {
   const box = rectangle(0, 0, 4, 4);

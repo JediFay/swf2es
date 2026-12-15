@@ -783,6 +783,47 @@ test("a distant shadow cannot allocate a layer larger than the raster arena", ()
   }
 });
 
+test("successive bitmap draws release their planes without waiting for a stage frame", () => {
+  const drawer = cpuDrawer();
+  const state = drawer as unknown as {
+    view: { keeps: { count: number } };
+    backend: { textureBytes: number; keptBytes: number };
+  };
+  for (let i = 0; i < 10; i++) {
+    const source = new Container();
+    const shape = square();
+    shape.set3D("rotationY", 3);
+    source.addChildAt(shape, 0);
+    assert.equal(drawer.snapshot(source, identity, 20, 20, 1)[8 * 20 + 7], RED);
+    assert.equal(state.view.keeps.count, 0);
+    // The next draw takes the removals, even if its own plane reuses an id.
+    assert.equal(state.backend.keptBytes, 12 * 12 * 4);
+    assert.equal(state.backend.textureBytes, state.backend.keptBytes);
+  }
+
+  drawer.snapshot(square(), identity, 20, 20, 1);
+  assert.equal(state.backend.keptBytes, 0);
+  assert.equal(state.backend.textureBytes, 0);
+  assert.equal(drawer.unsupported + drawer.refused, 0);
+  drawer.destroy();
+});
+
+test("a projected filter's texels do not count as filtered pixels of the final draw", () => {
+  const source = new Container();
+  const shape = square();
+  shape.filters = [{ ...filterDefaults("blur"), blurX: 2, blurY: 2 }];
+  shape.set3D("rotationY", 3);
+  source.addChildAt(shape, 0);
+  for (const textureLimit of [20, 100]) {
+    const drawer = cpuDrawer({ textureLimit });
+    assert.equal(drawer.snapshot(source, identity, 20, 20, 1)[8 * 20 + 7], RED);
+    assert.equal(drawer.filteredPixels, 0);
+    assert.deepEqual(drawer.filteredRects, []);
+    assert.equal(drawer.unsupported + drawer.refused, 0);
+    drawer.destroy();
+  }
+});
+
 test("a draw's filtered layers are its own, none for one too large to draw", () => {
   const drawer = cpuDrawer({ textureLimit: 40 });
   const blurred = new Container();
@@ -934,6 +975,26 @@ b.draw(this); trace(px(b, 15, 10));`);
     assert.equal(drawer.unsupported, 3 + i);
   }
 
+  player.destroy();
+  drawer.destroy();
+});
+
+test("a projected bitmap reports missing text on reuse until it is drawn without the text", async () => {
+  const { drawer, player } = await avm1Play(`a.createTextField("t", 5, 0, 0, 40, 20);
+a.t.text = "WWWW";`);
+  const clip = player.root.children[0];
+  assert.ok(clip instanceof Container);
+  clip.set3D("rotationY", 3);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(drawer.render(player)?.missingDeviceText, true);
+    assert.equal(drawer.unsupported, i + 1);
+  }
+
+  assert.equal(clip.children[1].name, "t");
+  clip.removeChild(clip.children[1]);
+  assert.equal(drawer.render(player)?.missingDeviceText, false);
+  assert.equal(drawer.render(player)?.missingDeviceText, false);
+  assert.equal(drawer.unsupported, 3);
   player.destroy();
   drawer.destroy();
 });

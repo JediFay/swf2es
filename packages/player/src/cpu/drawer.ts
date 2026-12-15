@@ -121,10 +121,8 @@ export class CpuDrawer implements Drawer {
   }
 
   /**
-   * Draws that drew less than asked: those that asked for what the CPU
-   * backend does not draw (3D planes or shader fills, for example),
-   * drawn as nothing; and those whose device text was left out,
-   * which no canvas rasterizes in node, drawn without it.
+   * Draws that needed an unsupported command such as a shader fill,
+   * and draws that omitted device text because the host could not draw it.
    */
   get unsupported(): number {
     return this.undrawn;

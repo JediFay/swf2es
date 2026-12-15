@@ -68,6 +68,8 @@ export interface PlaneState {
   filters: readonly FilterRecord[];
   /** Whether its pass placed a 3D object or an outside mask, which move as all above does. */
   unkeepable: boolean;
+  /** Device text missing from the bitmap, still missing when it is reused. */
+  undrawnTexts: number;
   mask: DisplayObject | null;
   left: number;
   top: number;
@@ -98,8 +100,8 @@ export class Planes {
   >();
   /** What each 3D object's bitmap was drawn of, which it is kept while unchanged (drawPlane). */
   private readonly states = new WeakMap<DisplayObject, PlaneState>();
-  /** BitmapData.draw's kept bitmaps of 3D objects, apart from the stage's. */
-  readonly drawnBitmaps: WeakMap<DisplayObject, KeepHandle> = new WeakMap();
+  /** BitmapData.draw needs its planes only until the outer draw has run. */
+  readonly drawnBitmaps: number[] = [];
   /**
    * How many 3D objects and masks from outside them passes have placed: a
    * pass that places one draws a bitmap that cannot be kept (drawPlane).
@@ -138,6 +140,7 @@ export class Planes {
         scrolled: false,
         filters: [],
         unkeepable: false,
+        undrawnTexts: 0,
         mask: null,
         left: 0,
         top: 0,
