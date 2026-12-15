@@ -467,10 +467,12 @@ touch the browser cancels ends where it last was, with a `touchEnd` whose
 AIR `isTouchPointCanceled` is true but no `touchTap`, and its mouse with
 `mouseUp` but no click; a pointer id that begins again before its end
 came first takes the old point out of what it was over and lets its
-mouse go, without a click. Each step reads `inputMode` and
-`mapTouchToMouse` as they are then, so a change in the middle of a touch
-applies from its next step: a touch begun in gesture mode may end with
-touch events and no begin, and one begun in touchPoint mode with none.
+mouse go, without a click. Each step reads `inputMode` anew, so a touch
+begun in gesture mode may end with touch events and no begin, and one
+begun in touchPoint mode with none. Mouse mapping takes account of changes
+to `inputMode` and `mapTouchToMouse` even in that step's listeners. Only a
+touch that pressed the mouse releases it. If mapping is off by then, the
+mouse gets a `mouseUp` at its last position without a click.
 What Flash did there is not known. A touch's begin, end and tap are a
 user's gesture for the clipboard, as a press is; the browser itself
 counts only a touch's release as the user's activation, so a write in

@@ -32,6 +32,8 @@ interface Point {
   over: DisplayObject | null;
   /** What it began on, which a tap must end on. */
   began: DisplayObject | null;
+  /** Whether this contact pressed the mouse, even if a listener later turns mapping off. */
+  mouseDown: boolean;
   /** Where it is on the stage, which a drag it is given starts from. */
   x: number;
   y: number;
@@ -158,7 +160,7 @@ export class TouchInput {
         this.drop(t.id, point, t);
       }
 
-      point = { over: null, began: null, x: t.x, y: t.y };
+      point = { over: null, began: null, mouseDown: false, x: t.x, y: t.y };
       this.points.set(t.id, point);
       // The browser's primary, as Flash's: the first finger down while none was.
       if (t.primary) {
@@ -206,14 +208,22 @@ export class TouchInput {
       }
     }
 
-    if (primary && (s.inputMode !== "touchPoint" || s.mapTouchToMouse)) {
-      this.mouse(type, t);
-      if (type === "begin" && this.gesture) {
-        this.gesture.pressed = this.pointer.pressTarget;
+    const ending = type === "end" || type === "cancel";
+    if (primary && (!ending || point.mouseDown)) {
+      if (s.inputMode !== "touchPoint" || s.mapTouchToMouse) {
+        this.mouse(type, t);
+        if (type === "begin") {
+          point.mouseDown = true;
+          if (this.gesture) {
+            this.gesture.pressed = this.pointer.pressTarget;
+          }
+        }
+      } else if (ending) {
+        this.cancelMouse();
       }
     }
 
-    if (type === "end" || type === "cancel") {
+    if (ending) {
       this.points.delete(t.id);
       if (primary) {
         this.primary = null;
@@ -231,18 +241,23 @@ export class TouchInput {
 
     if (primary) {
       this.primary = null;
-      if (s.inputMode !== "touchPoint" || s.mapTouchToMouse) {
-        this.pointer.handle("up", {
-          x: s.mouseStageX,
-          y: s.mouseStageY,
-          button: 0,
-          buttons: 0,
-          canceled: true,
-        });
+      if (point.mouseDown) {
+        this.cancelMouse();
       }
     }
 
     this.points.delete(id);
+  }
+
+  private cancelMouse(): void {
+    const s = this.scripting;
+    this.pointer.handle("up", {
+      x: s.mouseStageX,
+      y: s.mouseStageY,
+      button: 0,
+      buttons: 0,
+      canceled: true,
+    });
   }
 
   /** The mouse events of the primary touch: a press is a move there and a press, as a mouse's would be. */

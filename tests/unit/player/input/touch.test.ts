@@ -232,12 +232,24 @@ test("gesture mode recognizes one stroke or a pair and bubbles from the original
   const a = at(1, 30, 30);
   const b = at(2, 50, 30, 20);
   const single = await start(1);
+  // The swipe listener switches to touchPoint before the mouse release.
+  assert.ok(single.scripting);
+  single.scripting.mapTouchToMouse = false;
   single.touch?.handle("begin", a);
+  assert.equal(single.pointer?.captured, true);
   single.touch?.handle("end", { ...at(1, 90, 32, 180), ctrlKey: true, shiftKey: true });
   assert.deepEqual(lines.splice(0), [
     "true gestureSwipe",
     "gestureSwipe all box 10,10 30,30 1,0 1,1 0 true,true,false,false",
+    "mouseUp 30 30",
   ]);
+  assert.equal(single.pointer?.captured, false);
+
+  // Turning mapping back on cannot release a mouse this contact never pressed.
+  single.touch?.handle("begin", a);
+  single.scripting.mapTouchToMouse = true;
+  single.touch?.handle("end", a);
+  assert.deepEqual(lines, []);
   single.destroy();
 
   const player = await start(5);
@@ -370,5 +382,24 @@ test("gesture mode recognizes one stroke or a pair and bubbles from the original
   touch.handle("begin", at(1, 30, 60));
   touch.handle("end", at(1, 30, 12, 100));
   assert.deepEqual(lines.splice(0), ["gestureSwipe all box 10,25 30,60 0,-1 1,1 0"]);
+
+  // The other finger ends the transform and its listener turns mapping
+  // off. The primary still owes a release, even if its id is reused.
+  assert.ok(player.scripting);
+  player.scripting.mapTouchToMouse = false;
+  for (const type of ["end", "cancel", "begin"] as const) {
+    player.scripting.inputMode = "gesture";
+    pair();
+    touch.handle("move", at(2, 70, 30));
+    touch.handle("end", { ...at(2, 70, 30), ctrlKey: true });
+    assert.equal(player.pointer?.captured, true);
+    touch.handle(type, at(1, 60, 30));
+    assert.equal(player.pointer?.captured, false);
+    assert.deepEqual(lines.splice(0), [
+      "gestureZoom begin box 20,10 50,30 0,0 2,2 0",
+      "gestureZoom end box 20,10 50,30 0,0 1,1 0 true,false,false,false",
+      "mouseUp 30 30",
+    ]);
+  }
   player.destroy();
 });

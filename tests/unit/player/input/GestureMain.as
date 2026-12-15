@@ -2,6 +2,7 @@ package
 {
 	import flash.display.Sprite;
 	import flash.events.GestureEvent;
+	import flash.events.MouseEvent;
 	import flash.events.PressAndTapGestureEvent;
 	import flash.events.TransformGestureEvent;
 	import flash.ui.Multitouch;
@@ -48,6 +49,17 @@ package
 				line += " " + e.ctrlKey + "," + e.shiftKey + "," + e.altKey + "," + e.cancelable;
 			}
 			trace(line);
+			if (e.ctrlKey)
+			{
+				Multitouch.inputMode = "touchPoint";
+				stage.addEventListener("mouseUp", mouse);
+				stage.addEventListener("click", mouse);
+			}
+		}
+
+		private function mouse(e:MouseEvent):void
+		{
+			trace(e.type, e.stageX, e.stageY);
 		}
 	}
 }
