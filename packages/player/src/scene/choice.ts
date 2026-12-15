@@ -11,6 +11,7 @@ import type { Paints } from "./paints.js";
 const READS = 3;
 const UPLOADS = 4;
 const PRIOR = 12;
+const LARGE_STORE = 1024 * 1024;
 const SAMPLE_BUDGET = 6 * 1024 * 1024;
 
 // Small draws can pay off even for a fast read. Above that, allow more
@@ -128,7 +129,7 @@ export class DrawChoice {
   private readonly sources: BitmapStore[] = [];
   private walking = false;
   private usedCpu = false;
-  private gpuSource = false;
+  private costlySource = false;
 
   /** Counts for the player tests and bench.ts. */
   cpu = 0;
@@ -175,9 +176,9 @@ export class DrawChoice {
     const eligible =
       (mode.cpu && samples <= mode.budget) ||
       ((mode.last === 0 || mode.cpu) &&
-        !this.gpuSource &&
+        !this.costlySource &&
         samples <= 4096 &&
-        store.width * store.height >= 1024 * 1024 &&
+        store.width * store.height >= LARGE_STORE &&
         store.version > 0 &&
         store.lastRead >= store.version - 1 &&
         paints?.needsPixelUpload(store) === true);
@@ -307,10 +308,16 @@ export class DrawChoice {
 
   /** A store taken for a texture. A bitmap draw may still take it on the CPU. */
   source(store: BitmapStore): void {
-    // A clipped stamp can still need every pixel of a GPU-only source on
-    // the CPU. Keep such draws on the ordinary readback policy.
-    if (this.walking && store.newerOnGpu) {
-      this.gpuSource = true;
+    // A small clip can still need a full source readback, decode, or copy
+    // into the raster kernel. Keep these draws on the ordinary policy.
+    if (
+      this.walking &&
+      !this.costlySource &&
+      (store.newerOnGpu ||
+        store.releasedPixels ||
+        (store.width * store.height >= LARGE_STORE && store.solidPixel === null))
+    ) {
+      this.costlySource = true;
     }
     const write = this.writes.get(store);
     if (write?.version === store.version) {
@@ -335,7 +342,7 @@ export class DrawChoice {
   begin(): void {
     this.walking = true;
     this.usedCpu = false;
-    this.gpuSource = false;
+    this.costlySource = false;
   }
 
   drawnOnCpu(): void {

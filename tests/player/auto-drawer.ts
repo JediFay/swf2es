@@ -172,6 +172,10 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       const sampled = draw(stamps, new BitmapObject(source), edited());
       assert(source.newerOnGpu && sampled.newerOnGpu, "read the GPU source for a clipped stamp");
 
+      const largeSource = new BitmapObject(edited());
+      stamps.render(largeSource);
+      assert(draw(stamps, largeSource, edited()).newerOnGpu, "copied a large source for a clipped stamp");
+
       // Four CPU results shown without a script read must still switch the
       // source to WebGL, even when the next destination needs an upload.
       const shownKey = object();
