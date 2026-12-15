@@ -2309,6 +2309,11 @@ export class RenderView implements Drawer {
           }
           return cpu;
         }
+        // A refused CPU draw breaks the timing streak. Its fallback includes
+        // the failed CPU attempt and cannot measure an independent GPU trial.
+        if (timed) {
+          choice.snapshotTime(o, area, true, 0);
+        }
       }
 
       const gpu = this.snapshotOnBackend(width, height, n);

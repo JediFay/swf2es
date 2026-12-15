@@ -187,7 +187,7 @@ export class DrawChoice {
           this.snapshots.delete(o);
         }
       }
-    } else if (trial?.similar(samples)) {
+    } else if (samples <= SAMPLE_BUDGET && trial?.similar(samples)) {
       trial.gpu(ms);
     }
   }
@@ -222,14 +222,15 @@ export class DrawChoice {
       mode.consecutive = 0;
     }
 
+    // The walk may have uploaded a fourth unread CPU result after prefers().
+    mode.awaitingRead = !cpu && mode.testing && mode.cpu;
     if (cpu && samples) {
       mode.trial = cpuTrial(mode.trial, samples, ms, store.width * store.height);
-    } else if (!cpu && !mode.testing) {
+    } else if (!cpu && !mode.awaitingRead) {
       mode.trial = undefined;
     }
 
     // Only a deliberate GPU trial keeps the existing readback eligibility.
-    mode.awaitingRead = !cpu && mode.testing;
     mode.scored = false;
     mode.cpu = cpu || mode.awaitingRead;
     mode.last = ++this.serial;

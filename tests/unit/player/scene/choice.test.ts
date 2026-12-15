@@ -165,3 +165,47 @@ test("an unread WebGL probe cannot vote on a later write", () => {
   read(choice, key, 25);
   assert(choice.prefers(key, store(), large));
 });
+
+test("forced snapshots above the cap cannot complete GPU trials", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  for (let i = 0; i < 3; i++) {
+    assert(choice.prefers(key, null, cap));
+    choice.snapshotTime(key, cap, true, 8);
+  }
+  for (let i = 0; i < 2; i++) {
+    assert(!choice.prefers(key, null, cap + 1));
+    choice.snapshotTime(key, cap + 1, false, 1);
+  }
+  for (let i = 0; i < 2; i++) {
+    assert(!choice.prefers(key, null, cap));
+    choice.snapshotTime(key, cap, false, 12);
+  }
+  assert(choice.prefers(key, null, cap));
+});
+
+test("a fourth unread upload during a GPU trial restores ordinary readback scoring", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  for (let i = 0; i < 3; i++) {
+    read(choice, key, 25);
+  }
+  const dst = store();
+  for (const ms of [0.6, 8, 8, 8]) {
+    assert(choice.prefers(key, dst, large));
+    choice.wrote(key, dst, true, large, ms);
+    if (choice.uploads < 3) {
+      choice.source(dst);
+    }
+  }
+  choice.begin();
+  assert(!choice.prefers(key, dst, large));
+  choice.source(dst);
+  choice.end();
+  assert.equal(choice.uploads, 4);
+  choice.wrote(key, dst, false, large, 0.2);
+  choice.read(dst, 25);
+  read(choice, key, 25);
+  read(choice, key, 25);
+  assert(choice.prefers(key, store(), large));
+});
