@@ -14,6 +14,18 @@ import { BitmapStore, noticesRead } from "./bitmap.js";
 import { type Affine, type ColorTransformValues, drawBitmap } from "./composite.js";
 import type { PixelRect } from "./pixel-rect.js";
 
+/** Samples a side on Flash's stage grid, also used by AVM1's BitmapData.draw. */
+export function stageSamples(quality: string): number {
+  switch (quality) {
+    case "LOW":
+      return 1;
+    case "MEDIUM":
+      return 2;
+    default:
+      return 4;
+  }
+}
+
 /** Effects keep the existing display-list compositor, including its mask placement. */
 export function videoNeedsRenderer(video: VideoObject): boolean {
   return video.filters.length > 0 || video.mask !== null || video.scroll !== null;

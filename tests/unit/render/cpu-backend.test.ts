@@ -160,6 +160,101 @@ const BLUE = 0xff0000ff;
 /** Two texels, red and blue: premultiplied RGBA bytes. */
 const RED_BLUE = [255, 0, 0, 255, 0, 0, 255, 255];
 
+function execute(f: Frame, target: Target, background = 0): void {
+  plan(f.scene, background, f.commands);
+  f.backend.execute(
+    f.commands,
+    f.scene,
+    f.rows,
+    f.geometries,
+    f.textures,
+    f.filters,
+    f.keeps,
+    target,
+  );
+}
+
+test("a stage frame is taken once and never left over after failure or resize", () => {
+  const f = frame();
+  const { backend } = f;
+  const small = drawTarget(2, 1, 4);
+  execute(f, small, RED);
+  const first = backend.takeFrame();
+  assert.deepEqual(first, Uint32Array.of(RED, RED));
+  assert.equal(backend.takeFrame(), null);
+  execute(f, small, BLUE);
+  backend.resize(8, 4);
+  assert.equal(backend.takeFrame(), null);
+
+  execute(f, small, BLUE);
+  // Within the limit on each side, but the result alone exceeds 128 MiB.
+  execute(f, drawTarget(16384, 4096));
+  assert.equal(backend.takeFrame(), null);
+  assert.equal(backend.refused, 1);
+  execute(f, small, BLUE);
+  fill(f, rectangle(0, 0, 2, 1), undefined, null, SHADED);
+  execute(f, small);
+  assert.equal(backend.takeFrame(), null);
+  assert.equal(backend.unsupported, 1);
+
+  f.scene.reset();
+  const layer = f.scene.layerBegin();
+  f.scene.layerRect(layer, 0, 0, 4, 4);
+  fill(f, rectangle(0, 0, 1, 1));
+  f.scene.layerEnd(ERASE, -1);
+  execute(f, small, RED);
+  assert.deepEqual(backend.takeFrame(true), Uint32Array.of(0xff000000, RED));
+  execute(f, small, RED);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(0, RED));
+  backend.destroy();
+  assert.deepEqual(first, Uint32Array.of(RED, RED));
+});
+
+test("a moved filter keeps its pixels beside new filters until removal, failure or release", () => {
+  const f = frame();
+  const { backend, keeps, scene } = f;
+  const target = drawTarget(2, 1, 2);
+  const filtered = (id: number, x: number, rgba: number) => {
+    const layer = scene.layerBegin(0, id);
+    scene.layerRect(layer, 2 * x, 0, 2, 2);
+    fill(f, rectangle(x, 0, x + 1, 1, rgba));
+    f.filters.add(BLUR, [0, 0, 1, 1]);
+    scene.layerEnd(NORMAL, -1, f.filters.close());
+  };
+  const red = keeps.add();
+  filtered(red.id, 0, 0xff0000ff);
+  execute(f, target);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(RED, 0));
+  scene.reset();
+  f.filters.reset();
+  const blue = keeps.add();
+  filtered(blue.id, 0, 0xffff0000);
+  scene.keptLayer(red.id, NORMAL, -1, 2, 0, 2, 2);
+  execute(f, target);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(BLUE, RED));
+  assert.equal(backend.filteredPixels, 2);
+
+  // The number alone must never recover a removed output.
+  keeps.remove(red.id);
+  const recycled = keeps.add();
+  assert.equal(recycled.id, red.id);
+  scene.reset();
+  scene.keptLayer(recycled.id, NORMAL, -1, 0, 0, 2, 2);
+  execute(f, target);
+  assert.equal(backend.takeFrame(), null);
+  assert.equal(backend.unsupported, 1);
+  assert.equal(keeps.alive(blue), false);
+
+  scene.reset();
+  const fresh = keeps.add();
+  filtered(fresh.id, 0, 0xffff0000);
+  execute(f, target);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(BLUE, 0));
+  backend.release();
+  assert.equal(keeps.alive(fresh), false);
+  backend.destroy();
+});
+
 /** A two-pixel square with hard cutoffs. Half a pixel back cancels the grid's x offset. */
 function glyphBox(alpha: number): GeometryData {
   const box = rectangle(0, 0, 4, 4);

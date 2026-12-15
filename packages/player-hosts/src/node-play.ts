@@ -1,7 +1,7 @@
 // A SWF played headless in node, as a standalone player plays it: its
 // scripts, timeline, loads, sockets and Workers, frames played in real time
-// or stepped, and nothing drawn but what a drawer, where given, draws for
-// BitmapData.draw. Its requests and sockets are judged as Flash judged them
+// or stepped. A host may supply a drawer for BitmapData.draw and capture
+// the stage on demand. Requests and sockets are judged as Flash judged them
 // (node-network.ts), its trace() goes to stdout, and fscommand("quit") or
 // System.exit ends it.
 import { EventEmitter } from "node:events";
@@ -96,7 +96,7 @@ export interface NodePlayOptions
   fsCommand?: ((command: string, args: string) => void) | null;
   /** ExternalInterface's host: none by default, where ExternalInterface.available is false. */
   externalInterface?: ExternalInterfaceHost;
-  /** BitmapData.draw's renderer for display objects: none by default, as node has no GPU. */
+  /** BitmapData.draw's renderer for display objects. A cpuDrawer can also render the stage on demand. */
   drawer?: Drawer | null;
   /** The fetch of what the SWF loads: nodeFetchHost, judged as Flash judged it, by default. */
   fetch?: FetchHost;
