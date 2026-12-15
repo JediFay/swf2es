@@ -70,10 +70,19 @@ class DrawTrial {
       return;
     }
 
-    if (ms < this.cpuMs * 0.8) {
+    const won = ms < this.cpuMs * 0.8;
+    if (won) {
       this.wins++;
     }
+
     if (--this.probes === 0) {
+      // The first snapshot may pay for a cold shader. If only the second
+      // won, ask for one more win. A third result always settles the trial.
+      if (this.storePixels === 0 && won && this.wins === 1) {
+        this.probes = 1;
+        return;
+      }
+
       // Revisit even a winning GPU when the object's content changes in place.
       this.hold = 96;
     }

@@ -103,6 +103,33 @@ test("snapshot trials require three expensive draws and two GPU wins of the same
   assert(!choice.prefers(key, null, cap + 1));
 });
 
+test("only a slow first snapshot followed by a win earns a deciding WebGL draw", () => {
+  for (const [times, preferCpu] of [
+    [[25, 10, 11], false],
+    [[25, 10, 24], true],
+    [[25, 24], true],
+    [[10, 25], true],
+  ] as const) {
+    const choice = new DrawChoice();
+    const key = new BitmapObject(store());
+    for (const ms of [50, 30, 31]) {
+      assert(choice.prefers(key, null, large));
+      choice.snapshotTime(key, large, true, ms);
+    }
+
+    for (const ms of times) {
+      assert(!choice.prefers(key, null, large));
+      choice.snapshotTime(key, large, false, ms);
+    }
+
+    for (let i = 0; i < 96; i++) {
+      assert.equal(choice.prefers(key, null, large), preferCpu);
+      choice.snapshotTime(key, large, preferCpu, 30);
+    }
+    assert(choice.prefers(key, null, large));
+  }
+});
+
 test("plain trials count a deferred readback before choosing WebGL", () => {
   const choice = new DrawChoice();
   const key = new BitmapObject(store());
@@ -115,11 +142,12 @@ test("plain trials count a deferred readback before choosing WebGL", () => {
     choice.wrote(key, dst, true, large, 8);
   }
 
-  for (let i = 0; i < 2; i++) {
+  // A slow deferred read followed by a win gets no extra snapshot trial.
+  for (const totalMs of [17, 0.1]) {
     const dst = store();
     assert(!choice.prefers(key, dst, large));
     choice.wrote(key, dst, false, large, 0.2);
-    choice.read(dst, 0.1, 17);
+    choice.read(dst, 0.1, totalMs);
   }
   assert(choice.prefers(key, store(), large));
 });
