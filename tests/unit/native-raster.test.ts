@@ -325,6 +325,70 @@ test("source over in the instance respects the stride, clear samples and both al
   assert.deepEqual(into, before);
 });
 
+test("a small immutable fill composites its current raster over each new destination", () => {
+  const kernel = new RasterKernel();
+  const reference = new RasterKernel();
+  let shape = rectangle(0.25, 0, 3.75, 2);
+  const rgba = new Uint32Array(4).fill(0x800000ff);
+  // A nonzero row index. Its transform and multiplier can change in place.
+  const transform = new Float32Array(32);
+  transform.set(row(), 16);
+  const original = target(5, 3, 4);
+  function compare(t: RasterTarget, offset: number, opaque: boolean, addFill = false): void {
+    const stride = t.width + 2;
+    const before = new Uint32Array((t.height + 1) * stride);
+    for (let i = 0; i < before.length; i++) {
+      before[i] = 0x40102001 + i;
+    }
+    const results = [kernel, reference].map((k) => {
+      k.begin(t);
+      const key = k === kernel ? shape : null;
+      k.fill(shape.positions, rgba, shape.indices, transform, 1, 0, null, null, 0, null, null, key);
+      if (addFill) {
+        k.fill(shape.positions, rgba, shape.indices, row(), 0, 0);
+      }
+
+      let writable: Uint32Array | undefined;
+      const written = k.tryOver({
+        readable: before,
+        get pixels() {
+          assert.equal(writable, undefined);
+          writable = before.slice();
+          return writable;
+        },
+        offset,
+        stride,
+        opaque,
+      });
+      assert.notEqual(written, null);
+      return { written, writable };
+    });
+    assert.deepEqual(results[0], results[1]);
+  }
+
+  compare(original, 1, false);
+  compare(original, 3, true);
+  compare(original, 2, false);
+  compare({ ...original, samples: 1 }, 2, false);
+  transform[20] = 1;
+  compare(original, 0, false);
+  transform[27] = 0.5;
+  compare(original, 0, false);
+  compare({ ...original, view: [0.2, 0.7, -1, -0.5] }, 1, false);
+  compare(target(4, 3, 1, 0xff0000ff), 1, false);
+  compare(original, 1, false);
+  compare(original, 1, false);
+  shape = rectangle(2, 1, 4, 3);
+  compare(original, 0, false);
+  compare(original, 0, false, true);
+  transform[20] = 100;
+  compare(original, 0, true); // All clear, including on the hit.
+  compare(original, 0, false);
+  compare(original, 0, true);
+  kernel.release();
+  compare(original, 0, false);
+});
+
 test("declining source over leaves the destination intact and the snapshot available", () => {
   const kernel = new RasterKernel();
   const into = new Uint32Array(1025 * 1024).fill(17);
