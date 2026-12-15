@@ -275,6 +275,8 @@ test("touches go to the player's touches, the mouse's and a pen's alone to its p
   fire("pointerdown", 8, 0, at("touch", 3));
   fire("pointercancel", 999, 999, { ...at("touch", 3), timeStamp: 1 }, {});
   fire("pointercancel", 999, 999, { ...at("touch", 3), timeStamp: 2 }, {});
+  // A contact still down at unbind must not join the next binding's touches.
+  fire("pointerdown", 9, 0, at("touch", 4));
   unbind();
   assert.equal(window.listeners.has("pointercancel"), false);
   // Stage units: the stage is twice the canvas, so are the contact's width and the points.
@@ -288,6 +290,8 @@ test("touches go to the player's touches, the mouse's and a pen's alone to its p
     "mouse down 14",
     "touch begin 16 3 true 6",
     "touch cancel 16 3 true 6",
+    "touch begin 18 4 true 6",
+    "touch cancel 18 4 true 6",
   ]);
 });
 

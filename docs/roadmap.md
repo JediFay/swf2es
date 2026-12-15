@@ -53,8 +53,6 @@ Each waits for a profile, a case or a user that asks for it:
 - **A mask before a filter:** adl masks an object's content before its
   filters, so a glow surrounds the masked shape; the renderer filters and
   then clips.
-- **Touch gestures:** `supportsGestureEvents` is false, so gesture mode
-  leaves touches to the mouse.
 - **NetStream and video:** H.264 through WebCodecs first, the older
   codecs as small wasm modules later.
 - **The compiler's measured candidates,** after its baseline of #30–#33

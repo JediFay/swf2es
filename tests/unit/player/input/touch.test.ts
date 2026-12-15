@@ -202,3 +202,204 @@ test("startTouchDrag drags a sprite by its touch point, one drag at a time, unti
   ]);
   player.destroy();
 });
+
+test("gesture mode recognizes one stroke or a pair and bubbles from the original target", {
+  skip,
+}, async () => {
+  const source = readFileSync(new URL("./GestureMain.as", import.meta.url), "utf8");
+  const abc = compileScripts([{ name: "GestureMain", source }], out).get(
+    "GestureMain",
+  ) as Uint8Array;
+  const lines: string[] = [];
+  const start = async (maxTouchPoints: number) => {
+    const scripting = new Scripting(await createCodegen(wasm), {
+      print: (line) => lines.push(line),
+      maxTouchPoints,
+    });
+    await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+    const player = new Player(bare(abc, 1, "GestureMain", 100, 100), scripting);
+    await player.start();
+    return player;
+  };
+
+  const at = (id: number, x: number, y: number, time = 0): TouchState => ({
+    id,
+    primary: id === 1,
+    x,
+    y,
+    time,
+  });
+  const a = at(1, 30, 30);
+  const b = at(2, 50, 30, 20);
+  const single = await start(1);
+  // The swipe listener switches to touchPoint before the mouse release.
+  assert.ok(single.scripting);
+  single.scripting.mapTouchToMouse = false;
+  single.touch?.handle("begin", a);
+  assert.equal(single.pointer?.captured, true);
+  single.touch?.handle("end", { ...at(1, 90, 32, 180), ctrlKey: true, shiftKey: true });
+  assert.deepEqual(lines.splice(0), [
+    "true gestureSwipe",
+    "gestureSwipe all box 10,10 30,30 1,0 1,1 0 true,true,false,false",
+    "mouseUp 30 30",
+  ]);
+  assert.equal(single.pointer?.captured, false);
+
+  // Turning mapping back on cannot release a mouse this contact never pressed.
+  single.touch?.handle("begin", a);
+  single.scripting.mapTouchToMouse = true;
+  single.touch?.handle("end", a);
+  assert.deepEqual(lines, []);
+  single.destroy();
+
+  const player = await start(5);
+  const touch = player.touch;
+  assert.ok(touch);
+  assert.deepEqual(lines.splice(0), [
+    "true gestureSwipe,gesturePan,gestureZoom,gestureRotate,gestureTwoFingerTap,gesturePressAndTap",
+  ]);
+
+  const pair = () => {
+    touch.handle("begin", a);
+    touch.handle("begin", b);
+  };
+
+  // Both fingers move together, even though their moves arrive one at a time.
+  pair();
+  touch.post(at(1, 70, 40));
+  touch.handle("move", at(7, 80, 40));
+  touch.post(at(2, 90, 40));
+  touch.post({ ...at(1, 70, 40), altKey: true });
+  touch.flush();
+  touch.post(at(2, 85, 40));
+  touch.post(at(1, 65, 40));
+  touch.handle("end", at(1, 65, 40));
+  touch.handle("end", at(2, 85, 40));
+  assert.deepEqual(lines.splice(0), [
+    "gesturePan begin box 35,15 80,40 40,10 1,1 0 false,false,true,false",
+    "gesturePan update box 32.5,15 75,40 -5,0 1,1 0",
+    "gesturePan end box 32.5,15 75,40 0,0 1,1 0",
+  ]);
+
+  pair();
+  touch.handle("move", at(2, 70, 30));
+  touch.post(at(7, 30, 50));
+  touch.flush();
+  touch.handle("move", at(2, 90, 30));
+  touch.handle("cancel", a);
+  touch.handle("end", at(2, 90, 30));
+  assert.deepEqual(lines.splice(0), [
+    "gestureZoom begin box 20,10 50,30 0,0 2,2 0",
+    "gestureZoom update box 25,10 60,30 0,0 1.5,1.5 0",
+    "gestureZoom end box 25,10 60,30 0,0 1,1 0",
+  ]);
+
+  // The host may first report the last position on release.
+  pair();
+  touch.handle("move", at(2, 70, 30));
+  touch.handle("end", at(2, 90, 30));
+  touch.handle("end", a);
+  assert.deepEqual(lines.splice(0), [
+    "gestureZoom begin box 20,10 50,30 0,0 2,2 0",
+    "gestureZoom update box 25,10 60,30 0,0 1.5,1.5 0",
+    "gestureZoom end box 25,10 60,30 0,0 1,1 0",
+  ]);
+
+  pair();
+  touch.handle("move", at(2, 30, 50));
+  touch.handle("move", b);
+  touch.handle("end", b);
+  touch.handle("end", a);
+  assert.deepEqual(lines.splice(0), [
+    "gestureRotate begin box 10,15 30,40 0,0 1,1 90",
+    "gestureRotate update box 15,10 40,30 0,0 1,1 -90",
+    "gestureRotate end box 15,10 40,30 0,0 1,1 0",
+  ]);
+
+  pair();
+  touch.handle("end", at(1, 30, 30, 90));
+  assert.deepEqual(lines, []);
+  touch.handle("end", at(2, 50, 30, 100));
+  touch.handle("begin", a);
+  touch.handle("begin", at(2, 90, 30, 500));
+  touch.handle("end", at(2, 90, 30, 550));
+  touch.handle("end", at(1, 30, 30, 600));
+  assert.deepEqual(lines.splice(0), [
+    "gestureTwoFingerTap all box 15,10 40,30",
+    "gesturePressAndTap all box 10,10 30,30 40,10 90,30",
+  ]);
+
+  // A canceled tap, a third point, a repeated id and a slow drag are all silent.
+  pair();
+  touch.handle("end", b);
+  touch.handle("cancel", a);
+  pair();
+  touch.handle("begin", at(3, 60, 30));
+  touch.handle("end", at(3, 60, 30));
+  touch.handle("end", b);
+  touch.handle("end", a);
+  pair();
+  touch.handle("begin", b);
+  touch.handle("end", b);
+  touch.handle("end", a);
+  touch.handle("begin", a);
+  touch.handle("end", at(1, 30, 90, 2000));
+
+  // Even an excursion that returns before the next flush rules out a tap.
+  pair();
+  touch.post(at(1, 50, 30, 30));
+  touch.post(at(1, 30, 30, 40));
+  touch.handle("end", at(2, 50, 30, 50));
+  touch.handle("end", at(1, 30, 30, 60));
+  assert.deepEqual(lines, []);
+
+  // The other finger must stay put until it lifts. A new contact
+  // cannot replace the first finger of a pending two-finger tap.
+  pair();
+  touch.handle("end", at(1, 30, 30, 40));
+  touch.handle("move", at(2, 30, 60, 50));
+  touch.handle("end", at(2, 50, 30, 60));
+  pair();
+  touch.handle("end", at(1, 30, 30, 40));
+  touch.handle("begin", at(3, 60, 30, 50));
+  touch.handle("end", at(3, 60, 30, 60));
+  touch.handle("end", at(2, 50, 30, 70));
+  assert.deepEqual(lines, []);
+
+  // Coincident contacts give neither a direction nor a scale.
+  touch.handle("begin", a);
+  touch.handle("begin", at(2, 30, 30));
+  touch.handle("move", b);
+  touch.handle("move", at(2, 70, 30));
+  touch.handle("begin", at(3, 60, 30));
+  touch.handle("end", at(3, 60, 30));
+  touch.handle("end", b);
+  touch.handle("end", a);
+  assert.deepEqual(lines.splice(0), [
+    "gestureZoom begin box 20,10 50,30 0,0 2,2 0",
+    "gestureZoom end box 20,10 50,30 0,0 1,1 0",
+  ]);
+  touch.handle("begin", at(1, 30, 60));
+  touch.handle("end", at(1, 30, 12, 100));
+  assert.deepEqual(lines.splice(0), ["gestureSwipe all box 10,25 30,60 0,-1 1,1 0"]);
+
+  // The other finger ends the transform and its listener turns mapping
+  // off. The primary still owes a release, even if its id is reused.
+  assert.ok(player.scripting);
+  player.scripting.mapTouchToMouse = false;
+  for (const type of ["end", "cancel", "begin"] as const) {
+    player.scripting.inputMode = "gesture";
+    pair();
+    touch.handle("move", at(2, 70, 30));
+    touch.handle("end", { ...at(2, 70, 30), ctrlKey: true });
+    assert.equal(player.pointer?.captured, true);
+    touch.handle(type, at(1, 60, 30));
+    assert.equal(player.pointer?.captured, false);
+    assert.deepEqual(lines.splice(0), [
+      "gestureZoom begin box 20,10 50,30 0,0 2,2 0",
+      "gestureZoom end box 20,10 50,30 0,0 1,1 0 true,false,false,false",
+      "mouseUp 30 30",
+    ]);
+  }
+  player.destroy();
+});

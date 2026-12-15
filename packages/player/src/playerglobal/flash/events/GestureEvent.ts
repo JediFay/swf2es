@@ -1,7 +1,6 @@
 // flash.events.GestureEvent's natives, its subclasses' included: the
 // stage point, and the local point Flash Player's playerglobal keeps in
-// natives, which ours keeps in AS3 with the rest. Scripts make and dispatch gesture
-// events of their own: the player recognizes no gestures yet.
+// natives, which ours keeps in AS3 with the rest.
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../scripting.js";
 import { stagePoint } from "./MouseEvent.js";
