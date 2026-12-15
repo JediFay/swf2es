@@ -136,6 +136,9 @@ const CPU_CASES = [
   // Advanced anti-aliased glyphs from embedded fonts.
   "short-text-field",
   "text-advanced-draw",
+  // Perspective bitmap meshes.
+  "draw-triangles",
+  "draw-triangles-culling",
 ];
 
 /**

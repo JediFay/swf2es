@@ -516,6 +516,23 @@ test("it supports CLEAR and RUN of fills, snapped or not, of one colour or a tex
   assert.ok(!supports(f));
 });
 
+test("a mesh uses only its own texture and a missing texture draws nothing", () => {
+  const f = frame();
+  const data = {
+    ...textured(0, 0, 2, 1, [0, 0, 1, 0, 1, 1, 0, 1]),
+    colors: new Uint32Array(0),
+    depths: Float32Array.of(1, 4, 4, 1),
+  };
+  const texture = f.textures.add(2, 2, Uint8Array.from([...RED_BLUE, ...RED_BLUE]));
+  fill(f, data, undefined, null, MESH, texture.id);
+  fill(f, data, undefined, null, MESH);
+  assert.ok(supports(f));
+  assert.deepEqual(draw(f, 2, 1, 4), [RED, BLUE]);
+  f.textures.remove(texture.id);
+  assert.deepEqual(draw(f, 2, 1, 4), [0, 0]);
+  assert.equal(f.backend.unsupported + f.backend.refused, 0);
+});
+
 test("it refuses every other command, flag and kind of fill", () => {
   const refused = (build: (f: Frame) => void, why: string) => {
     const f = frame();
@@ -527,6 +544,12 @@ test("it refuses every other command, flag and kind of fill", () => {
   for (const sampler of [MESH, PLANE, SHADED]) {
     refused((f) => fill(f, rectangle(0, 0, 1, 1), undefined, null, sampler), `sampler ${sampler}`);
   }
+
+  const mesh = { ...textured(0, 0, 1, 1), depths: new Float32Array(4) };
+  refused((f) => fill(f, mesh, undefined, null, MESH | RADIAL_FILL), "a radial mesh");
+  refused((f) => {
+    fill(f, { ...mesh, depths: new Float32Array(3) }, undefined, null, MESH);
+  }, "a missing depth");
 
   // Textures that are no bytes of their own: a host's image; a kernel's floats; and bytes for
   // fewer texels than its size, or a side past the kernel's.

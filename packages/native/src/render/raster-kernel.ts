@@ -72,6 +72,8 @@ export interface RasterTarget {
   height: number;
   /** Samples a side of a pixel, 1, 2 or 4. */
   samples: number;
+  /** Samples a side of a Flash pixel for a mesh, even before a resolve. Defaults to samples. */
+  pixel?: number;
   /** A stage frame, averaged in one pass and with its own budget for sharing textures. */
   stageFrame?: boolean;
   /** The fill program's uView: clip space from stage pixels, a scale each way, then an offset. */
@@ -184,6 +186,8 @@ export const RASTER_MIRROR = 8;
  * comes to, no lower than the row's least.
  */
 export const RASTER_RADIAL = 16;
+/** A drawTriangles mesh. Each vertex carries a depth in place of its colour. */
+export const RASTER_MESH = 32;
 
 /**
  * How a layer's pixels, or a fill's drawn straight in a blend mode, come
@@ -239,8 +243,8 @@ const READY = 2;
  */
 const BAND_SAMPLES = 65536;
 const BAND_SAMPLES_ALONE = 262144;
-/** raster.zig's Params, 17 words, and FillParams, 19. */
-const PARAMS = 68;
+/** raster.zig's Params, 18 words, and FillParams, 19. */
+const PARAMS = 72;
 const FILL = 76;
 /** FillParams' op: a fill, a layer pushed, one popped (raster.zig's LayerOp); the coarseness above. */
 const OP_PUSH = 1;
@@ -325,6 +329,7 @@ export class RasterKernel {
   private width = 0;
   private height = 0;
   private samples = 1;
+  private pixel = 1;
   private stageFrame = false;
   private destination: RasterDestination | null = null;
   private written = false;
@@ -339,8 +344,8 @@ export class RasterKernel {
   private count = 0;
   private glyphInput: GlyphInput | null = null;
   private readonly positions: Float32Array[] = [];
-  /** None for a mask's fill. */
-  private readonly colors: (Uint32Array | null)[] = [];
+  /** Depths for a mesh, none for a mask's fill. */
+  private readonly colors: (Uint32Array | Float32Array | null)[] = [];
   private readonly indices: Uint32Array[] = [];
   private readonly rows: Float32Array[] = [];
   private readonly rowAt: number[] = [];
@@ -466,6 +471,7 @@ export class RasterKernel {
     this.height = target.height;
     // No whole number, it would be another as a word: 0, which the module refuses.
     this.samples = target.samples >>> 0 === target.samples ? target.samples : 0;
+    this.pixel = target.pixel ?? this.samples;
     this.stageFrame = target.stageFrame ?? false;
     this.view[0] = target.view[0] as number;
     this.view[1] = target.view[1] as number;
@@ -494,7 +500,10 @@ export class RasterKernel {
    * ramp, which is a line of a texture of many on the GPU, is given here as
    * a texture of its own, 256 by 1, which any line reads the one row of.
    * With RASTER_RADIAL and a focal point in the row, the texels are a radial
-   * gradient's places. The arrays, the texture's pixels among them, are
+   * gradient's places. With RASTER_MESH, pass Float32Array depths for
+   * `colors` and normalized u and v for `texels`. The mesh program reads
+   * its bitmap at the corner of each Flash pixel, in perspective.
+   * The arrays, the texture's pixels among them, are
    * read by `finish` or `tryOver`.
    *
    * `masks` is how many masks the fill lies within, those pushed before it
@@ -506,7 +515,7 @@ export class RasterKernel {
    */
   fill(
     positions: Float32Array,
-    colors: Uint32Array,
+    colors: Uint32Array | Float32Array,
     indices: Uint32Array,
     rows: Float32Array,
     row: number,
@@ -521,8 +530,12 @@ export class RasterKernel {
     const at = row * ROW_FLOATS;
     const whole = Number.isInteger(row) && at >= 0 && at + ROW_FLOATS <= rows.length;
     const sampled = texture ? texels : null;
+    // The geometry cache stores these words verbatim. Converting between
+    // integer and float on a miss would change a later hit's interpretation.
+    const format = flags & RASTER_MESH ? "Float32Array" : "Uint32Array";
     if (
       positions.length !== colors.length * 2 ||
+      colors[Symbol.toStringTag] !== format ||
       !whole ||
       !counted(masks) ||
       (blend !== null && (scissor === null || !validRect(scissor, false))) ||
@@ -1266,6 +1279,7 @@ export class RasterKernel {
     words[p + 11] = fills;
     words[p + 12] = count;
     floats.set(this.stage, p + 13);
+    floats[p + 17] = this.pixel;
 
     let block = fills + count * FILL;
     if (this.glyphInput) {
@@ -1277,7 +1291,7 @@ export class RasterKernel {
     block += inline;
     for (let i = 0; i < count; i++) {
       const positions = this.positions[i] as Float32Array;
-      const colors = this.colors[i] as Uint32Array | null;
+      const colors = this.colors[i];
       const indices = this.indices[i] as Uint32Array;
       const f = (fills + i * FILL) >> 2;
       const texels = this.texels[i];
@@ -1295,7 +1309,11 @@ export class RasterKernel {
       } else {
         floats.set(positions, offset >> 2);
         if (colors) {
-          words.set(colors, color >> 2);
+          if ((this.fillFlags[i] as number) & RASTER_MESH) {
+            floats.set(colors, color >> 2);
+          } else {
+            words.set(colors, color >> 2);
+          }
         }
         words.set(indices, index >> 2);
         if (texels) {

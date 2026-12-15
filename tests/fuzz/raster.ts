@@ -43,6 +43,7 @@ import assert from "node:assert/strict";
 import {
   RASTER_GL_ALPHA_MASK,
   RASTER_GL_OVER,
+  RASTER_MESH,
   RASTER_MIRROR,
   RASTER_RADIAL,
   RASTER_REPEAT,
@@ -1860,11 +1861,12 @@ const module = renderInstance(() => {
  * or anywhere: no trap, and a draw the module takes hands its bands back,
  * rows within the memory, each the next of the target's till its last. No
  * band comes of a draw refused, of one all drawn, or of one whose input a
- * reset has let go of since.
+ * reset has let go of since. With `textured`, keep the layout intact so
+ * that a triangle with arbitrary depth and UV bits must actually draw.
  */
-function words(): void {
+function words(textured = false): void {
   const length = 256 + below(400);
-  const keeping = [0, 256, below(4096)][below(3)];
+  const keeping = textured ? 256 : [0, 256, below(4096)][below(3)];
   const kept = module.rasterKeep(keeping);
   assert.ok(kept);
   const input = module.resetArena(length * 4);
@@ -1892,43 +1894,67 @@ function words(): void {
     }
   }
 
-  const fills = random() < 0.8 ? below(4) : word();
-  const plausible = random() < 0.9;
-  if (plausible) {
+  // A single fill tests its random fields without another fill rejecting
+  // the entire draw. Keep the empty, multiple and out-of-range counts too.
+  const fills = textured ? 1 : random() < 0.9 ? [0, 1, 1, 1, 2, 3][below(6)] : word();
+  if (textured || random() < 0.95) {
+    const params = 18;
     memory[base] = 1 + below(40);
     memory[base + 1] = 1 + below(40);
-    memory[base + 2] = random() < 0.97 ? 1 << below(3) : below(8);
-    memory[base + 3] = random() < 0.97 ? 4 << below(2) : below(16);
+    memory[base + 2] = textured || random() < 0.97 ? 1 << below(3) : below(8);
+    memory[base + 3] = textured || random() < 0.97 ? 4 << below(2) : below(16);
     floats[base + 4] = 2 / memory[base];
     floats[base + 5] = 2 / memory[base + 1];
     floats[base + 6] = -1;
     floats[base + 7] = -1;
     floats[base + 8] = 1;
-    memory[base + 10] = random() < 0.97 ? below(2) : word();
-    memory[base + 11] = random() < 0.97 ? input + 68 : address();
+    memory[base + 10] = textured || random() < 0.97 ? below(2) : word();
+    memory[base + 11] = textured || random() < 0.97 ? input + params * 4 : address();
     memory[base + 12] = fills;
     for (let i = 13; i < 17; i++) {
       floats[base + i] = random() < 0.9 ? [0, 1, 0.5][below(3)] : (random() - 0.5) * 1e9;
     }
 
+    floats[base + 17] =
+      textured || random() < 0.9 ? 1 << below(3) : [0, -1, NaN, Infinity][below(4)];
     for (let k = 0; k < fills && k < 4; k++) {
-      const at = base + 17 + k * 19;
+      const at = base + params + k * 19;
+      if (textured) {
+        // The vertices' positions, depths, indices, row and texels in order.
+        const vertices = at + 19;
+        const flag = RASTER_MESH | (below(8) & (RASTER_SMOOTH | RASTER_REPEAT));
+        const ptr = (offset: number) => (vertices + offset) * 4;
+        memory.set([ptr(0), ptr(6), ptr(9), ptr(12), 3, 3, flag, ptr(28)], at);
+        memory.set([kept, 1 + below(8), 1 + below(8)], at + 8);
+        memory.fill(0, at + 11, vertices);
+        floats.set([0, 0, memory[base], 0, 0, memory[base + 1]], vertices);
+        memory.set([0, 1, 2], vertices + 9);
+        floats.set([1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0], vertices + 12);
+        memory.set(memory.subarray(base + 100, base + 164), kept >> 2);
+        continue;
+      }
+
       for (let i = 0; i < 4; i++) {
         memory[at + i] = address();
       }
 
       memory[at + 4] = random() < 0.97 ? below(12) : word();
       memory[at + 5] = random() < 0.97 ? below(24) : word();
-      memory[at + 6] = random() < 0.97 ? below(32) : word();
+      const mesh = random() < 0.2;
+      memory[at + 6] = mesh
+        ? RASTER_MESH | (below(8) & (RASTER_SMOOTH | RASTER_REPEAT))
+        : random() < 0.97
+          ? below(32)
+          : word();
       // Texels in the input or none, and a texture within what is kept, across its end or
       // anywhere, of a size that fits there or not.
-      memory[at + 7] = random() < 0.5 ? 0 : address();
+      memory[at + 7] = mesh || random() < 0.5 ? address() : 0;
       const side = () => (random() < 0.9 ? 1 + below(8) : random() < 0.5 ? 0 : word());
       const where = random();
       let texture = 0;
       if (where > 0.95) {
         texture = random() < 0.5 ? address() : word();
-      } else if (where > 0.7) {
+      } else if (mesh || where > 0.7) {
         texture = kept + below(keeping + 8);
       }
 
@@ -1958,8 +1984,13 @@ function words(): void {
   }
 
   const [width, height] = [memory[base], memory[base + 1]];
-  const answer = module.rasterDraw(random() < 0.95 ? input : address());
-  stats.words++;
+  const answer = module.rasterDraw(textured || random() < 0.95 ? input : address());
+  if (textured) {
+    assert.equal(answer, 2, "a textured triangle of random depths and UVs");
+  } else {
+    stats.words++;
+  }
+
   if (answer !== 2) {
     assert.ok(answer === 0 || answer === 1, `rasterDraw answered ${answer}`);
     assert.equal(module.rasterBand(), 0, "a band of a draw refused");
@@ -1979,7 +2010,7 @@ function words(): void {
   }
 
   // Now and then left part drawn, as a draw dropped is: the next reset lets go of it.
-  const taking = random() < 0.9 ? height : below(height);
+  const taking = textured || random() < 0.9 ? height : below(height);
   const bytes = module.memory.buffer.byteLength;
   const drawn = new Uint32Array(module.memory.buffer);
   let rows = 0;
@@ -1999,7 +2030,9 @@ function words(): void {
     assert.equal(module.rasterBand(), 0, "a band past the last");
   }
 
-  stats.taken++;
+  if (!textured) {
+    stats.taken++;
+  }
 }
 
 refusals();
@@ -2024,6 +2057,10 @@ for (let round = 0; round < cases; round++) {
     case 7:
       scenes(round, true);
       words();
+      if (round % 32 === 7) {
+        words(true);
+      }
+
       break;
     default:
       mesh(round);

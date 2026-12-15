@@ -314,9 +314,10 @@ fill does. With `uvtData`, two or three numbers a vertex, only a bitmap
 fill draws, the triangles textured and its matrix ignored; any other fill
 draws nothing, nor its lines, though without a fill the lines draw. The
 textured triangles are a layer's `meshes`, drawn after its fills by the
-renderer's mesh program (`scene/shapes.ts`, `@swf2es/render`'s `MESH`):
-u·t, v·t and t a vertex, which the GPU interpolates straight and each
-pixel divides, so t is a perspective. adl maps u and v from 0 to 1 onto the bitmap's first texel's centre to
+renderer's mesh program (`scene/shapes.ts`, `@swf2es/render`'s `MESH`).
+WebGL and the CPU rasterizer interpolate u·t, v·t and t linearly and
+divide by t at the pixel corner for perspective. adl maps u and v
+from 0 to 1 onto the bitmap's first texel's centre to
 its last's, wrapped there when the fill repeats
 or clamped, a hair nearer 0 as its fixed-point steps come out, and
 samples once a pixel at the pixel's top left corner: the nearer texel,

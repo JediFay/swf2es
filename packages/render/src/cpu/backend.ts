@@ -6,6 +6,7 @@ import {
   RASTER_GL_OFF,
   RASTER_GL_OVER,
   RASTER_GL_SCREEN,
+  RASTER_MESH,
   RASTER_MIRROR,
   RASTER_RADIAL,
   RASTER_REPEAT,
@@ -502,8 +503,8 @@ export class CpuBackend implements Backend {
    * the draw's own target alone; STENCIL_PUSH and STENCIL_POP, including
    * meshes, which a mask covers as fills, and advanced text,
    * which covers its ink alone, each pop after a push on the same target.
-   * RUN draws normal blends, including advanced text with its outlines,
-   * excluding meshes, planes and shader fills. It draws entries whose
+   * RUN draws normal blends, including drawTriangles meshes and advanced
+   * text with its outlines, excluding planes and shader fills. It draws entries whose
    * geometries' arrays are held or whose geometries are gone (the GPU
    * draws nothing for those), and whose
    * textures, where they name any, are gone (nothing again) or hold bytes,
@@ -1147,6 +1148,7 @@ export class CpuBackend implements Backend {
       width: w,
       height: h,
       samples: n,
+      pixel: target.pixel,
       view: this.filteredView,
       unit: this.unit,
       clear: 0,
@@ -1647,6 +1649,10 @@ export class CpuBackend implements Backend {
       const snap = sampler & SNAP ? RASTER_SNAP : 0;
       const id = scene.texture[i];
       if (id < 0) {
+        if (sampler & MESH) {
+          continue;
+        }
+
         kernel.fill(
           data.positions,
           data.colors,
@@ -1669,11 +1675,12 @@ export class CpuBackend implements Backend {
       if (texture) {
         kernel.fill(
           data.positions,
-          data.colors,
+          data.depths ?? data.colors,
           data.indices,
           rows.data,
           scene.row[i],
           snap |
+            (sampler & MESH ? RASTER_MESH : 0) |
             (sampler & SMOOTH ? RASTER_SMOOTH : 0) |
             (sampler & REPEAT ? RASTER_REPEAT : 0) |
             (sampler & MIRROR ? RASTER_MIRROR : 0) |
@@ -1932,6 +1939,7 @@ export class CpuBackend implements Backend {
       width: this.drawWidth,
       height: this.drawHeight,
       samples: this.drawSamples,
+      pixel: (this.target as Target).pixel,
       stageFrame: this.presenting,
       view: this.view,
       unit: this.unit,
@@ -1982,9 +1990,10 @@ export class CpuBackend implements Backend {
         continue;
       }
 
-      // MESH, PLANE and SHADED are other programs' draws.
       const sampler = scene.sampler[i];
-      if (sampler & ~(SNAP | SAMPLING | RADIAL_FILL)) {
+      const mesh = (sampler & MESH) !== 0;
+      const allowed = mesh ? MESH | REPEAT | SMOOTH : SNAP | SAMPLING | RADIAL_FILL;
+      if (sampler & ~allowed) {
         return false;
       }
 
@@ -1998,7 +2007,16 @@ export class CpuBackend implements Backend {
         continue;
       }
 
-      if ((data.glyphs && !this.outlines) || data.depths) {
+      if (mesh) {
+        if (
+          !data.depths ||
+          data.depths.length * 2 !== data.positions.length ||
+          data.texels?.length !== data.positions.length ||
+          data.glyphs
+        ) {
+          return false;
+        }
+      } else if ((data.glyphs && !this.outlines) || data.depths) {
         return false;
       }
 
@@ -2007,7 +2025,7 @@ export class CpuBackend implements Backend {
         continue;
       }
 
-      if (!fits(texture)) {
+      if (!fits(texture) || (mesh && texture.line !== undefined)) {
         return false;
       }
       if (!texture.pixels && texture.fill === null && texture.recover) {
