@@ -341,6 +341,27 @@ For all players, use `configure({ apiVersion: "root" })`. The setting is
 read at load time. Precompiled modules must use the same API version
 ([AOT options](#compile-ahead-of-time)).
 
+### Smooth movement (experimental)
+
+```js
+configure({ interpolate: true });
+```
+
+By default the player draws each move at the position the SWF gives it.
+With smoothing on, the player can draw a small 2D move twice, halfway
+and then at its destination. A 24 fps SWF can show 48 positions a second
+and a 30 fps SWF can show 60. The SWF's scripts, timeline and hit tests
+keep their usual timing. The picture can trail a hit test by half a frame
+(about 21 ms at 24 fps), and the extra draws cost rendering time.
+
+The player follows changes to `stage.frameRate`. It suspends smoothing
+above 30 fps and resumes it at 30 fps or below. It skips extra draws
+when the display is too slow or Stage3D is active. It does not create
+new animation poses or smooth jumps over 64 stage pixels.
+
+Call `configure({ interpolate: false })` to turn it off. Either setting
+takes effect during playback for all players on the page.
+
 ### Sharp bitmaps
 
 ```js
@@ -440,7 +461,8 @@ The meter starts hidden. Menu choices persist for the origin; code changes
 affect that player without updating storage.
 
 The meter shows played fps, displayed fps, frame time, draw calls and
-memory. Played and displayed fps can differ when rendering falls behind.
+memory. Displayed fps can fall below played fps when rendering falls
+behind or exceed it with [smooth movement](#smooth-movement-experimental).
 It does no ongoing work while hidden.
 
 `performancemeter="false"` hides the menu controls and ignores stored
@@ -464,6 +486,7 @@ stop. Use `drew` to detect drawing; a coarse clock can report zero time.
 | `play`, `draw` | CPU time in milliseconds. |
 | `drew` | Whether the stage was drawn. |
 | `shown` | False for background timer frames. |
+| `extraFrame` | True when a smoothed move reaches its destination between SWF frames. |
 
 For an existing player and `<output id="frame-time">`, update once a second:
 
@@ -621,6 +644,7 @@ interface Configuration {
   workerUrl?: string | URL;
   unmutePrompt?: boolean;
   performanceMeter?: boolean;
+  interpolate?: boolean;
   bitmapResolution?: "stage" | "display";
   drawer?: "gpu" | "auto";
   build?: string;
@@ -1260,6 +1284,7 @@ without extra options.
 | `--no-http-cache` | Neither reads nor keeps the HTTP cache, for this run. |
 | `--api-version=root` | Plays the SWF and what it loads at its own SWF version's API version (its workers at the latest), as Flash did, which hides the classes and members of later players; an AIR application stays at the latest. `latest`, the default, shows them all; a number plays them at a root of that SWF version's. |
 | `--theme=dark` | The app's look for this run: `system`, `light` or `dark`, over View › Theme's, which stays as it was unless one is chosen from that menu during the run. |
+| `--interpolate` | Starts with [Smooth Movement](#smooth-movement-experimental) on for this run. Toggle it in View › Smooth Movement (2×) during playback. |
 | `--bitmap-resolution=display` | Keeps vector art the SWF draws into a bitmap at the screen's resolution for this run, over View › Sharp Bitmaps', as `configure({ bitmapResolution })` does; `stage`, Flash's, turns it off. |
 | `--software-gl` | Draws with SwiftShader, on the CPU: where Chromium takes no GPU (a server, Xvfb), or one that gives WebGL but not WebGL 2. Only for SWFs you trust. |
 | `--proxy=socks5://host:1080` | Sends the SWF's requests, sockets and WebSockets through a SOCKS5 proxy, for this run (`socks5h://` is the same). |

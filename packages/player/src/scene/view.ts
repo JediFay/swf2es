@@ -77,6 +77,7 @@ import { Paints, paintSampler } from "./paints.js";
 import { Parts } from "./parts.js";
 import { Planes, planeUnchanged } from "./planes.js";
 import { bindCanvasPointer } from "./pointer.js";
+import { Positions } from "./positions.js";
 import { type PartPaint, unsupported } from "./shapes.js";
 import { type Context, clean, type ObjectSpan, Spans } from "./spans.js";
 import { StaleShapes } from "./stale-shapes.js";
@@ -385,6 +386,7 @@ export class RenderView implements Drawer {
    * other inputs, with room to read them again.
    */
   private drawnRoot: DisplayObject | null = null;
+  private positions: Positions | null = null;
   private drawnQuality = "";
   private readonly drawnInputs = new Float64Array(INPUTS);
   private readonly nowInputs = new Float64Array(INPUTS);
@@ -705,12 +707,31 @@ export class RenderView implements Drawer {
     return to;
   }
 
-  /** Draw `root`'s display list. */
-  render(root: DisplayObject): void {
+  /** Draw the stage, returning true if a halfway position needs a later exact draw. */
+  render(root: DisplayObject, positions?: "sample" | "midpoint"): boolean {
+    if (positions) {
+      if (!this.positions) {
+        // Take an initial sample even from objects a saved span would skip.
+        this.spans.drop();
+        this.positions = new Positions(plainParents);
+      }
+
+      this.positions.begin(positions === "midpoint");
+    } else {
+      this.positions = null;
+    }
+
     // What it reads of the Bitmaps' marks, the stores' changes after it mark again (noticesRead).
     noticesRead();
     try {
       this.renderList(root);
+      if (this.positions?.moved) {
+        // A stopped object must still reach its destination on the next draw.
+        this.drawnRoot = null;
+        return true;
+      }
+
+      return false;
     } finally {
       noticesRead();
     }
@@ -951,8 +972,21 @@ export class RenderView implements Drawer {
     const b = pb * m.a + pd * m.b;
     const c = pa * m.c + pc * m.d;
     const d = pb * m.c + pd * m.d;
-    const tx = pa * m.tx + pc * m.ty + ptx;
-    const ty = pb * m.tx + pd * m.ty + pty;
+    let tx = pa * m.tx + pc * m.ty + ptx;
+    let ty = pb * m.tx + pd * m.ty + pty;
+    // Only the stage walk's stack changes. Picking, scripts and draws into
+    // BitmapData always see the real matrices. spanBegun ruled out non-plain
+    // objects by advancing unkept.
+    if (this.positions && this.unkept === unkept && o.visible && this.spanContext()) {
+      const shift = this.positions.sample(o, pa, pb, pc, pd);
+      if (shift) {
+        tx += shift.dx;
+        ty += shift.dy;
+        // Neither this draw nor an ancestor's span can replay a halfway placement.
+        this.unkept++;
+      }
+    }
+
     // Its own after its parent's, where its rows and its children read it.
     if (at + 12 > places.length) {
       const grown = new Float64Array(places.length * 2);
@@ -2852,6 +2886,7 @@ export class RenderView implements Drawer {
 
     const onStage = toStageFlat(mask);
     if (!root) {
+      this.positions?.carryMask(mask, onStage, toStageFlat);
       // Moved by the viewport, as the stage's walk is (walkFrom).
       return this.viewX === 0 && this.viewY === 0
         ? onStage
@@ -2985,6 +3020,17 @@ function plain(o: DisplayObject, isContainer: boolean, isShape: boolean): boolea
     !o.cachedAsBitmap &&
     !(o instanceof TextLineObject)
   );
+}
+
+/** Cached layers, masks and projections need the exact placements of their contents. */
+function plainParents(o: DisplayObject): boolean {
+  for (let p = o.parent; p; p = p.parent) {
+    if (!plain(p, true, false)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /** `o` as an error names it: the names, or else the indices, of it and its ancestors. */

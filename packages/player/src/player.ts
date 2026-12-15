@@ -661,6 +661,11 @@ export class Player {
     return n;
   }
 
+  /** Milliseconds into the next frame after advance(), for scheduling presentation only. */
+  get frameElapsed(): number {
+    return this.owed;
+  }
+
   private streamFrames(): number {
     if (this.avm1) {
       return streamFrames(this.avm1.sounds);

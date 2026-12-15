@@ -405,8 +405,9 @@ export class PerformanceMeter {
     this.frames[i] = stats.frames;
     // A call shows the last frame it played, whether it drew it or the stage was as it showed:
     // the others it played, a fast SWF's on a slower display, a lagging host's, a stream's catch-up,
-    // were never seen. A timer's call, a hidden page's, shows none.
-    this.showed[i] = stats.shown && stats.frames > 0 ? 1 : 0;
+    // were never seen. Count a second presentation of an interpolated move
+    // too. A timer's call, a hidden page's, shows none.
+    this.showed[i] = stats.shown && (stats.frames > 0 || stats.extraFrame) ? 1 : 0;
     this.costs[i] = stats.frames > 0 || stats.drew ? stats.play + stats.draw : -1;
     this.rate = stats.frameRate;
     // What the context was asked since the last call belongs to the frame this one drew.
