@@ -152,10 +152,8 @@ export interface RasterKernelOptions {
    */
   subpixelBits?: 4 | 8;
   /**
-   * Every sample shaded by the per-sample arithmetic, where a fill of one
-   * colour is else drawn as that colour wherever the two cannot differ, and
-   * one sample at a time, where textured fills are else shaded four sample
-   * rows at once: for tests, which hold the one to the other.
+   * Shade one sample at a time. Tests use this as a reference for constant
+   * fills, four rows shaded at once and nearest-neighbour strips.
    */
   exact?: boolean;
   /**

@@ -127,8 +127,8 @@ pub const PLANE: u32 = 64;
 const fill_flags = SNAP | SMOOTH | REPEAT | MIRROR | RADIAL | MESH | PLANE;
 /// A texel's u at or below which a vertex samples the stage's pixel (geometry.ts, TARGET_TEXEL, halved).
 const stage_texel: f32 = -5e29;
-/// A draw's flag: every sample shaded by the per-sample arithmetic, never as a fill of one colour,
-/// and one at a time, never four rows at once (fillRows): for tests, which hold the one to the other.
+/// Shade one sample at a time as a reference for constant fills, four rows
+/// at once (fillRows) and nearest-neighbour strips (nearestFlat).
 pub const EXACT: u32 = 1;
 /// rasterDraw's flag: a draw this instance draws alone, no thread sharing its bands, which are
 /// then taller (band_samples_alone).
@@ -1095,8 +1095,8 @@ const Poly = struct {
     /// The vertex SwiftShader sets its planes up from: the least in clip y, but for ties.
     first: u8,
     flat: bool,
-    /// Whether its samples are shaded four rows at a time (fillRows), as one at a time they
-    /// would be: a textured fill's, not within masks nor reading the stage.
+    /// A textured fill outside masks that doesn't sample the stage. Its
+    /// samples can be shaded four rows at a time or in nearest strips.
     lanes: bool = false,
     /// What it is: a fill's, one's within masks, or a mask's (Stencil); or where a layer is
     /// pushed or popped (LayerOp), of no triangle, its rows the layer's.
@@ -1963,30 +1963,63 @@ fn nearestSpan(src_row: [*]const u8, dest: []u32, columns: []const u16) bool {
     return common >> 24 == 255;
 }
 
-/// For independent axes compute the source x once per column and y once
-/// per row of a strip. Even the widest band uses just 2 KiB of stack.
-fn nearestFlat(e: *const Textured, band: *Band, from: i32, to: i32) void {
+inline fn nearestColumns(e: *const Textured, x: i32, columns: []u16) void {
     const s = &e.sampler;
+    for (columns, 0..) |*column, k| {
+        const xf = @as(f32, @floatFromInt(x + @as(i32, @intCast(k)))) - e.planes.x0;
+        const tx = xf * e.ta[0] + e.tc[0];
+        column.* = @intCast(Sampler.nearest(tx / s.fw, s.width, s.wrap));
+    }
+}
+
+inline fn nearestRow(e: *const Textured, y: i32) [*]const u8 {
+    const s = &e.sampler;
+    const yf = @as(f32, @floatFromInt(y)) - e.planes.y0;
+    const ty = e.tc[1] + yf * e.tb[1];
+    const tile_y = Sampler.nearest(ty / s.fh, s.height, s.wrap);
+    return s.texels[tile_y * @as(u32, @intCast(s.width)) * 4 ..];
+}
+
+/// For independent axes compute the source x once per column of a dense
+/// triangle and y once per row of a strip. The table takes 2 KiB of stack.
+fn nearestFlat(e: *const Textured, band: *Band, from: i32, to: i32) void {
     const strip_width = 1024;
     var columns: [strip_width]u16 = undefined;
     const top: usize = @intCast(from - band.top);
     const bottom: usize = @intCast(to - band.top);
     var min_x: i32 = band.hi;
     var max_x: i32 = band.lo;
+    var covered: i32 = 0;
     for (band.left[top..bottom], band.right[top..bottom]) |left, right| {
         if (right <= left) continue;
         min_x = @min(min_x, left);
         max_x = @max(max_x, right);
+        covered += right - left;
+    }
+    // A diagonal sliver can cover only a few samples thousands of columns
+    // apart. Map just the columns of each span in that case.
+    if (covered < max_x - min_x) {
+        var y = from;
+        while (y < to) : (y += 1) {
+            const at: usize = @intCast(y - band.top);
+            var x = band.left[at];
+            const right = band.right[at];
+            if (x >= right) continue;
+            const row = nearestRow(e, y);
+            while (x < right) : (x += strip_width) {
+                const end = @min(x + strip_width, right);
+                const cols = columns[0..@intCast(end - x)];
+                nearestColumns(e, x, cols);
+                _ = nearestSpan(row, band.row(y)[@intCast(x + band.x)..@intCast(end + band.x)], cols);
+            }
+        }
+        return;
     }
     while (min_x < max_x) : (min_x += strip_width) {
         const end_x = @min(max_x, min_x + strip_width);
         const coords = columns[0..@intCast(end_x - min_x)];
-        for (coords, 0..) |*column, k| {
-            const xf = @as(f32, @floatFromInt(min_x + @as(i32, @intCast(k)))) - e.planes.x0;
-            const tx = xf * e.ta[0] + e.tc[0];
-            column.* = @intCast(Sampler.nearest(tx / s.fw, s.width, s.wrap));
-        }
-        var previous: ?u32 = null;
+        nearestColumns(e, min_x, coords);
+        var previous: ?[*]const u8 = null;
         var left: i32 = 0;
         var right: i32 = 0;
         var y = from;
@@ -1998,15 +2031,12 @@ fn nearestFlat(e: *const Textured, band: *Band, from: i32, to: i32) void {
                 previous = null;
                 continue;
             }
-            const yf = @as(f32, @floatFromInt(y)) - e.planes.y0;
-            const ty = e.tc[1] + yf * e.tb[1];
-            const tile_y = Sampler.nearest(ty / s.fh, s.height, s.wrap);
-            const row = s.texels[tile_y * @as(u32, @intCast(s.width)) * 4 ..];
+            const row = nearestRow(e, y);
             const cols = coords[@intCast(l - min_x)..@intCast(r - min_x)];
             const dest = band.row(y)[@intCast(l + band.x)..@intCast(r + band.x)];
             const a = @max(l, left);
             const b = @min(r, right);
-            const all_opaque = if (previous == tile_y and a < b) overlap: {
+            const all_opaque = if (previous == row and a < b) overlap: {
                 const first: usize = @intCast(a - l);
                 const end: usize = @intCast(b - l);
                 @memcpy(dest[first..end], band.row(y - 1)[@intCast(a + band.x)..@intCast(b + band.x)]);
@@ -2017,7 +2047,7 @@ fn nearestFlat(e: *const Textured, band: *Band, from: i32, to: i32) void {
             } else nearestSpan(row, dest, cols);
             left = l;
             right = r;
-            previous = if (all_opaque) tile_y else null;
+            previous = if (all_opaque) row else null;
         }
     }
 }
@@ -2035,7 +2065,8 @@ fn tryNearest(v: *const Viewport, t: *const Target, scene: *const Scene, band: *
     if (!transform.plain()) return false;
     // Test the actual interpolants. A tiny cross term can change the
     // nearest texel. White vertices give the colour planes w's slopes.
-    const e = @call(.never_inline, Textured.of, .{ v, t, fill, poly, colors, transform, &fill.texture.? });
+    const texture = &fill.texture.?;
+    const e = @call(.never_inline, Textured.of, .{ v, t, fill, poly, colors, transform, texture });
     if (e.ta[1] != 0 or e.tb[0] != 0 or e.planes.wa != 0 or e.planes.wb != 0) return false;
     spans(v, scene, band, poly, from, to);
     @call(.never_inline, nearestFlat, .{ &e, band, from, to });
@@ -4013,8 +4044,8 @@ test "nearest strips reuse only opaque samples as a triangle widens over a chang
         .indices = &quad,
         .row = &identity,
     };
-    // The same texel row spans the whole triangle. Its centre is opaque,
-    // then both edges reach translucent, clear and overbright texels.
+    // The apex lies inside the second strip at one sample a side. Both
+    // edges grow together there, the left reaching transparency first.
     const bytes = [_]u8{
         19, 88, 17, 0,   78, 4, 97, 254, 1,   120, 63, 128, 22, 234, 99, 255,
         61, 93, 1,  255, 0,  3, 5,  1,   255, 2,   10, 64,  87, 0,   23, 255,
@@ -4022,12 +4053,12 @@ test "nearest strips reuse only opaque samples as a triangle widens over a chang
     for ([_]u32{ 1, 4 }) |n| {
         for ([_]u32{ 0, REPEAT, MIRROR }) |wrap| {
             const triangle: Fill = .{
-                .positions = &.{ 0, 16, 1024, 0, 2048, 16 },
+                .positions = &.{ 0, 16, 1280, 0, 2048, 16 },
                 .colors = white4[0..3],
                 .indices = &.{ 0, 1, 2 },
                 .row = &identity,
                 .flags = wrap,
-                .texels = &.{ 12, 1, 4, 0, -4, 1 },
+                .texels = &.{ 14, 1, 4, 0, -2, 1 },
                 .texture = .{ .texels = &bytes, .width = 8, .height = 1 },
             };
             const fills = [_]Fill{ background, triangle };
@@ -4037,6 +4068,29 @@ test "nearest strips reuse only opaque samples as a triangle widens over a chang
             try draw(testing.allocator, &t, &fills, expected, band_samples);
             try testing.expectEqualSlices(u32, expected, actual);
         }
+    }
+}
+
+test "a sparse nearest triangle reads across a strip boundary and skips the gap between spans" {
+    const xy = [_]f32{ 0, 0, 2048, 0, 8192, 2 };
+    const fill: Fill = .{
+        .positions = &xy,
+        .colors = white4[0..3],
+        .indices = &.{ 0, 1, 2 },
+        .row = &identity,
+        .flags = REPEAT,
+        .texels = &xy,
+        .texture = .{ .texels = &red_blue, .width = 2, .height = 1 },
+    };
+    const out = try testing.allocator.alloc(u32, 8192 * 2);
+    defer testing.allocator.free(out);
+    const t = target(8192, 2, 1);
+    try draw(testing.allocator, &t, &.{fill}, out, band_samples);
+    // The sample rows cut the edges at a quarter and three quarters.
+    for (out, 0..) |pixel, i| {
+        const inside = (i >= 2048 and i < 3584) or (i >= 8192 + 6144 and i < 8192 + 6656);
+        const texel = if (i % 2 == 0) opaque_red else opaque_blue;
+        try testing.expectEqual(if (inside) texel else 0, pixel);
     }
 }
 
