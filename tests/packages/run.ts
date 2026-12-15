@@ -3,9 +3,10 @@
 // README, what package.json says, the files its exports name, no build
 // state); then all of them installed with npm into an empty project outside
 // the repository, offline, as they need nothing but each other. There every
-// export path imports, every source map finds its sources, and the
-// installed swf2es command compiles an AS3 SWF and runs an ABC with no
-// --lib, on the libraries it ships. The browser build, swf2es, has the
+// export path imports, a strict TypeScript consumer sees the Node API,
+// every source map finds its sources, and the installed swf2es command
+// compiles an AS3 SWF and runs an ABC with no --lib, on the libraries it
+// ships. The browser build, swf2es, has the
 // files a CDN serves, and installs alone with nothing else. The desktop
 // app's tarball is checked too, but not installed: it needs Electron, which
 // is not theirs to give. Run after `pnpm build`; it builds nothing.
@@ -220,6 +221,37 @@ console.log(JSON.stringify(failures));`,
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "[]"), []);
   assert.ok(specifiers.length > 20, `${specifiers.length} export paths`);
+});
+
+test("the installed player type-checks in a strict Node project", () => {
+  // Node's types add Symbol.dispose to Map iterators. Check the declarations
+  // with the consumer's libraries, without the workspace's skipLibCheck.
+  writeFileSync(
+    join(project, "play.ts"),
+    `import { cpuDrawer } from "@swf2es/player/cpu";
+import { playInNode } from "@swf2es/player-hosts/node-play";
+playInNode("hello.swf", { manual: true, drawer: cpuDrawer() });
+`,
+  );
+  const r = spawnSync(
+    process.execPath,
+    [
+      join(root, "node_modules/typescript/bin/tsc"),
+      "--noEmit",
+      "--strict",
+      "--target",
+      "es2022",
+      "--module",
+      "nodenext",
+      "--typeRoots",
+      join(root, "node_modules/@types"),
+      "--types",
+      "node",
+      "play.ts",
+    ],
+    { cwd: project, encoding: "utf8" },
+  );
+  assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
 test("the installed player's CPU drawer is made over render's CPU backend and native's kernels", () => {
