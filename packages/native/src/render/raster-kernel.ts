@@ -188,6 +188,8 @@ export const RASTER_MIRROR = 8;
 export const RASTER_RADIAL = 16;
 /** A drawTriangles mesh. Each vertex carries a depth in place of its colour. */
 export const RASTER_MESH = 32;
+/** A projected object's bitmap, its coordinates in texels and its depth the inverse of w. */
+export const RASTER_PLANE = 64;
 
 /**
  * How a layer's pixels, or a fill's drawn straight in a blend mode, come
@@ -503,6 +505,8 @@ export class RasterKernel {
    * gradient's places. With RASTER_MESH, pass Float32Array depths for
    * `colors` and normalized u and v for `texels`. The mesh program reads
    * its bitmap at the corner of each Flash pixel, in perspective.
+   * With RASTER_PLANE pass depths too, but coordinates in texels.
+   * It reads the bitmap smoothed at the centre of each Flash pixel.
    * The arrays, the texture's pixels among them, are
    * read by `finish` or `tryOver`.
    *
@@ -532,7 +536,7 @@ export class RasterKernel {
     const sampled = texture ? texels : null;
     // The geometry cache stores these words verbatim. Converting between
     // integer and float on a miss would change a later hit's interpretation.
-    const format = flags & RASTER_MESH ? "Float32Array" : "Uint32Array";
+    const format = flags & (RASTER_MESH | RASTER_PLANE) ? "Float32Array" : "Uint32Array";
     if (
       positions.length !== colors.length * 2 ||
       colors[Symbol.toStringTag] !== format ||
@@ -1309,7 +1313,7 @@ export class RasterKernel {
       } else {
         floats.set(positions, offset >> 2);
         if (colors) {
-          if ((this.fillFlags[i] as number) & RASTER_MESH) {
+          if ((this.fillFlags[i] as number) & (RASTER_MESH | RASTER_PLANE)) {
             floats.set(colors, color >> 2);
           } else {
             words.set(colors, color >> 2);

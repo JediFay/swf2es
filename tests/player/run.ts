@@ -139,6 +139,7 @@ const CPU_CASES = [
   // Perspective bitmap meshes.
   "draw-triangles",
   "draw-triangles-culling",
+  "three-d-mixed",
 ];
 
 /**

@@ -45,6 +45,7 @@ import {
   RASTER_GL_OVER,
   RASTER_MESH,
   RASTER_MIRROR,
+  RASTER_PLANE,
   RASTER_RADIAL,
   RASTER_REPEAT,
   RASTER_SMOOTH,
@@ -1922,7 +1923,10 @@ function words(textured = false): void {
       if (textured) {
         // The vertices' positions, depths, indices, row and texels in order.
         const vertices = at + 19;
-        const flag = RASTER_MESH | (below(8) & (RASTER_SMOOTH | RASTER_REPEAT));
+        const flag =
+          random() < 0.5
+            ? RASTER_MESH | (below(8) & (RASTER_SMOOTH | RASTER_REPEAT))
+            : RASTER_PLANE;
         const ptr = (offset: number) => (vertices + offset) * 4;
         memory.set([ptr(0), ptr(6), ptr(9), ptr(12), 3, 3, flag, ptr(28)], at);
         memory.set([kept, 1 + below(8), 1 + below(8)], at + 8);
@@ -1940,9 +1944,11 @@ function words(textured = false): void {
 
       memory[at + 4] = random() < 0.97 ? below(12) : word();
       memory[at + 5] = random() < 0.97 ? below(24) : word();
-      const mesh = random() < 0.2;
+      const mesh = random() < 0.3;
       memory[at + 6] = mesh
-        ? RASTER_MESH | (below(8) & (RASTER_SMOOTH | RASTER_REPEAT))
+        ? random() < 0.4
+          ? RASTER_PLANE
+          : RASTER_MESH | (below(8) & (RASTER_SMOOTH | RASTER_REPEAT))
         : random() < 0.97
           ? below(32)
           : word();
