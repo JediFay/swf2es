@@ -11,25 +11,35 @@ import {
 } from "../../../../packages/player/dist/scene/text.js";
 import { Textures } from "../../../../packages/render/dist/index.js";
 
-test("declined and incomplete glyphs never claim space on the page", () => {
+test("blank, declined and incomplete glyphs alone keep neither a page nor font tables", () => {
   const glyphs = new DeviceGlyphs(new Textures());
-  const state = glyphs as unknown as { page: Uint8Array };
+  const state = glyphs as unknown as { page: Uint8Array; cells: Map<string, unknown> };
+  let calls = 0;
   const provider = {
-    measureText: () => ({
-      width: 248,
-      actualBoundingBoxLeft: 0,
-      actualBoundingBoxRight: 248,
-      actualBoundingBoxAscent: 248,
-      actualBoundingBoxDescent: 0,
-    }),
+    measureText: (_font: string, char: string) => {
+      calls++;
+      return {
+        width: 248,
+        actualBoundingBoxLeft: 0,
+        actualBoundingBoxRight: char === " " ? 0 : 248,
+        actualBoundingBoxAscent: 248,
+        actualBoundingBoxDescent: 0,
+      };
+    },
     rasterize: (_font: string, char: string) =>
       char === "A" ? null : char === "B" ? new Uint8Array(4) : new Uint8Array(250 * 250 * 4),
   };
   const font = "248px serif";
   for (let i = 0; i < 80; i++) {
-    assert.equal(glyphs.cell(provider, font, font, 0, i % 2 ? "A" : "B"), undefined);
+    const key = `${i}:${font}`;
+    assert.equal(glyphs.cell(provider, key, font, 0, " "), null);
+    assert.equal(glyphs.cell(provider, key, font, 0, " "), null);
+    assert.equal(glyphs.cell(provider, key, font, 1, i % 2 ? "A" : "B"), undefined);
   }
 
+  // Reuse a blank in the same font. A new provider measures it itself.
+  assert.equal(calls, 160);
+  assert.equal(state.cells.size, 0);
   assert.equal(glyphs.rasterized, 0);
   assert.equal(glyphs.full, false);
   assert.equal(state.page.byteLength, 0);
@@ -37,6 +47,14 @@ test("declined and incomplete glyphs never claim space on the page", () => {
   assert.ok(first);
   assert.deepEqual([first.x, first.y], [0, 0]);
   assert.equal(state.page.byteLength, 1024 * 256 * 4);
+  assert.equal(state.cells.size, 1);
+  assert.equal(glyphs.cell(provider, "other", font, 0, " "), null);
+  assert.equal(glyphs.cell(provider, font, font, 0, "C"), first);
+  assert.equal(state.cells.size, 1);
+
+  glyphs.clear();
+  assert.equal(state.cells.size, 0);
+  assert.notEqual(glyphs.cell(provider, font, font, 0, "C"), first);
 });
 
 test("device text resolves its largest stretch, including skew, reflection and screen pixels", () => {

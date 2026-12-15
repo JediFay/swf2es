@@ -57,6 +57,8 @@ export class DeviceGlyphs {
   /** The font last asked for and its cells, as a run asks for each of its characters in one. */
   private font = "";
   private fontCells: Map<string, GlyphCell | null>[] = [];
+  /** Reuse the last font's maps until it places a glyph on the page. */
+  private scratch = false;
   /** The shelf being filled: its top, its height, and how far along it is filled. */
   private shelf = 0;
   private shelfHeight = 0;
@@ -98,18 +100,22 @@ export class DeviceGlyphs {
     char: string,
   ): GlyphCell | null | undefined {
     if (key !== this.font) {
-      let cells = this.cells.get(key);
-      if (!cells) {
-        cells = [];
-        for (let i = 0; i < PHASES; i++) {
-          cells.push(new Map());
+      const cells = this.cells.get(key);
+      if (cells) {
+        this.fontCells = cells;
+      } else if (this.scratch) {
+        for (const entries of this.fontCells) {
+          entries.clear();
         }
-
-        this.cells.set(key, cells);
+      } else {
+        this.fontCells = [];
+        for (let i = 0; i < PHASES; i++) {
+          this.fontCells.push(new Map());
+        }
       }
 
       this.font = key;
-      this.fontCells = cells;
+      this.scratch = !cells;
     }
 
     const cells = this.fontCells[phase];
@@ -158,6 +164,13 @@ export class DeviceGlyphs {
       return undefined;
     }
 
+    // The page bounds the number of saved fonts only when each has
+    // ink on it. Blank and declined glyphs alone can never fill it.
+    if (this.scratch) {
+      this.cells.set(key, this.fontCells);
+      this.scratch = false;
+    }
+
     this.rasterized++;
     // The canvas gives straight colour; textures hold it premultiplied.
     const page = this.page;
@@ -188,6 +201,8 @@ export class DeviceGlyphs {
   clear(): void {
     this.cells.clear();
     this.font = "";
+    this.fontCells = [];
+    this.scratch = false;
     this.full = false;
     this.page.fill(0);
     this.shelf = 0;
