@@ -1177,6 +1177,80 @@ test("a host that cannot start a thread leaves the kernel drawing alone", async 
   kernel.dispose();
 });
 
+test("a supersampled draw shares a larger texture only after two uses of the same pixels", () => {
+  let posted = 0;
+  const threads = inline(1, (message, worker) => {
+    posted++;
+    worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]);
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 1 } });
+  const alone = new RasterKernel();
+  const check = (samples: number, side: number, version: number, share: boolean) => {
+    const target = { ...onePixel, samples };
+    const pixels = new Uint8Array(side * side * 4).fill(255);
+    pixels[0] = version * 32 + side;
+    const steps = [texturedPixel(0, version, 1, pixels, side)];
+    const expected = drawScene(alone, target, steps);
+    const before = posted;
+
+    for (let i = 0; i < 3; i++) {
+      assert.deepEqual(drawScene(kernel, target, steps), expected);
+      assert.equal(posted, before + Number(share && i === 2));
+    }
+  };
+
+  // Two copies of four bytes a texel. At eight bytes per sample the
+  // third draw fits only at the higher qualities.
+  check(1, 1, 1, false);
+  check(2, 2, 1, true);
+  check(4, 4, 1, true);
+  check(4, 4, 2, true);
+  check(4, 5, 2, true);
+  check(4, 6, 2, false); // 18 bytes per sample, even after reuse.
+  kernel.dispose();
+});
+
+test("a larger upload for reuse waits for recently used textures to go idle", async () => {
+  let posted = 0;
+  const dropped: number[] = [];
+  const threads = inline(1, (message, worker) => {
+    const draw = message as Parameters<RasterKernel["drawShared"]>[0];
+    worker.drawShared(draw);
+    dropped.push(...draw.drops);
+    posted++;
+    if (posted <= 2) {
+      // Fill the pool without allocating 16 MiB for each copy.
+      Object.defineProperty(draw.textures[0].pixels, "byteLength", { value: 16 << 20 });
+    }
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 1 } });
+  await kernel.startThreads();
+  const target = { ...onePixel, samples: 4 };
+  const red = [texturedPixel(0, 1, 1, Uint8Array.of(255, 0, 0, 255))];
+  const blue = [texturedPixel(0, 1, 2, Uint8Array.of(0, 0, 255, 255))];
+  const white = [texturedPixel(0, 1, 3, new Uint8Array(64).fill(255), 4)];
+
+  for (let i = 0; i < 8; i++) {
+    assert.equal(drawScene(kernel, target, white)[0], 0xffffffff);
+    assert.equal(drawScene(kernel, target, red)[0], 0xffff0000);
+    assert.equal(drawScene(kernel, target, blue)[0], 0xff0000ff);
+  }
+
+  // Only red and blue shared. Stop drawing blue. Red is older but
+  // still in use, so it must stay when white finally takes blue's room.
+  assert.equal(posted, 16);
+  for (let i = 0; i < 4; i++) {
+    assert.equal(drawScene(kernel, target, red)[0], 0xffff0000);
+    assert.equal(drawScene(kernel, target, white)[0], 0xffffffff);
+  }
+
+  assert.equal(posted, 20);
+  assert.equal(drawScene(kernel, target, white)[0], 0xffffffff);
+  assert.equal(posted, 21);
+  assert.deepEqual(dropped, [2]);
+  kernel.dispose();
+});
+
 test("a draw whose textures cost more to copy than its bands save is drawn alone", () => {
   let posted = 0;
   const threads = inline(1, (message, kernel) => {

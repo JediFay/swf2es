@@ -134,6 +134,8 @@ interface Held {
   version: number;
   width: number;
   height: number;
+  /** This copy has served another draw since its upload. */
+  reused: boolean;
   /** Whether it is of one colour, and its copy the one texel; and then the colour. */
   solid: boolean;
   fill: number;
@@ -1381,29 +1383,39 @@ export class RasterKernel {
     // With no least, as tests ask, every draw is shared whatever its textures cost to copy.
     let budget = Number.POSITIVE_INFINITY;
     if (least > 0) {
-      budget = this.stageFrame ? this.stageCopyBudget(samples) : samples;
+      budget = this.stageFrame ? 4 * samples : samples;
     }
 
-    return pool.takes(this.named.values(), budget) ? pool : null;
+    if (pool.takes(this.named, budget)) {
+      return pool;
+    }
+
+    // A larger upload must fit alongside recently shared textures.
+    // Alternating draws could otherwise evict each other's copies forever.
+    return this.repeatedTextures() && pool.takes(this.named, 16 * samples, true) ? pool : null;
   }
 
   /**
-   * Full-stage bitmaps pay for copying more than a byte per sample.
-   * Allow four, or sixteen if even the caller's last copies still match:
-   * the first upload then buys repeated frames without another copy.
-   * RasterPool still limits all shared textures together to 32 MiB.
+   * Full-stage bitmaps pay for copying four bytes per sample, other
+   * draws one. Allow sixteen for a repeated frame or supersampled draw.
+   * For the latter wait for two uses, since copying a large bitmap for
+   * a narrow strip every other draw can cost more than the bands save.
    */
-  private stageCopyBudget(samples: number): number {
+  private repeatedTextures(): boolean {
+    if (!this.stageFrame && this.samples < 2) {
+      return false;
+    }
+
     for (const texture of this.named.values()) {
       if (texture.pixels) {
         const held = this.byId.get(texture.id);
-        if (!held || !copied(held, texture)) {
-          return 4 * samples;
+        if (!held || !copied(held, texture) || (!this.stageFrame && !held.reused)) {
+          return false;
         }
       }
     }
 
-    return 16 * samples;
+    return true;
   }
 
   /**
@@ -1736,6 +1748,7 @@ export class RasterKernel {
     for (const texture of this.named.values()) {
       const held = this.byId.get(texture.id);
       if (held && copied(held, texture)) {
+        held.reused = true;
         continue;
       }
 
@@ -1825,6 +1838,7 @@ export class RasterKernel {
           version: texture.version,
           width: texture.width,
           height: texture.height,
+          reused: false,
           solid: pixels === null,
           fill: 0,
           offset: end,
@@ -1839,6 +1853,7 @@ export class RasterKernel {
       held.version = texture.version;
       held.width = texture.width;
       held.height = texture.height;
+      held.reused = false;
       held.solid = pixels === null;
       held.fill = held.solid ? texture.fill : 0;
       this.textureCopies++;

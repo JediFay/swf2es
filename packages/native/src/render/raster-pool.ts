@@ -102,6 +102,8 @@ const CONTROL_WORDS = 4;
  * caller's instance's copies.
  */
 const SHARED_TEXTURE_BYTES = 32 << 20;
+/** Four competing requests between uses when five large textures alternate. */
+const KEEP_ATTEMPTS = 4;
 /** Each band's state, its first row and its rows: drawn by a thread, failed there, drawn by the caller. */
 export const BAND_WORDS = 3;
 export const DRAWN = 1;
@@ -162,7 +164,9 @@ export class RasterPool {
   /** The output the threads draw their bands into, and the bands' states, as the last draw posted holds them. */
   output = new Uint32Array(new SharedArrayBuffer(0));
   states = new Int32Array(new SharedArrayBuffer(0));
-  private readonly shared = new Map<number, SharedTexture>();
+  private readonly shared = new Map<number, SharedTexture & { usedAt: number }>();
+  /** Count requests for a larger upload, including those waiting for room. */
+  private attempt = 0;
   private drops: number[] = [];
   private seq = 0;
   /** Whether a thread kept a band past STALL_MS, after which no draw is shared again. */
@@ -443,12 +447,17 @@ export class RasterPool {
    * Whether a draw naming `textures` should be shared: not where their
    * pixels together pass SHARED_TEXTURE_BYTES, nor where those to copy
    * anew (the shared copy, then one into each thread's instance) exceed
-   * the caller's copy budget in bytes.
+   * the caller's copy budget in bytes. With keepRecent, the draw must
+   * fit alongside recently shared textures it does not name.
    */
-  takes(textures: Iterable<SharedTextureSource>, budget: number): boolean {
+  takes(
+    textures: ReadonlyMap<number, SharedTextureSource>,
+    budget: number,
+    keepRecent = false,
+  ): boolean {
     let all = 0;
     let fresh = 0;
-    for (const texture of textures) {
+    for (const texture of textures.values()) {
       if (!texture.pixels) {
         // A lazy texture may have bytes only in the caller's instance.
         if (texture.load) {
@@ -465,7 +474,24 @@ export class RasterPool {
       }
     }
 
-    return all <= SHARED_TEXTURE_BYTES && fresh * (this.ready.size + 1) <= budget;
+    if (all > SHARED_TEXTURE_BYTES || fresh * (this.ready.size + 1) > budget) {
+      return false;
+    }
+
+    if (keepRecent) {
+      this.attempt++;
+      for (const texture of this.shared.values()) {
+        if (
+          texture.pixels &&
+          this.attempt - texture.usedAt <= KEEP_ATTEMPTS &&
+          !textures.has(texture.id)
+        ) {
+          all += texture.pixels.byteLength;
+        }
+      }
+    }
+
+    return all <= SHARED_TEXTURE_BYTES;
   }
 
   /** Whether `texture`'s shared copy is of its generation, version and size. */
@@ -494,14 +520,21 @@ export class RasterPool {
       bytes += texture.pixels ? texture.pixels.byteLength : 0;
     }
 
-    for (const [id, texture] of this.shared) {
-      if (bytes <= SHARED_TEXTURE_BYTES) {
-        return;
-      }
-
-      if (!named.has(id) && texture.pixels) {
-        bytes -= texture.pixels.byteLength;
-        this.drop(id);
+    // Evict the copies that takes left out first. An ordinary upload
+    // may still need room that recently used textures occupy.
+    for (let pass = 0; pass < 2 && bytes > SHARED_TEXTURE_BYTES; pass++) {
+      for (const texture of this.shared.values()) {
+        if (
+          texture.pixels &&
+          !named.has(texture.id) &&
+          (pass === 1 || this.attempt - texture.usedAt > KEEP_ATTEMPTS)
+        ) {
+          bytes -= texture.pixels.byteLength;
+          this.drop(texture.id);
+          if (bytes <= SHARED_TEXTURE_BYTES) {
+            return;
+          }
+        }
       }
     }
   }
@@ -511,6 +544,7 @@ export class RasterPool {
     const held = this.shared.get(texture.id);
     const solid = texture.pixels === null;
     if (held && this.current(texture)) {
+      held.usedAt = this.attempt;
       return held;
     }
 
@@ -521,7 +555,7 @@ export class RasterPool {
       new Uint8Array(pixels).set(texture.pixels.subarray(0, bytes));
     }
 
-    const copy: SharedTexture = {
+    const copy = {
       id: texture.id,
       generation: texture.generation,
       version: texture.version,
@@ -529,6 +563,7 @@ export class RasterPool {
       height: texture.height,
       fill: solid ? texture.fill : 0,
       pixels,
+      usedAt: this.attempt,
     };
     this.shared.set(texture.id, copy);
     return copy;
