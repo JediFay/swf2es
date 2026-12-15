@@ -951,9 +951,18 @@ one outside the safe integer range starts no threads.
   meet the shared memory limit. Otherwise a private copy can outlive
   the entry that would tell the worker when to drop it. Alternating
   two 2,048 × 2,049 bitmaps in a worker now leaves 16,785,408 bytes of
-  texture data after each draw, down from 33,570,816. A 128 × 128
-  bitmap that changes every frame adds 64 KiB to the shared input
-  each frame it is used as a fill.
+  texture data after each draw, down from 33,570,816.
+- **Changing pixels.** A 128 × 128 bitmap that changes every frame
+  still copies 64 KiB into shared memory on each upload. As long as
+  the id stays cached and the byte count is unchanged, it uses the
+  same shared buffer. A worker can still be copying it when the
+  caller closes the claims and starts the next draw. The caller
+  changes the sequence number before overwriting any bytes. A worker
+  checks it after copying the textures, before reserving the input.
+  If the draw has changed, it discards those new copies so a later
+  draw cannot find the wrong pixels under an old version. Previously
+  cached textures keep their place. Dropping an id or releasing the
+  pool still lets go of its shared buffers.
 - **What textures cost.** A texture a shared draw names is held up to
   3 + N times with N threads: the registry's pixels, the caller's
   instance's copy, the shared copy, and one in each thread's instance; and
@@ -1084,6 +1093,16 @@ Over six more alternating pairs, frames over 25 ms went from 768 of
 768 to none. All images matched the serial run. Median peak RSS
 rose from 550 to 609 MiB. CPU time across threads, including hashing
 outside the frame timer, rose from 76.1 to 77.3 ms per frame.
+
+The stage of the same movie read a different 600 × 408 image each
+frame. Allocating a shared buffer per upload left the old ones
+waiting for garbage collection in the workers. In a longer run on
+Node 24.22.3, from the menu through 1,280 measured gameplay frames,
+reusing the buffer reduced shared texture allocations from 1,318
+to 11 (1,232 to 11 MiB). Peak process RSS went from 1,651 to 439 MiB
+with three workers and from 1,748 to 545 MiB with seven. Median frame
+times with three were 18.2 ms both ways. All four runs gave the same
+pixels and still copied 979,200 bytes per frame for that image.
 
 On a 512 × 512 stage at four samples a side, drawing ten columns of a
 2560 × 2560 bitmap that changed every other frame averaged 3.27 ms over
