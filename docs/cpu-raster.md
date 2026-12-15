@@ -885,6 +885,31 @@ tolerance against the triangles.
   slower and the avatar no faster. EXACT draws keep one sample at a
   time, which the unit tests and `tests/fuzz/raster.ts` hold the rows
   to.
+- **Nearest bitmap fills.** With white vertices, no colour transform
+  and independent texture axes, a triangle can look up each source
+  column once per band. Both cross terms and both slopes of w must
+  be exactly zero. Even a small drift could select another texel.
+  The usual 16-bit texture coordinates still wrap, mirror and clamp.
+  Strips of 1,024 samples keep the column table to 2 KiB on each
+  drawing thread's stack, whatever the target width. A thin diagonal
+  can touch just four samples thousands of columns apart. If the table
+  would have more entries than covered samples, look up only the
+  columns in each span (`nearestSliver` in the benchmark).
+
+  When consecutive spans read the same source row and the first span
+  was opaque, copy their overlap. Draw any new edges from the texture.
+  Translucent samples need their own background. In bytes each channel
+  is `min(c, a) + round(d * (255 - a) / 255)`, where `c` and `a` come
+  from the texture and `d` from the destination. The closest product
+  to a rounding tie is 1/510 away, beyond the shader's float error.
+
+  In Chrome 159 on a Ryzen 9 9950X3D, a moving 1,280 × 64 window at
+  four samples a side took 9.81 → 0.75 ms opaque and 9.80 → 3.51 ms
+  at half alpha. A smoothed control took 2.50 → 2.51 ms and 128 sparse
+  triangles took 23.32 → 16.23 µs. These are medians of six alternating
+  pairs from `node tests/player/raster-bench.ts --before DIR --runs 6
+  nearest nearestAlpha nearestSliver varied`. Each pair checks the output
+  digests.
 - **Taller bands for draws on the caller alone.** With 256K samples
   per band, a triangle's edges and planes are set up in fewer bands.
   This saved 6% on the avatar (92 ms) and 10% on the readback scene.

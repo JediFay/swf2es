@@ -30,6 +30,9 @@ const names = [
   "clear",
   "solid",
   "solid2",
+  "nearest",
+  "nearestAlpha",
+  "nearestSliver",
   "varied",
   "varied2",
   "filtered",
@@ -126,6 +129,55 @@ async function measure(dir: string | null): Promise<Result[]> {
           }
           m.tx = 0;
           view.destroy();
+        } else if (name === "nearestSliver") {
+          // Each diagonal triangle covers four samples thousands of columns
+          // apart. Building a full column table here dwarfs the draw.
+          const { RasterKernel, RASTER_REPEAT } = await import("@swf2es/native/render");
+          const kernel = new RasterKernel();
+          const xy = new Float32Array([0, 0, 4, 0, 8192, 2]);
+          const colors = new Uint32Array(3).fill(0xffffffff);
+          const indices = new Uint32Array(128 * 3);
+          for (let i = 0; i < indices.length; i++) {
+            indices[i] = i % 3;
+          }
+          const row = new Float32Array([1,0,0,1,0,0,0,0,1,1,1,1,0,0,0,0]);
+          const pixels = new Uint8Array(4 * 2 * 4).fill(255);
+          const texture = { id: 1, version: 1, generation: 1, width: 4, height: 2, pixels, fill: 0 };
+          const target = { width: 8192, height: 2, samples: 1, view: [2/8192,1,-1,-1], unit: 1, clear: 0 };
+          const result = new Uint32Array(8192 * 2);
+          measure(name, 100, () => {
+            kernel.begin(target);
+            kernel.fill(xy, colors, indices, row, 0, RASTER_REPEAT, xy, texture);
+            if (!kernel.finish(result)) {
+              throw new Error("bitmap draw refused");
+            }
+            return result;
+          });
+          if (result.filter(Boolean).length !== 4) {
+            throw new Error("wrong triangle coverage");
+          }
+          kernel.dispose();
+        } else if (name === "nearest" || name === "nearestAlpha") {
+          // A moving window wide enough to cross several strips. At four
+          // samples a side only the opaque bitmap can reuse a previous row.
+          const cpu = cpuDrawer();
+          const store = new BitmapStore(1288, 64, true, 0);
+          const pixels = store.pixels;
+          const alpha = name === "nearestAlpha" ? 0x80000000 : 0xff000000;
+          for (let i = 0; i < pixels.length; i++) {
+            pixels[i] = alpha | (Math.imul(i, 0x369daf) & 0x7f7f7f);
+          }
+          store.changed();
+          const source = new BitmapObject(store);
+          const move = { ...m };
+          measure(name, 4, i => {
+            move.tx = -i;
+            return cpu.snapshot(source, move, 1280, 64, 4);
+          });
+          if (cpu.unsupported || cpu.refused) {
+            throw new Error("bitmap draw refused");
+          }
+          cpu.destroy();
         } else if (name === "varied" || name === "varied2") {
           // A control for the 4 by 4 resolve. A smoothed bitmap sample
           // generally differs from all its neighbours.
