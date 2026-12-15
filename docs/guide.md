@@ -976,10 +976,10 @@ and `player.avm1.drawer` for AVM1 before calling `player.start()`.
 One drawer can serve both.
 
 The drawer handles shapes, bitmaps, gradients, textured `drawTriangles`
-meshes, embedded fonts including advanced text, masks, blend layers and
-filters. Device text needs a canvas and is left out in node. A draw that
-needs a 3D plane or a shader the CPU cannot run gives a transparent image.
-Both count in `unsupported`.
+meshes, projected display objects such as a Sprite with `rotationY`,
+embedded fonts including advanced text, masks, blend layers and filters.
+Device text is left out in node by default. A draw that needs a shader
+the CPU cannot run gives a transparent image. Both count in `unsupported`.
 A draw beyond the rasterizer's size or memory limits counts in
 `refused`.
 
@@ -1031,8 +1031,8 @@ sixteenth of a sample pixel, like SwiftShader. To compare with a GPU
 using eight subpixel bits, use `cpuDrawer({ subpixelBits: 8 })`.
 This changes edge coverage independently of the stage quality.
 
-A stage that needs an unsupported command, such as a 3D plane or
-a Pixel Bender shader, returns `null` and increments
+A stage that needs an unsupported command, such as a Pixel Bender
+shader, returns `null` and increments
 `drawer.unsupported`. Missing device text also counts as unsupported
 and the rest of the stage is still drawn.
 
