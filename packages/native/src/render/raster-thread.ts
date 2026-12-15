@@ -24,6 +24,11 @@ export function serveRasterThread(port: RasterThreadPort): void {
       port.post(READY);
     } else if (message === RELEASE) {
       kernel.release();
+    } else if (Array.isArray(message)) {
+      // Only the discarded textures of a draw posted to other workers.
+      for (const id of message) {
+        kernel.dropTexture(id);
+      }
     } else if (typeof message === "object" && message !== null && "seq" in message) {
       kernel.drawShared(message as SharedDraw);
     }

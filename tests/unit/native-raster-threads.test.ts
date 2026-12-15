@@ -23,6 +23,7 @@ import {
   type RasterTexture,
   type RasterThread,
   type RasterThreadHost,
+  serveRasterThread,
 } from "@swf2es/native/render";
 import { nodeRasterThreads } from "@swf2es/player-hosts/node";
 
@@ -1208,6 +1209,153 @@ test("a supersampled draw shares a larger texture only after two uses of the sam
   check(4, 5, 2, true);
   check(4, 6, 2, false); // 18 bytes per sample, even after reuse.
   kernel.dispose();
+});
+
+test("a repeated upload uses the workers it fits and still drops textures on the others", async () => {
+  const waiting: { ready(): void; failed(): void }[] = [];
+  const posts: number[] = [];
+  const host: RasterThreadHost = {
+    threads: 4,
+    minSamples: 1,
+    start(receive, failed) {
+      const id = waiting.length;
+      let deliver: (message: unknown) => void;
+      serveRasterThread({
+        listen(handler) {
+          deliver = handler;
+        },
+        post(reply) {
+          waiting.push({ ready: () => receive(reply), failed });
+        },
+      });
+
+      return {
+        post(message) {
+          if (typeof message === "object" && message !== null && "seq" in message) {
+            posts.push(id);
+          }
+
+          deliver(message);
+        },
+        terminate() {},
+      };
+    },
+  };
+  const kernel = new RasterKernel({ threads: host });
+  const target = { ...onePixel, samples: 4 };
+  const big = [texturedPixel(0, 1, 2, new Uint8Array(64).fill(255), 4)];
+  const drawBig = (expected: number[]) => {
+    assert.equal(drawScene(kernel, target, big)[0], 0xffffffff);
+    assert.deepEqual(posts.splice(0), expected);
+  };
+  const drawSmall = (rgba: Uint8Array, color: number) => {
+    const steps = [texturedPixel(0, 1, 1, rgba)];
+    assert.equal(drawScene(kernel, { ...target, width: 2 }, steps)[0], color);
+  };
+
+  try {
+    const loading = kernel.startThreads();
+    waiting[2]?.ready();
+    drawBig([]);
+    drawBig([]);
+    drawBig([2]);
+
+    // The 256-byte budget fits three copies besides the shared one.
+    // Threads still starting can take the other slots in readiness order.
+    waiting[1]?.ready();
+    waiting[3]?.ready();
+    waiting[0]?.ready();
+    assert.equal(await loading, 4);
+    drawBig([2, 1, 3]);
+
+    drawSmall(Uint8Array.of(255, 0, 0, 255), 0xffff0000);
+    assert.deepEqual(posts.splice(0), [2, 1, 3, 0]);
+    kernel.dropTexture(1);
+    drawBig([2, 1, 3]);
+
+    // Only the skipped worker remains. If it missed the drop, reusing
+    // the same id, generation and version would draw red again.
+    waiting[2]?.failed();
+    drawBig([1, 3, 0]);
+    waiting[1]?.failed();
+    waiting[3]?.failed();
+    drawSmall(Uint8Array.of(0, 0, 255, 255), 0xff0000ff);
+    assert.deepEqual(posts, [0]);
+  } finally {
+    kernel.dispose();
+  }
+});
+
+test("a larger draw can afford more copies of a partially shared texture", () => {
+  let posts = 0;
+  const threads = inline(3, (message, worker) => {
+    posts++;
+    worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]);
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 1 } });
+  const steps = [texturedPixel(0, 1, 1, new Uint8Array(100).fill(255), 5)];
+  const draw = (width: number, expected: number, fills = steps) => {
+    const before = posts;
+    assert.equal(drawScene(kernel, { ...onePixel, width, samples: 4 }, fills)[0], 0xffffffff);
+    assert.equal(posts - before, expected);
+  };
+
+  try {
+    draw(1, 0);
+    draw(1, 0);
+    draw(1, 1);
+    draw(1, 1); // The next two copies fit 256 bytes but all four do not.
+    draw(2, 3); // At 512 bytes all four fit.
+    draw(1, 3); // All copies are now current.
+
+    // The fully shared texture costs nothing when the second grows.
+    const second = [texturedPixel(0, 1, 2, new Uint8Array(100).fill(255), 5)];
+    draw(1, 0, second);
+    draw(1, 0, second);
+    draw(1, 1, second);
+    draw(2, 3, [...steps, ...second]);
+    draw(1, 3, second);
+  } finally {
+    kernel.dispose();
+  }
+});
+
+test("a short-lived partial upload delays the next one until its pixels settle", () => {
+  let posts = 0;
+  const threads = inline(3, (message, worker) => {
+    posts++;
+    worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]);
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 1 } });
+  const target = { ...onePixel, samples: 4 };
+  const draws = (version: number, count: number, expected: number) => {
+    const pixels = new Uint8Array(100).fill(255);
+    pixels.fill(version, 0, 3);
+    const steps = [texturedPixel(0, version, 1, pixels, 5)];
+    const before = posts;
+    for (let i = 0; i < count; i++) {
+      assert.equal(drawScene(kernel, target, steps)[0], 0xff000000 + version * 0x010101);
+    }
+
+    assert.equal(posts - before, expected);
+  };
+
+  try {
+    // At 100 bytes per copy the 256-byte budget fits one worker.
+    draws(1, 3, 1);
+    draws(2, 3, 0);
+    draws(3, 4, 1);
+    draws(4, 6, 0);
+    draws(4, 1, 1);
+
+    // Eight previous uses suffice even after repeated replacements.
+    // Once reused, the next upload is back to the usual two uses.
+    draws(5, 8, 0);
+    draws(5, 9, 9);
+    draws(6, 3, 1);
+  } finally {
+    kernel.dispose();
+  }
 });
 
 test("a larger upload for reuse waits for recently used textures to go idle", async () => {

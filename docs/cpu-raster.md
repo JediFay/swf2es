@@ -962,8 +962,9 @@ one outside the safe integer range starts no threads.
   instance goes once draws need far less). Two limits bound it. The shared
   copies are kept to 32 MiB (`SHARED_TEXTURE_BYTES`), those the draw does
   not name let go of first, and a draw naming more than that is drawn
-  alone. The upload cost counts one shared copy and one for each ready
-  thread. The pool charges only textures without a current shared copy.
+  alone. The upload cost counts one shared copy and one for each
+  participating worker. A worker that skips a draw still gets the
+  discarded texture ids so it cannot reuse stale pixels later.
   A thread's instance holds at most 32 MiB of textures more than the
   scene's, besides the draw's own memory.
 - **When to upload.** A BitmapData draw or filter input allows one copied
@@ -980,6 +981,22 @@ one outside the safe integer range starts no threads.
   still be evicted each time.
   Lazy textures whose pixels may exist only in the caller's instance
   still keep the draw on the caller.
+- **How many workers.** If the higher allowance covers the shared copy
+  and only some of the workers, post the draw to that many in readiness
+  order. Allow for workers still starting. Each shared texture records
+  how many workers its upload covered. Other draws can use all workers.
+  For a draw using several such textures, take the workers they have
+  in common. A larger draw can expand this set if the allowance covers
+  all copies of the new and partially shared textures. Counting just
+  the missing copies would let identical small draws exceed their
+  limit in steps. Fully shared textures cost nothing to use again.
+- **Replacing large uploads.** Copying pixels for only a few uses can
+  slow a narrow fill. Each upload to part of the pool adds three to a
+  counter on that texture, up to eight. Each reuse subtracts one, down
+  to zero. Before another partial upload, the caller must have used
+  the new pixels at least that many times. Dropping an id or changing
+  the byte size can reset this history. Repeated resizing can therefore
+  still pay for short-lived copies.
 - **Thresholds.** A draw under 256K samples (`SHARED_SAMPLES`; 512 by 512 at
   one sample, 128 by 128 at four a side) is drawn alone: on 3 threads one of
   64K took 5% longer shared, one of 256K half the time. The threads start
@@ -1058,6 +1075,23 @@ frames, the median tick plus stage render went from 41.6 to 19.2 ms
 and p95 from 43.3 to 21.0 ms. Every image matched. The extra copies
 cost 9.4 MiB shared and up to 9.4 MiB per worker. Median peak process
 RSS rose from 454 to 484 MiB.
+
+With seven workers those pixels would cost just over twenty copied
+bytes per sample. The 16-byte allowance covers the shared copy and
+five workers. Sending this draw to five and the stage to seven lowered
+the median frame from 38.3 to 13.5 ms, and p95 from 40.0 to 15.2 ms.
+Over six more alternating pairs, frames over 25 ms went from 768 of
+768 to none. All images matched the serial run. Median peak RSS
+rose from 550 to 609 MiB. CPU time across threads, including hashing
+outside the frame timer, rose from 76.1 to 77.3 ms per frame.
+
+On a 512 × 512 stage at four samples a side, drawing ten columns of a
+2560 × 2560 bitmap that changed every other frame averaged 3.27 ms over
+18 draws with a new upload to one worker each time it changed.
+Waiting for reuse brought it to 2.41 ms, close to 2.45 ms alone.
+The unchanged bitmap filling the stage took 16.3 ms against 31.5 ms
+alone. The latter comparisons average 24 draws. Each run had six
+warmups and three workers available.
 
 **Stage frames in node.** After one solo frame an unchanged scene can
 pay for a larger upload once. The 32 MiB cap and minimum draw size
