@@ -457,9 +457,12 @@ display-frames.
   hierarchy and with class-typed arguments, and calls the compiler binds:
   a class's method given its own class, a subclass and null, through an
   interface (one class, then four), through `super`, with parameters of
-  int, uint, Number, Boolean and String, and on a final class; a setter
-  and a getter overridden three classes deep that call `super`'s
-  (superSetter, superGetter); and a walk up a tree whose every step is
+  int, uint, Number, Boolean and String, and on a final class. The same
+  wrapping sum runs through a static method (callSum) and its closure
+  (boundSum). An unsigned rotate and XOR (callUint) and a string length
+  helper (callString) exercise other primitive arguments. There are also
+  a setter and a getter overridden three classes deep that call `super`'s
+  (superSetter, superGetter) and a walk up a tree whose every step is
   `parent || maskee`, a value joined of two branches (joined). Each
   section is one loop of 3 to 9 million iterations, without a warm-up.
 - **untyped** (`untyped/Untyped.as`): names on values typed `*`: a tree

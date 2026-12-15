@@ -30,29 +30,58 @@ const values = @import("values.zig");
 const method_copies = @import("method/copies.zig");
 const method_registers = @import("method/registers.zig");
 
-/// Whether method m (domain-wide) has an entry for bound calls besides its
-/// checked one (method.ts tells which do; see MethodEmitter.boundEntry).
+fn primitive(bt: traits_.Builtin) bool {
+    return switch (bt) {
+        .int, .uint, .number, .boolean, .string => true,
+        else => false,
+    };
+}
+
+const BoundEntry = enum { none, classes, primitives };
+
 pub fn hasBoundEntry(em: *MethodEmitter, m: u32) bool {
+    return boundEntryOf(em, m) != .none;
+}
+
+/// Decide by signature alone, so callers in other modules agree.
+fn boundEntryOf(em: *MethodEmitter, m: u32) BoundEntry {
     const domain = em.domain;
     const traits = &domain.traits;
     if (!(domain.isVirtual(m) or isConstructor(em, m)) or domain.allowsExtraArgs(m)) {
-        return false;
+        return .none;
     }
 
     const start = traits.paramStart.get(m);
+    const count = traits.paramCount.get(m);
+    var primitives = true;
     var classes = false;
-    for (0..traits.paramCount.get(m)) |p| {
+    for (0..count) |p| {
         const ty = traits.paramType.get(start + @as(u32, @intCast(p)));
-        if (domain.builtin(ty) == .float) {
-            return false;
+        const bt = domain.builtin(ty);
+        if (bt == .float) {
+            return .none;
         }
 
-        if (refs.isClassRef(em, ty)) {
-            classes = true;
+        if (!primitive(bt)) {
+            primitives = false;
+            classes = classes or refs.isClassRef(em, ty);
         }
     }
 
-    return classes;
+    if (classes) {
+        return .classes;
+    }
+
+    // Restrict the extra factories to fixed-arity helpers returning a
+    // primitive. Setters alone would give many classes a second function
+    // for every property.
+    if (primitives and count != 0 and traits.optionalCount.get(m) == 0 and
+        domain.isVirtual(m) and primitive(domain.builtin(traits.returnType.get(m))))
+    {
+        return .primitives;
+    }
+
+    return .none;
 }
 
 /// Whether method m (domain-wide) is a class's instance initializer.
@@ -145,8 +174,8 @@ pub const MethodEmitter = struct {
     /// Whether the method reads or writes a ByteArray's bytes in place, in
     /// the temporaries `$y`, `$p`, `$q` and `$v`.
     bytesInPlace: bool = false,
-    /// Whether the method being written has an entry for bound calls.
-    bound: bool = false,
+    /// The method's entry for bound calls, if it has one.
+    bound: BoundEntry = .none,
     /// The functions the method creates, in pairs with their scope chains' indices.
     claims: []const u32 = &.{},
     dxnsAt: u32 = 0,
@@ -320,11 +349,11 @@ pub const MethodEmitter = struct {
         const count = traits.paramCount.get(global);
         // Named, for stacks and profiles: a name its code never binds (stack-names.zig).
         const name = self.functionName;
-        self.bound = hasBoundEntry(self, global);
+        self.bound = boundEntryOf(self, global);
         // A method with an entry for bound calls is that entry, `name$u`, then
         // its checked entry, `name` (see boundEntry).
-        const entry = if (self.bound) try std.fmt.allocPrint(gpa, "{s}$u", .{name}) else name;
-        if (self.bound) {
+        const entry = if (self.bound != .none) try std.fmt.allocPrint(gpa, "{s}$u", .{name}) else name;
+        if (self.bound != .none) {
             try out.text("{\n");
         }
 
@@ -453,7 +482,7 @@ pub const MethodEmitter = struct {
         const temporaries: []const u8 = if (self.constructsInPlace) "var $c, $o;\n" else "";
         const bytes: []const u8 = if (self.bytesInPlace) "var $y, $p, $q, $v;\n" else "";
         // A method with an entry for bound calls leaves the count to that entry.
-        const entry = try self.entryCheck(if (self.bound) "" else self.argsTest);
+        const entry = try self.entryCheck(if (self.bound != .none) "" else self.argsTest);
         const check = try std.mem.concat(self.gpa, u8, &.{ temporaries, bytes, entry });
         if (check.len == 0) {
             return;
@@ -480,7 +509,7 @@ pub const MethodEmitter = struct {
     /// After a method with an entry for bound calls, `name$u`: its checked
     /// entry, `name` (method.ts tells what it does).
     pub fn boundEntry(self: *MethodEmitter, m: u32, global: u32) Error!void {
-        if (!self.bound) {
+        if (self.bound == .none) {
             return;
         }
 
@@ -610,7 +639,7 @@ pub const MethodEmitter = struct {
             try out.text(", l");
             try out.uint(p);
             try out.text(" = ");
-            try self.parameter(m, global, p, !self.bound);
+            try self.parameter(m, global, p, self.bound == .none);
         }
 
         var local = count + 1;
@@ -669,6 +698,10 @@ pub const MethodEmitter = struct {
 
         if (coerce) {
             try values.convert(self, "p", @intCast(p), ty, .any, self.unboxed[p] != 0);
+        } else if (self.bound == .primitives and (ty == self.domain.intType or ty == self.domain.uintType)) {
+            // Keep the integer operation visible to the JS engine even
+            // when the caller has already converted the argument.
+            try values.convert(self, "p", @intCast(p), ty, self.domain.numberType, false);
         } else {
             try out.text("p");
             try out.uint(p);
