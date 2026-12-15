@@ -370,6 +370,8 @@ test("a small immutable fill composites its current raster over each new destina
   compare(original, 3, true);
   compare(original, 2, false);
   compare({ ...original, samples: 1 }, 2, false);
+  compare(original, 1, false);
+  compare(original, 1, false);
   transform[20] = 1;
   compare(original, 0, false);
   transform[27] = 0.5;
