@@ -93,9 +93,11 @@ class StoreCopy implements GpuCopy {
       return this.store.lostOnGpu(this);
     }
 
-    choice?.read(this.store, performance.now() - start);
+    const readMs = choice ? performance.now() - start : 0;
     this.unpin();
-    return argbOf(bytes);
+    const pixels = argbOf(bytes);
+    choice?.read(this.store, readMs, performance.now() - start);
+    return pixels;
   }
 
   unpin(): void {

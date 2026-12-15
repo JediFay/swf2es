@@ -256,6 +256,7 @@ function drawerRun(
 }
 
 interface Run {
+  timing?: { start: number; frames: number[] };
   images: Record<number, string>;
   /** What the SWF's scripts traced, a line each. */
   trace: string[];
@@ -660,6 +661,7 @@ function downsample(from: HTMLCanvasElement, to: HTMLCanvasElement, n: number): 
 
 /** How runSwf plays a SWF: chrome.ts's PlayerJob, as the page takes it, by name. */
 interface RunSwfOptions {
+  measure?: boolean;
   frames: number;
   /** The frames to draw, 1 the first. */
   capture?: number[];
@@ -701,12 +703,15 @@ async function runSwf(
     apiVersion = "latest",
     draw = false,
     realTime = false,
+    measure = false,
   }: RunSwfOptions,
 ): Promise<Run> {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const images: Record<number, string> = {};
   const trace: string[] = [];
   const collections: Collections = { asked: false };
+  const begun = measure ? performance.now() : 0;
+  const timing = measure ? { start: 0, frames: [] as number[] } : undefined;
   let gl = "none";
   let scripting: Scripting | null = null;
   let cpu: CpuCounts | null = null;
@@ -757,6 +762,11 @@ async function runSwf(
 
     await player.start();
     stopOnUncaught();
+    let previous = 0;
+    if (timing) {
+      previous = performance.now();
+      timing.start = previous - begun;
+    }
     const replay = input ? new Replay(player, input, viewport) : null;
     let drawn = -1;
     await playFrames(player, scripting, frames, stopOnUncaught, collections, (frame) => {
@@ -777,6 +787,9 @@ async function runSwf(
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
       }
 
+      if (timing) {
+        timing.frames.push(performance.now() - previous);
+      }
       if (capture.includes(frame)) {
         rendered = true;
         surface.render(player.stage);
@@ -795,6 +808,9 @@ async function runSwf(
       if (!rendered) {
         player.undrawn();
       }
+      if (timing) {
+        previous = performance.now();
+      }
     });
     const automatic = surface.drawerCounts;
     if (automatic) {
@@ -802,7 +818,7 @@ async function runSwf(
     }
 
     surface.destroy();
-    return { images, trace, gl, drawer: drawerRun(checking, cpu), error: null };
+    return { images, trace, gl, drawer: drawerRun(checking, cpu), error: null, timing };
   } catch (e) {
     return { images, trace, gl, drawer: drawerRun(checking, cpu), error: describe(e, scripting) };
   } finally {

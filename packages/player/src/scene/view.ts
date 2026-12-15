@@ -2298,14 +2298,29 @@ export class RenderView implements Drawer {
   ): Uint32Array {
     const pixels = this.drawAlone(o, m, width, height, samples, (n) => {
       const choice = this.paints.choice;
-      if (this.companion && (!choice || choice.prefers(o, null, width * height * n * n))) {
+      const area = width * height * n * n;
+      const timed = choice && !this.checked;
+      const start = timed ? performance.now() : 0;
+      if (this.companion && (!choice || choice.prefers(o, null, area))) {
         const cpu = this.snapshotOnCpu(this.companion, o, width, height, n);
         if (cpu) {
+          if (timed) {
+            choice.snapshotTime(o, area, true, performance.now() - start);
+          }
           return cpu;
+        }
+        // A refused CPU draw breaks the timing streak. Its fallback includes
+        // the failed CPU attempt and cannot measure an independent GPU trial.
+        if (timed) {
+          choice.snapshotTime(o, area, true, 0);
         }
       }
 
-      return this.snapshotOnBackend(width, height, n);
+      const gpu = this.snapshotOnBackend(width, height, n);
+      if (timed && !this.backend.lost && !this.backend.stale) {
+        choice.snapshotTime(o, area, false, performance.now() - start);
+      }
+      return gpu;
     });
     return pixels ?? new Uint32Array(Math.max(0, width * height));
   }
@@ -2481,8 +2496,11 @@ export class RenderView implements Drawer {
     // needs no texture, unless the draw itself samples the destination.
     const handle = choice ? null : this.paints.storeTexture(store);
     let cpu = false;
+    let area = 0;
+    const start = choice && !this.checked ? performance.now() : 0;
     const drawn = this.drawAlone(o, m, width, height, samples, (n) => {
-      if (choice && this.companion && choice.prefers(o, store, width * height * n * n)) {
+      area = width * height * n * n;
+      if (choice && this.companion && choice.prefers(o, store, area)) {
         const output = choice.output(store, x, y);
         const pixels = this.snapshotOnCpu(
           this.companion,
@@ -2527,7 +2545,7 @@ export class RenderView implements Drawer {
       this.paints.drawn(store);
     }
 
-    choice?.wrote(o, store, cpu);
+    choice?.wrote(o, store, cpu, start ? area : 0, start ? performance.now() - start : 0);
     return true;
   }
 

@@ -69,11 +69,11 @@ package
 				// A new draw key each frame, the same art within it.
 				var root:Sprite = new Sprite();
 				root.addChild(shape);
-				data.draw(root, matrix);
+				data.draw(root, matrix, null, DRAW_MODE);
 			}
 			else
 			{
-				data.draw(shape, matrix);
+				data.draw(shape, matrix, null, DRAW_MODE);
 			}
 
 			if (pattern.charAt((frame - 1) % pattern.length) == "U")
