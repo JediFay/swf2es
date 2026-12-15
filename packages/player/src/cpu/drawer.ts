@@ -64,9 +64,19 @@ export class CpuFrame {
     readonly pixels: Uint32Array,
   ) {}
 
-  /** The frame as a PNG, with alpha where the stage was transparent. */
-  png(): Uint8Array {
-    return encodePngRows(this.pixels, this.width, this.height, this.transparent, false);
+  /**
+   * The frame as a PNG, with alpha where the stage was transparent.
+   * As in PNGEncoderOptions, fastCompression skips row filtering and
+   * uses the fastest deflate level. This can produce larger files.
+   */
+  png(options?: { fastCompression?: boolean }): Uint8Array {
+    return encodePngRows(
+      this.pixels,
+      this.width,
+      this.height,
+      this.transparent,
+      options?.fastCompression ?? false,
+    );
   }
 }
 

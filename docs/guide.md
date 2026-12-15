@@ -1020,7 +1020,15 @@ stage pixel. `transparent: true` starts with transparent black.
 The frame owns its `pixels`, a `Uint32Array` of premultiplied
 `0xAARRGGBB` words in rows from the top left, `width` by `height`.
 You can keep it after another render or after destroying the drawer.
-`frame.png()` encodes those pixels on demand.
+`frame.png()` encodes those pixels on demand. For frequent captures,
+try `frame.png({ fastCompression: true })`. It skips row filtering and
+usually encodes faster. Both modes preserve the same pixels. Files
+can grow considerably, especially for smooth gradients.
+
+For pixel comparisons, `cpuDrawer()` snaps triangle vertices to a
+sixteenth of a sample pixel, like SwiftShader. To compare with a GPU
+using eight subpixel bits, use `cpuDrawer({ subpixelBits: 8 })`.
+This changes edge coverage independently of the stage quality.
 
 A stage that needs an unsupported command, such as a perspective mesh,
 a 3D plane or a Pixel Bender shader, returns `null` and increments

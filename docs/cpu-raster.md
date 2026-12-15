@@ -1046,6 +1046,14 @@ the warmup, so use a deterministic movie for that check. Omit
 for a half-size capture or a synthetic scene such as `--shapes 100`
 in place of `--swf`.
 
+PNG encoding is separate. Like Flash's `PNGEncoderOptions`,
+`frame.png({ fastCompression: true })` skips the row filters and uses
+deflate level 1. In 24 alternating pairs on the same opaque 800 × 600
+frame, encoding took a median 3.5 ms against 15.7 ms at the default,
+and wrote 158 KiB against 117 KiB. On a synthetic gradient of that
+size, skipping the filters took 4.0 ms against 3.5 ms and wrote
+315 KiB against 5 KiB. Keep the usual filtered encoding by default.
+
 A shared-memory threaded build (wasm threads, one memory for all) would
 save the input's copy and each thread's setup, and let the filter kernels
 share the layers in place. It would pay off where those dominate: many

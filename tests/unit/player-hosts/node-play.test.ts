@@ -472,7 +472,13 @@ test("a node stage capture follows the SWF's frame rectangle and survives later 
     play.stop();
     drawer.destroy();
     // The PNG unpremultiplies the caller's pixels without changing them.
-    const { data } = decodePng(first.png());
+    const png = first.png();
+    const fast = first.png({ fastCompression: true });
+    assert.notDeepEqual(fast, png);
+    assert.deepEqual(first.png({ fastCompression: false }), png);
+    const { data } = decodePng(png);
+    assert.deepEqual(decodePng(fast).data, data);
+    assert.deepEqual(decodePng(small.png({ fastCompression: true })), decodePng(small.png()));
     assert.deepEqual([...data.slice(0, 4)], [0, 0, 0, 0]);
     assert.deepEqual([...data.slice(72, 76)], [255, 0, 0, 128]);
     assert.equal(first.pixels[18], 0x80800000);
