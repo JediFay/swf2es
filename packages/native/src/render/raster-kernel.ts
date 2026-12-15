@@ -34,6 +34,7 @@
 // With threads (RasterKernelOptions.threads), a large draw's bands are drawn
 // on them as well as on the caller's thread (raster-pool.ts), each thread's
 // instance set up with the same input, the textures' copies its own.
+import { over } from "./argb.js";
 import { GeometryCopies, MAX_COPY, MIN_COPY } from "./geometry-copies.js";
 import { GLYPHS, GlyphInput, type RasterGlyphs } from "./glyph-input.js";
 import { measureInstance, renderInstance } from "./module.js";
@@ -274,6 +275,31 @@ const KEEP_BYTES = 16 << 20;
 const SHARED_SAMPLES = 1 << 18;
 /** FillParams' words that hold an address in the input, 0 for none: a shared draw's are counted from its start. */
 const ADDRESSES = [0, 1, 2, 3, 7, 18];
+/** One small untextured fill rasterized before it meets the destination. */
+const STAMP_PIXELS = 256;
+class RasterStamp {
+  pixels: Uint32Array | null = null;
+  ready = false;
+  readonly row = new Float32Array(ROW_FLOATS);
+  readonly view = new Float32Array(4);
+  key: WeakRef<object> | null = null;
+  width = 0;
+  height = 0;
+  samples = 0;
+  unit = 0;
+  clear = 0;
+}
+
+function equalFloats(saved: Float32Array, values: Float32Array, first: number): boolean {
+  for (let i = 0; i < saved.length; i++) {
+    if (!Object.is(saved[i], values[first + i])) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 /** FillParams' word that holds the address of the fill's texture. */
 const TEXTURE_WORD = 8;
 
@@ -296,6 +322,8 @@ export class RasterKernel {
   private samples = 1;
   private destination: RasterDestination | null = null;
   private written = false;
+  private stampKey: object | null = null;
+  private stamp: RasterStamp | null = null;
   private readonly view = new Float32Array(4);
   private unit = 1;
   private clear = 0;
@@ -506,6 +534,9 @@ export class RasterKernel {
     }
 
     const i = this.count++;
+    if (i === 0 && !texture && !flags && !masks && !blend) {
+      this.stampKey = immutable;
+    }
     this.positions[i] = positions;
     this.colors[i] = colors;
     this.indices[i] = indices;
@@ -826,13 +857,25 @@ export class RasterKernel {
     ) {
       return null;
     }
-    this.destination = destination;
     try {
-      if (!this.run(readable)) {
-        return null;
+      let written: boolean | null;
+      const stamp =
+        this.stampKey &&
+        this.count === 1 &&
+        !this.invalid &&
+        this.width * this.height <= STAMP_PIXELS
+          ? this.repeatedStamp(this.stampKey)
+          : null;
+      if (stamp) {
+        written = this.stampOver(stamp, destination, readable.length, first, stride);
+      } else {
+        this.destination = destination;
+        written = this.run(readable) ? this.written : null;
       }
-      this.forget();
-      return this.written;
+      if (written !== null) {
+        this.forget();
+      }
+      return written;
     } catch {
       this.letGo();
       return null;
@@ -842,6 +885,86 @@ export class RasterKernel {
     }
   }
 
+  /** A plain fill samples no stage texels. Its geometry, row and view
+   * determine the stamp; the destination may change on every hit. */
+  private repeatedStamp(key: object): RasterStamp | null {
+    this.stamp ??= new RasterStamp();
+    const stamp = this.stamp;
+    const { width, height, samples, unit, clear, view } = this;
+    const rows = this.rows[0] as Float32Array;
+    const at = this.rowAt[0] as number;
+    const sameKey = stamp.key?.deref() === key;
+    if (
+      sameKey &&
+      stamp.width === width &&
+      stamp.height === height &&
+      stamp.samples === samples &&
+      stamp.unit === unit &&
+      stamp.clear === clear &&
+      equalFloats(stamp.view, view, 0) &&
+      equalFloats(stamp.row, rows, at)
+    ) {
+      return stamp;
+    }
+
+    // Draw the first occurrence directly. Only rasterize a standalone stamp
+    // when the same inputs recur, and reuse its buffer on subsequent misses.
+    stamp.ready = false;
+    if (!sameKey) {
+      stamp.key = new WeakRef(key);
+    }
+    stamp.width = width;
+    stamp.height = height;
+    stamp.samples = samples;
+    stamp.unit = unit;
+    stamp.clear = clear;
+    stamp.view.set(view);
+    for (let i = 0; i < ROW_FLOATS; i++) {
+      stamp.row[i] = rows[at + i] as number;
+    }
+    return null;
+  }
+
+  private stampOver(
+    stamp: RasterStamp,
+    dst: RasterDestination,
+    length: number,
+    first: number,
+    stride: number,
+  ): boolean | null {
+    stamp.pixels ??= new Uint32Array(STAMP_PIXELS);
+    if (!stamp.ready) {
+      stamp.ready = this.run(stamp.pixels);
+      if (!stamp.ready) {
+        return null;
+      }
+    }
+
+    const { width, height } = stamp;
+    const opaque = dst.opaque ? 0xff000000 : 0;
+    let pixels: Uint32Array | undefined;
+    let i = 0;
+    for (let y = 0; y < height; y++) {
+      let to = first + y * stride;
+      for (let x = 0; x < width; x++, i++, to++) {
+        const pixel = stamp.pixels[i] as number;
+        if (pixel >>> 24 === 0) {
+          continue;
+        }
+
+        if (!pixels) {
+          pixels = dst.pixels;
+          if (pixels.length !== length) {
+            return null;
+          }
+        }
+        pixels[to] = over(pixel, pixels[to] as number) | opaque;
+      }
+    }
+
+    return pixels !== undefined;
+  }
+
   /**
    * The instance let go of, and its memory with it, the textures' copies
    * too, the threads' as well; the next draw makes another, and copies in
@@ -849,6 +972,7 @@ export class RasterKernel {
    */
   release(): void {
     this.letGo();
+    this.stamp = null;
     this.pool?.release();
   }
 
@@ -857,6 +981,7 @@ export class RasterKernel {
    * is drawn alone, in an instance made anew.
    */
   dispose(): void {
+    this.stamp = null;
     this.letGo();
     this.pool?.dispose();
     this.pool = null;
@@ -1505,6 +1630,7 @@ export class RasterKernel {
    * draw's time. The numbers' lists hold nothing to let go of.
    */
   private forget(): void {
+    this.stampKey = null;
     const count = this.count;
     this.count = 0;
     this.bytes = 0;

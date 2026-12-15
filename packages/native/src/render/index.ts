@@ -4,6 +4,7 @@
 // (BitmapKernel), BitmapData.draw of a bitmap (DrawKernel), DXT1/DXT5
 // texture encoding (DxtEncoder), and triangles rasterized as the GPU draws
 // them into a BitmapData (RasterKernel).
+export { over } from "./argb.js";
 export {
   BitmapKernel,
   type BitmapKernelOptions,
