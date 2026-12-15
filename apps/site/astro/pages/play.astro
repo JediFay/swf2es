@@ -123,16 +123,16 @@ const failure = `(() => {
           </select>
         </label>
       </div>
+      <div class="render-switches">
+        <label title="Enables GPU 3D for SWFs that use Stage3D. Changing this restarts the SWF."><input id="stage3d" type="checkbox" role="switch"> Enable Stage3D</label>
+        <label title="Renders vector art drawn into bitmaps at display resolution. Changing this restarts the SWF."><input id="sharp-bitmaps" type="checkbox" role="switch"> Sharp Bitmaps</label>
+        <label title="Frame generation for small 2D movements. A 24 fps game can look like 48 fps without running faster. Switch on or off during play."><input id="interpolate" type="checkbox" role="switch"> Smooth Movement (2×)</label>
+      </div>
       <div class="playback-controls">
         <button id="reload" type="button" title="Plays the SWF again from the start" disabled>Restart</button>
         <button id="close" type="button" title="Stops and closes the SWF" disabled>Close</button>
         <button id="fullscreen" type="button" title="Fills the screen with the player">Full screen</button>
         <button id="meter-toggle" class="toggle" type="button" aria-pressed="false" aria-keyshortcuts="Control+Shift+F" title="Shows or hides the performance meter (fps, frame time, memory). Ctrl+Shift+F shows it, moves it through the corners, then hides it">Show stats</button>
-      </div>
-      <div class="render-switches">
-        <label title="Enables GPU 3D for SWFs that use Stage3D. Changing this restarts the SWF."><input id="stage3d" type="checkbox" role="switch"> Enable Stage3D</label>
-        <label title="Renders vector art drawn into bitmaps at display resolution. Changing this restarts the SWF."><input id="sharp-bitmaps" type="checkbox" role="switch"> Sharp Bitmaps</label>
-        <label title="Frame generation for small 2D movements. A 24 fps game can look like 48 fps without running faster. Switch on or off during play."><input id="interpolate" type="checkbox" role="switch"> Smooth Movement (2×)</label>
       </div>
     </section>
 
