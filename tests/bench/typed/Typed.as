@@ -187,6 +187,18 @@ class Holder extends Linked
 final class Counter
 {
 	private var _n:int = 0;
+	public static function sum(a:int, b:int):int
+	{
+		return a + b;
+	}
+	public function rotate(a:uint, b:uint):uint
+	{
+		return ((a << 7) | (a >>> 25)) ^ b;
+	}
+	public function lengthOf(value:String):int
+	{
+		return value.length;
+	}
 	public function bump(by:int):int
 	{
 		return _n += by;
@@ -403,6 +415,50 @@ time("callFinal", function():*
 		for (var i:int = 0; i < N * 3; i++)
 		{
 			s = c.bump(i & 7);
+		}
+		return s;
+	});
+
+// Wrap the accumulator many times, through a known method and a closure.
+time("callSum", function():*
+	{
+		var s:int = 1;
+		for (var i:int = 0; i < N * 3; i++)
+		{
+			s = Counter.sum(s, i);
+		}
+		return s;
+	});
+
+time("boundSum", function():*
+	{
+		var sum:Function = Counter.sum;
+		var s:int = 1;
+		for (var i:int = 0; i < N * 3; i++)
+		{
+			s = sum(s, i);
+		}
+		return s;
+	});
+
+time("callUint", function():*
+	{
+		var c:Counter = new Counter();
+		var s:uint = 123;
+		for (var i:int = 0; i < N * 3; i++)
+		{
+			s = c.rotate(s, i);
+		}
+		return s;
+	});
+
+time("callString", function():*
+	{
+		var c:Counter = new Counter();
+		var s:int = 0;
+		for (var i:int = 0; i < N * 3; i++)
+		{
+			s += c.lengthOf((i & 1) == 0 ? "test" : "other");
 		}
 		return s;
 	});
