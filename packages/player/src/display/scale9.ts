@@ -266,7 +266,8 @@ export function sliceLayers(
   return made;
 }
 
-const SLICES_KEPT = 4;
+/** Recent sizes of a layer list, also bounding the renderer's history of its variants. */
+export const SLICES_KEPT = 4;
 
 /**
  * The latest slices of each set of layers, with the slice, matrix and

@@ -8,7 +8,9 @@
 import type { Glyph } from "@swf2es/format";
 import { type Geometries, type GeometryHandle, RELEASE_FRAMES } from "@swf2es/render";
 import type { DisplayObject } from "../display/displayobject.js";
+import { SLICES_KEPT } from "../display/scale9.js";
 import { type ShapeLayer, shapeLayers } from "../display/shapes.js";
+import { moveLast } from "../display/value-lists.js";
 import { type FillTessellator, fillsApart, type PartArea, partArea } from "./fills.js";
 import { type KeptEntry, type KeptParts, keptParts } from "./kept-parts.js";
 import type { LineCache } from "./lines.js";
@@ -63,16 +65,19 @@ export interface Made {
 }
 
 /**
- * The layers an object's drawing was last drawn as, of its version
- * (dropUndrawn): a set, as a drawing refills its own list as it is cleared
- * and drawn again, and the list they came in, which a frame's walk passes
- * again unchanged.
+ * The layers an object's drawing was last drawn as (dropUndrawn).
+ * A drawing refills its own list in place, so keep a copy. Mirroring
+ * and slicing give lists of their own that stay as drawn.
  */
 interface DrawnLayers {
   version: number;
   source: ShapeLayer[];
-  layers: Set<ShapeLayer>;
+  plain: ShapeLayer[] | null;
+  variants: ShapeLayer[][] | null;
 }
+
+/** A mirrored list and the recent slices of each facing. */
+const VARIANTS = 1 + 2 * SLICES_KEPT;
 
 export class Parts {
   private readonly made = new WeakMap<ShapeLayer, Made>();
@@ -117,30 +122,58 @@ export class Parts {
    * would otherwise keep for hundreds of frames.
    */
   dropUndrawn(o: DisplayObject, layers: ShapeLayer[], version: number): void {
-    const last = this.drawnLayers.get(o);
-    if (last?.version === version) {
-      // Another set of the same version, mirrored (facing) or sliced, kept beside the first.
-      if (layers !== last.source) {
-        for (const layer of layers) {
-          last.layers.add(layer);
+    // An AVM1 load can replace the drawing of the same clip, starting
+    // the new drawing's version count over.
+    const source = o.drawing?.layers ?? layers;
+    let last = this.drawnLayers.get(o);
+    if (!last || last.source !== source || last.version !== version) {
+      if (last) {
+        const now = new Set(layers);
+        if (last.plain) {
+          this.dropMissing(last.plain, now);
+        }
+
+        if (last.variants) {
+          for (const variant of last.variants) {
+            this.dropMissing(variant, now);
+          }
         }
       }
 
+      last = { version, source, plain: null, variants: null };
+      this.drawnLayers.set(o, last);
+    }
+
+    if (layers === source) {
+      last.plain ??= layers.slice();
       return;
     }
 
-    if (last) {
-      const now = new Set(layers);
-      for (const layer of last.layers) {
-        if (!now.has(layer)) {
-          this.dropParts(this.made, layer);
-          this.dropParts(this.maskMade, layer);
-          this.lineCache.drop(layer);
-        }
+    // Resizing does not advance the drawing's version. Forget old lists
+    // without invalidating geometry a command in this frame may still
+    // name. The registry ages those handles as usual.
+    last.variants ??= [];
+    const variants = last.variants;
+    const at = variants.lastIndexOf(layers);
+    if (at >= 0) {
+      moveLast(variants, at);
+    } else {
+      if (variants.length === VARIANTS) {
+        variants.shift();
+      }
+
+      variants.push(layers);
+    }
+  }
+
+  private dropMissing(layers: ShapeLayer[], now: Set<ShapeLayer>): void {
+    for (const layer of layers) {
+      if (!now.has(layer)) {
+        this.dropParts(this.made, layer);
+        this.dropParts(this.maskMade, layer);
+        this.lineCache.drop(layer);
       }
     }
-
-    this.drawnLayers.set(o, { version, source: layers, layers: new Set(layers) });
   }
 
   /** `layer`'s parts in `cache` let go of. */

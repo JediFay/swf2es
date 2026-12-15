@@ -4,9 +4,11 @@ import { setImmediate } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { Tessellator } from "@swf2es/native/render";
+import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import type { DisplayObject } from "../../../../packages/player/dist/display/displayobject.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import { morphAt } from "../../../../packages/player/dist/display/morph.js";
+import { axis, sliceLayers } from "../../../../packages/player/dist/display/scale9.js";
 import type { ShapeLayer } from "../../../../packages/player/dist/display/shapes.js";
 import {
   KeptParts,
@@ -918,6 +920,66 @@ test("of two kept triangles worth the same, the one counted stays and the newcom
     assert.equal(calls.layers, made);
     a.parts.partsOf(second, 0);
     assert.equal(calls.layers, made + 1);
+  } finally {
+    tessellator.dispose();
+  }
+});
+
+test("a replacement drawing can start at the same version as its predecessor", () => {
+  const { tessellator, geometries, parts, d } = fixture();
+  try {
+    const o = new ShapeObject(null);
+    o.drawing = d;
+    parts.dropUndrawn(o, d.layers, d.version);
+    const [regular] = parts.partsOf(d.layers[0], d.version);
+    const [mask] = parts.partsOf(d.layers[0], d.version, true);
+
+    // An AVM1 load replaces a clip's contents but keeps the clip.
+    const replacement = drawing();
+    assert.equal(replacement.version, d.version);
+    o.drawing = replacement;
+    parts.dropUndrawn(o, replacement.layers, replacement.version);
+    assert.equal(geometries.alive(regular.handle), false);
+    assert.equal(geometries.alive(mask.handle), false);
+  } finally {
+    tessellator.dispose();
+  }
+});
+
+test("resizing a nine-slice drawing lets old layers go while the drawing stays live", async () => {
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  const { tessellator, geometries, parts, d } = fixture();
+  try {
+    const o = new ShapeObject(null);
+    o.drawing = d;
+    const show = (size: number) => {
+      const a = axis(0, 5, 15, 20, size);
+      const layers = sliceLayers(d.layers, { x: a, y: a, key: String(size) }, null, d.version);
+      parts.dropUndrawn(o, layers, d.version);
+      const [part] = parts.partsOf(layers[0], d.version);
+      return { layer: new WeakRef(layers[0]), handle: part.handle };
+    };
+
+    const first = show(2);
+    for (let size = 3; size < 30; size++) {
+      show(size);
+    }
+
+    const last = show(30);
+    for (let i = 0; i < 10 && first.layer.deref(); i++) {
+      await setImmediate();
+      gc();
+    }
+
+    assert.equal(first.layer.deref(), undefined);
+    // The scene can still name geometry emitted earlier in this walk.
+    assert.ok(geometries.alive(first.handle));
+    assert.deepEqual(show(30).handle, last.handle);
+    // A redraw still releases the recent variants immediately.
+    d.clear();
+    parts.dropUndrawn(o, d.layers, d.version);
+    assert.equal(geometries.alive(last.handle), false);
   } finally {
     tessellator.dispose();
   }
