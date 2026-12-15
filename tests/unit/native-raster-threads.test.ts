@@ -1234,12 +1234,30 @@ test("a draw whose textures cost more to copy than its bands save is drawn alone
   assert.deepEqual(drawScene(kernel, target, steps), expected);
   assert.equal(posted, 0);
 
+  // The stage can amortize those 16 bytes a sample over repeated
+  // frames. Changing the bitmap makes that too much to share again.
+  const stage = { ...target, stageFrame: true };
+  assert.deepEqual(drawScene(kernel, stage, steps), expected);
+  assert.equal(posted, 1);
+  texture.version++;
+  pixels.fill(255);
+  assert.deepEqual(drawScene(kernel, stage, steps), drawScene(alone, stage, steps));
+  assert.equal(posted, 1);
+
+  // Four bytes a sample fit even on the first frame with new pixels.
+  texture.version++;
+  texture.width = 512;
+  texture.height = 256;
+  square.texels.set([0, 0, 512, 0, 512, 256, 0, 256]);
+  assert.deepEqual(drawScene(kernel, stage, steps), drawScene(alone, stage, steps));
+  assert.equal(posted, 2);
+
   // One of 128 by 128, 64 KB copied twice, is worth the copy.
-  texture.version = 2;
+  texture.version++;
   texture.width = 128;
   texture.height = 128;
   square.texels.set([0, 0, 128, 0, 128, 128, 0, 128]);
   assert.deepEqual(drawScene(kernel, target, steps), drawScene(alone, target, steps));
-  assert.equal(posted, 1);
+  assert.equal(posted, 3);
   kernel.dispose();
 });

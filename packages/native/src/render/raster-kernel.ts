@@ -72,8 +72,8 @@ export interface RasterTarget {
   height: number;
   /** Samples a side of a pixel, 1, 2 or 4. */
   samples: number;
-  /** Average all samples at once for the stage. By default halve as for BitmapData.draw. */
-  average?: boolean;
+  /** A stage frame, averaged in one pass and with its own budget for sharing textures. */
+  stageFrame?: boolean;
   /** The fill program's uView: clip space from stage pixels, a scale each way, then an offset. */
   view: ArrayLike<number>;
   /** Its uUnit: Flash's pixels a stage pixel, which a snapped fill's vertices are rounded in. */
@@ -323,7 +323,7 @@ export class RasterKernel {
   private width = 0;
   private height = 0;
   private samples = 1;
-  private average = false;
+  private stageFrame = false;
   private destination: RasterDestination | null = null;
   private written = false;
   private stampKey: object | null = null;
@@ -464,7 +464,7 @@ export class RasterKernel {
     this.height = target.height;
     // No whole number, it would be another as a word: 0, which the module refuses.
     this.samples = target.samples >>> 0 === target.samples ? target.samples : 0;
-    this.average = target.average ?? false;
+    this.stageFrame = target.stageFrame ?? false;
     this.view[0] = target.view[0] as number;
     this.view[1] = target.view[1] as number;
     this.view[2] = target.view[2] as number;
@@ -866,7 +866,7 @@ export class RasterKernel {
       let written: boolean | null;
       const stamp =
         this.stampKey &&
-        !this.average &&
+        !this.stageFrame &&
         this.count === 1 &&
         !this.invalid &&
         this.width * this.height <= STAMP_PIXELS
@@ -1254,7 +1254,7 @@ export class RasterKernel {
     floats.set(this.view, p + 4);
     floats[p + 8] = this.unit;
     words[p + 9] = this.clear;
-    words[p + 10] = this.flags | (tall ? ALONE : 0) | (this.average ? AVERAGE : 0);
+    words[p + 10] = this.flags | (tall ? ALONE : 0) | (this.stageFrame ? AVERAGE : 0);
     words[p + 11] = fills;
     words[p + 12] = count;
     floats.set(this.stage, p + 13);
@@ -1374,9 +1374,36 @@ export class RasterKernel {
     }
 
     const pool = this.poolOf();
+    if (!pool?.size) {
+      return null;
+    }
+
     // With no least, as tests ask, every draw is shared whatever its textures cost to copy.
-    const worth = least > 0 ? samples : Number.POSITIVE_INFINITY;
-    return pool && pool.size > 0 && pool.takes(this.named.values(), worth) ? pool : null;
+    let budget = Number.POSITIVE_INFINITY;
+    if (least > 0) {
+      budget = this.stageFrame ? this.stageCopyBudget(samples) : samples;
+    }
+
+    return pool.takes(this.named.values(), budget) ? pool : null;
+  }
+
+  /**
+   * Full-stage bitmaps pay for copying more than a byte per sample.
+   * Allow four, or sixteen if even the caller's last copies still match:
+   * the first upload then buys repeated frames without another copy.
+   * RasterPool still limits all shared textures together to 32 MiB.
+   */
+  private stageCopyBudget(samples: number): number {
+    for (const texture of this.named.values()) {
+      if (texture.pixels) {
+        const held = this.byId.get(texture.id);
+        if (!held || !copied(held, texture)) {
+          return 4 * samples;
+        }
+      }
+    }
+
+    return 16 * samples;
   }
 
   /**

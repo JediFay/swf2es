@@ -442,10 +442,10 @@ export class RasterPool {
   /**
    * Whether a draw naming `textures` should be shared: not where their
    * pixels together pass SHARED_TEXTURE_BYTES, nor where those to copy
-   * anew (the shared copy, then one into each thread's instance) come to
-   * more than a byte a sample of the draw's.
+   * anew (the shared copy, then one into each thread's instance) exceed
+   * the caller's copy budget in bytes.
    */
-  takes(textures: Iterable<SharedTextureSource>, samples: number): boolean {
+  takes(textures: Iterable<SharedTextureSource>, budget: number): boolean {
     let all = 0;
     let fresh = 0;
     for (const texture of textures) {
@@ -465,7 +465,7 @@ export class RasterPool {
       }
     }
 
-    return all <= SHARED_TEXTURE_BYTES && fresh * (this.ready.size + 1) <= samples;
+    return all <= SHARED_TEXTURE_BYTES && fresh * (this.ready.size + 1) <= budget;
   }
 
   /** Whether `texture`'s shared copy is of its generation, version and size. */

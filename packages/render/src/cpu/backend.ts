@@ -1932,7 +1932,7 @@ export class CpuBackend implements Backend {
       width: this.drawWidth,
       height: this.drawHeight,
       samples: this.drawSamples,
-      average: this.presenting,
+      stageFrame: this.presenting,
       view: this.view,
       unit: this.unit,
       clear,
