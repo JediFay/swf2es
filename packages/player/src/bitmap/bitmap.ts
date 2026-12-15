@@ -906,6 +906,46 @@ export class BitmapStore {
       alpha = null;
     }
 
+    // A tile stamped through its own alpha needs one read per pixel. A
+    // whole tile inside the destination also needs no clipping or scratch.
+    if (
+      alpha === source &&
+      source !== this &&
+      mergeAlpha &&
+      rect.x === 0 &&
+      rect.y === 0 &&
+      ax === 0 &&
+      ay === 0 &&
+      rect.width === source.width &&
+      rect.height === source.height &&
+      rect.width > 0 &&
+      rect.height > 0 &&
+      rect.width * rect.height < NATIVE_OVER &&
+      dx >= 0 &&
+      dy >= 0 &&
+      dx + rect.width <= this.width &&
+      dy + rect.height <= this.height
+    ) {
+      const into = this.pixels;
+      const pixels = source.readable;
+      let i = 0;
+      for (let y = 0; y < rect.height; y++) {
+        let to = (dy + y) * this.width + dx;
+        for (let x = 0; x < rect.width; x++, i++, to++) {
+          const pixel = pixels[i];
+          const a = pixel >>> 24;
+          if (a === 255) {
+            into[to] = pixel;
+          } else if (a !== 0) {
+            into[to] = over(scale(pixel, a), into[to]);
+          }
+        }
+      }
+
+      this.changed();
+      return;
+    }
+
     const gaps = source === this ? this.copyGaps(rect, dx, dy) : NO_GAPS;
     // The point and alpha point as given, which the gaps are written from.
     const gx = dx;

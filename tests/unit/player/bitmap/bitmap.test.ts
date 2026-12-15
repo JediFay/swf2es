@@ -757,6 +757,37 @@ test("a draw by rows puts what a draw a pixel at a time puts, into itself and at
   }
 });
 
+test("copyPixels through the tile's own alpha agrees with a separate identical mask", () => {
+  const tile = new BitmapStore(16, 16, true, 0);
+  for (let i = 0; i < 256; i++) {
+    tile.setPixel32(i % 16, i >> 4, (i << 24) | 0xc07b53);
+  }
+  const whole = { x: 0, y: 0, width: 16, height: 16 };
+  const version = tile.version;
+  const shared = tile.clone();
+  const expectedShared = tile.clone();
+  expectedShared.copyPixels(tile, whole, 0, 0, true, tile.clone());
+  shared.copyPixels(tile, whole, 0, 0, true, tile);
+  assert.deepEqual(shared.readable, expectedShared.readable);
+  assert.equal(tile.version, version);
+  assert.equal(tile.getPixel32(0, 8) >>> 24, 128);
+
+  for (const transparent of [true, false]) {
+    for (const [dx, dy, ax, ay] of [
+      [2, 1, 0, 0],
+      [-1, 2, 0, 0],
+      [1, 1, 1, -2],
+    ]) {
+      const actual = new BitmapStore(19, 18, transparent, 0x918baa03);
+      const expected = actual.clone();
+      expected.copyPixels(tile, whole, dx, dy, true, tile.clone(), ax, ay);
+      actual.copyPixels(tile, whole, dx, dy, true, tile, ax, ay);
+      assert.deepEqual(actual.readable, expected.readable);
+      assert.equal(actual.version, expected.version);
+    }
+  }
+});
+
 test("copyPixels reads a shared mask before each row and sees earlier writes to it", () => {
   // adl, moving right and left across the mask, then down and across it.
   const cases: [number, number, number, number, number, number, number, number, number[]][] = [
