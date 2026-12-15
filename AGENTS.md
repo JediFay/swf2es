@@ -78,9 +78,9 @@ node tests/player/run.ts --drawer cpu|check|auto [--all | case...] [--threads N]
                               # --threads N gives cpu and check N extra threads for the CPU's bands
 node tests/player/auto-drawer.ts     # automatic choice, GPU readbacks, CPU uploads and fallback
 node tests/player/shared-draws.ts    # a shared view after GPU uploads released its sources
-node tests/player/node.ts [case...] [--threads N]   # the player's traced cases in node vs
-                              # Flash's traces; those it lists as needing what node lacks must
-                              # differ, so that one that passes comes off the list (pnpm test)
+node tests/player/node.ts [case...] [--threads N]   # the player's traces and stage PNGs in node
+                              # vs Flash's, CPU draws only. Listed gaps must still fail as listed.
+                              # Images that differ go to tests/player/out/node/ (pnpm test).
 node tests/player/corpus/fetch-ruffle.ts     # Ruffle's test corpus, for the two below
 pnpm corpus [--update-baseline] [--diff [--dump]] [prefix...]   # the player on the corpus's avm1, avm2,
                               # timeline and import_assets tests vs corpus/baseline.json (Chrome; about 5 minutes; CI's

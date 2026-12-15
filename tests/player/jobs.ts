@@ -2,11 +2,12 @@
 // and node.ts in node: their scripts compiled by ASC in the oracle's
 // container, the libraries the player links them against fetched, each
 // case's SWF built, and the API version each runs at. And what their
-// traces are checked against: references/<case>/trace.txt, Flash's.
-import { readFileSync } from "node:fs";
+// traces and frames are checked against in references/<case>/.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { HARNESS_SWF_VERSION, rootJobProblem } from "../../oracle/flash.ts";
 import { cases, type PlayerCase } from "./cases.ts";
+import { compareImages, decodePng, differenceImage, encodePng } from "./image.ts";
 import { libraryAbcs } from "./libraries.ts";
 import { compiler, compileScripts } from "./scripts.ts";
 
@@ -24,6 +25,36 @@ export const traced = (c: PlayerCase): boolean => Boolean(c.script || c.build ||
 
 /** Where Flash's trace of a case is kept. */
 export const traceReference = (name: string): string => `${here}references/${name}/trace.txt`;
+
+/** Where Flash's image of a captured frame is kept. */
+export const frameReference = (name: string, frame: number): string =>
+  `${here}references/${name}/frame-${frame}.png`;
+
+/** Check a PNG in either host against the same Flash pixels and outlier budget. */
+export function frameMismatch(
+  c: PlayerCase,
+  frame: number,
+  actual: Uint8Array,
+  out: string,
+): string | null {
+  const expected = readFileSync(frameReference(c.name, frame));
+  const a = decodePng(actual);
+  const e = decodePng(expected);
+  const d = compareImages(a, e, c.tolerance);
+  if (d.outliers <= c.maxOutliers) {
+    return null;
+  }
+
+  mkdirSync(out, { recursive: true });
+  writeFileSync(`${out}/frame-${frame}.png`, actual);
+  writeFileSync(`${out}/frame-${frame}.flash.png`, expected);
+  if (d.sizeDiffers) {
+    return `frame ${frame}: ${a.width}×${a.height}, not ${e.width}×${e.height}`;
+  }
+
+  writeFileSync(`${out}/frame-${frame}.difference.png`, encodePng(differenceImage(a, e)));
+  return `frame ${frame}: ${d.outliers} outliers (allowed ${c.maxOutliers}), max difference ${d.maxDifference}`;
+}
 
 /**
  * The chosen cases' jobs, and the scripts compiled for them by name, for
