@@ -394,6 +394,57 @@ test("frames step by hand, and System.exit ends the player with its code", async
   assert.deepEqual(lines, ["frame 1", "frame 2", "frame 3"]);
 });
 
+test("the default reporter describes uncaught AS3 values and survives a throwing toString", async (t) => {
+  const swf = swfOf(
+    "NodePlayUncaught",
+    `package {
+  import flash.display.Sprite;
+  import flash.events.Event;
+  import flash.events.IOErrorEvent;
+  public class NodePlayUncaught extends Sprite {
+    private var frame:int = 0;
+    public function NodePlayUncaught() {
+      addEventListener(Event.ENTER_FRAME, entered);
+    }
+
+    private function entered(e:Event):void {
+      frame++;
+      if (frame == 1) {
+        dispatchEvent(new IOErrorEvent(IOErrorEvent.IO_ERROR, false, false, "Error #2032: missing music"));
+        return;
+      }
+      if (frame == 2) {
+        throw new BadDescription();
+      }
+      trace("still playing");
+    }
+  }
+}
+class BadDescription {
+  public function toString():String { throw "bad description"; }
+}`,
+  );
+  const messages: string[] = [];
+  t.mock.method(process.stderr, "write", (message: string) => {
+    messages.push(message);
+    return true;
+  });
+  const trace: string[] = [];
+  const play = playInNode(swf, { manual: true, trace: (line) => trace.push(line) });
+  const uncaught: unknown[] = [];
+  play.on("uncaught", (error) => uncaught.push(error));
+  try {
+    assert.equal(await play.step(3), 3);
+    assert.deepEqual(trace, ["still playing"]);
+    assert.equal(uncaught.length, 2);
+    assert.equal(messages.length, 2);
+    assert.match(messages[0], /#2044.*#2032.*missing music/);
+    assert.match(messages[1], /could not be described/);
+  } finally {
+    play.stop();
+  }
+});
+
 test("the frames option ends a real-time player once they have played", async () => {
   const started = performance.now();
   const { lines, code, frames } = await play(frameSwf, { frames: 4, fps: 50 });
