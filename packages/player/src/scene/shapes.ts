@@ -267,6 +267,7 @@ class Gathered {
           indices,
           // One fill's triangles cover each point of it once; fills of a drawing may overlap.
           flat: !several,
+          multipleFills: several,
         },
         paint: this.paint,
         mesh: null,

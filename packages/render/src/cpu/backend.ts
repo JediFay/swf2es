@@ -1560,6 +1560,9 @@ export class CpuBackend implements Backend {
     return (
       !!data &&
       geometries.flat(id) &&
+      // BitmapData can mark shared geometry flat between stage frames.
+      // Keep rounding its layer to bytes as on the first frame.
+      !(this.presenting && data.multipleFills) &&
       !data.glyphs &&
       !samplesStage(data) &&
       (texture < 0 || !!textures.get(texture))

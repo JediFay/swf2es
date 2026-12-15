@@ -114,6 +114,9 @@ test("an unchanged blended stage keeps its first capture's rounding", () => {
   assert.ok(first);
   assert.equal(first.pixels[4 * 20], 0xff51404e);
   assert.deepEqual(drawer.render(player)?.pixels, first.pixels);
+  // BitmapData draws share the geometry and may mark it flat.
+  drawer.snapshot(player.stage, identity, 20, 20, 4);
+  assert.deepEqual(drawer.render(player)?.pixels, first.pixels);
   player.destroy();
   drawer.destroy();
 });
