@@ -6,26 +6,34 @@ import { abc, tables } from "../unit/codegen/abc-builder.ts";
 
 // A 4-pixel dot moves 8 pixels at a time. At each presentation the row of pixels
 // shows the rendered placement, and the SWF's own matrix shows the logical one.
-const movie = w.swf({
-  width: 256,
-  height: 16,
-  frameRate: 24,
-  frameCount: 30,
-  tags: [
-    w.fileAttributes(true),
-    w.backgroundColor(0xffffff),
-    // Load the AS3 Stage so the test can change its frameRate during playback.
-    w.doAbc(abc({}, tables({})), "stage", true),
-    square(1, 0xff0000, 80),
-    w.place({ depth: 1, character: 1, matrix: { tx: 0 } }),
-    w.showFrame(),
-    ...Array.from({ length: 29 }, (_, i) => [
-      w.place({ depth: 1, move: true, matrix: { tx: 160 * (i + 1) } }),
+const movie = (glowing: boolean) =>
+  w.swf({
+    width: 256,
+    height: 16,
+    frameRate: 24,
+    frameCount: 30,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0x000000),
+      // Load the AS3 Stage so the test can change its frameRate during playback.
+      w.doAbc(abc({}, tables({})), "stage", true),
+      square(1, 0xff0000, 80),
+      // The site's Bounce demo adds each glowing ball over the background.
+      w.place({
+        depth: 1,
+        character: 1,
+        matrix: { tx: 0 },
+        glows: glowing ? [{ color: 0x00ff00, blur: 4, strength: 1 }] : undefined,
+        blendMode: glowing ? 8 : undefined,
+      }),
       w.showFrame(),
-    ]).flat(),
-    w.end(),
-  ],
-});
+      ...Array.from({ length: 29 }, (_, i) => [
+        w.place({ depth: 1, move: true, matrix: { tx: 160 * (i + 1) } }),
+        w.showFrame(),
+      ]).flat(),
+      w.end(),
+    ],
+  });
 
 interface Capture {
   tick: number;
@@ -40,12 +48,13 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
   evaluate<Capture[][]>(`(async () => {
     const {configure} = await import("@swf2es/web");
     configure({cache:false});
-    const bytes = Uint8Array.from(${JSON.stringify([...movie])});
+    const bytes = Uint8Array.from(${JSON.stringify([...movie(false)])});
+    const glowing = Uint8Array.from(${JSON.stringify([...movie(true)])});
     const wait = new Map();
     let next = 0;
     window.requestAnimationFrame = fn => { wait.set(++next, fn); return next; };
     window.cancelAnimationFrame = id => wait.delete(id);
-    const run = async (rate, interpolate, changes = null) => {
+    const run = async (rate, interpolate, changes = null, source = bytes) => {
       configure({interpolate});
       const p = document.createElement('swf2es-player');
       p.style.cssText = "position:fixed;left:0;top:0;width:256px;height:16px";
@@ -59,11 +68,11 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         }
         const gl = p.gl;
         gl.readPixels(0, gl.drawingBufferHeight-2, 256, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
-        const pixel = row.findIndex((v,i)=>i%4 === 1 && v===0) >> 2;
+        const pixel = row.findIndex((v,i)=>i%4 === 0 && v===255) >> 2;
         const x = p.player.root.children[0].matrix.tx;
         captured.push({tick,rate:s.frameRate,frames:s.frames,extra:!!s.extraFrame,x,pixel});
       };
-      await p.load(bytes);
+      await p.load(source);
       for (; tick < (changes ? 80 : 25 * rate / 24); tick++) {
         const change = changes?.[tick];
         if (typeof change === "number") {
@@ -85,6 +94,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     };
     return [
       await run(60, false), await run(60, true), await run(240, true), await run(30, true),
+      await run(60, true, null, glowing),
       await run(240, true, {18:60, 25:48, 34:30, 52:24, 65:false, 68:true}),
     ];
   })()`),
@@ -93,6 +103,7 @@ assert.equal(exception, null, exception ?? "browser exception");
 assert.ok(value);
 const changed = value.pop();
 assert.ok(changed);
+assert.deepEqual(value.pop(), value[1], "the glowing dot should move just like the plain one");
 // A rate above 30 suspends smoothing. Coming back samples the exact placement
 // first. Switching off between a midpoint and its end shows the end at once.
 assert.deepEqual(

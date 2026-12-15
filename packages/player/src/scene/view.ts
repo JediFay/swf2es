@@ -975,9 +975,14 @@ export class RenderView implements Drawer {
     let tx = pa * m.tx + pc * m.ty + ptx;
     let ty = pb * m.tx + pd * m.ty + pty;
     // Only the stage walk's stack changes. Picking, scripts and draws into
-    // BitmapData always see the real matrices. spanBegun ruled out non-plain
-    // objects by advancing unkept.
-    if (this.positions && this.unkept === unkept && o.visible && this.spanContext()) {
+    // BitmapData always see the real matrices. A layer that spanBegun ruled
+    // out for reuse can still move as a unit if it has no children.
+    if (
+      this.positions &&
+      o.visible &&
+      this.spanContext() &&
+      (this.unkept === unkept || movableLayer(o, isShape))
+    ) {
       const shift = this.positions.sample(o, pa, pb, pc, pd);
       if (shift) {
         tx += shift.dx;
@@ -3011,14 +3016,41 @@ function plain(o: DisplayObject, isContainer: boolean, isShape: boolean): boolea
     (isShape ? (o as ShapeObject).stale === null : isContainer || o instanceof BitmapObject) &&
     o.filters.length === 0 &&
     o.blendMode === "normal" &&
+    plainPlacement(o) &&
+    !(o instanceof TextLineObject)
+  );
+}
+
+/** A glow or an additive blend travels with its shape or bitmap. Its
+ * layer uses the stage walk's placement, including when kept and reused.
+ * Keep masks, cached parents and effects with other inputs out of this. */
+function movableLayer(o: DisplayObject, isShape: boolean): boolean {
+  if (isShape ? (o as ShapeObject).stale !== null : !(o instanceof BitmapObject)) {
+    return false;
+  }
+
+  if ((o.blendMode !== "normal" && o.blendMode !== "add") || !plainPlacement(o)) {
+    return false;
+  }
+
+  for (const filter of o.filters) {
+    if (filter.kind !== "glow" && filter.kind !== "blur" && filter.kind !== "dropShadow") {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function plainPlacement(o: DisplayObject): boolean {
+  return (
     o.mask === null &&
     o.maskOf === null &&
     o.scroll === null &&
     o.scale9Grid === null &&
     o.space === null &&
     o.clipDepth === 0 &&
-    !o.cachedAsBitmap &&
-    !(o instanceof TextLineObject)
+    !o.cachedAsBitmap
   );
 }
 

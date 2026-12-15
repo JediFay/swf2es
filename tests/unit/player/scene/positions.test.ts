@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawDisplayObject } from "../../../../packages/player/dist/bitmap/draw.js";
 import { BitmapObject, Container } from "../../../../packages/player/dist/display/display.js";
+import { filterDefaults } from "../../../../packages/player/dist/display/filters.js";
 import { pointerTarget } from "../../../../packages/player/dist/input/hit-test.js";
 import { RenderView } from "../../../../packages/player/dist/scene/view.js";
 import { CpuBackend } from "../../../../packages/render/dist/cpu/index.js";
@@ -31,7 +32,7 @@ function scene() {
     return { moved, first: pixels.indexOf(red) };
   };
 
-  return { view, stage, sprite, marker, draw };
+  return { backend, view, stage, sprite, marker, draw };
 }
 
 test("a halfway presentation changes only the stage pixels, then lands even when movement stops", (t) => {
@@ -54,6 +55,35 @@ test("a halfway presentation changes only the stage pixels, then lands even when
 
   for (let i = 0; i < 4; i++) {
     assert.deepEqual(draw("midpoint"), { moved: false, first: 8 * width + 24 });
+  }
+});
+
+test("filtered bitmaps land with their effects at the midpoint and the end", (t) => {
+  for (const kind of ["glow", "blur", "dropShadow"] as const) {
+    const actual = scene();
+    const reference = scene();
+    for (const { view, marker } of [actual, reference]) {
+      t.after(() => view.destroy());
+      view.background = 0x102030;
+      marker.filters = [{ ...filterDefaults(kind), blurX: 4, blurY: 4 }];
+      marker.blendMode = kind === "glow" ? "add" : "normal";
+      marker.setMatrix(at(8, 8));
+    }
+
+    actual.draw("sample");
+    reference.draw();
+    for (const x of [24, 40, 56, 72]) {
+      actual.marker.setMatrix(at(x, 8));
+      for (const mode of ["midpoint", "sample"] as const) {
+        reference.marker.setMatrix(at(mode === "midpoint" ? x - 8 : x, 8));
+        reference.view.render(reference.stage);
+        assert.equal(actual.view.render(actual.stage, mode), mode === "midpoint");
+        const expected = reference.backend.takeFrame();
+        assert.ok(expected?.some((pixel) => pixel !== expected[0]));
+        assert.deepEqual(actual.backend.takeFrame(), expected, kind);
+        assert.equal(actual.marker.matrix.tx, x);
+      }
+    }
   }
 });
 

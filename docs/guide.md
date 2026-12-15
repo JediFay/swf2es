@@ -361,7 +361,10 @@ keep their usual timing. The picture can trail a hit test by half a frame
 The player follows changes to `stage.frameRate`. It suspends smoothing
 above 30 fps and resumes it at 30 fps or below. It skips extra draws
 when the display is too slow or Stage3D is active. It does not create
-new animation poses or smooth jumps over 64 stage pixels.
+new animation poses or smooth jumps over 64 stage pixels. Shapes and bitmaps
+can move with a glow, blur or drop shadow, including with additive blending.
+Try **Bounce** in the web player with **Show stats** on. On a fast enough
+display, **shown** can reach 60 fps while the movie runs at 30 fps.
 
 Call `configure({ interpolate: false })` to turn it off. Either setting
 takes effect during playback for all players on the page.
