@@ -214,6 +214,40 @@ bounds samples per draw. More triangles, or more draws in a frame,
 can cost more. The [benchmarks](benchmarks.md#bitmap-draws-followed-by-a-read)
 give the size and readback sweeps, the node run and the mixed workloads.
 
+### Trying the automatic drawer
+
+For a recurring object, three CPU draws of at least 2 ms at similar sample
+counts earn two trials on WebGL. Each trial draws the requested frame once.
+Both WebGL results must take less than 80% of the fastest of the three CPU
+draws to select WebGL for the next 96 eligible draws. The choice then samples
+the CPU again. Snapshot times include the synchronous readback. For a plain
+draw, a trial includes submission and the next read of that version, through
+conversion to ARGB. A missing read returns the object to ordinary readback
+training. Unread CPU uploads still count toward the four-upload switch. A
+plain draw's comparisons also require the same destination pixel count.
+Checked runs use the existing eligibility rules because drawing their extra
+reference would distort the CPU timing.
+
+Run the hardware checks in a built checkout using the pinned Chrome:
+
+```sh
+SWF2ES_CPU_THROTTLE=4 node tests/player/auto-performance.ts
+node tests/player/auto-performance.ts --software
+SWF2ES_CPU_THROTTLE=4 node tests/player/auto-performance.ts --movie "$movie" --enter 80 --gpu-only > gpu.json
+SWF2ES_CPU_THROTTLE=4 node tests/player/auto-performance.ts --movie "$movie" --enter 80 --reference gpu.json --max-ms 1000
+```
+
+The first test times a 512-pixel-wide, 500-edge additive draw on hardware.
+Its target is within 15% of forced WebGL. The second checks a plain readback
+on SwiftShader at native CPU speed, with a target of at least 25% less frame
+time. Both take the median across three alternated pairs of processes.
+These are local performance checks, outside CI. For a movie, supply an input
+and time limit appropriate to that movie. The runner reports initial load
+through player start, p95 and longest frame, six PNG hashes, and the change
+in JS heap and backing storage across the replay. Capture encoding is outside
+frame timing. The memory deltas include the harness and garbage collection.
+A slower physical CPU and different drivers can give different results.
+
 **Coherence.** A CPU draw with ink changes the store's CPU pixels
 and increments `version`. The next display of that version needs an
 upload. A GPU draw goes through `Paints.drawn` and `StoreCopy`.

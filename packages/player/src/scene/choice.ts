@@ -18,12 +18,90 @@ function readBudget(ms: number): number {
   return Math.min(SAMPLE_BUDGET, Math.max(64 * 1024, (ms - 0.4) * 384 * 1024));
 }
 
+// A trial runs the requested draw once on the other backend. For a plain
+// GPU write the comparable time is available only if the result is read.
+class DrawTrial {
+  private cpuMs = 0;
+  private slow = 0;
+  private probes = 0;
+  private wins = 0;
+  private hold = 0;
+
+  constructor(
+    private readonly samples: number,
+    private readonly storePixels: number,
+  ) {}
+
+  similar(samples: number, storePixels = 0): boolean {
+    return (
+      this.storePixels === storePixels &&
+      samples >= this.samples * 0.8 &&
+      samples <= this.samples * 1.25
+    );
+  }
+
+  prefersCpu(): boolean {
+    if (this.hold > 0) {
+      this.hold--;
+      return this.wins < 2;
+    }
+
+    return this.probes === 0;
+  }
+
+  cpu(ms: number): void {
+    if (this.hold > 0) {
+      return;
+    }
+
+    // Use the fastest of three consecutive expensive CPU draws.
+    this.cpuMs = this.slow ? Math.min(this.cpuMs, ms) : ms;
+    if (++this.slow === 3) {
+      this.probes = 2;
+      this.wins = 0;
+      this.slow = 0;
+    }
+  }
+
+  gpu(ms: number): void {
+    if (this.probes === 0) {
+      return;
+    }
+
+    if (ms < this.cpuMs * 0.8) {
+      this.wins++;
+    }
+    if (--this.probes === 0) {
+      // Revisit even a winning GPU when the object's content changes in place.
+      this.hold = 96;
+    }
+  }
+}
+
+function cpuTrial(
+  trial: DrawTrial | undefined,
+  samples: number,
+  ms: number,
+  storePixels = 0,
+): DrawTrial | undefined {
+  if (ms < 2) {
+    return undefined;
+  }
+
+  const next = trial?.similar(samples, storePixels) ? trial : new DrawTrial(samples, storePixels);
+  next.cpu(ms);
+  return next;
+}
+
 interface Mode {
   cpu: boolean;
   budget: number;
   last: number;
   consecutive: number;
   scored: boolean;
+  trial?: DrawTrial;
+  testing: boolean;
+  awaitingRead: boolean;
 }
 
 interface Write {
@@ -32,9 +110,11 @@ interface Write {
   serial: number;
   /** Position in the history of the GPU write, or 0 for a CPU draw. */
   gpu: number;
+  ms: number;
 }
 
 export class DrawChoice {
+  private readonly snapshots = new WeakMap<DisplayObject, DrawTrial>();
   private readonly modes = new WeakMap<DisplayObject, Mode>();
   private readonly writes = new WeakMap<BitmapStore, Write>();
   private serial = 0;
@@ -59,7 +139,8 @@ export class DrawChoice {
   /** A snapshot already needs its pixels on the CPU. Only plain draws leave them on the GPU. */
   prefers(o: DisplayObject, store: BitmapStore | null, samples: number): boolean {
     if (!store) {
-      return samples <= SAMPLE_BUDGET;
+      const trial = this.snapshots.get(o);
+      return samples <= SAMPLE_BUDGET && (!trial?.similar(samples) || trial.prefersCpu());
     }
 
     let mode = this.modes.get(o);
@@ -71,11 +152,44 @@ export class DrawChoice {
         last: 0,
         consecutive: 0,
         scored: false,
+        testing: false,
+        awaitingRead: false,
       };
       this.modes.set(o, mode);
     }
 
-    return mode.cpu && samples <= mode.budget;
+    if (mode.awaitingRead) {
+      // The previous trial was displayed, overwritten or left unread. Resume
+      // the ordinary policy until actual reads justify CPU ownership again.
+      mode.awaitingRead = false;
+      mode.cpu = false;
+      mode.consecutive = 0;
+      mode.trial = undefined;
+    }
+
+    const eligible = mode.cpu && samples <= mode.budget;
+    mode.testing = !!(
+      eligible &&
+      mode.trial?.similar(samples, store.width * store.height) &&
+      !mode.trial.prefersCpu()
+    );
+    return eligible && !mode.testing;
+  }
+
+  snapshotTime(o: DisplayObject, samples: number, cpu: boolean, ms: number): void {
+    const trial = this.snapshots.get(o);
+    if (cpu) {
+      const next = cpuTrial(trial, samples, ms);
+      if (next !== trial) {
+        if (next) {
+          this.snapshots.set(o, next);
+        } else {
+          this.snapshots.delete(o);
+        }
+      }
+    } else if (trial?.similar(samples)) {
+      trial.gpu(ms);
+    }
   }
 
   private prior(samples: number): number {
@@ -98,7 +212,7 @@ export class DrawChoice {
   }
 
   /** A successful plain draw, after the store has its new version. */
-  wrote(o: DisplayObject, store: BitmapStore, cpu: boolean): void {
+  wrote(o: DisplayObject, store: BitmapStore, cpu: boolean, samples = 0, ms = 0): void {
     const mode = this.modes.get(o);
     if (!mode) {
       return;
@@ -108,17 +222,25 @@ export class DrawChoice {
       mode.consecutive = 0;
     }
 
-    // A fallback or a draw above the budget starts a fresh GPU streak.
+    if (cpu && samples) {
+      mode.trial = cpuTrial(mode.trial, samples, ms, store.width * store.height);
+    } else if (!cpu && !mode.testing) {
+      mode.trial = undefined;
+    }
+
+    // Only a deliberate GPU trial keeps the existing readback eligibility.
+    mode.awaitingRead = !cpu && mode.testing;
     mode.scored = false;
-    mode.cpu = cpu;
+    mode.cpu = cpu || mode.awaitingRead;
     mode.last = ++this.serial;
 
     let write = this.writes.get(store);
     if (!write) {
-      write = { mode, version: 0, serial: 0, gpu: 0 };
+      write = { mode, version: 0, serial: 0, gpu: 0, ms: 0 };
       this.writes.set(store, write);
     }
 
+    write.ms = ms;
     write.mode = mode;
     write.serial = mode.last;
     write.version = store.version;
@@ -126,7 +248,7 @@ export class DrawChoice {
   }
 
   /** R: a successful readPixels before the result was shown or changed. */
-  read(store: BitmapStore, ms: number): void {
+  read(store: BitmapStore, ms: number, totalMs = ms): void {
     const write = this.writes.get(store);
     if (!write?.gpu || write.version !== store.version) {
       return;
@@ -137,6 +259,12 @@ export class DrawChoice {
     const budget = readBudget(ms);
     if (this.events - write.gpu < this.history.length) {
       this.history[write.gpu % this.history.length] = budget;
+    }
+
+    if (write.serial === write.mode.last && write.mode.awaitingRead) {
+      write.mode.awaitingRead = false;
+      write.mode.trial?.gpu(write.ms + totalMs);
+      return;
     }
 
     this.score(write, budget);

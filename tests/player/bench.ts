@@ -172,6 +172,7 @@
 // for BitmapData draws, or the WebGL view's automatic choice. The stage
 // stays on WebGL. Use --gpu to run WebGL on the machine's GPU.
 //
+// --readback-add snapshots the outline before additive composition.
 // --readback-width W scales the bitmap and art together from 546 pixels
 // wide. --readback-cycle repeats a pattern of R (read) and U (show with
 // no read). --readback-fresh draws a new parent around the same art each
@@ -400,6 +401,7 @@ const drawnOnce = option("drawn-once", 0);
 const shownPerFrame = Math.max(1, option("per-frame", 20));
 const scrolled = option("scroll", 0);
 const stamps = option("stamps", 0);
+const readbackAdd = args.includes("--readback-add");
 const readback = option("readback", 0);
 const readbackWidth = option("readback-width", 546);
 const readbackCycle = args.includes("--readback-cycle")
@@ -1206,6 +1208,7 @@ function readbackSwf(edges: number, opaque: boolean): Uint8Array {
   const name = `BenchReadback${edges}W${readbackWidth}${opaque ? "Opaque" : ""}${readbackFresh ? "Fresh" : ""}`;
   const source = READBACK_SOURCE.replaceAll("EDGES", String(edges))
     .replaceAll("TRANSPARENT", String(!opaque))
+    .replaceAll("DRAW_MODE", readbackAdd ? '"add"' : '"normal"')
     .replaceAll("PIXELS", String(readbackWidth))
     .replaceAll("ROWS", String(Math.round((readbackWidth * 693) / 546)))
     .replaceAll("CYCLE", readbackCycle)
@@ -3012,7 +3015,7 @@ const summary = {
                                                         ? `${gradients} gradients, ${copies} copies each, ${gradientSize} pixels, tint ${tint}`
                                                         : shapes,
   ...(drawer ? { drawer } : {}),
-  ...(readback > 0 ? { readbackWidth, readbackCycle, readbackFresh } : {}),
+  ...(readback > 0 ? { readbackWidth, readbackCycle, readbackFresh, readbackAdd } : {}),
   counts: result.counts,
   heapMb: result.heap.map((b) => Math.round(b / 1e5) / 10),
   geometry: result.geometry,

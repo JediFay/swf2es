@@ -356,6 +356,13 @@ export async function withPage<T>(
     const socket = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((open) => socket.addEventListener("open", open));
     const devtools = new DevTools(socket);
+    const rate = Number(process.env.SWF2ES_CPU_THROTTLE ?? 1);
+    if (!Number.isFinite(rate) || rate < 1) {
+      throw new Error("SWF2ES_CPU_THROTTLE must be a finite CPU slowdown of at least 1");
+    }
+    if (rate > 1) {
+      await devtools.send("Emulation.setCPUThrottlingRate", { rate });
+    }
     await devtools.send("Page.enable");
     await devtools.send("Runtime.enable");
     // Each run's log says which browser drew, on stderr, apart from what a test prints.
