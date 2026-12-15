@@ -87,7 +87,8 @@ test("snapshot trials require three expensive draws and two GPU wins of the same
   gpu(2);
   gpu(5); // Above 80% of the fastest CPU draw.
   for (let i = 0; i < 96; i++) {
-    cpu(10);
+    // A fast draw, even one below the clock's resolution, keeps the decision.
+    cpu(i === 0 ? 0 : 10);
   }
 
   // The cooldown's final CPU draw may begin the next sample.
@@ -150,6 +151,44 @@ test("plain trials count a deferred readback before choosing WebGL", () => {
     choice.read(dst, 0.1, totalMs);
   }
   assert(choice.prefers(key, store(), large));
+});
+
+test("a fast CPU draw keeps the decision only for comparable draws", () => {
+  // After a CPU win, try a fast draw at the same size, with fewer samples
+  // or into a larger store. Then return to the original workload.
+  for (const [samples, dst, held] of [
+    [large, store(), true],
+    [small, store(), false],
+    [large, new BitmapStore(2, 1, true, 0), false],
+  ] as const) {
+    const choice = new DrawChoice();
+    const key = new BitmapObject(store());
+    const cpu = (ms: number, area = large, target = store()) => {
+      assert(choice.prefers(key, target, area));
+      choice.wrote(key, target, true, area, ms);
+    };
+
+    for (let i = 0; i < 3; i++) {
+      read(choice, key, 25);
+    }
+    for (let i = 0; i < 3; i++) {
+      cpu(8);
+    }
+    for (let i = 0; i < 2; i++) {
+      const probe = store();
+      assert(!choice.prefers(key, probe, large));
+      choice.wrote(key, probe, false, large, 0.1);
+      choice.read(probe, 20);
+    }
+
+    cpu(1.99, samples, dst);
+    // Of the 95 remaining draws, the last counts toward the next streak.
+    const untilTrial = held ? 95 + 2 : 3;
+    for (let i = 0; i < untilTrial; i++) {
+      cpu(8);
+    }
+    assert(!choice.prefers(key, store(), large));
+  }
 });
 
 test("a plain GPU trial waits for a current read and rechecks after its hold", () => {

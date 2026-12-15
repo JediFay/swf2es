@@ -42,8 +42,12 @@ class DrawTrial {
     );
   }
 
+  get holding(): boolean {
+    return this.hold > 0;
+  }
+
   prefersCpu(): boolean {
-    if (this.hold > 0) {
+    if (this.holding) {
       this.hold--;
       return this.wins < 2;
     }
@@ -52,10 +56,6 @@ class DrawTrial {
   }
 
   cpu(ms: number): void {
-    if (this.hold > 0) {
-      return;
-    }
-
     // Use the fastest of three consecutive expensive CPU draws.
     this.cpuMs = this.slow ? Math.min(this.cpuMs, ms) : ms;
     if (++this.slow === 3) {
@@ -95,11 +95,18 @@ function cpuTrial(
   ms: number,
   storePixels = 0,
 ): DrawTrial | undefined {
+  // A fast draw breaks the streak of expensive draws. Once the CPU has
+  // won, keep the decision until the hold expires or the size changes.
+  const current = trial?.similar(samples, storePixels) ? trial : undefined;
+  if (current?.holding) {
+    return current;
+  }
+
   if (ms < 2) {
     return undefined;
   }
 
-  const next = trial?.similar(samples, storePixels) ? trial : new DrawTrial(samples, storePixels);
+  const next = current ?? new DrawTrial(samples, storePixels);
   next.cpu(ms);
   return next;
 }
@@ -197,6 +204,10 @@ export class DrawChoice {
       !mode.trial.prefersCpu()
     );
     return eligible && !mode.testing;
+  }
+
+  refusedSnapshot(o: DisplayObject): void {
+    this.snapshots.delete(o);
   }
 
   snapshotTime(o: DisplayObject, samples: number, cpu: boolean, ms: number): void {

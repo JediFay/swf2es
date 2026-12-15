@@ -116,6 +116,30 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       assert(gpu.newerOnGpu, "GPU destination already read");
       const twice = draw(reference, o, draw(reference, o));
       same(draw(direct, o, gpu), twice.readable);
+
+      // Settle a snapshot on the CPU. Refusing it must clear the hold
+      // even though an equally fast successful snapshot would keep it.
+      const choice = direct.paints.choice;
+      const key = object();
+      const slow = () => {
+        assert(choice.prefers(key, null, 20), "early snapshot trial");
+        choice.snapshotTime(key, 20, true, 3);
+      };
+      for (let i = 0; i < 3; i++) {
+        slow();
+      }
+      for (let i = 0; i < 2; i++) {
+        assert(!choice.prefers(key, null, 20), "missing snapshot trial");
+        choice.snapshotTime(key, 20, false, 20);
+      }
+
+      direct.companion.trySnapshotArgb = () => null;
+      const result = direct.snapshot(key, m, 5, 4, 1);
+      same({ readable: result }, reference.snapshot(key, m, 5, 4, 1));
+      for (let i = 0; i < 3; i++) {
+        slow();
+      }
+      assert(!choice.prefers(key, null, 20), "refused snapshot kept the CPU hold");
     } finally {
       direct.destroy();
     }
