@@ -481,6 +481,42 @@ async function check(): Promise<void> {
         ],
         ...loadingChecks({ value, send, until, navigate, site }),
         [
+          "Smooth Movement changes during playback without restarting the movie",
+          async () => {
+            await navigate("play/?swf=demos%2Fbounce.swf");
+            await until(playing("bounce.swf"));
+            const states = await value(`(async () => {
+              const { configuration } = await import(new URL('../player/swf2es.js', location.href).href);
+              const player = document.getElementById('player');
+              const movie = player.player;
+              const toggle = document.getElementById('interpolate');
+              const report = document.getElementById('report');
+              function state() {
+                report.dispatchEvent(new Event('focus'));
+                const body = new URL(report.href).searchParams.get('body');
+                return {
+                  enabled: configuration().interpolate,
+                  sameMovie: !!movie && player.player === movie,
+                  reported: body.match(/Smooth Movement: ([a-z]+)/)?.[1],
+                };
+              }
+              const states = [state()];
+              toggle.click();
+              await new Promise(requestAnimationFrame);
+              states.push(state());
+              toggle.click();
+              await new Promise(requestAnimationFrame);
+              states.push(state());
+              return states;
+            })()`);
+            assert.deepEqual(states, [
+              { enabled: false, sameMovie: true, reported: "disabled" },
+              { enabled: true, sameMovie: true, reported: "enabled" },
+              { enabled: false, sameMovie: true, reported: "disabled" },
+            ]);
+          },
+        ],
+        [
           "?swf= plays a demo, which traces and draws",
           async () => {
             await navigate("play/?swf=demos%2Fbounce.swf");
@@ -556,7 +592,7 @@ async function check(): Promise<void> {
             // Every control says what it does when hovered, on itself or its label.
             assert.deepEqual(
               await value<string[]>(
-                "['quality', 'scale', 'stage3d', 'sharp-bitmaps', 'reload', 'close', 'fullscreen', 'meter-toggle', 'trace-logging', 'copy-log', 'clear-log', 'report'].filter((id) => { const e = document.getElementById(id); return !(e.title || e.closest('label')?.title || '').trim(); })",
+                "['quality', 'scale', 'stage3d', 'sharp-bitmaps', 'interpolate', 'reload', 'close', 'fullscreen', 'meter-toggle', 'trace-logging', 'copy-log', 'clear-log', 'report'].filter((id) => { const e = document.getElementById(id); return !(e.title || e.closest('label')?.title || '').trim(); })",
               ),
               [],
             );

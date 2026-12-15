@@ -55,6 +55,7 @@ const quality = byId<HTMLSelectElement>("quality");
 const scale = byId<HTMLSelectElement>("scale");
 const stage3D = byId<HTMLInputElement>("stage3d");
 const sharpBitmaps = byId<HTMLInputElement>("sharp-bitmaps");
+const interpolate = byId<HTMLInputElement>("interpolate");
 const reload = byId<HTMLButtonElement>("reload");
 const close = byId<HTMLButtonElement>("close");
 const fullscreen = byId<HTMLButtonElement>("fullscreen");
@@ -76,6 +77,7 @@ configure({
   build: build === "unknown" ? undefined : build,
   // A SWF from elsewhere, not this page's: its relative URLs against its own.
   relativeUrls: "movie",
+  interpolate: interpolate.checked,
 });
 
 // --- The console panel --------------------------------------------------
@@ -626,6 +628,7 @@ function restart(): void {
 
 stage3D.addEventListener("change", restart);
 sharpBitmaps.addEventListener("change", restart);
+interpolate.addEventListener("change", () => configure({ interpolate: interpolate.checked }));
 reload.addEventListener("click", restart);
 
 close.addEventListener("click", () => {
@@ -681,6 +684,7 @@ function updateReport(): void {
     scale: scale.value,
     stage3D: current?.stage3D ?? stage3D.checked,
     sharpBitmaps: current?.sharpBitmaps ?? sharpBitmaps.checked,
+    interpolate: interpolate.checked,
     swf: current?.facts ?? null,
     errors: errors.map(scrub),
   });

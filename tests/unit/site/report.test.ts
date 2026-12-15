@@ -9,6 +9,7 @@ const facts = {
   quality: "high",
   scale: "showAll",
   sharpBitmaps: false,
+  interpolate: false,
   swf: null,
 };
 

@@ -343,6 +343,10 @@ read at load time. Precompiled modules must use the same API version
 
 ### Smooth movement (experimental)
 
+In the [web player](https://swf2es.dev/play/), switch **Smooth Movement (2×)**
+on or off below the stage without restarting the movie. In an embed, use
+`configure` to change the same setting.
+
 ```js
 configure({ interpolate: true });
 ```

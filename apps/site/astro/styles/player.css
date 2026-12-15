@@ -294,7 +294,7 @@ body.dragging .player-app .stage {
 }
 
 .player-app .render-switches {
-  justify-content: center;
+  flex-basis: 100%;
 }
 
 .player-app .playback-controls {
@@ -307,21 +307,17 @@ body.dragging .player-app .stage {
   padding-inline: 10px;
 }
 
-@media (min-width: 70rem) {
-  .player-app .control-settings,
-  .player-app .playback-controls {
-    flex: 1 1 0;
-  }
-}
-
 @media (max-width: 45rem) {
   .player-app .controls > div {
     flex-basis: 100%;
   }
 
-  .player-app .render-switches,
   .player-app .playback-controls {
     justify-content: flex-start;
+  }
+
+  .player-app .playback-controls button {
+    padding-inline: 8px;
   }
 }
 
