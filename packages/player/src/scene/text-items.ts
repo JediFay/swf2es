@@ -122,6 +122,11 @@ export class TextItems {
     return this.undrawn;
   }
 
+  /** A run left out on a full page may fit after this draw releases its cells. */
+  retryMissing(undrawn: number): boolean {
+    return undrawn > 0 && this.glyphs.full;
+  }
+
   /** How many glyphs and runs of device text it has rasterized. */
   get rasterized(): number {
     return this.glyphs.rasterized + this.runsRasterized;

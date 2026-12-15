@@ -197,9 +197,11 @@ space once all quads naming the old cells have been drawn. If old
 glyphs crowd out a run, the renderer retries it once on a fresh page.
 Only when queued quads still name the old page does it keep both,
 until that frame or standalone draw finishes. That is also when
-evicted runs release their geometry or textures. The cache sweep
-counts standalone draws too, since an application taking snapshots
-need never advance the stage frame.
+evicted runs release their geometry or textures. If a full page
+leaves text out, neither its projected bitmap nor an enclosing
+filter reuses the incomplete image on the next frame. The cache
+sweep counts standalone draws too, since an application taking
+snapshots need never advance the stage frame.
 
 `canvasFonts` adapts a host's 2D canvas factory. It uses one canvas
 on demand, resetting the font, spacing and direction after a resize.

@@ -110,10 +110,12 @@ test("standalone snapshots release old glyph quads and whole runs without a stag
   }
 });
 
-test("one movie's device glyphs cannot force the next snapshot into drawing whole runs", async () => {
-  // Each cell is 250 by 250 with its gutters. Only 64 fit at once.
+// Each cell is 250 by 250 with its gutters. Only 64 fit at once.
+const FULL_PAGE = Array.from({ length: 64 }, (_, i) => String.fromCharCode(i + 33)).join("");
+
+function largeDeviceFonts() {
   const pixels = new Uint8Array(250 * 250 * 4).fill(255);
-  const fonts = {
+  return {
     measureText: (_font: string, text: string) => ({
       width: 8 * text.length,
       actualBoundingBoxLeft: 0,
@@ -125,6 +127,10 @@ test("one movie's device glyphs cannot force the next snapshot into drawing whol
     }),
     rasterize: (_font: string, text: string) => (text.length === 1 ? pixels : null),
   };
+}
+
+test("one movie's device glyphs cannot force the next snapshot into drawing whole runs", async () => {
+  const fonts = largeDeviceFonts();
   const drawer = cpuDrawer();
   const small = deviceLabels("ABC", "DE");
   const hosts = Array.from({ length: 16 }, () => ({ ...fonts }));
@@ -149,15 +155,14 @@ test("one movie's device glyphs cannot force the next snapshot into drawing whol
 
     assert.equal(drawer.unsupported, 0);
 
-    const full = Array.from({ length: 64 }, (_, i) => String.fromCharCode(i + 33)).join("");
-    await draw(fonts, deviceLabels(full, ""));
+    await draw(fonts, deviceLabels(FULL_PAGE, ""));
     await draw(fonts, deviceLabels("ab", "cd"));
     assert.equal(drawer.unsupported, 0);
 
     // The first field still needs the old page while the second
     // runs out of space on it. Both must survive the same pass.
     const mixed = { ...fonts };
-    await draw(mixed, deviceLabels(full, ""));
+    await draw(mixed, deviceLabels(FULL_PAGE, ""));
     const fields = await draw(mixed, deviceLabels("AB", "cd"));
     assert.equal(fields[6 * 600 + 4] >>> 24, 255);
     assert.equal(fields[31 * 600 + 4] >>> 24, 255);
@@ -166,13 +171,49 @@ test("one movie's device glyphs cannot force the next snapshot into drawing whol
     // A run too large on its own can fall back. The next snapshot
     // in the same frame should have an empty page to draw on.
     const host = { ...fonts };
-    await draw(host, deviceLabels(`${full}a`, ""));
+    await draw(host, deviceLabels(`${FULL_PAGE}a`, ""));
     assert.equal(drawer.unsupported, 1);
     const image = await draw(host);
     assert.equal(image[31 * 600 + 4] >>> 24, 255);
     assert.equal(drawer.unsupported, 1);
   } finally {
     drawer.destroy();
+  }
+});
+
+test("a projected label and its filter retry the text crowded off a full page", async () => {
+  const player = new Player(deviceLabels(FULL_PAGE, "ab"), null, null, largeDeviceFonts());
+  const drawer = cpuDrawer();
+  try {
+    await player.start();
+    const [first, label] = player.root.children;
+    player.root.removeChild(label);
+    label.set3D("rotationY", 3);
+    const clip = new Container();
+    // Keep a nonempty filter output even when the label is missing.
+    clip.addChildAt(square(undefined, 25, 26), 0);
+    clip.addChildAt(label, 1);
+    clip.filters = [{ ...filterDefaults("blur"), blurX: 2, blurY: 2 }];
+    player.root.addChildAt(clip, 1);
+    const frame = drawer.render(player, { transparent: true });
+    assert.ok(frame?.missingDeviceText);
+    assert.equal(frame.pixels[31 * 600 + 4] >>> 24, 0);
+    assert.equal(drawer.filteredRects.length, 4);
+
+    // Nothing in the filter or the plane changed. The missing
+    // glyphs now fit, and the complete result can be kept again.
+    first.setVisible(false);
+    for (let i = 0; i < 2; i++) {
+      const next = drawer.render(player, { transparent: true });
+      assert.ok(next && !next.missingDeviceText);
+      assert.equal(next.pixels[31 * 600 + 4] >>> 24, 255);
+      assert.equal(drawer.filteredRects.length, i === 0 ? 4 : 0);
+    }
+
+    assert.equal(drawer.unsupported, 1);
+  } finally {
+    drawer.destroy();
+    player.destroy();
   }
 });
 

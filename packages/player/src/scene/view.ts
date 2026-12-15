@@ -1773,6 +1773,10 @@ export class RenderView implements Drawer {
       this.scene.layerEnd(mode, layerRow, this.filterLayers.chainOf(fitted, this.filters));
       if (output) {
         output.undrawnTexts = this.undrawnTexts - undrawnBefore;
+        if (this.textItems.retryMissing(output.undrawnTexts)) {
+          output.keeping = false;
+        }
+
         output.pad = fitted.padding;
         output.solid = fitted.solid;
         this.filterLayers.ranLayer(output, layer);
@@ -2189,8 +2193,8 @@ export class RenderView implements Drawer {
         keep.id,
       );
       if (!this.snapshotting) {
-        k.unkeepable = unkeepable;
         k.undrawnTexts = this.undrawnTexts - before;
+        k.unkeepable = unkeepable || this.textItems.retryMissing(k.undrawnTexts);
       }
     }
 
