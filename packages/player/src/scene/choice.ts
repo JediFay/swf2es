@@ -1,4 +1,4 @@
-// The opt-in choice for BitmapData.draw in a WebGL view. A script may
+// Backend selection for BitmapData.draw in a WebGL view. A script may
 // draw the same object into a new BitmapData each time. Learn from the
 // object, and keep only its counters on each outstanding store write.
 import type { BitmapStore } from "../bitmap/bitmap.js";

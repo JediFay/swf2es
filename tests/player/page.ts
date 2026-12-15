@@ -131,8 +131,8 @@ if (new URLSearchParams(location.search).has("checked")) {
   RenderView.checkSpans = true;
 }
 
-// What draws BitmapData's draws of display objects in runSwf: the stage's WebGL view, as a host
-// has it, by default; under ?drawer=cpu the CPU's drawer (@swf2es/player/cpu), the stage still
+// For stable WebGL references runSwf uses the stage's GPU drawer by default.
+// Under ?drawer=cpu it uses the CPU's drawer (@swf2es/player/cpu), the stage still
 // drawn by WebGL, so that a case's references hold its draws; under ?drawer=check both, each draw
 // compared and the GPU's kept; under ?drawer=auto the view chooses. Whichever draws, a CheckingDrawer around it counts the draws
 // (check-drawer.ts), passing every call through. chrome.ts's `drawer` option sets it.
@@ -2424,6 +2424,7 @@ async function displayBitmapsSwf(
     fillTessellator: await fillTessellator(),
     bitmapResolution: mode,
   });
+  await view.drawerReady;
   view.quality = player.quality;
   scripting.drawer = view;
   try {

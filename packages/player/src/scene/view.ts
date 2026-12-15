@@ -118,9 +118,9 @@ export interface RenderViewOptions {
    */
   backend?: Backend;
   /**
-   * With WebGL, draw BitmapData's display objects on the GPU (the default)
-   * or choose the CPU for draws likely to be read back. The stage stays
-   * on WebGL. The optional module loads asynchronously (drawerReady).
+   * A WebGL view chooses between CPU and GPU for BitmapData draws by default.
+   * Set "gpu" to keep them on WebGL and skip loading the CPU drawer.
+   * The stage stays on WebGL. See drawerReady for asynchronous setup.
    */
   drawer?: "gpu" | "auto";
   /** The stage's colour, 0xRRGGBB, and whether the canvas is left clear instead. */
@@ -465,7 +465,7 @@ export class RenderView implements Drawer {
 
       this.backend.onRestore(this.restored);
       this.resize(this.width, this.height, this.resolution);
-      if (this.webgl && options.drawer === "auto") {
+      if (this.webgl && (options.drawer ?? "auto") === "auto") {
         // A host can start the stage before the import settles. Keep CPU
         // sources from the first upload, even for those early draws.
         this.textures.share((id) => this.companion?.dropTexture(id));

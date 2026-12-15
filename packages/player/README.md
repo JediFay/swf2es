@@ -36,9 +36,9 @@ bitmaps, gradients, embedded text, masks, blend layers and filters.
 such as a shader fill. `refused` counts draws beyond the rasterizer's
 limits. Call `drawer.destroy()` when finished.
 
-A WebGL view uses the GPU by default. With `drawer: "auto"`, the
-view can use the CPU for draws followed by pixel reads. The stage
-stays on WebGL.
+A WebGL view defaults to `drawer: "auto"` and can use the CPU for
+bitmap draws followed by pixel reads. Set `drawer: "gpu"` to force
+WebGL for bitmap draws. The stage always uses WebGL.
 
 `@swf2es/player/libraries` gives the ABCs a SWF's ActionScript 3 links
 against without the rest of the player: `builtinLibrary` (avmplus'

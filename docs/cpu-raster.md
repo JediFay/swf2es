@@ -1,6 +1,6 @@
 # A CPU rasterizer for display objects
 
-The CPU drawer now covers phases 0 to 5, including the opt-in choice
+The CPU drawer now covers phases 0 to 5, including automatic drawer selection
 and parallel bands. The first draft was against c97e4296 (#1012) in
 November and the first implementation plan against 3ab080e4 (#1313) on
 2026-12-05. The open questions of the first draft were
@@ -43,8 +43,8 @@ in wasm SIMD.
   `applyFilter` kernels, and differ from the GPU's within a stated
   tolerance (section 5).
 - Available without a GPU or a canvas in node and Deno. A WebGL host
-  can also opt into using the CPU for draws whose pixels the script
-  reads back. The default browser and desktop path stays on WebGL.
+  can use the CPU for draws whose pixels the script reads back. Browser
+  and desktop stages use WebGL.
 
 The kernel draws solid fills and lines, per-vertex colour, colour
 transforms, the normal blend, and the 1, 2 and 4 sample grids. It also
@@ -159,10 +159,11 @@ In node the CPU backend owns the registries. `Geometries` keeps the
 arrays until the geometry expires, and the backend takes a texture's
 pending pixels just as the GPU would upload them.
 
-**When a WebGL view uses it.** A host opts in with
-`new RenderView({ width, height, drawer: "auto" })` or the web element's
-`configure({ drawer: "auto" })`. The stage stays on WebGL. The default,
-`"gpu"`, loads no CPU drawer. With `"auto"`, the view keeps pixel sources
+**When a WebGL view uses it.** WebGL views and the web element default to
+`drawer: "auto"`. The stage stays on WebGL. A host can force WebGL
+with `new RenderView({ width, height, drawer: "gpu" })` or the web
+element's `configure({ drawer: "gpu" })`. This skips loading the CPU
+drawer. With `"auto"`, the view keeps pixel sources
 from the first upload and imports the companion in a separate chunk.
 `drawerReady` resolves to true on installation. Draws before then, on
 failure or through context loss follow the usual WebGL path. Hosts
@@ -202,7 +203,7 @@ the smallest budget of the streak or of the qualifying reads for a
 fresh key. This discounts a slow first shader compile. Count the area
 at the samples actually taken after fitting the texture limit. Snapshots
 that already need the CPU pixels use the 6 Mi ceiling directly. The
-default GPU path takes no timings.
+forced GPU path takes no timings.
 
 On a Ryzen 9 9950X3D under Chrome for Testing 159.0.8154.6,
 `bench.ts --readback 500` took 5.33 million samples and the script
@@ -1609,6 +1610,10 @@ Decided on 2026-12-05:
     done** (decided 2026-12-05). A host opts in with a `RenderViewOptions`
     flag, and the test page with `?drawer=auto`. It becomes the default
     only in a later release, once the bench and real SWFs show it helps.
+    On 2026-12-15 the default changed to `"auto"` after testing recurring
+    draws and startup stalls on hardware GPUs. On Intel Iris Xe at 4× CPU
+    throttling, the startup frame took 887–928 ms across four runs and
+    all 24 captures matched WebGL.
 12. **One native binary** (decided 2026-12-05): the raster kernels go
     into native's existing `render` binary, exported from
     `@swf2es/native/render`, not a binary of their own. Every page and the

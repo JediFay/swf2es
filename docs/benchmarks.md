@@ -757,7 +757,7 @@ thread. The stage in Chrome stays on WebGL in all three modes.
     node tests/player/bench.ts --readback 500 --frames 101 --drawer auto --gpu --json
     node tests/player/bench.ts --readback 500 --frames 81 --node --threads 0 --runs 3 --json
 
-Change `--drawer` to `gpu` (the default) or `cpu` to force either path.
+Change `--drawer` to `gpu` (the benchmark default) or `cpu` to force either path.
 `--readback-width W` scales both the bitmap and the art from 546 by 693.
 Add `--counts` for `perFrame.bitmapSamples` and the time in
 `readPixels` on frames with a read (`readbackMs`). The extra counters
@@ -783,7 +783,7 @@ drawer writes directly into the destination.
 | 546 | 20.44 | 6.36 | 6.63 | 2.31 | 6.39 | 2.15 | 4.77 | 5.88 |
 | 640 | 26.88 | 8.20 | 26.76 | 2.96 | 8.10 | 2.92 | 6.00 | 7.59 |
 
-The opt-in choice waits for three consecutive readbacks of the same
+The automatic drawer waits for three consecutive readbacks of the same
 display object. Each read allows 384 Ki samples per millisecond beyond
 0.4 ms, with a minimum of 64 Ki samples. The **fastest** of the three sets
 the budget so a slow first shader compile alone cannot trigger a large

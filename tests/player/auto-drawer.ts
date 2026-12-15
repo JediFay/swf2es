@@ -25,11 +25,11 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       assert(view.drawInto(dst, o, m, 2, 3, 5, 4, 2), "draw refused");
       return dst;
     };
-    const reference = new RenderView(options);
-    assert(reference.drawerReady === null && !reference.textures.shared, "default opted in");
+    const reference = new RenderView({ ...options, drawer: "gpu" });
+    assert(reference.drawerReady === null && !reference.textures.shared, "GPU override installed the automatic drawer");
     const o = object();
     const expected = draw(reference, o);
-    assert(expected.newerOnGpu, "default read back");
+    assert(expected.newerOnGpu, "GPU override read back");
     const pixels = expected.readable;
     assert(pixels[32] !== pixels[0], "empty GPU reference");
     const same = (dst, ref = pixels) => {
@@ -37,7 +37,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       assert(actual.length === ref.length && actual.every((p, i) => p === ref[i]), "wrong composite");
     };
     assert(!performance.getEntriesByType("resource").some(r =>
-      /\\/(player|render)\\/cpu\\//.test(r.name)), "loaded CPU code by default");
+      /\\/(player|render)\\/cpu\\//.test(r.name)), "GPU override loaded CPU code");
 
     const gone = new RenderView(auto);
     gone.destroy();
@@ -313,7 +313,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     assert(!t.pending.length, "resumed frame left pending uploads");
     hidden.destroy();
 
-    const view = new RenderView(auto);
+    const view = new RenderView(options);
     view.render(o);
     assert(await view.drawerReady, "failed to install after an early upload");
     try {

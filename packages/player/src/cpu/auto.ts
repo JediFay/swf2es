@@ -1,4 +1,4 @@
-// The browser loads this chunk only for RenderViewOptions.drawer = "auto".
+// The browser loads this chunk for the automatic drawer, the default in WebGL views.
 import { CpuBackend } from "@swf2es/render/cpu";
 import { DrawChoice } from "../scene/choice.js";
 
