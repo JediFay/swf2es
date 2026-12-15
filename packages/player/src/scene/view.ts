@@ -967,13 +967,7 @@ export class RenderView implements Drawer {
     const root = o === this.drawRoot;
     // An alpha mask drawn for what it masks is placed by its parent's slot alone (drawAlphaMask).
     const placing = o === this.placedAlphaMask;
-    const m = root ? this.drawMatrix : placing ? IDENTITY : o.flatPlaced;
-    const a = pa * m.a + pc * m.b;
-    const b = pb * m.a + pd * m.b;
-    const c = pa * m.c + pc * m.d;
-    const d = pb * m.c + pd * m.d;
-    let tx = pa * m.tx + pc * m.ty + ptx;
-    let ty = pb * m.tx + pd * m.ty + pty;
+    let m = root ? this.drawMatrix : placing ? IDENTITY : o.flatPlaced;
     // Only the stage walk's stack changes. Picking, scripts and draws into
     // BitmapData always see the real matrices. A layer that spanBegun ruled
     // out for reuse can still move as a unit if it has no children.
@@ -983,14 +977,20 @@ export class RenderView implements Drawer {
       this.spanContext() &&
       (this.unkept === unkept || movableLayer(o, isShape))
     ) {
-      const shift = this.positions.sample(o, pa, pb, pc, pd);
-      if (shift) {
-        tx += shift.dx;
-        ty += shift.dy;
+      const midpoint = this.positions.sample(o, pa, pb, pc, pd);
+      if (midpoint) {
+        m = midpoint;
         // Neither this draw nor an ancestor's span can replay a halfway placement.
         this.unkept++;
       }
     }
+
+    const a = pa * m.a + pc * m.b;
+    const b = pb * m.a + pd * m.b;
+    const c = pa * m.c + pc * m.d;
+    const d = pb * m.c + pd * m.d;
+    const tx = pa * m.tx + pc * m.ty + ptx;
+    const ty = pb * m.tx + pd * m.ty + pty;
 
     // Its own after its parent's, where its rows and its children read it.
     if (at + 12 > places.length) {
@@ -2889,9 +2889,8 @@ export class RenderView implements Drawer {
       return this.planeMask(root, mask);
     }
 
-    const onStage = toStageFlat(mask);
+    const onStage = toStageFlat(mask, root ? null : this.positions);
     if (!root) {
-      this.positions?.carryMask(mask, onStage, toStageFlat);
       // Moved by the viewport, as the stage's walk is (walkFrom).
       return this.viewX === 0 && this.viewY === 0
         ? onStage
@@ -3136,10 +3135,10 @@ function radialOf(part: PartPaint): GradientFill | null {
 }
 
 /** Where `o` stands on the stage, its matrices as the walk takes them, after their scroll's shift. */
-function toStageFlat(o: DisplayObject): Matrix {
+function toStageFlat(o: DisplayObject, positions?: Positions | null): Matrix {
   let m = o.flatPlaced;
   for (let p = o.parent; p; p = p.parent) {
-    m = concat(m, p.flatPlaced);
+    m = concat(m, positions?.maskParent(p, toStageFlat) ?? p.flatPlaced);
   }
 
   return m;

@@ -24,6 +24,8 @@ export const PIXELS = 8;
 
 // A visibility write dirties the transform as usual, including in overrides of invalidate.
 const VISIBILITY = 16;
+// A 2D matrix write can turn or scale without changing the artwork.
+const MATRIX = 32;
 
 /**
  * A count that moves whenever something changes that a round of frame
@@ -531,6 +533,8 @@ export class DisplayObject {
   changedForDrawAt = 0;
   /** Last change other than a pure translation, for a filtered object's mask (FilterLayers). */
   changedInPlaceAt = 0;
+  /** Last change other than a 2D matrix write, for stage interpolation. */
+  changedBeyondMatrixAt = 0;
   /** Every change advances at least one of the two stamps. */
   get changedAt(): number {
     return Math.max(this.changedForDrawAt, this.changedInPlaceAt);
@@ -557,10 +561,14 @@ export class DisplayObject {
       this.changedForDrawAt = stamp;
     }
 
-    what &= ~VISIBILITY;
+    const matrixOnly = what === (TRANSFORM | MATRIX);
+    what &= ~(VISIBILITY | MATRIX);
     this.dirty |= what;
     if (!move || what !== TRANSFORM) {
       this.changedInPlaceAt = stamp;
+      if (!matrixOnly) {
+        this.changedBeyondMatrixAt = stamp;
+      }
     }
 
     for (let p = this.parent; p && !p.descendantsDirty; p = p.parent) {
@@ -741,12 +749,13 @@ export class DisplayObject {
   /** As setMatrix, with a matrix made for it, which it keeps: a place's, on each move of each frame. */
   private adoptMatrix(m: Matrix): void {
     // Out of 3D, or scaled, turned or skewed, it may draw otherwise than moved.
-    const move = this.space === null && sameLinear(this.matrix, m);
+    const flat = this.space === null;
+    const move = flat && sameLinear(this.matrix, m);
     this.space = null;
     this.unmade = false;
     this.matrix = m;
     this.decomposed = false;
-    this.invalidate(TRANSFORM, move);
+    this.invalidate(flat ? TRANSFORM | MATRIX : TRANSFORM, move);
   }
 
   /**
@@ -778,7 +787,7 @@ export class DisplayObject {
     this._scaleX = v;
     if (column) {
       this.matrix = { ...this.matrix, a: column[0], b: column[1] };
-      this.invalidate(TRANSFORM);
+      this.invalidate(TRANSFORM | MATRIX);
     } else {
       this.remake();
     }
@@ -804,7 +813,7 @@ export class DisplayObject {
     this._scaleY = v;
     if (column) {
       this.matrix = { ...this.matrix, c: column[0], d: column[1] };
-      this.invalidate(TRANSFORM);
+      this.invalidate(TRANSFORM | MATRIX);
     } else {
       this.remake();
     }
@@ -838,7 +847,7 @@ export class DisplayObject {
       tx: this.matrix.tx,
       ty: this.matrix.ty,
     };
-    this.invalidate(TRANSFORM);
+    this.invalidate(TRANSFORM | MATRIX);
   }
 
   /** Its 3D transform, made from the 2D matrix the first time, a -0 in it taken as 0. */

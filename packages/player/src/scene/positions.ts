@@ -1,17 +1,60 @@
 import type { Matrix } from "@swf2es/format";
 import type { DisplayObject } from "../display/displayobject.js";
+import { sameLinear } from "../display/geometry.js";
 
-interface Sample {
+/** The six matrix fields are scratch for the midpoint, never the object's own matrix. */
+interface Sample extends Matrix {
   parent: number;
   stamp: number;
   frame: number;
-  x: number;
-  y: number;
-  dx: number;
-  dy: number;
+  actual: Matrix;
+  moving: boolean;
 }
 
-/** Stage-only translations relative to the real placement, in stage pixels. */
+// SWFs round a matrix's four linear terms to 16.16. Allow that much
+// departure from perpendicular, without trying to interpolate skew.
+function orthogonal(m: Matrix): boolean {
+  const dot = m.a * m.c + m.b * m.d;
+  return Math.abs(dot) <= 0.0001 * Math.abs(m.a * m.d - m.b * m.c);
+}
+
+/** Bisect each axis along the shorter arc, at the mean of its two lengths.
+ * Averaging the matrix entries directly would shrink a turning object. */
+function turn(out: Matrix, from: Matrix, to: Matrix): boolean {
+  if (!orthogonal(from) || !orthogonal(to)) {
+    return false;
+  }
+
+  for (let i = 0; i < 2; i++) {
+    const x = i ? from.c : from.a;
+    const y = i ? from.d : from.b;
+    const u = i ? to.c : to.a;
+    const v = i ? to.d : to.b;
+    const before = Math.sqrt(x * x + y * y);
+    const after = Math.sqrt(u * u + v * v);
+    const ratio = after / before;
+    const cosine = (x * u + y * v) / (before * after);
+    // Snap on a flip, a collapsed axis, a turn over 30° or a scale jump over 1.5×.
+    if (!(ratio >= 2 / 3 && ratio <= 1.5 && cosine >= Math.sqrt(3) / 2)) {
+      return false;
+    }
+
+    const a = x / before + u / after;
+    const b = y / before + v / after;
+    const scale = (before + after) / (2 * Math.sqrt(a * a + b * b));
+    if (i === 0) {
+      out.a = a * scale;
+      out.b = b * scale;
+    } else {
+      out.c = a * scale;
+      out.d = b * scale;
+    }
+  }
+
+  return true;
+}
+
+/** Stage-only placements relative to each object's parent. */
 export class Positions {
   private readonly samples = new WeakMap<DisplayObject, Sample>();
   private frame = 0;
@@ -26,28 +69,36 @@ export class Positions {
     this.moved = false;
   }
 
-  /**
-   * Take the true position even on a halfway draw. Only a pure translation
-   * between consecutive visits can use the previous sample. In particular
-   * an object that came back into view should appear where it is now.
-   */
-  sample(o: DisplayObject, a: number, b: number, c: number, d: number): Sample | null {
+  /** A 2D placement replaces the matrix. Keep the true one even on a halfway draw. */
+  sample(o: DisplayObject, a: number, b: number, c: number, d: number): Matrix | null {
     const parent = o.parent?.serial;
     if (parent === undefined) {
       return null;
     }
 
-    const { tx: x, ty: y } = o.matrix;
-    const stamp = o.changedInPlaceAt;
+    const m = o.matrix;
+    const stamp = o.changedBeyondMatrixAt;
     const last = this.samples.get(o);
     if (!last) {
-      this.samples.set(o, { parent, stamp, frame: this.frame, x, y, dx: 0, dy: 0 });
+      this.samples.set(o, {
+        parent,
+        stamp,
+        frame: this.frame,
+        actual: m,
+        moving: false,
+        a: 1,
+        b: 0,
+        c: 0,
+        d: 1,
+        tx: 0,
+        ty: 0,
+      });
       return null;
     }
 
     // A mask can ask for its ancestors' placements before their own walk.
     if (last.frame === this.frame) {
-      return last.dx || last.dy ? last : null;
+      return last.moving ? last : null;
     }
 
     const move =
@@ -55,59 +106,66 @@ export class Positions {
       last.frame === this.frame - 1 &&
       last.parent === parent &&
       last.stamp === stamp;
-    const xStep = last.x - x;
-    const yStep = last.y - y;
+    const from = last.actual;
     last.frame = this.frame;
     last.parent = parent;
     last.stamp = stamp;
-    last.x = x;
-    last.y = y;
-    last.dx = last.dy = 0;
-    if (!move || (xStep === 0 && yStep === 0)) {
+    last.actual = m;
+    last.moving = false;
+    if (!move || from === m) {
       return null;
     }
 
-    // Let large jumps (teleports, scene changes) land in a single frame.
-    const dx = a * xStep + c * yStep;
-    const dy = b * xStep + d * yStep;
-    const distance = dx * dx + dy * dy;
-    if (!(distance > 0 && distance <= 64 * 64) || !this.allowed(o)) {
+    const x = from.tx - m.tx;
+    const y = from.ty - m.ty;
+    const shift = sameLinear(from, m);
+    if (shift && x === 0 && y === 0) {
       return null;
     }
 
+    // Keep the jump limit in stage pixels even under a scaled parent.
+    const dx = a * x + c * y;
+    const dy = b * x + d * y;
+    if (!(dx * dx + dy * dy <= 64 * 64) || !this.allowed(o)) {
+      return null;
+    }
+
+    if (shift) {
+      last.a = m.a;
+      last.b = m.b;
+      last.c = m.c;
+      last.d = m.d;
+    } else if (!turn(last, from, m)) {
+      return null;
+    }
+
+    last.tx = m.tx + x / 2;
+    last.ty = m.ty + y / 2;
     this.moved = true;
-    last.dx = dx / 2;
-    last.dy = dy / 2;
+    last.moving = true;
     return last;
   }
 
   /** A script's mask is placed independently of the usual walk's stack. */
-  carryMask(mask: DisplayObject, at: Matrix, toStage: (o: DisplayObject) => Matrix): void {
-    if (!this.halfway) {
-      return;
+  maskParent(o: DisplayObject, toStage: (o: DisplayObject) => Matrix): Matrix | null {
+    if (!this.halfway || !o.parent || !o.visible) {
+      return null;
     }
 
-    for (let p = mask.parent; p?.parent; p = p.parent) {
-      const last = this.samples.get(p);
-      if (!last) {
-        continue;
-      }
-
-      if (last.frame === this.frame) {
-        at.tx += last.dx;
-        at.ty += last.dy;
-      } else if (
-        p.visible &&
-        last.stamp === p.changedInPlaceAt &&
-        (last.x !== p.matrix.tx || last.y !== p.matrix.ty)
-      ) {
-        const { a, b, c, d } = toStage(p.parent);
-        const shift = this.sample(p, a, b, c, d);
-        if (shift) {
-          at.tx += shift.dx;
-          at.ty += shift.dy;
-        }
-      }
+    const last = this.samples.get(o);
+    if (!last || last.stamp !== o.changedBeyondMatrixAt) {
+      return null;
     }
+
+    if (last.frame === this.frame) {
+      return last.moving ? last : null;
+    }
+
+    if (last.actual === o.matrix) {
+      return null;
+    }
+
+    const { a, b, c, d } = toStage(o.parent);
+    return this.sample(o, a, b, c, d);
   }
 }

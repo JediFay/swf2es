@@ -165,7 +165,7 @@ const failure = `(() => {
       <ul>
         <li><strong>ActionScript 1, 2 and 3</strong> run. Compatibility varies by SWF. See <a href={`${base}compatibility/`}>current coverage</a>.</li>
         <li><strong>Stage3D</strong> requires WebGL 2. Changing Stage3D or Sharp Bitmaps restarts the SWF.</li>
-        <li><strong>Smooth Movement</strong> uses interpolation to draw an extra frame halfway through small 2D moves. It doesn’t create new animation poses. Smoothing pauses above 30 fps or while Stage3D is active.</li>
+        <li><strong>Smooth Movement</strong> uses interpolation to draw an extra frame halfway through small 2D moves, turns and changes in scale. Smoothing pauses above 30 fps or while Stage3D is active.</li>
         <li><strong>SWFs that load other files</strong>, open their hosted URL so relative asset URLs resolve correctly. The server must allow cross-origin access (CORS).</li>
         <li><strong>Sockets</strong> work through configured WebSocket relays. This demo has no relay configured. See <a href={`${base}docs/sockets-and-files/`}>socket setup</a>.</li>
         <li><strong>Streamed video</strong> is not yet supported.</li>

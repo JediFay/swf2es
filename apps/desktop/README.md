@@ -73,7 +73,7 @@ fetch-electron` does so ahead, for the tests.
   controls together, with black bars where needed. The choice takes effect
   during playback and is remembered for the next run.
 - **Smooth movement (experimental).** View › Smooth Movement (2×) can
-  show two positions per movie frame for small 2D moves in SWFs running
+  smooth small 2D moves, turns and changes in scale in SWFs running
   at up to 30 fps. A 24 fps movie can show 48 positions per second.
   Logic and hit tests keep their normal timing, so the picture may trail
   them by half a frame (about 21 ms at 24 fps). Stage3D, jumps over 64

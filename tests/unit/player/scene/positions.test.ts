@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawDisplayObject } from "../../../../packages/player/dist/bitmap/draw.js";
-import { BitmapObject, Container } from "../../../../packages/player/dist/display/display.js";
+import {
+  BitmapObject,
+  CONTENT,
+  Container,
+} from "../../../../packages/player/dist/display/display.js";
 import { filterDefaults } from "../../../../packages/player/dist/display/filters.js";
 import { pointerTarget } from "../../../../packages/player/dist/input/hit-test.js";
 import { RenderView } from "../../../../packages/player/dist/scene/view.js";
@@ -105,7 +109,85 @@ test("nested motion composes under scale and a regular draw restores exact spans
   assert.deepEqual(draw("midpoint"), { moved: false, first: 80 });
 });
 
-test("teleports, new parents, returning objects and changes beyond translation snap into place", (t) => {
+test("a turn across 180 degrees takes the short arc and averages the two scales", (t) => {
+  const actual = scene();
+  const reference = scene();
+  for (const { view, marker } of [actual, reference]) {
+    t.after(() => view.destroy());
+    marker.setMatrix(at(16, 2));
+  }
+
+  const sprite = actual.sprite;
+  sprite.setMatrix(at(52, 16));
+  sprite.setRotation(170);
+  actual.draw("sample");
+  sprite.setMatrix({ ...sprite.matrix, tx: 60 });
+  sprite.setRotation(-170);
+  sprite.setScaleX(1.4);
+  sprite.setScaleY(0.8);
+  const end = { ...sprite.matrix };
+  reference.sprite.setMatrix({ ...at(56, 16), a: -1.2, d: -0.9 });
+  reference.view.render(reference.stage);
+  assert.equal(actual.view.render(actual.stage, "midpoint"), true);
+  assert.deepEqual(actual.backend.takeFrame(), reference.backend.takeFrame());
+  assert.deepEqual(sprite.matrix, end);
+  reference.sprite.setMatrix(end);
+  reference.view.render(reference.stage);
+  assert.equal(actual.view.render(actual.stage, "sample"), false);
+  assert.deepEqual(actual.backend.takeFrame(), reference.backend.takeFrame());
+});
+
+test("a mask in a later sibling follows nested turns and scales", (t) => {
+  const actual = scene();
+  const reference = scene();
+  const setup = ({ view, stage, marker }: ReturnType<typeof scene>) => {
+    t.after(() => view.destroy());
+    marker.setMatrix({ ...at(12, 4), a: 10, d: 6 });
+    const pivot = new Container();
+    const arm = new Container();
+    const mask = new BitmapObject(new BitmapStore(6, 4, true, red));
+    stage.addChildAt(pivot, 1);
+    pivot.addChildAt(arm, 0);
+    arm.addChildAt(mask, 0);
+    pivot.setMatrix(at(16, 8));
+    arm.setMatrix(at(10, 0));
+    mask.setMatrix(at(8, 0));
+    marker.setMask(mask);
+    return (angle: number, scale: number) => {
+      pivot.setRotation(angle);
+      arm.setScaleX(scale);
+    };
+  };
+  const move = setup(actual);
+  const place = setup(reference);
+  actual.draw("sample");
+  move(24, 1.4);
+  place(12, 1.2);
+  assert.equal(actual.view.render(actual.stage, "midpoint"), true);
+  reference.view.render(reference.stage);
+  const expected = reference.backend.takeFrame();
+  assert.ok(expected?.includes(red));
+  assert.deepEqual(actual.backend.takeFrame(), expected);
+});
+
+test("flips, collapsed axes, large turns, new skew and a change of artwork snap", (t) => {
+  const { view, marker, draw } = scene();
+  t.after(() => view.destroy());
+  for (const change of [{ a: -1 }, { d: 0 }, { a: 0, b: 1, c: -1, d: 0 }, { c: 0.1 }]) {
+    marker.setMatrix(at(8));
+    draw("sample");
+    marker.setMatrix({ ...at(12), ...change });
+    assert.equal(draw("midpoint").moved, false);
+  }
+
+  marker.setMatrix(at(8));
+  draw("sample");
+  marker.invalidate(CONTENT);
+  marker.setScaleY(1.1);
+  assert.equal(draw("midpoint").moved, false);
+});
+
+test("teleports, large scale changes, new parents and returning objects snap into place", (t) => {
   const { view, stage, sprite, marker, draw } = scene();
   t.after(() => view.destroy());
   draw("sample");
