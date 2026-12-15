@@ -87,6 +87,8 @@ export interface GeometryData {
    * as blending it pixel by pixel blends each pixel once.
    */
   flat?: boolean;
+  /** More than one fill, even if a later check marks them flat. */
+  multipleFills?: boolean;
 }
 
 /**

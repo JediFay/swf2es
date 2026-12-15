@@ -623,6 +623,7 @@ const FLAG_CLAMP = 1;
 const FLAG_SOURCE_TRANSPARENT = 2;
 const FLAG_PRESERVE_ALPHA = 4;
 const FLAG_PREMULTIPLY = 8;
+const FLAG_BORDER = 16;
 
 // About what one call's input block and output hold: a large rect is
 // convolved a band of rows at a time, so that its scratch stays far under
@@ -673,6 +674,8 @@ export class BitmapKernel {
     area: BitmapRect,
     filter: ConvolutionFilter,
     transparent: boolean,
+    /** One texel of clamped taps surrounds a display filter's input. */
+    border = false,
   ): Uint32Array | null => {
     const { width: sw, height: sh } = source;
     const cols = filter.matrixX;
@@ -740,7 +743,8 @@ export class BitmapKernel {
         (filter.clamp ? FLAG_CLAMP : 0) |
         (source.transparent ? FLAG_SOURCE_TRANSPARENT : 0) |
         (filter.preserveAlpha ? FLAG_PRESERVE_ALPHA : 0) |
-        (transparent ? FLAG_PREMULTIPLY : 0);
+        (transparent ? FLAG_PREMULTIPLY : 0) |
+        (border ? FLAG_BORDER : 0);
       for (let top = 0; top < h; top += band) {
         const bandY = y + top;
         const bandH = Math.min(band, h - top);

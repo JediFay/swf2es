@@ -327,6 +327,7 @@ export class RenderView implements Drawer {
   private readonly keeps = new Keeps();
   /** Moves on as what every kept output was made at changes: the scale, the stage's quality. */
   private keptGeneration = 0;
+  private keptUndrawn = 0;
   private keptScale = 0;
   private keptQuality = "";
   private keptScreen: number | null = null;
@@ -485,7 +486,6 @@ export class RenderView implements Drawer {
             let rendered = -1;
             this.frame = () => {
               if (rendered === this.frames) {
-                this.spans.drop();
                 this.endFrame();
               }
 
@@ -635,7 +635,7 @@ export class RenderView implements Drawer {
    * rasterize them on, as in node, where no document makes one.
    */
   get undrawnTexts(): number {
-    return this.textItems.undrawnRuns;
+    return this.textItems.undrawnRuns + this.keptUndrawn;
   }
 
   /** The canvas made `width` by `height` stage pixels at `resolution` canvas pixels each. */
@@ -661,6 +661,7 @@ export class RenderView implements Drawer {
   unchanged(root: DisplayObject): boolean {
     if (
       root !== this.drawnRoot ||
+      this.spans.superseded ||
       root.dirty !== CLEAN ||
       (root instanceof Container && root.descendantsDirty) ||
       this.stageQuality !== this.drawnQuality
@@ -755,8 +756,8 @@ export class RenderView implements Drawer {
     // black where Flash's pixel took the glow's colour, 23 a channel off.
     const pixel = target.pixel;
     target.filterPixel =
-      this.scale === 1 &&
-      this.screenScale === 1 &&
+      this.scale === this.screenScale &&
+      (this.scale === 1 || !this.webgl) &&
       pixel > 1 &&
       Number.isInteger(Math.log2(pixel)) &&
       target.width % pixel === 0 &&
@@ -765,9 +766,10 @@ export class RenderView implements Drawer {
         : 1;
     // A unit's texels as the filters read them, at the pixels they run at.
     target.resolution = this.resolution / target.filterPixel;
-    // Outputs kept at another scale, with bitmaps smoothed otherwise or hairlines at another
-    // width, are drawn again.
+    // Kept outputs follow the same flags as spans. Another view may have
+    // cleared them, even where the scale, smoothing and hairlines agree.
     if (
+      this.spans.superseded ||
       target.scale !== this.keptScale ||
       this.stageQuality !== this.keptQuality ||
       this.screenScale !== this.keptScreen
@@ -828,7 +830,7 @@ export class RenderView implements Drawer {
       this.keeps,
       target,
     );
-    this.endFrame();
+    this.ageRegistries();
 
     // The walk has found each bitmap's scale and its stage commands have run. Capture the
     // art now, while it still shows the frame the SWF drew into the bitmap.
@@ -851,13 +853,15 @@ export class RenderView implements Drawer {
   }
 
   /**
-   * A frame ended: what no frame and no draw into BitmapData used for the
-   * registries' idle frames let go of. `render` calls it after the stage's
-   * frame; whatever holds a view that draws BitmapData's draws alone, as the
-   * CPU drawer's does, calls it each frame, or the registries keep all it
-   * ever drew.
+   * A frame played without a stage render. A ramp slot can be reused in
+   * place once it ages, even while the old span's handles are still live.
    */
   endFrame(): void {
+    this.spans.drop();
+    this.ageRegistries();
+  }
+
+  private ageRegistries(): void {
     this.geometries.endFrame();
     this.parts.endFrame();
     this.textures.endFrame();
@@ -1048,7 +1052,7 @@ export class RenderView implements Drawer {
     // perspective (drawPlane); its filters run in the bitmap, its blend on the quad.
     // Its transform to the target in stage pixels, a draw's at the zoom it is drawn at.
     const toPixels = this.drawRoot !== null ? 1 / (this.screenScale ?? 1) : 1;
-    const filtering =
+    let filtering =
       hidden || plane || o.filters.length === 0
         ? null
         : this.filterLayers.filterPlan(
@@ -1062,6 +1066,15 @@ export class RenderView implements Drawer {
             d * toPixels,
             this.target.scale / (this.target.filterPixel ?? 1),
           );
+    if (filtering && !this.webgl && !this.drawRoot) {
+      filtering = this.filterLayers.forCpuStage(
+        o,
+        filtering,
+        this.target,
+        this.backend.textureLimit,
+      );
+    }
+
     // Its colour, which a 3D object's bitmap takes, all above it drawn into it.
     const full = color;
     // A ShaderFilter's kernel runs over Flash's bitmap of the object, of whole pixels.
@@ -1079,6 +1092,7 @@ export class RenderView implements Drawer {
     const grouped = !hidden && blendsDirect(mode) && cachedChain(o) && severalFills(o);
     let drawnFrom = 0;
     let output: KeptOutput | null = null;
+    let undrawnBefore = 0;
     // Its mask clips what its filters run on, inside their layer, as adl masks a filtered object
     // before it filters it, by its shape or by its alpha alike: their bitmap is the masked object,
     // padded, and a glow follows the masked outline, past the mask. Unfiltered, a mask clipping by
@@ -1135,6 +1149,7 @@ export class RenderView implements Drawer {
             )
           : null;
       if (output?.reused) {
+        this.keptUndrawn += output.undrawnTexts;
         const k = output.handle as KeepHandle;
         const rect = this.filterLayers.keptRect;
         this.scene.keptLayer(
@@ -1153,6 +1168,7 @@ export class RenderView implements Drawer {
         // Over the rectangle of what is drawn in it, which measureLayers finds; its padding is set
         // once its filters are fitted to that.
         drawnFrom = this.scene.length;
+        undrawnBefore = this.undrawnTexts;
         const keep = output?.keeping ? (output.handle as KeepHandle).id : -1;
         // Flash draws a blend layer's pixels that nothing in it covers as an object blended onto
         // them is, but not a filter's, an alpha mask's or a cached bitmap's (SceneList.fresh).
@@ -1257,7 +1273,10 @@ export class RenderView implements Drawer {
 
       for (let i = 0; i < layers.length; i++) {
         const parts = this.parts.partsOf(layers[i], version);
-        if (alone && parts.length === 1) {
+        // A CPU stage capture must keep the same rounding when repeated.
+        // Promoting a part to a direct blend after its first frame would
+        // skip the intermediate layer's rounding to bytes.
+        if (alone && parts.length === 1 && (this.webgl || this.drawRoot !== null)) {
           this.parts.markFlat(o, layers[i], parts[0]);
         }
 
@@ -1752,6 +1771,7 @@ export class RenderView implements Drawer {
       this.scene.padLayer(layer, fitted.padding, fitted.solid);
       this.scene.layerEnd(mode, layerRow, this.filterLayers.chainOf(fitted, this.filters));
       if (output) {
+        output.undrawnTexts = this.undrawnTexts - undrawnBefore;
         output.pad = fitted.padding;
         output.solid = fitted.solid;
         this.filterLayers.ranLayer(output, layer);

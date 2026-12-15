@@ -1,7 +1,7 @@
 // A filtered layer's chain on the CPU (docs/cpu-raster.md, "Filters"): the
 // frame's filter records (../filters.ts), which the player writes for the
 // WebGL backend's passes, translated into the parameters of native's
-// kernels at a unit a pixel. The records keep the floats the GPU reads.
+// kernels, one texel per output pixel. The records keep the floats the GPU reads.
 // A layer keeps that precision for a colour matrix and alternates blur
 // axes between passes. BitmapData.applyFilter uses different rounding
 // and pass order, even when both filters see the same pixels.
@@ -37,8 +37,8 @@ const CHANNELS = [1, 2, 4, 8];
 
 /**
  * Whether the CPU runs every filter of chain `chain` of `filters` as its
- * kernels do: blurs, glows and shadows, bevels and gradient ones at a unit
- * a pixel, colour matrices, convolutions of 1 to 15 a side and
+ * kernels do: blurs, glows and shadows, bevels and gradient ones at
+ * `units` pixels per stage pixel, colour matrices, convolutions of 1 to 15 a side and
  * displacement maps; a gradient's or a map's texture gone (which the GPU
  * leaves the filter out for) or held as bytes or one colour. Not a
  * ShaderFilter, whose kernel is the GPU's, nor a filter worked out at
@@ -49,6 +49,7 @@ export function chainRuns(
   chain: number,
   textures: Textures,
   needed?: number[],
+  units = 1,
 ): boolean {
   const v = filters.values;
   for (let i = filters.chains[chain]; i < filters.chains[chain + 1]; i++) {
@@ -57,14 +58,14 @@ export function chainRuns(
       case BLUR:
       case GLOW:
       case BEVEL:
-        if (v[at + 3] !== 1) {
+        if (v[at + 3] !== units) {
           return false;
         }
 
         break;
       case GRADIENT:
         if (
-          v[at + 3] !== 1 ||
+          v[at + 3] !== units ||
           !textureRuns(textures, filters.texture[i], GRADIENT_TEXELS, 1, needed)
         ) {
           return false;
@@ -184,7 +185,7 @@ function runFilter(
   const whole = { x: 0, y: 0, width, height };
   switch (filters.kind[i]) {
     case BLUR:
-      return kernel.blur(source, whole, blurOf(v[at]), blurOf(v[at + 1]), qualityOf(v[at + 2]));
+      return kernel.blur(source, whole, blurOf(v, at, 0), blurOf(v, at, 1), qualityOf(v[at + 2]));
     case GLOW: {
       const inner = v[at + 11] > 0.5;
       const [ox, oy] = offsetOf(v[at + 9], v[at + 10], !inner);
@@ -246,9 +247,13 @@ function runFilter(
   }
 }
 
-/** A blur as applyFilter keeps it: none under 0, 255 past it. */
-function blurOf(blur: number): number {
-  return blur < 0 ? 0 : blur > 255 ? 255 : blur;
+/**
+ * boxRuns skips an axis of one or less before scaling. A scaled
+ * width past the kernel's limit must be refused, never shortened.
+ */
+function blurOf(v: Float32Array, at: number, axis: number): number {
+  const blur = v[at + axis];
+  return blur > 1 && v[at + 2] >= 1 ? Math.min(blur, 255) * v[at + 3] : 0;
 }
 
 /** Passes as applyFilter keeps them: whole, to 15. */
@@ -286,8 +291,8 @@ function layerOf(v: Float32Array, at: number, kind: LayerFilter["kind"]): LayerF
     type: "",
     invert: false,
     quality: qualityOf(v[at + 2]),
-    blurX: blurOf(v[at]),
-    blurY: blurOf(v[at + 1]),
+    blurX: blurOf(v, at, 0),
+    blurY: blurOf(v, at, 1),
     strength: 0,
     alpha: 0,
     highlightAlpha: 0,
@@ -315,6 +320,11 @@ function offsetOf(x: number, y: number, outerShadow: boolean): [number, number] 
 function partOf(v: number): number {
   const whole = Math.round(v);
   return !(v < 2 ** 23 - 1 && v >= FAR) ? FAR : Math.abs(v - whole) < 1e-9 ? whole : v;
+}
+
+/** First pixel whose centre is at or past the edge the shader reads. */
+function pixelEdge(edge: number): number {
+  return Math.ceil(Math.fround(edge) - 0.5);
 }
 
 /**
@@ -348,10 +358,11 @@ function gradient(
 
   // The region, in whole pixels, whose centres the GPU's pass draws (uRegion): the record's box,
   // a pixel more right and down, grown by the filter's rect.
-  const x0 = Math.max(0, Math.ceil(v[at + 10] - v[at + 14] - 0.5));
-  const y0 = Math.max(0, Math.ceil(v[at + 11] - v[at + 15] - 0.5));
-  const x1 = Math.min(width, Math.ceil(width - v[at + 12] + 1 + v[at + 16] - 0.5));
-  const y1 = Math.min(height, Math.ceil(height - v[at + 13] + 1 + v[at + 17] - 0.5));
+  const units = v[at + 3];
+  const x0 = Math.max(0, pixelEdge(v[at + 10] - v[at + 14] * units));
+  const y0 = Math.max(0, pixelEdge(v[at + 11] - v[at + 15] * units));
+  const x1 = Math.min(width, pixelEdge(width - v[at + 12] + units + v[at + 16] * units));
+  const y1 = Math.min(height, pixelEdge(height - v[at + 13] + units + v[at + 17] * units));
   if (!(x1 > x0 && y1 > y0)) {
     return out;
   }
@@ -428,11 +439,10 @@ function colorMatrix(
     height: content.height + 2,
   };
   const out = new Uint32Array(width * height);
-  const inset = (k: number) => (boxed ? Math.ceil(v[at + 20 + k]) || 0 : 0);
-  const x0 = Math.max(0, inset(0));
-  const y0 = Math.max(0, inset(1));
-  const x1 = Math.min(width, width - inset(2));
-  const y1 = Math.min(height, height - inset(3));
+  const x0 = boxed ? Math.max(0, pixelEdge(v[at + 20])) : 0;
+  const y0 = boxed ? Math.max(0, pixelEdge(v[at + 21])) : 0;
+  const x1 = boxed ? Math.min(width, pixelEdge(width - v[at + 22])) : width;
+  const y1 = boxed ? Math.min(height, pixelEdge(height - v[at + 23])) : height;
   if (!(x1 > x0 && y1 > y0)) {
     return out;
   }
@@ -462,14 +472,14 @@ function convolution(
   const { width, height } = source;
   const cols = v[at];
   const rows = v[at + 1];
-  const box = boxOf(v, at + 11, width, height, 0);
+  const hx = cols >> 1;
+  const hy = rows >> 1;
+  const box = boxOf(v, at + 11, width, height, 0, hx, hy);
   const out = new Uint32Array(width * height);
   if (!box) {
     return out;
   }
 
-  const hx = cols >> 1;
-  const hy = rows >> 1;
   // What it writes, in the box's pixels, within the layer.
   const x0 = Math.max(-hx, -box.x);
   const y0 = Math.max(-hy, -box.y);
@@ -487,8 +497,19 @@ function convolution(
   // to an empty axis selects its upper bound, the texel before the end.
   const clamp = v[at + 9] > 0.5;
   let input: BitmapSource;
+  let border = false;
   if (box.width > 0 && box.height > 0) {
-    input = cut(source, box);
+    // At a fractional scale a centre can be inside uBox but beyond
+    // floor(uBox.zw). A tap outside clamps BOTH axes to that floor.
+    // Supply one row and column of such taps, repeated by the kernel.
+    const right = Math.floor(Math.fround(width - v[at + 13]));
+    const bottom = Math.floor(Math.fround(height - v[at + 14]));
+    border = clamp && (box.x + box.width > right || box.y + box.height > bottom);
+    input = cut(source, box, border ? { right, bottom } : null);
+    if (border) {
+      area.x++;
+      area.y++;
+    }
   } else if (clamp) {
     input = cut(source, {
       x: box.width > 0 ? box.x : Math.max(0, box.x + box.width - 1),
@@ -519,6 +540,7 @@ function convolution(
       preserveAlpha: v[at + 10] > 0.5,
     },
     true,
+    border,
   );
   if (!convolved) {
     return null;
@@ -672,8 +694,8 @@ function fillRing(
  * The object's pixels in a layer `width` by `height`: the box the record
  * keeps from `from` on, its left, top, right and bottom insets, and `extra`
  * pixels more right and down, as a displacement's pass reads a pixel past
- * it. When padding is capped, this logical box can reach one pixel past
- * the layer. The shaders keep that pixel in the box for addressing.
+ * it. At a scale, adl's extra pixel can reach several texels past the
+ * layer. Keep only the ones a convolution's taps can reach.
  * An object outside the target can leave a zero or negative extent
  * between the insets. Its filter's reach can still overlap the layer.
  */
@@ -683,19 +705,19 @@ function boxOf(
   width: number,
   height: number,
   extra: number,
+  reachX = extra,
+  reachY = extra,
 ): BitmapRect | null {
-  const left = v[from];
-  const top = v[from + 1];
-  const w = width - left - v[from + 2] + extra;
-  const h = height - top - v[from + 3] + extra;
+  const left = pixelEdge(v[from]);
+  const top = pixelEdge(v[from + 1]);
+  const w = Math.min(width + reachX, pixelEdge(width - v[from + 2] + extra)) - left;
+  const h = Math.min(height + reachY, pixelEdge(height - v[from + 3] + extra)) - top;
   return Number.isInteger(left) &&
     Number.isInteger(top) &&
     Number.isInteger(w) &&
     Number.isInteger(h) &&
     left >= 0 &&
-    top >= 0 &&
-    left + w <= width + 1 &&
-    top + h <= height + 1
+    top >= 0
     ? { x: left, y: top, width: w, height: h }
     : null;
 }
@@ -705,36 +727,63 @@ function boxOf(
  * extra pixel reads clear in the unused margin, or the nearest texel if
  * the layer fills the texture (webgl/filters.ts, withinRects).
  */
-function cut(source: BitmapSource, rect: BitmapRect): BitmapSource {
+function cut(
+  source: BitmapSource,
+  rect: BitmapRect,
+  border: { right: number; bottom: number } | null = null,
+): BitmapSource {
   const { width, height, pixels } = source;
   const across = layerSide(width);
   const down = layerSide(height);
   const x = Math.min(rect.x, across - 1);
   const top = Math.min(rect.y, down - 1);
-  const w = Math.min(rect.width, width - x);
-  const h = Math.min(rect.height, height - top);
-  if (rect.width === width && w === width && h === rect.height) {
+  const w = Math.max(0, Math.min(rect.width, width - x));
+  const h = Math.max(0, Math.min(rect.height, height - top));
+  if (!border && rect.width === width && w === width && h === rect.height) {
     const from = top * width;
     return { width, height: h, transparent: true, pixels: pixels.subarray(from, from + h * width) };
   }
 
-  const out = new Uint32Array(rect.width * rect.height);
+  const inset = border ? 1 : 0;
+  const stride = rect.width + 2 * inset;
+  const rows = rect.height + 2 * inset;
+  const out = new Uint32Array(stride * rows);
   const clampX = w < rect.width && width === across;
   for (let y = 0; y < h; y++) {
     const from = (top + y) * width + x;
-    const at = y * rect.width;
+    const at = (y + inset) * stride + inset;
     out.set(pixels.subarray(from, from + w), at);
     if (clampX) {
-      out[at + w] = out[at + w - 1];
+      out.fill(out[at + w - 1], at + w, at + rect.width);
     }
   }
 
   if (h < rect.height && height === down) {
-    const last = h * rect.width;
-    out.copyWithin(last, last - rect.width, last);
+    for (let y = h; y < rect.height; y++) {
+      out.copyWithin((y + inset) * stride, (h - 1 + inset) * stride, (h + inset) * stride);
+    }
   }
 
-  return { width: rect.width, height: rect.height, transparent: true, pixels: out };
+  if (border) {
+    const edge = (column: number, row: number) => {
+      const x = rect.x + Math.max(0, column - 1);
+      const y = rect.y + Math.max(0, row - 1);
+      const u = Math.max(0, Math.min(x, border.right - 1, across - 1));
+      const v = Math.max(0, Math.min(y, border.bottom - 1, down - 1));
+      return u < width && v < height ? pixels[v * width + u] : 0;
+    };
+    for (let i = 0; i < stride; i++) {
+      out[i] = edge(i, 0);
+      out[(rows - 1) * stride + i] = edge(i, rows - 1);
+    }
+
+    for (let j = 1; j < rows - 1; j++) {
+      out[j * stride] = edge(0, j);
+      out[j * stride + stride - 1] = edge(stride - 1, j);
+    }
+  }
+
+  return { width: stride, height: rows, transparent: true, pixels: out };
 }
 
 /** `part`, covering `rect`, into `out`, `width` wide. */

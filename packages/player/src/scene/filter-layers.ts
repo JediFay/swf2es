@@ -62,6 +62,8 @@ export interface KeptOutput {
   kept: boolean;
   reused: boolean;
   keeping: boolean;
+  /** Device text missing from the pixels, also reported when composited again. */
+  undrawnTexts: number;
   changing: number;
   linear: number[];
   x: number;
@@ -177,6 +179,7 @@ export class FilterLayers {
         kept: false,
         reused: false,
         keeping: false,
+        undrawnTexts: 0,
         changing: 0,
         linear: [a, b, c, d],
         x: 0,
@@ -381,6 +384,30 @@ export class FilterLayers {
   }
 
   /**
+   * The CPU holds all the filtered layers at once. Keep the resolve but
+   * omit a shadow's invisible margins. An offset beyond even a full
+   * texture already needs cutting, so allow at most another stage each
+   * side. Choose before testing reuse, as a blend above can change.
+   */
+  forCpuStage(
+    o: DisplayObject,
+    plan: FilterPlan,
+    target: MeasureTarget,
+    limit: number,
+  ): FilterPlan {
+    if (plan.padding > 0 && unseenShadow(o, plan)) {
+      return this.cappedPlan(o, plan, 0);
+    }
+
+    if (plan.padding > limit) {
+      const side = Math.max(target.width, target.height) / (target.filterPixel ?? 1);
+      return this.cappedPlan(o, plan, paddingCap(plan.wanted, side));
+    }
+
+    return plan;
+  }
+
+  /**
    * `plan`, `o`'s, with its padding cut where it would not fit a texture
    * round what `o` drew, the scene's entries from `from` on: its area cut
    * to the target, as PixiJS's filter system measures it (measure.ts in
@@ -429,6 +456,10 @@ export class FilterLayers {
       return planFilters(o.filters, unitsOf(filterUnits, scale), cap, plan, planFor) ?? plan;
     }
 
+    return this.cappedPlan(o, plan, cap);
+  }
+
+  private cappedPlan(o: DisplayObject, plan: FilterPlan, cap: number): FilterPlan {
     const kept = this.filterPlans.get(o);
     if (!kept) {
       return plan;
@@ -619,6 +650,32 @@ function drawnWithin(scene: SceneList, layer: number): boolean {
  */
 function unitsOf(filterUnits: number | null, scale: number): number {
   return filterUnits ?? (Number.isFinite(scale) && scale > 0 ? scale : 1);
+}
+
+/** Another filter or a blend layer above could make clear padding visible. */
+function unseenShadow(o: DisplayObject, plan: FilterPlan): boolean {
+  const shadow = o.filters[0];
+  if (
+    plan.solid ||
+    o.filters.length !== 1 ||
+    shadow.kind !== "dropShadow" ||
+    shadow.alpha !== 0 ||
+    shadow.inner ||
+    shadow.knockout ||
+    shadow.hideObject ||
+    o.blendMode === "alpha" ||
+    o.blendMode === "shader"
+  ) {
+    return false;
+  }
+
+  for (let parent = o.parent; parent; parent = parent.parent) {
+    if (parent.filters.length || parent.blendMode !== "normal") {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /**

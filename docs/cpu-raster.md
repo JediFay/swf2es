@@ -35,8 +35,8 @@ frame. A host can now supply `cpuDrawer()` for both script engines.
 
 ## 1. Goal and non-goals
 
-Goal: a `Drawer` that draws display objects into BitmapData on the CPU,
-in wasm SIMD.
+The CPU `Drawer` draws display objects into BitmapData and captures
+stage frames in node using wasm SIMD.
 
 - To the pixel with the GPU path, which is the one oracle (section 7,
   decision 1). Filtered draws are the exception: they run on the native
@@ -51,19 +51,11 @@ transforms, the normal blend, and the 1, 2 and 4 sample grids. It also
 draws gradients and bitmap fills, masks and scroll rectangles, blend
 layers, filters and advanced text.
 
-Left for phase 6 are `drawTriangles` meshes (`MESH`)
-and the CPU backend drawing whole stage frames: in node, and in the
-desktop app and the browser where there is no usable GPU, in place of
-SwiftShader's WebGL. Chromium has been retiring its automatic fallback to
-SwiftShader for WebGL, and Electron follows it; a CPU stage would also be
-exact and free of context loss and driver bugs. It needs the coverage the
-slices build (filters, text and every blend path; Stage3D and video stay
-WebGL's), and speed SwiftShader gets from code compiled for each shader
-and every core: the stage's draws spread over workers by band, and SIMD
-in the sample loops. So the slices keep the kernel free of state that
-belongs to one target, and its bands independent of each other; slice 5e
-spreads a large BitmapData draw's bands over threads already (section 4,
-"Threads").
+Phase 6 adds [stage capture in node](guide.md#save-a-stage-frame-in-node).
+`drawTriangles` meshes (`MESH`) and a CPU stage for desktop or browser
+hosts without usable WebGL remain separate work. The kernel can already
+share the bands of either a stage or a BitmapData draw among threads
+(section 4, "Threads").
 
 Never, or only when asked for:
 
@@ -132,7 +124,16 @@ The components fit together as follows.
    renderer was ready. The CPU drawer stays out of `@swf2es/player/scene`
    and the scene chunk the browser loads.
 
-**The Drawer's methods on the CPU.** `snapshot` returns premultiplied
+**The Drawer's methods on the CPU.** `render(player, options)` captures
+the current stage without ticking. A host chooses an output scale,
+transparency and optionally a quality for this image. The default grid
+follows the player's quality and takes fewer samples if the side limit
+requires it. The caller owns the top-down premultiplied ARGB words and
+can encode them with `frame.png()`. A command the CPU cannot run or a
+draw past its limits yields `null`. Omitted device text is reported on
+the image, even when it was inside a filter reused from an earlier frame.
+
+`snapshot` returns premultiplied
 ARGB directly. A colour transform or an outer blend mode other than
 normal takes this path. The player composites the snapshot with
 `drawBitmap` (`bitmap/composite.ts`, the "drawing" kind).
@@ -631,10 +632,26 @@ checks both sets of pixels on the same random inputs. It uses JS references
 for those differences and compares the shared convolution and displacement
 paths directly inside the object's box.
 
-Kept outputs never occur in a draw
-(`keptOutput` is asked only where `!this.drawRoot`), so the CPU needs none
-of the GPU's. A `SHADER` filter sends the draw to the GPU, and in node is
-unsupported.
+Kept outputs occur only on stage. The CPU backend retains its own
+filtered pixels by `Keeps` id, removing expired ids before reusing any.
+A `COMPOSITE` can place those pixels beside new filter outputs. Each
+output has its own texture id, separate from the registry's ids. The
+backend forgets them on failure or release, invalidating the handles
+so the view redraws them. The GPU's companion owns none of these
+handles. A `SHADER` filter sends a bitmap draw to the GPU and is
+unsupported in node.
+
+Reuse can affect visible pixels. In AIR and Flash Player 32, moving
+the external mask of a child inside a filtered sprite left its clip
+where it was on screen. Changing the sprite's contents made the clip
+move. A fresh draw can already show the new clip. Check such changes
+on the running stage as well as against individual captures.
+
+The CPU stage runs filters at the image's output pixels. Blur axes
+of one stage pixel or less stay disabled at any scale. The gradient
+region scales with the stage, and the convolution and colour matrix
+boxes include the texels whose centres lie inside them. A blur wider
+than the kernel accepts after scaling refuses the frame.
 
 As built in 4c (`render/src/cpu/filters.ts`, `runChain`): the backend
 draws the layer, halves it to the bitmap's pixels and reads it back, runs
@@ -945,9 +962,9 @@ one outside the safe integer range starts no threads.
   instance goes once draws need far less). Two limits bound it. The shared
   copies are kept to 32 MiB (`SHARED_TEXTURE_BYTES`), those the draw does
   not name let go of first, and a draw naming more than that is drawn
-  alone. And a draw is drawn alone where the textures it must copy anew,
-  times the threads and one, come to more than a byte a sample of the
-  draw: copying them would cost more than the bands save (a 2 MB bitmap
+  alone. A BitmapData draw is drawn alone where the textures it must copy
+  anew, times the threads and one, come to more than a byte a sample of the
+  draw. Copying them would cost more than the bands save (a 2 MB bitmap
   changed every frame in a 512 by 512 draw at one sample is drawn alone,
   a 64 KB one is shared). So a thread's instance holds at most 32 MiB of
   textures more than the scene's, besides the draw's own memory.
@@ -1003,6 +1020,39 @@ kernels on the threads too is the next gain, not done here.
 
 The default stops at 3 threads besides the caller's: 2.6 to 3.6 times
 faster for 12 to 23% more CPU, where 7 give 3.3 to 5.4 for 37 to 112% more.
+
+**Stage frames in node.** A frame allows four copied bytes per sample,
+or sixteen if the caller already has each texture at its current version.
+After one solo frame this lets an unchanged scene pay the initial upload
+once. The 32 MiB cap and the minimum draw size still apply. The inputs to
+filters and BitmapData draws keep the one-byte budget.
+
+On a Ryzen 9 9950X3D with Node 24, a 640 × 480 stage at four samples a
+side, drawing a changing 1280 × 960 bitmap, took 37.7 ms alone and
+11.6 ms with three workers. With only ten columns visible it took 2.6 ms
+either way. At eight copied bytes per sample those ten columns took 3.6 ms
+alone and 4.3 ms shared. At sixteen, an unchanged bitmap covering the
+stage took 36.4 ms alone and 9.8 ms shared after the first frame.
+These are medians of 17 renders after three warmups, alternating paths
+with the workers ready and checking each image against the serial draw.
+
+For a movie of your own, run
+`node tests/player/bench.ts --node --stage --swf movie.swf --threads 0,3 --frames 60 --digest`.
+The thread counts on the command line are extra workers. The table
+includes the caller. Stage time covers only `render`, frame time also
+includes stepping the movie. The digest covers raw pixels including
+the warmup, so use a deterministic movie for that check. Omit
+`--digest` when measuring process CPU time. Use `--resolution 0.5`
+for a half-size capture or a synthetic scene such as `--shapes 100`
+in place of `--swf`.
+
+PNG encoding is separate. Like Flash's `PNGEncoderOptions`,
+`frame.png({ fastCompression: true })` skips the row filters and uses
+deflate level 1. In 24 alternating pairs on the same opaque 800 × 600
+frame, encoding took a median 3.5 ms against 15.7 ms at the default,
+and wrote 158 KiB against 117 KiB. On a synthetic gradient of that
+size, skipping the filters took 4.0 ms against 3.5 ms and wrote
+315 KiB against 5 KiB. Keep the usual filtered encoding by default.
 
 A shared-memory threaded build (wasm threads, one memory for all) would
 save the input's copy and each thread's setup, and let the filter kernels
@@ -1148,13 +1198,11 @@ clamped bias cases on both sides of the target.
    by `tests/player/image.ts`'s rule (`compareImages`) at the table's
    tolerances. `tests/bench/bitmap-draws.ts` is the pattern for random
    draws, every pixel compared.
-3. **Flash's traces in node:** several draw cases trace drawn pixels
-   (`draw-objects`, `draw-bitmaps`, `draw-erase`, `draw-scroll`,
-   `draw-root-blend`, `avm1-draw-erase`), so a new runner,
-   `tests/player/node.ts`, plays scripted cases in node with `cpuDrawer()`
-   and compares their traces with `references/<case>/trace.txt`. The
-   filters' `*-draw` cases trace only "drawn" and are checked by their
-   frames, in Chrome (2.); in node they wait for stage frames (phase 6).
+3. **Flash's traces and frames in node.** `tests/player/node.ts` plays
+   cases with `cpuDrawer()` and checks their traces and PNGs against
+   `references/<case>/`. The browser and node share `frameMismatch`
+   and the same tolerances. An unsupported frame must report the
+   missing command, and other captures of the same case still run.
 4. **Fuzzing:** a new `tests/fuzz/raster.ts` after `tests/fuzz/tessellate.ts`:
    random triangles, slivers, shared edges, huge and non-finite positions,
    against an independent point-in-triangle reference in TypeScript. Each
@@ -1512,9 +1560,14 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   a speedup that repeats. Done: section 4's numbers; `render.wasm`
   268,419 → 268,595 bytes (+176, gzip −9 +66).
 
-**Phase 6, optional:** stage frames in node (`execute` into a buffer), so
-that the PNG references can be compared in node and servers can make
-thumbnails; meshes (`MESH`) in perspective.
+**Phase 6, optional.** Node stage frames (`execute` and `takeFrame`)
+make thumbnails and check the PNG references. The initial comparison
+matched 433 of 473 captures. 31 needed planes, four needed meshes and
+three needed shaders. Two were `blend-fills-antialias`, a WebGL
+multisampling variant of `blend-fills`. The CPU grid matched the plain
+case and had 280 channels past 32, up to 76, on each of the variant's
+two frames. The runner checks those counts. Perspective meshes remain
+open.
 
 **Done**, and `cpu-raster` merged into `dev` by a pull request with a
 merge commit, when:
@@ -1711,8 +1764,9 @@ Decided on 2026-12-05:
     past 32,768 samples or 32,767 pixels on either axis and any set
     of outputs reaching 128 MiB together. The draw needs room for
     these textures in the raster instance. Drop JS references to
-    borrowed pixels and filtered outputs when the draw ends, including
-    on a refusal or exception. Idle release also covers filter memory
+    borrowed pixels and temporary outputs when the draw ends, including
+    on a refusal or exception. A stage image and the set of outputs kept
+    across stage frames each have a 128 MiB limit. Idle release also covers filter memory
     and shared buffers left after a lost raster instance.
 
     A texture id, generation and version identify the pixels only

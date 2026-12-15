@@ -64,8 +64,9 @@
 //!   reaches the samples that hold their count. A mask covers the samples
 //!   a fill of its triangles would, by the same top-left rule and the same
 //!   clipping, whatever its colours and its texture.
-//! - The resolve halves n times a side, each halving the mean of four
-//!   bytes rounded to nearest, a half up, as the GPU path's does.
+//! - Bitmap draws halve to a pixel, each halving the mean of four bytes
+//!   rounded to nearest, a half up, as the GPU path's does. A stage frame
+//!   rounds the mean of all its samples once, as the test page does.
 //!
 //! The clipping (Clip), the planes' setup and reading (Setup, Exact) and
 //! the texture's reading (Sampler) are translated from SwiftShader's
@@ -128,6 +129,8 @@ pub const EXACT: u32 = 1;
 /// rasterDraw's flag: a draw this instance draws alone, no thread sharing its bands, which are
 /// then taller (band_samples_alone).
 pub const ALONE: u32 = 2;
+/// A stage frame's samples averaged together, a single rounding per pixel.
+pub const AVERAGE: u32 = 4;
 
 /// The widest and tallest target in samples: a side of 8192 pixels at 4 samples.
 const max_side = 32768;
@@ -2188,21 +2191,25 @@ fn compositeLayer(lower: []u32, counts: []const u8, upper: []const u32, width: u
 
 const W8 = @Vector(8, u16);
 
-/// Four samples of each of two rows, halved to two pixels, a half up.
-inline fn halvePair(upper: U4, lower: U4) W8 {
+/// Two 2 by 2 blocks' channel sums, side by side.
+inline fn sumPair(upper: U4, lower: U4) W8 {
     const a: @Vector(16, u8) = @bitCast(upper);
     const b: @Vector(16, u8) = @bitCast(lower);
     const sums = @as(@Vector(16, u16), a) + @as(@Vector(16, u16), b);
     const even: W8 = @shuffle(u16, sums, undefined, [8]i32{ 0, 1, 2, 3, 8, 9, 10, 11 });
     const odd: W8 = @shuffle(u16, sums, undefined, [8]i32{ 4, 5, 6, 7, 12, 13, 14, 15 });
-    return (even + odd + @as(W8, @splat(2))) >> @as(@Vector(8, u4), @splat(2));
+    return even + odd;
+}
+
+/// Four samples of each of two rows, halved to two pixels, a half up.
+inline fn halvePair(upper: U4, lower: U4) W8 {
+    return (sumPair(upper, lower) + @as(W8, @splat(2))) >> @as(@Vector(8, u4), @splat(2));
 }
 
 /// Resolve 4 by 4 samples straight into each output pixel. A uniform
-/// pixel needs no arithmetic. For any other pixel round at both halvings,
-/// as halve does with a row of intermediate pixels. Each write lies
-/// behind the next block of samples, even on the first row.
-fn resolve4(samples: []u32, stride: usize, width: usize, rows: usize) void {
+/// pixel needs no arithmetic. Each write lies behind the next block of
+/// samples, even on the first row.
+fn resolve4(comptime average: bool, samples: []u32, stride: usize, width: usize, rows: usize) void {
     for (0..rows) |y| {
         const first = 4 * y * stride;
         const out = samples[y * width ..][0..width];
@@ -2216,10 +2223,12 @@ fn resolve4(samples: []u32, stride: usize, width: usize, rows: usize) void {
             if (@reduce(.And, different == @as(U4, @splat(0)))) {
                 out[x] = a[0];
             } else {
-                const sums = halvePair(a, b) + halvePair(c, d);
+                const sums = if (average) sumPair(a, b) + sumPair(c, d) else halvePair(a, b) + halvePair(c, d);
                 const left: @Vector(4, u16) = @shuffle(u16, sums, undefined, [4]i32{ 0, 1, 2, 3 });
                 const right: @Vector(4, u16) = @shuffle(u16, sums, undefined, [4]i32{ 4, 5, 6, 7 });
-                const mean: B4 = @intCast((left + right + @as(@Vector(4, u16), @splat(2))) >> @as(@Vector(4, u4), @splat(2)));
+                const bias: @Vector(4, u16) = @splat(if (average) 8 else 2);
+                const shift: @Vector(4, u4) = @splat(if (average) 4 else 2);
+                const mean: B4 = @intCast((left + right + bias) >> shift);
                 out[x] = @bitCast(mean);
             }
         }
@@ -2307,7 +2316,7 @@ const Drawing = struct {
         if (t.samples != 1 and t.samples != 2 and t.samples != 4) return error.InvalidParams;
         if (t.bits != 4 and t.bits != 8) return error.InvalidParams;
         if (t.width > max_side / t.samples or t.height > max_side / t.samples) return error.InvalidParams;
-        if (t.flags & ~EXACT != 0) return error.InvalidParams;
+        if (t.flags & ~(EXACT | AVERAGE) != 0) return error.InvalidParams;
 
         var triangles: usize = 0;
         var most: usize = 0;
@@ -2658,8 +2667,10 @@ const Drawing = struct {
 
         // The exact path keeps both passes as a check on the packed resolve.
         // On that path bring the rows together after all the halvings.
-        if (n == 4 and !exact_only) {
-            @call(.never_inline, resolve4, .{ samples, width, t.width, count });
+        if (n == 4 and t.flags & AVERAGE != 0) {
+            @call(.never_inline, resolve4, .{ true, samples, width, t.width, count });
+        } else if (n == 4 and !exact_only) {
+            @call(.never_inline, resolve4, .{ false, samples, width, t.width, count });
         } else {
             var side = n;
             while (side > 1) : (side /= 2) halve(samples, width, width * side / n, count * side);
@@ -3376,9 +3387,35 @@ test "the packed 4 by 4 resolve rounds twice and only skips uniform pixels" {
     var halves = samples;
     halve(&halves, stride, stride, 12);
     halve(&halves, stride, stride / 2, 6);
-    resolve4(&samples, stride, width, 3);
+    resolve4(false, &samples, stride, width, 3);
     try testing.expectEqual(@as(u32, 0x10203041), samples[17]);
     for (0..3) |y| try testing.expectEqualSlices(u32, halves[y * stride ..][0..width], samples[y * width ..][0..width]);
+}
+
+test "a stage pixel rounds the sum of all sixteen samples only once" {
+    const width = 17;
+    const stride = 4 * width;
+    var samples: [stride * 12]u32 = undefined;
+    var prng: std.Random.DefaultPrng = .init(755);
+    prng.random().bytes(std.mem.sliceAsBytes(&samples));
+    @memset(samples[0 .. 4 * stride], 0);
+    for (0..width) |n| {
+        for (0..n) |i| samples[(i / 4) * stride + n * 4 + i % 4] = 0xff804001;
+    }
+
+    const original = samples;
+    resolve4(true, &samples, stride, width, 3);
+    for (samples[0 .. 3 * width], 0..) |pixel, index| {
+        const first = (index / width) * 4 * stride + index % width * 4;
+        var sums: [4]u16 = @splat(8);
+        for (0..16) |i| {
+            const bytes: [4]u8 = @bitCast(original[first + i / 4 * stride + i % 4]);
+            for (&sums, bytes) |*sum, value| sum.* += value;
+        }
+
+        const bytes: [4]u8 = @bitCast(pixel);
+        for (sums, bytes) |sum, value| try testing.expectEqual(sum / 16, value);
+    }
 }
 
 test "empty bands before and after a fill keep the target's clear colour" {
@@ -4438,9 +4475,9 @@ test "a pop with no push, and layers nested past the most, are refused; a push n
 test "a layer begun with a texture holds a texel a block, in bands of any height" {
     // Four texels by three, premultiplied RGBA, red first.
     const texels = [_]u8{
-        255, 0,   0,   255, 0,  128, 0,  128, 0,  0,  0,  0,   10,  20,  30,  40,
-        1,   2,   3,   4,   50, 60,  70, 80,  90, 90, 90, 255, 200, 100, 50,  255,
-        0,   0,   255, 255, 7,  7,   7,  7,   0,  0,  0,  0,   255, 255, 255, 255,
+        255, 0, 0,   255, 0,  128, 0,  128, 0,  0,  0,  0,   10,  20,  30,  40,
+        1,   2, 3,   4,   50, 60,  70, 80,  90, 90, 90, 255, 200, 100, 50,  255,
+        0,   0, 255, 255, 7,  7,   7,  7,   0,  0,  0,  0,   255, 255, 255, 255,
     };
     const texture: Texture = .{ .texels = &texels, .width = 4, .height = 3 };
     for ([_]u32{ 1, 2, 4 }) |samples| {

@@ -13,7 +13,9 @@ import { createServer, type Server } from "node:net";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { playInNode } from "@swf2es/player-hosts/node-play";
+import { cpuDrawer } from "../../../packages/player/dist/cpu/index.js";
 import { flashAssembler, script } from "../../avm1-script.ts";
+import { decodePng } from "../../player/image.ts";
 import { compiler } from "../../player/scripts.ts";
 import * as w from "../../swf-writer.ts";
 
@@ -410,6 +412,81 @@ test("frames stepped by hand end at exactly the frames option", async () => {
   assert.equal(await player.step(5), 2);
   assert.equal(await player.exited, 0);
   assert.equal(player.frames, 2);
+});
+
+test("a node stage capture follows the SWF's frame rectangle and survives later frames", async () => {
+  const swf = w.swf({
+    width: 8,
+    height: 6,
+    x: -3,
+    y: 1,
+    frameCount: 2,
+    tags: [
+      w.backgroundColor(0x0000ff),
+      w.shape({
+        version: 3,
+        id: 1,
+        bounds: [0, 40, 0, 40],
+        fills: [0x80ff0000],
+        paths: [
+          {
+            fill1: 1,
+            commands: [{ move: [0, 0] }, { line: [40, 0] }, { line: [40, 40] }, { line: [0, 40] }],
+          },
+        ],
+      }),
+      w.place({ character: 1, depth: 1, matrix: { tx: -20, ty: 60 } }),
+      w.showFrame(),
+      w.place({ move: true, depth: 1, matrix: { tx: 20, ty: 60 } }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const drawer = cpuDrawer();
+  const play = playInNode(swf, { manual: true, drawer });
+  try {
+    await play.ready;
+    const player = play.player;
+    assert.ok(player);
+    const before = play.frames;
+    const first = drawer.render(player, { transparent: true });
+    assert.ok(first);
+    assert.deepEqual([first.width, first.height, first.pixels.length], [8, 6, 48]);
+    assert.equal(first.pixels[0], 0);
+    assert.equal(first.pixels[2 * 8 + 2], 0x80800000);
+    assert.equal(first.missingDeviceText, false);
+
+    const small = drawer.render(player, { scale: 0.5 });
+    assert.ok(small);
+    assert.deepEqual([small.width, small.height], [4, 3]);
+    assert.equal(small.pixels[0], 0xff0000ff);
+    assert.equal(small.pixels[5], 0xff80007f);
+    assert.equal(play.frames, before);
+    assert.equal(await play.step(), 1);
+    const next = drawer.render(player, { transparent: true });
+    assert.ok(next);
+    assert.equal(next.pixels[2 * 8 + 2], 0);
+    assert.equal(next.pixels[2 * 8 + 4], 0x80800000);
+    assert.equal(drawer.unsupported + drawer.refused, 0);
+
+    play.stop();
+    drawer.destroy();
+    // The PNG unpremultiplies the caller's pixels without changing them.
+    const png = first.png();
+    const fast = first.png({ fastCompression: true });
+    assert.notDeepEqual(fast, png);
+    assert.deepEqual(first.png({ fastCompression: false }), png);
+    const { data } = decodePng(png);
+    assert.deepEqual(decodePng(fast).data, data);
+    assert.deepEqual(decodePng(small.png({ fastCompression: true })), decodePng(small.png()));
+    assert.deepEqual([...data.slice(0, 4)], [0, 0, 0, 0]);
+    assert.deepEqual([...data.slice(72, 76)], [255, 0, 0, 128]);
+    assert.equal(first.pixels[18], 0x80800000);
+    assert.equal(first.pixels[20], 0);
+  } finally {
+    play.stop();
+    drawer.destroy();
+  }
 });
 
 test("an AVM1 SWF stepped by hand has what it loaded before its next frame", async () => {

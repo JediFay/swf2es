@@ -568,8 +568,8 @@ compose with the display list without copies.
 ### The CPU backend
 
 `CpuBackend` (`@swf2es/render/cpu`) executes the
-same commands on the CPU, for BitmapData's draws where there is no GPU or
-the script reads the result back. The [rasterizer design](cpu-raster.md)
+same commands on the CPU for stage frames in node and for BitmapData's
+draws where there is no GPU or the script reads the result back. The [rasterizer design](cpu-raster.md)
 gives the arithmetic, memory limits and measurements.
 Each draw is set up once in native's raster kernel (`RasterKernel`,
 `@swf2es/native/render`) and drawn a band of the target at a time, which
@@ -651,9 +651,8 @@ a planned draw, `trySnapshotArgb` returns null so the GPU can draw it.
 `snapshot` gives RGBA bytes as the interface says; `snapshotArgb`, which
 `Backend` has as optional and `RenderView.snapshot` takes where a backend
 has it, gives the kernel's premultiplied ARGB words, as BitmapData holds
-its pixels, with no swap there and back. It draws no stage frame (`execute` presents
-nothing), holds no texture a draw could be drawn into or read from, and is
-never lost or stale. Its texture limit
+its pixels, with no swap there and back. The backend is never lost or
+stale. Its texture limit
 is the kernel's 32768 samples a side unless its `textureLimit` option names
 a GPU's, as a view that draws on both passes, so that `drawAlone` takes the
 same samples whichever draws. It takes what the registries list as added
@@ -662,6 +661,31 @@ backend takes them), reading each geometry's arrays from its registry as
 it draws. The kernel's instance is made by a draw and kept till `release`
 (or a draw far smaller than a large one before). `tests/unit/render/cpu-backend.test.ts` draws
 scene lists built by hand through it.
+
+### Drawing a stage frame in node
+
+The same `cpuDrawer()` can [capture the stage](guide.md#save-a-stage-frame-in-node)
+with `drawer.render(player)`. This walks the stage at the SWF's origin,
+with its background, quality and focus highlight. The view renders at a
+grid of 1, 2 or 4 samples a side. For the final stage image the kernel
+averages all the samples with one rounding, as the test page does. A
+BitmapData draw or the input to a filter still rounds at each halving.
+The CPU stage keeps a multi-fill blend layer on repeated captures.
+Drawing it directly after the first frame would skip the layer's
+rounding and could change an unchanged image by a byte.
+
+`CpuBackend.execute` resolves that grid in bands. `takeFrame()` transfers
+the resulting ARGB array to the caller once. A failed frame, resize or
+release leaves no image to take. On an opaque stage the drawer sets the
+final alpha to 255 after any erase or alpha blends. The host can keep
+the frame or encode it as a PNG. A frame missing device text reports it.
+An unsupported command or a refusal gives the host `null`.
+
+A CPU stage keeps filtered pixels by the view's `Keeps` handles for
+`COMPOSITE`. A view that walks the same stage clears its dirty flags,
+so the previous view checks the last walker before reusing a frame,
+its spans or its filters. A failed draw discards the kept outputs.
+The WebGL view's companion still leaves that view's handles to WebGL.
 
 ### Drawing into a bitmap on the CPU
 

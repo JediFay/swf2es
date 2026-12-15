@@ -1,20 +1,21 @@
 // bench.ts --node: a scene played in node with the CPU drawer
 // (@swf2es/player/cpu), on each count of threads asked for in turn, runs
-// interleaved: the time of each BitmapData draw of a display object, of
+// interleaved: the time of each BitmapData draw or stage capture, of
 // each frame, what the threads cost to start and hold, and what a shared
 // draw posts to them (docs/cpu-raster.md, "Threads").
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
 import { Player, Scripting } from "@swf2es/player";
-import { cpuDrawer } from "@swf2es/player/cpu";
+import { type CpuDrawer, cpuDrawer } from "@swf2es/player/cpu";
 import { nodeRasterThreads } from "@swf2es/player-hosts/node";
+import { type NodePlayer, playInNode } from "@swf2es/player-hosts/node-play";
 import { RasterPool } from "../../packages/native/dist/render/raster-pool.js";
 import { libraryAbcs } from "./libraries.ts";
-import { scriptingOptions } from "./play.ts";
+import { scriptingOptions, unheardEvent } from "./play.ts";
 
 export interface NodeBenchOptions {
   frames: number;
@@ -25,6 +26,8 @@ export interface NodeBenchOptions {
   json: boolean;
   /** Whether to digest every draw's pixels, the warm-up's too. */
   digest: boolean;
+  /** Measure one stage capture a frame at this scale, or BitmapData draws when absent. */
+  stageScale?: number;
 }
 
 /** One configuration's run: its draws' and frames' times, and what it cost. */
@@ -93,32 +96,8 @@ async function collect(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
-async function runOnce(
-  swf: Uint8Array,
-  codegen: WebAssembly.Module,
-  threads: number,
-  options: NodeBenchOptions,
-): Promise<Run> {
-  await collect();
-  const before = process.memoryUsage().rss;
-  const trace: string[] = [];
-  const uncaught: unknown[] = [];
-  const collections = { asked: false };
-  const scripting: Scripting = new Scripting(await createCodegen(codegen), {
-    ...scriptingOptions(swf, trace, uncaught, () => scripting, undefined, false, collections),
-    realTime: null,
-  });
-  await scripting.loadLibraries(libraryAbcs());
-  const started = performance.now();
-  const drawer = cpuDrawer(threads ? { threads: nodeRasterThreads({ threads }) } : {});
-  const loaded = await drawer.startThreads();
-  const startup = performance.now() - started;
-  if (loaded !== threads) {
-    throw new Error(`${loaded} of ${threads} threads loaded`);
-  }
-
-  const draws: number[] = [];
-  const hash = options.digest ? createHash("sha256") : null;
+/** Time BitmapData's two paths independently of the optional stage benchmark. */
+function timeBitmaps(drawer: CpuDrawer, draws: number[], hash: Hash | null): void {
   const snapshot = drawer.snapshot.bind(drawer);
   drawer.snapshot = (...args) => {
     const start = performance.now();
@@ -146,58 +125,142 @@ async function runOnce(
     }
     return true;
   };
-  scripting.drawer = drawer;
-  const player = new Player(swf, scripting, null);
-  player.quality = "HIGH";
-  await player.start();
-  const frames: number[] = [];
-  let resident = 0;
-  let cpuBefore = process.cpuUsage();
-  for (let frame = 0; frame < options.warmup + options.frames; frame++) {
-    if (frame === options.warmup) {
-      draws.length = 0;
-      counts.posted = 0;
-      counts.posting = 0;
-      counts.textures = 0;
-      resident = process.memoryUsage().rss - before;
-      cpuBefore = process.cpuUsage();
-    }
-
-    const start = performance.now();
-    player.tick();
-    frames.push(performance.now() - start);
-    // The threads' messages, and their exits, heard between frames as a host's loop hears them.
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-
-  if (uncaught.length) {
-    throw uncaught[0];
-  }
-
-  const cpu = process.cpuUsage(cpuBefore);
-  const measured = Math.max(1, draws.length);
-  const run: Run = {
-    draws,
-    frames: frames.slice(options.warmup),
-    startup,
-    resident,
-    cpu: (cpu.user + cpu.system) / 1000 / options.frames,
-    posted: counts.posted / measured,
-    posting: counts.posting / measured,
-    textures: counts.textures / measured,
-    bands: drawer.threadBands,
-    digest: hash ? hash.digest("hex").slice(0, 16) : "",
-  };
-  player.destroy();
-  drawer.destroy();
-  return run;
 }
 
-/** `swf` played in node at each of `options.threads`, the results printed. */
-export async function benchNode(swf: Uint8Array, options: NodeBenchOptions): Promise<void> {
-  const codegen = await WebAssembly.compile(
-    readFileSync(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
-  );
+async function runOnce(
+  input: Uint8Array | string,
+  codegen: WebAssembly.Module | null,
+  threads: number,
+  options: NodeBenchOptions,
+): Promise<Run> {
+  await collect();
+  const before = process.memoryUsage().rss;
+  const uncaught: unknown[] = [];
+  const draws: number[] = [];
+  const frames: number[] = [];
+  const hash = options.digest ? createHash("sha256") : null;
+  let movie: NodePlayer | null = null;
+  let player: Player | null = null;
+  let resident = 0;
+  let cpuBefore = process.cpuUsage();
+  const started = performance.now();
+  const drawer = cpuDrawer(threads ? { threads: nodeRasterThreads({ threads }) } : {});
+  try {
+    const loaded = await drawer.startThreads();
+    const startup = performance.now() - started;
+    if (loaded !== threads) {
+      throw new Error(`${loaded} of ${threads} threads loaded`);
+    }
+
+    if (codegen && typeof input !== "string") {
+      const scripting: Scripting = new Scripting(await createCodegen(codegen), {
+        ...scriptingOptions(input, [], uncaught, () => scripting, undefined, false, {
+          asked: false,
+        }),
+        realTime: null,
+      });
+      await scripting.loadLibraries(libraryAbcs());
+      timeBitmaps(drawer, draws, hash);
+      scripting.drawer = drawer;
+      player = new Player(input, scripting, null);
+      player.quality = "HIGH";
+      await player.start();
+    } else {
+      movie = playInNode(input, {
+        drawer,
+        manual: true,
+        trace: null,
+        socket: null,
+        onUncaught: (error) => {
+          if (!movie?.scripting || !unheardEvent(movie.scripting.rt, error)) {
+            uncaught.push(error);
+          }
+        },
+      });
+      await movie.ready;
+    }
+
+    const stage = { scale: options.stageScale };
+    for (let frame = 0; frame < options.warmup + options.frames; frame++) {
+      if (frame === options.warmup) {
+        draws.length = 0;
+        counts.posted = 0;
+        counts.posting = 0;
+        counts.textures = 0;
+        resident = process.memoryUsage().rss - before;
+        cpuBefore = process.cpuUsage();
+      }
+
+      const start = performance.now();
+      if (movie) {
+        if (!(await movie.step()) || !movie.player || movie.player.destroyed) {
+          throw new Error(`The SWF stopped after ${movie.frames} frames`);
+        }
+
+        const refused = drawer.refused;
+        const ready = performance.now();
+        const image = drawer.render(movie.player, stage);
+        const end = performance.now();
+        if (!image || image.missingDeviceText) {
+          const reason = image
+            ? "missing device text"
+            : drawer.refused !== refused
+              ? "raster limit exceeded"
+              : "unsupported command";
+          throw new Error(`Incomplete CPU stage at frame ${movie.frames}: ${reason}`);
+        }
+
+        draws.push(end - ready);
+        frames.push(end - start);
+        hash?.update(image.pixels);
+      } else {
+        player?.tick();
+        frames.push(performance.now() - start);
+        // A manual Node player already yields to the threads in step().
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    }
+
+    if (uncaught.length) {
+      throw uncaught[0];
+    }
+
+    const cpu = process.cpuUsage(cpuBefore);
+    const measured = Math.max(1, draws.length);
+    return {
+      draws,
+      frames: frames.slice(options.warmup),
+      startup,
+      resident,
+      cpu: (cpu.user + cpu.system) / 1000 / options.frames,
+      posted: counts.posted / measured,
+      posting: counts.posting / measured,
+      textures: counts.textures / measured,
+      bands: drawer.threadBands,
+      digest: hash ? hash.digest("hex").slice(0, 16) : "",
+    };
+  } finally {
+    movie?.stop();
+    player?.destroy();
+    drawer.destroy();
+  }
+}
+
+/** Play at each of `options.threads`, printing the interleaved results. */
+export async function benchNode(
+  swf: Uint8Array | string,
+  options: NodeBenchOptions,
+): Promise<void> {
+  if (typeof swf === "string" && options.stageScale === undefined) {
+    throw new Error("A movie file needs a stage scale");
+  }
+
+  const codegen =
+    options.stageScale === undefined
+      ? await WebAssembly.compile(
+          readFileSync(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
+        )
+      : null;
   const runs = new Map<number, Run[]>(options.threads.map((t) => [t, []]));
   for (let r = 0; r < options.runs; r++) {
     // Interleaved, every other run backwards, so that a machine's drift reaches each alike.
@@ -248,8 +311,9 @@ export async function benchNode(swf: Uint8Array, options: NodeBenchOptions): Pro
     return;
   }
 
+  const what = options.stageScale === undefined ? "draw" : "stage";
   console.log(
-    "threads  draw ms (p90)    per run           frame ms  CPU ms  speedup  start ms  resident MB  a thread MB  posted KB  post ms  textures KB",
+    `threads  ${what} ms (p90)    per run           frame ms  CPU ms  speedup  start ms  resident MB  a thread MB  posted KB  post ms  textures KB`,
   );
   for (const row of rows) {
     console.log(
