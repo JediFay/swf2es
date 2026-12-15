@@ -221,8 +221,11 @@ give the size and readback sweeps, the node run and the mixed workloads.
 For a recurring object, three CPU draws of at least 2 ms at similar sample
 counts earn two trials on WebGL. Each trial draws the requested frame once.
 Two consecutive WebGL draws must each take less than 80% of the fastest
-CPU draw to select WebGL for the next 96 eligible draws. The choice then
-samples the CPU again. Snapshot times include the synchronous readback.
+CPU draw to select WebGL. Either decision holds for 96 comparable,
+eligible draws. A CPU draw under 2 ms breaks the streak leading up to
+a trial but keeps a settled decision. A refused CPU snapshot clears its
+trial, since the fallback includes the failed CPU attempt. Snapshot
+times include the synchronous readback.
 The first snapshot can include shader compilation, so if only the second
 meets the target, one more snapshot decides the trial. For a plain
 draw, a trial includes submission and the next read of that version, through
