@@ -1894,8 +1894,10 @@ function words(textured = false): void {
     }
   }
 
-  const fills = textured ? 1 : random() < 0.8 ? below(4) : word();
-  if (textured || random() < 0.9) {
+  // A single fill tests its random fields without another fill rejecting
+  // the entire draw. Keep the empty, multiple and out-of-range counts too.
+  const fills = textured ? 1 : random() < 0.9 ? [0, 1, 1, 1, 2, 3][below(6)] : word();
+  if (textured || random() < 0.95) {
     const params = 18;
     memory[base] = 1 + below(40);
     memory[base + 1] = 1 + below(40);
@@ -1985,9 +1987,10 @@ function words(textured = false): void {
   const answer = module.rasterDraw(textured || random() < 0.95 ? input : address());
   if (textured) {
     assert.equal(answer, 2, "a textured triangle of random depths and UVs");
+  } else {
+    stats.words++;
   }
 
-  stats.words++;
   if (answer !== 2) {
     assert.ok(answer === 0 || answer === 1, `rasterDraw answered ${answer}`);
     assert.equal(module.rasterBand(), 0, "a band of a draw refused");
@@ -2027,7 +2030,9 @@ function words(textured = false): void {
     assert.equal(module.rasterBand(), 0, "a band past the last");
   }
 
-  stats.taken++;
+  if (!textured) {
+    stats.taken++;
+  }
 }
 
 refusals();
