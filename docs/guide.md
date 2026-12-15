@@ -61,7 +61,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.57"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.58"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -79,7 +79,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.57";
+import { configure } from "https://unpkg.com/swf2es@0.1.58";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -108,7 +108,7 @@ For a page with Flash `<object>` or `<embed>` tags, use this in
 `player.js` instead of creating a player yourself:
 
 ```js title="player.js"
-import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.57";
+import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.58";
 
 configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
 
@@ -126,7 +126,7 @@ plug-in detection and other options.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.57`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.58`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -205,7 +205,7 @@ first player loads:
 
 The packages are ES modules, so serve them with a bundler or an import map
 for `@swf2es/*` (`tests/player/serve.ts` has one), the renderer's
-`@swf2es/player/scene`, `@swf2es/render/webgl`, `@swf2es/render/ramps`
+`@swf2es/player/scene`, `@swf2es/render/cpu`, `@swf2es/render/webgl`, `@swf2es/render/ramps`
 and `@swf2es/context3d/device` among them.
 
 ### Compiled module cache
@@ -355,6 +355,26 @@ The default is `"stage"`. Display resolution uses more GPU memory and
 drawing work; scales are capped at 4× and the default total budget is
 256 MiB. See [bitmap rendering details](architecture/bitmaps.md#bitmaps-at-the-displays-resolution)
 for eligibility, replay and lifetime limits.
+
+### Drawing into bitmaps
+
+A SWF that calls `BitmapData.draw` on a display object and then reads
+the pixels can spend much of its time waiting for WebGL. By default the
+player can draw on the CPU when it sees this pattern. To force WebGL for
+bitmap draws, set `drawer` before the first load.
+
+```js
+configure({ drawer: "gpu" });
+```
+
+In automatic mode the web player waits for the CPU module before starting playback.
+It uses WebGL if the module fails to load, if a draw needs a feature
+only WebGL provides, or if the draw is too large for the time saved on
+readback. The stage always uses WebGL. A SWF that mainly displays its
+bitmaps can run faster with `"gpu"`. The two paths can
+differ at edges on hardware GPUs. Even with software WebGL, filters
+can amplify rounding differences in nearly transparent pixels. See the
+[readback measurements](benchmarks.md#bitmap-draws-followed-by-a-read).
 
 ### Loading and lifecycle
 
@@ -512,7 +532,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.57/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.58/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -602,6 +622,7 @@ interface Configuration {
   unmutePrompt?: boolean;
   performanceMeter?: boolean;
   bitmapResolution?: "stage" | "display";
+  drawer?: "gpu" | "auto";
   build?: string;
   fullScreen?: WindowFullScreen | null;
   air?: {
@@ -682,10 +703,10 @@ the page's scripts (`crossorigin` lets it load on a cross-origin isolated
 page whose policy is `require-corp`, too):
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.57/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.58/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.57";
+  import { watchFlash } from "https://unpkg.com/swf2es@0.1.58";
 
   watchFlash();
 </script>
@@ -794,8 +815,8 @@ To draw the player, see `RenderView` (`@swf2es/player/scene`,
 
 `playInNode` (`@swf2es/player-hosts/node-play`) plays a SWF in node as a
 standalone player would: its scripts, timeline, timers, loads, sockets
-and Workers, frames played in real time at the SWF's frame rate, and
-nothing drawn.
+and Workers, frames played in real time at the SWF's frame rate,
+with no stage to display.
 
 ```ts
 import { playInNode } from "@swf2es/player-hosts/node-play";
@@ -928,9 +949,45 @@ for (let frame = 2; frame <= 10; frame++) {
 player.destroy();
 ```
 
-Without a renderer, nothing is drawn, and `BitmapData.draw` of a display
-object is not supported. The display list, scripts, timers, loads and
-sockets all run.
+### Drawing into bitmaps in node
+
+Use `cpuDrawer()` for a SWF that calls `BitmapData.draw` on display
+objects. It draws into the SWF's bitmaps without a browser or GPU.
+There is no stage image. Pass the drawer at startup so the first frame
+and the document class can use it.
+
+```ts
+import { cpuDrawer } from "@swf2es/player/cpu";
+import { playInNode } from "@swf2es/player-hosts/node-play";
+
+const drawer = cpuDrawer();
+try {
+  const play = playInNode("movie.swf", { drawer, frames: 60 });
+  await play.ready;
+  await play.exited;
+  console.log(drawer.unsupported, drawer.refused);
+} finally {
+  drawer.destroy();
+}
+```
+
+With a `Player` of your own, set `scripting.drawer` for ActionScript 3
+and `player.avm1.drawer` for AVM1 before calling `player.start()`.
+One drawer can serve both.
+
+The drawer handles shapes, bitmaps, gradients, embedded fonts including
+advanced text, masks, blend layers and filters. Device text needs a
+canvas and is left out in node. A draw that needs a mesh or shader the
+CPU cannot run gives a transparent image. Both count in `unsupported`.
+A draw beyond the rasterizer's size or memory limits counts in
+`refused`.
+
+For large bitmaps you can pass
+`cpuDrawer({ threads: nodeRasterThreads() })`, importing
+`nodeRasterThreads` from `@swf2es/player-hosts/node`. It divides the
+image into bands and starts up to three additional threads on demand.
+The default uses the calling thread alone. Call `drawer.destroy()`
+when finished to release its memory and threads.
 
 ## Declarations of a SWF's classes
 

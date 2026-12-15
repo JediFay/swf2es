@@ -3,6 +3,7 @@
 // makes its pixels only when used, and its reads of words, bounds and a
 // texture's bytes.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -11,13 +12,18 @@ import {
   BitmapStore,
   noticesRead,
   premultiply,
+  readColor,
   unmultiply,
 } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawBitmap } from "../../../../packages/player/dist/bitmap/composite.js";
 import {
   colorBounds,
   colorTransform,
+  comparePixels,
   floodFill,
+  histogram,
+  hitPixels,
+  hitPoint,
   merge,
   scroll,
   threshold,
@@ -47,6 +53,11 @@ test("every alpha and channel premultiplies as the division does, and divides ba
         ((a << 24) | (f(c) << 16) | (f(255 - c) << 8) | f(c ^ 0x5a)) >>> 0;
       assert.equal(premultiply(argb), of(scaled), argb.toString(16));
       assert.equal(unmultiply(argb), of(divided), argb.toString(16));
+      assert.equal(
+        readColor(argb),
+        of((v) => (v * k + 127) >> 8),
+        argb.toString(16),
+      );
     }
   }
 });
@@ -101,6 +112,27 @@ test("a store tells its Bitmaps of its first change till a render or a draw read
 
   store.dispose();
   assert.equal(told, 3);
+});
+
+test("pixelDissolve fills with premultiplied colour and copies stored alpha into opaque stores", async () => {
+  const { pixelDissolve } = await import("../../../../packages/player/dist/bitmap/ops.js");
+  const rect = { x: 0, y: 0, width: 3, height: 3 };
+  const rgba = new BitmapStore(3, 3, true, 0x80123456);
+  const opaque = new BitmapStore(4, 4, false, 0);
+  pixelDissolve(opaque, rgba, rect, 1, 1, 7, 8, 0);
+  assert.equal(opaque.getPixel32(1, 1), 0x80091a2b);
+  assert.equal(opaque.drawable[5], 0xff091a2b);
+
+  const copy = new BitmapStore(4, 4, false, 0);
+  pixelDissolve(copy, opaque, rect, 0, 0, 7, 8, 0);
+  assert.equal(copy.getPixel32(1, 1), 0x80091a2b);
+  assert.equal(copy.drawable[5], 0xff091a2b);
+  pixelDissolve(rgba, opaque, rect, 0, 0, 7, 8, 0);
+  assert.equal(rgba.getPixel32(1, 1), 0xff091a2b);
+
+  pixelDissolve(opaque, opaque, rect, 1, 1, 7, 8, 0x80123456);
+  assert.equal(opaque.getPixel32(0, 0), 0xff091a2b);
+  assert.equal(opaque.getPixel32(3, 3), 0x80091a2b);
 });
 
 test("pixelDissolve visits pixels in Flash's order and returns its seeds", async () => {
@@ -574,10 +606,10 @@ test("a draw that covers no pixel leaves a store the GPU drew last where it is",
   assert.equal(reads, 1);
 });
 
-test("a drawn bitmap covers each pixel by the samples of its 16 inside it, whatever the matrix", () => {
-  // An opaque white source drawn into a clear store leaves each pixel's alpha
-  // at its coverage, which the row passes take as whole without sampling
-  // where the matrix says all 16 lie inside: here counted sample by sample.
+test("alpha coverage of 64 projected bitmaps matches AIR at every pixel", () => {
+  // A white source over clear exposes the coverage of the projected
+  // outline. adl ran the same 64 matrices and source sizes at high quality.
+  const hash = createHash("sha256");
   let seed = 7;
   const random = () => {
     seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
@@ -612,33 +644,37 @@ test("a drawn bitmap covers each pixel by the samples of its 16 inside it, whate
     const store = new BitmapStore(48, 48, true, 0);
     drawBitmap(store, source, m, null, "normal", null, false, true);
 
-    // drawBitmap's own rule: the translation snapped down to quarter pixels.
-    const tx = Math.floor(m.tx * 4) / 4;
-    const ty = Math.floor(m.ty * 4) / 4;
-    const det = m.a * m.d - m.b * m.c;
-    const ia = m.d / det;
-    const ib = -m.b / det;
-    const ic = -m.c / det;
-    const id = m.a / det;
-    const itx = -(ia * tx + ic * ty);
-    const ity = -(ib * tx + id * ty);
-    for (let y = 0; y < store.height; y++) {
-      for (let x = 0; x < store.width; x++) {
-        let hits = 0;
-        for (let k = 0; k < 16; k++) {
-          const px = x + ((k & 3) + 0.5) / 4;
-          const py = y + ((k >> 2) + 0.5) / 4;
-          const sx = ia * px + ic * py + itx;
-          const sy = ib * px + id * py + ity;
-          if (sx >= 0 && sy >= 0 && sx < source.width && sy < source.height) {
-            hits++;
-          }
-        }
+    const expected = new BitmapStore(48, 48, true, 0);
+    referenceDraw(expected, source, m, null, "normal", null, false, true);
+    assert.deepEqual(store.pixels, expected.pixels, JSON.stringify(m));
+    hash.update(Uint8Array.from(store.pixels, (p) => p >>> 24));
+  }
 
-        const alpha = store.pixels[y * store.width + x] >>> 24;
-        assert.equal(alpha, Math.round((255 * hits) / 16), `${JSON.stringify(m)} at ${x}, ${y}`);
-      }
-    }
+  assert.equal(
+    hash.digest("hex"),
+    "2d97f2d58d8b3ced180e07732050b70ac710da144f23a828d65d5fd29312dd6b",
+  );
+});
+
+test("draw rounds blend channels as AIR does for two translucent colours and exact high ties", () => {
+  // Read the stored bytes in adl by copying them to an opaque bitmap
+  // with threshold and copySource. The last two pairs are exact ties.
+  const source = storeOf(3, 1, true, [0x361a3333, 0xffff0000, 0xffffffff]);
+  const matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  const targets: Record<string, number[]> = {
+    multiply: [0x81103878, 0xff330000, 0xffffffff],
+    screen: [0x811a477b, 0xffffbb11, 0xffffffff],
+    lighten: [0x811a4679, 0xffffbb11, 0xffffffff],
+    darken: [0x81103879, 0xff330000, 0xffffffff],
+    difference: [0x811a4166, 0xffccbb11, 0xff000000],
+    invert: [0x81364469, 0xffcc44ee, 0xff000000],
+    overlay: [0x81103d7a, 0xff667600, 0xfffefefe],
+    hardlight: [0x8110467a, 0xfffe0000, 0xfffefefe],
+  };
+  for (const [mode, expected] of Object.entries(targets)) {
+    const dest = storeOf(3, 1, true, [0x6000195a, 0xff33bb11, 0xffffffff]);
+    drawBitmap(dest, source, matrix, null, mode, null, false);
+    assert.deepEqual([...dest.pixels], expected, mode);
   }
 });
 
@@ -654,7 +690,19 @@ test("a draw by rows puts what a draw a pixel at a time puts, into itself and at
     const c = () => Math.round((below(256) * a) / 255);
     return ((a << 24) | (c() << 16) | (c() << 8) | c()) >>> 0;
   };
-  const modes = ["normal", "multiply", "screen", "add", "subtract", "invert", "hardlight"];
+  const modes = [
+    "normal",
+    "multiply",
+    "screen",
+    "lighten",
+    "darken",
+    "difference",
+    "add",
+    "subtract",
+    "invert",
+    "overlay",
+    "hardlight",
+  ];
 
   for (let i = 0; i < 400; i++) {
     const width = 1 + below(14);
@@ -709,9 +757,127 @@ test("a draw by rows puts what a draw a pixel at a time puts, into itself and at
   }
 });
 
-test("copyPixels without an alpha bitmap writes what it writes with one of alpha 255 everywhere", () => {
-  // The alpha bitmap takes the general per-pixel path in Flash's order; without one a copy
-  // that only moves pixels goes a row at a time, and a merge by a loop of its own.
+test("copyPixels through the tile's own alpha agrees with a separate identical mask", () => {
+  const tile = new BitmapStore(16, 16, true, 0);
+  for (let i = 0; i < 256; i++) {
+    tile.setPixel32(i % 16, i >> 4, (i << 24) | 0xc07b53);
+  }
+  const whole = { x: 0, y: 0, width: 16, height: 16 };
+  const version = tile.version;
+  const shared = tile.clone();
+  const expectedShared = tile.clone();
+  expectedShared.copyPixels(tile, whole, 0, 0, true, tile.clone());
+  shared.copyPixels(tile, whole, 0, 0, true, tile);
+  assert.deepEqual(shared.readable, expectedShared.readable);
+  assert.equal(tile.version, version);
+  assert.equal(tile.getPixel32(0, 8) >>> 24, 128);
+
+  for (const transparent of [true, false]) {
+    for (const [dx, dy, ax, ay] of [
+      [2, 1, 0, 0],
+      [-1, 2, 0, 0],
+      [1, 1, 1, -2],
+    ]) {
+      const actual = new BitmapStore(19, 18, transparent, 0x918baa03);
+      const expected = actual.clone();
+      expected.copyPixels(tile, whole, dx, dy, true, tile.clone(), ax, ay);
+      actual.copyPixels(tile, whole, dx, dy, true, tile, ax, ay);
+      assert.deepEqual(actual.readable, expected.readable);
+      assert.equal(actual.version, expected.version);
+    }
+  }
+});
+
+test("copyPixels reads a shared mask before each row and sees earlier writes to it", () => {
+  // adl, moving right and left across the mask, then down and across it.
+  const cases: [number, number, number, number, number, number, number, number, number[]][] = [
+    [2, 0, 1, 0, 0, 0, 3, 1, [1, 3, 7]],
+    [0, 0, 1, 0, 2, 0, 3, 1, [1, 3, 7]],
+    [0, 0, 0, 1, 0, 0, 1, 3, [0, 0, 0]],
+    // Only the mask overlaps the destination, above it or below it.
+    [0, 0, 1, 1, 1, 0, 1, 2, [0, 0]],
+    [0, 0, 1, 1, 1, 2, 1, 2, [5, 55]],
+    [0, 0, 0, 2, 0, 1, 1, 2, [2, 0]],
+    [0, 0, 1, 1, 0, 0, 3, 3, [0, 1, 4, 19, 0, 0, 66, 10, 0]],
+    [0, 0, 1, 1, 2, 1, 3, 3, [3, 9, 15, 42, 53, 65, 108, 125, 143]],
+    [1, 0, 0, 1, 1, 0, 3, 3, [1, 4, 8, 0, 0, 43, 0, 7, 107]],
+  ];
+  for (const [x, y, dx, dy, ax, ay, width, height, expected] of cases) {
+    const b = new BitmapStore(5, 4, true, 0);
+    for (let i = 0; i < 20; i++) {
+      b.setPixel32(i % 5, Math.floor(i / 5), (10 + i * 12) << 24);
+    }
+
+    b.copyPixels(b, { x, y, width, height }, dx, dy, false, b, ax, ay);
+    assert.deepEqual(
+      b.getVector({ x: dx, y: dy, width, height }).map((p) => p >>> 24),
+      expected,
+    );
+  }
+});
+
+test("a shared mask sees the rows written so far and the source keeps its original pixels", () => {
+  for (const dy of [1, 5, 257, 315, 500]) {
+    const width = 257;
+    const height = 524;
+    const b = new BitmapStore(width, height + dy, true, 0);
+    const p = b.pixels;
+    for (let i = 0; i < p.length; i++) {
+      p[i] = (120 + (i % 135)) << 24;
+    }
+
+    const initial = p.slice();
+    const expected = p.slice();
+    for (let i = 0; i < height * width; i++) {
+      const alpha = ((initial[i] >>> 24) * (expected[i] >>> 24)) >> 8;
+      expected[i + dy * width] = alpha << 24;
+    }
+
+    b.copyPixels(b, { x: 0, y: 0, width, height }, 0, dy, false, b, 0, 0);
+    assert.ok(
+      p.every((value, i) => value === expected[i]),
+      String(dy),
+    );
+  }
+});
+
+test("copyPixels between opaque bitmaps preserves stored alpha unless a mask selects blending", () => {
+  for (const [w, h] of [
+    [1, 1],
+    [65, 65],
+  ]) {
+    const rect = { x: 0, y: 0, width: w, height: h };
+    const opaque = new BitmapStore(w, h, false, 0);
+    const clear = new BitmapStore(w, h, true, 0);
+    threshold(opaque, clear, rect, 0, 0, "==", 0, 0x80123456, 0, false);
+    const mask = new BitmapStore(w, h, true, 0x80000000);
+    for (const merge of [false, true]) {
+      const dst = new BitmapStore(w, h, false, 0);
+      dst.copyPixels(opaque, rect, 0, 0, merge);
+      assert.ok(dst.pixels.every((p) => p === 0x80091a2b));
+      assert.ok(dst.drawable.every((p) => p === 0xff091a2b));
+      const clone = dst.clone();
+      assert.equal(clone.getPixel32(0, 0), 0x80091a2b);
+      assert.equal(clone.drawable[0], 0xff091a2b);
+      const tiny = new BitmapStore(1, 1, false, 0);
+      threshold(tiny, clear, rect, 0, 0, "==", 0, 0, 0, false);
+      dst.fillRect(rect, 0);
+      dst.copyPixels(clone, rect, 0, 0, merge, tiny, 1, 1);
+      assert.ok(dst.pixels.every((p) => p === 0x80091a2b));
+      threshold(dst, clear, rect, 0, 0, "==", 0, 0x7fabcdef, 0, false);
+      dst.copyPixels(opaque, rect, 0, 0, merge, mask);
+      assert.ok(dst.pixels.every((p) => p === 0xbe2e4050));
+      const src = new BitmapStore(w, h, true, 0x80123456);
+      threshold(dst, clear, rect, 0, 0, "==", 0, 0x7fabcdef, 0, false);
+      dst.copyPixels(src, rect, 0, 0, merge);
+      assert.ok(dst.pixels.every((p) => p === 0xbf334d66));
+    }
+  }
+});
+
+test("copyPixels with an all-opaque mask gives the same visible pixels as without one", () => {
+  // An opaque mask scales nothing. Compare the masked and plain copies
+  // in the short loops, the native paths and Flash's in-place order.
   let seed = 3;
   const next = () => {
     seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
@@ -761,9 +927,12 @@ test("copyPixels without an alpha bitmap writes what it writes with one of alpha
               fast.dest.copyPixels(fast.from, rect, 1 + dx, 2 + dy, mergeAlpha);
               const general = make();
               general.dest.copyPixels(general.from, rect, 1 + dx, 2 + dy, mergeAlpha, full, 0, 0);
+              // Only an unmasked copy between opaque stores carries
+              // the source's lowered alpha. Both draw that pixel opaque.
+              const raw = fast.from.holdsAlpha && !fast.dest.transparent;
               assert.deepEqual(
-                Array.from(fast.dest.pixels),
-                Array.from(general.dest.pixels),
+                Array.from(raw ? fast.dest.drawable : fast.dest.pixels),
+                Array.from(raw ? general.dest.drawable : general.dest.pixels),
                 JSON.stringify({ w, h, into, source, mergeAlpha, dx, dy }),
               );
             }
@@ -797,7 +966,7 @@ function randomStore(next: () => number, w: number, h: number, transparent: bool
   return store;
 }
 
-test("a store made of one colour makes its pixels only as they are first read or written", () => {
+test("a store of one colour makes its array only when it needs individual pixels", () => {
   for (const [transparent, fill, pixel] of [
     [true, 0x80402010, 0x80201008],
     [true, 0, 0],
@@ -815,8 +984,10 @@ test("a store made of one colour makes its pixels only as they are first read or
     const value = transparent ? unmultiply(pixel) : pixel;
     assert.equal(store.getPixel32(2, 1), value, label);
     assert.equal(store.getPixel(0, 0), value & 0xffffff, label);
-    assert.equal(store.solidPixel, null, label);
+    assert.equal(store.solidPixel, pixel, label);
+    assert.equal(store.lastRead, store.version, label);
     assert.deepEqual(store.pixels, all(pixel), label);
+    assert.equal(store.solidPixel, null, label);
 
     // Written.
     store = fresh();
@@ -884,6 +1055,321 @@ test("a store made of one colour makes its pixels only as they are first read or
   }
 });
 
+test("clones share private pixels only until a write or the first public view", () => {
+  const box = { x: 0, y: 0, width: 3, height: 2 };
+  const words = [1, 2, 3, 4, 5, 6].map((n) => 0xff000000 + n);
+  // A public getter would itself detach the clone.
+  const backing = (b: BitmapStore) => Reflect.get(b, "cpu") as Uint32Array;
+  for (const original of [false, true]) {
+    for (const view of ["readable", "texels", "pixels"] as const) {
+      const first = new BitmapStore(3, 2, true, 0);
+      first.setVector(box, words);
+      const second = first.clone();
+      const last = second.clone();
+      const a = original ? first : second;
+      const b = original ? second : first;
+      const initial = backing(first);
+      assert.equal(a.getPixel32(1, 0), words[1]);
+      assert.deepEqual(b.getVector(box), words);
+      assert.equal(backing(second), initial);
+      assert.equal(backing(last), initial);
+
+      const held = a[view].subarray(1, 3);
+      assert.notEqual(backing(a), initial);
+      const next = a.clone();
+      a.setPixel32(1, 0, 0xff654321);
+      assert.equal(held[0], 0xff654321);
+      a.fillRect(box, 0xffabcdef);
+      assert.deepEqual(held, Uint32Array.of(0xffabcdef, 0xffabcdef));
+      held[1] = 0xff002244;
+      assert.deepEqual(next.getVector(box), words);
+
+      b.setPixel32(0, 0, 0xff223344);
+      assert.notEqual(backing(b), initial);
+      assert.equal(backing(last), initial);
+      assert.deepEqual(last.getVector(box), words);
+      last.dispose();
+      assert.equal(b.getPixel32(0, 0), 0xff223344);
+      assert.equal(a.getPixel32(2, 0), 0xff002244);
+    }
+  }
+});
+
+test("a write to a clone retains neither another clone's pixels nor an input view", () => {
+  const box = { x: 0, y: 0, width: 2, height: 2 };
+  const first = new BitmapStore(2, 2, false, 0);
+  first.setWords(box, Uint8Array.of(255, 1, 2, 3, 255, 4, 5, 6), 0, 2, false);
+  const a = first.clone();
+  const b = a.clone();
+  first.fillRect(box, 0xff765432);
+  a.setWords(box, Uint8Array.of(255, 9, 8, 7), 0, 1, false);
+  const c = b.clone();
+  b.setVector(box, [0xff040506, 0xff112233]);
+  assert.equal(first.solidPixel, 0xff765432);
+  assert.equal(a.getPixel32(0, 0), 0xff090807);
+  assert.equal(b.getPixel32(0, 0), 0xff040506);
+  assert.deepEqual(c.getVector(box), [0xff010203, 0xff040506, 0xff000000, 0xff000000]);
+
+  const library = Uint32Array.of(0xff010203, 0xff040506, 0xff000000, 0xff000000);
+  for (const assigned of [false, true]) {
+    const source = new BitmapStore(2, 2, false, 0, assigned ? undefined : library);
+    if (assigned) {
+      source.pixels = library;
+    }
+
+    const clone = source.clone();
+    const previous = library[0];
+    library[0] = 0xff123456;
+    assert.equal(clone.getPixel32(0, 0), previous);
+    library[0] = previous;
+    assert.equal(source.readable, library);
+  }
+});
+
+test("a clone made from an input getter takes a snapshot between writes", () => {
+  const store = new BitmapStore(3, 1, false, 0);
+  const box = { x: 0, y: 0, width: 3, height: 1 };
+  const snapshots: BitmapStore[] = [];
+  store.setVector(box, {
+    length: 3,
+    0: 0xff102030,
+    get 1() {
+      snapshots.push(store.clone());
+      store.fillRect(box, 0xffabcdef);
+      return 0xff112233;
+    },
+    2: 0xff445566,
+  });
+  assert.deepEqual(snapshots[0].getVector(box), [0xff102030, 0xff000000, 0xff000000]);
+  assert.deepEqual(store.getVector(box), [0xffabcdef, 0xff112233, 0xff445566]);
+
+  assert.throws(
+    () =>
+      store.setVector(box, {
+        length: 1,
+        get 0(): number {
+          throw Error("value");
+        },
+      }),
+    /value/,
+  );
+  store.fillRect(box, 0xff444444);
+  assert.equal(store.solidPixel, 0xff444444);
+});
+
+test("a GPU fill detaches from a clone before it publishes a view", () => {
+  const box = { x: 0, y: 0, width: 3, height: 2 };
+  for (const key of ["readable", "texels"] as const) {
+    const source = new BitmapStore(3, 2, true, 0xff112233);
+    source.setPixel32(1, 0, 0xff445566);
+    const clone = source.clone();
+    const copy = {
+      version: -1,
+      read: () => assert.fail("read back a full GPU fill"),
+      copy: () => false,
+      fill: () => true,
+      destroy: () => {},
+    };
+    source.drawnOnGpu(copy);
+    source.fillRect(box, 0xff123456);
+    const view = source[key].subarray(0, 2);
+    assert.deepEqual(view, Uint32Array.of(0xff123456, 0xff123456));
+    source.fillRect(box, 0xffabcdef);
+    assert.deepEqual(view, Uint32Array.of(0xffabcdef, 0xffabcdef));
+    assert.equal(clone.getPixel32(1, 0), 0xff445566);
+  }
+});
+
+test("only private buffers can be reused after disposal, always fully overwritten", () => {
+  const size = 257;
+  const backing = (b: BitmapStore) => Reflect.get(b, "cpu") as Uint32Array;
+  const create = (color = 0) => {
+    const b = new BitmapStore(size, size, true, color);
+    b.setPixel32(2, 0, 0xffccbbaa);
+    return b;
+  };
+
+  const a = create(0xff001122);
+  const bytes = backing(a);
+  a.dispose();
+  const b = create();
+  assert.equal(backing(b), bytes);
+  assert.equal(b.getPixel32(0, 0), 0);
+  assert.equal(b.getPixel32(256, 256), 0);
+  b.dispose();
+  const c = create(0xff654321);
+  assert.equal(backing(c), bytes);
+  assert.equal(c.getPixel32(256, 256), 0xff654321);
+  const clone = c.clone();
+  c.dispose();
+  const d = create(0xff123456);
+  assert.notEqual(backing(d), bytes);
+  assert.equal(clone.getPixel32(256, 256), 0xff654321);
+
+  for (const key of ["readable", "pixels", "texels"] as const) {
+    const store = create(0xff123456);
+    const held = store[key].subarray(53, 59);
+    store.dispose();
+    const next = create(0xffabcdef);
+    assert.notEqual(backing(next).buffer, held.buffer);
+    held.fill(0xff0000ff);
+    assert.equal(next.getPixel32(53, 0), 0xffabcdef);
+    next.dispose();
+  }
+
+  const outside = new Uint32Array(size * size);
+  const store = create();
+  store.pixels = outside;
+  store.dispose();
+  const next = create(0xff123456);
+  assert.notEqual(backing(next), outside);
+  assert.equal(outside[2], 0);
+  const tooLarge = new BitmapStore(513, 512, true, 0);
+  tooLarge.setPixel32(0, 0, 1);
+  const large = backing(tooLarge);
+  tooLarge.dispose();
+  const other = new BitmapStore(513, 512, true, 0);
+  other.setPixel32(0, 0, 0xff888888);
+  assert.notEqual(backing(other), large);
+});
+
+test("dispose drops the opaque view even when a Bitmap still holds the store", () => {
+  const b = new BitmapStore(2, 1, false, 0);
+  b.pixels[0] = 0x40102030;
+  b.holdsAlpha = true;
+  const view = b.drawable;
+  assert.equal(view[0], 0xff102030);
+  assert.equal(Reflect.get(b, "opaqueCopy"), view);
+
+  b.dispose();
+  assert.equal(Reflect.get(b, "opaqueCopy"), null);
+  assert.equal(view[0], 0xff102030);
+});
+
+test("disposal midway through setVector cannot recycle the array that write is using", () => {
+  const b = new BitmapStore(3, 1, false, 0);
+  const other = new BitmapStore(3, 1, false, 0);
+  const area = { x: 0, y: 0, width: 3, height: 1 };
+  b.setVector(area, {
+    length: 3,
+    0: 0xff101010,
+    get 1() {
+      b.dispose();
+      other.setPixel32(1, 0, 0xff202020);
+      return 0xff303030;
+    },
+    2: 0xff404040,
+  });
+  assert.deepEqual(other.getVector(area), [0xff000000, 0xff202020, 0xff000000]);
+});
+
+test("full fills reuse private pixels and update every view once the array is exposed", () => {
+  const full = { x: 0, y: 0, width: 23, height: 17 };
+  const partial = { x: 2, y: 1, width: 4, height: 4 };
+  for (const transparent of [true, false]) {
+    for (const key of ["readable", "pixels", "texels"] as const) {
+      const store = new BitmapStore(23, 17, transparent, 0xffabbccd);
+      for (const color of [0, 0x7f102030, 0xff0000ff, 0]) {
+        store.setPixel(1, 0, 0x123456);
+        store.setPixel32(2, 0, 0x80ffaaff);
+        store.fillRect(partial, 0xffff0099);
+        store.getPixel32(1, 0);
+        store.fillRect(full, color);
+        const pixel = store.premultiplied(color);
+        assert.equal(store.solidPixel, pixel);
+        assert.equal(store.getPixel32(2, 0), store.unmultiplied(pixel));
+        store.setPixel32(1, 0, 0xff123456);
+        assert.equal(store.getPixel32(2, 2), store.unmultiplied(pixel));
+      }
+
+      const view = store[key].subarray(1, 9);
+      assert.equal(view[0], 0xff123456);
+      store.fillRect(full, 0x80ff0000);
+      assert.ok(view.every((p) => p === store.premultiplied(0x80ff0000)));
+      const replacement = new Uint32Array(23 * 17);
+      store.pixels = replacement;
+      store.fillRect(full, 0xff123456);
+      assert.ok(replacement.every((p) => p === 0xff123456));
+    }
+  }
+});
+
+test("a full fill detaches without restoring or overwriting shared pixels", () => {
+  const full = { x: 0, y: 0, width: 3, height: 2 };
+  for (const uploaded of [true, false]) {
+    const original = new Uint32Array(6).fill(0xffabcdef);
+    const store = new BitmapStore(3, 2, true, 0, original, () => assert.fail("restored"));
+    assert.equal(store.readable, original);
+    if (uploaded) {
+      store.uploaded();
+    }
+
+    store.fillRect(full, 0xff101010);
+    assert.equal(store.solidPixel, 0xff101010);
+    assert.equal(store.releasedPixels, false);
+    store.setPixel32(2, 1, 0xff111111);
+    assert.deepEqual(store.pixels, new Uint32Array(6).fill(0xff101010).fill(0xff111111, 5));
+    assert.deepEqual(original, new Uint32Array(6).fill(0xffabcdef));
+  }
+});
+
+test("a deferred fill over private pixels yields to a newer GPU fill", () => {
+  const full = { x: 0, y: 0, width: 3, height: 2 };
+  const shared = new Uint32Array(6).fill(0xffabcdef);
+  for (const pixels of [undefined, shared]) {
+    const store = new BitmapStore(3, 2, true, 0, pixels);
+    if (!pixels) {
+      store.setPixel32(0, 0, 0xff888888);
+      store.fillRect(full, 0xff999999);
+      assert.equal(store.solidPixel, 0xff999999);
+    }
+
+    const copy = {
+      version: -1,
+      read: () => assert.fail("read back a full GPU fill"),
+      copy: () => false,
+      fill: () => true,
+      destroy: () => {},
+    };
+    store.copies.add(copy);
+    store.drawnOnGpu(copy);
+    store.fillRect(full, 0xff123456);
+    assert.equal(store.getPixel32(0, 0), 0xff123456);
+    const view = store.lostOnGpu(copy);
+    assert.deepEqual(view, new Uint32Array(6).fill(0xff123456));
+    store.fillRect(full, 0xff333333);
+    assert.deepEqual(view, new Uint32Array(6).fill(0xff333333));
+    assert.deepEqual(shared, new Uint32Array(6).fill(0xffabcdef));
+  }
+});
+
+test("full fills stay lazy across pixel reads and update an array already given out", () => {
+  const full = { x: -1, y: -2, width: 4, height: 5 };
+  for (const transparent of [true, false]) {
+    const store = new BitmapStore(3, 2, transparent, 0xff123456);
+    const partial = { x: 1, y: 1, width: 2, height: 1 };
+    for (const color of [0, 0x80402010, 0x00ffffff, 0xff336699]) {
+      const before = store.version;
+      store.fillRect(full, color);
+      const pixel = store.premultiplied(color);
+      assert.equal(store.version, before + 1);
+      assert.equal(store.getPixel32(2, 1), store.unmultiplied(pixel));
+      assert.equal(store.getPixel32(3, 1), 0);
+      assert.equal(store.lastRead, store.version);
+      assert.equal(store.solidPixel, pixel);
+      assert.equal(store.clone().solidPixel, pixel);
+    }
+
+    store.fillRect(partial, 0xffabcdef);
+    const pixels = store.readable;
+    assert.deepEqual(pixels, new Uint32Array(6).fill(0xff336699).fill(0xffabcdef, 4));
+    store.fillRect(full, 0x80336699);
+    assert.equal(store.solidPixel, null);
+    assert.equal(store.readable, pixels);
+    assert.deepEqual(pixels, new Uint32Array(6).fill(store.premultiplied(0x80336699)));
+  }
+});
+
 test("a large store made of one colour makes its pixels as it is made", () => {
   const store = new BitmapStore(4097, 4096, true, 0x80ffffff);
   assert.equal(store.solidPixel, null);
@@ -891,24 +1377,18 @@ test("a large store made of one colour makes its pixels as it is made", () => {
   assert.equal(new BitmapStore(4096, 4096, true, 0).solidPixel, 0);
 });
 
-/** getColorBoundsRect as it was, every pixel unmultiplied unless `premultiplied`. */
-function referenceBounds(
-  store: BitmapStore,
-  mask: number,
-  color: number,
-  find: boolean,
-  premultiplied: boolean,
-) {
+/** Compare every stored pixel, including the ones within the bounds already found. */
+function referenceBounds(store: BitmapStore, mask: number, color: number, find: boolean) {
   let x0 = store.width;
   let y0 = store.height;
   let x1 = -1;
   let y1 = -1;
-  const m = premultiplied && !store.transparent ? (mask | 0xff000000) >>> 0 : mask;
-  const target = premultiplied ? store.premultiplied(color >>> 0) : (color & m) >>> 0;
+  const m = !store.transparent ? (mask | 0xff000000) >>> 0 : mask;
+  const target = premultiply(store.transparent ? color : (color | 0xff000000) >>> 0);
   for (let y = 0; y < store.height; y++) {
     for (let x = 0; x < store.width; x++) {
       const pixel = store.pixels[y * store.width + x];
-      if ((((premultiplied ? pixel : unmultiply(pixel)) & m) >>> 0 === target) === find) {
+      if (((pixel & m) >>> 0 === target) === find) {
         x0 = Math.min(x0, x);
         y0 = Math.min(y0, y);
         x1 = Math.max(x1, x);
@@ -922,7 +1402,30 @@ function referenceBounds(
     : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
 }
 
-test("colour bounds by any mask find what unmultiplying each pixel found", () => {
+test("colour bounds mask the stored pixel alone, as in adl", () => {
+  const b = new BitmapStore(3, 2, true, 0x80e04020);
+  const none = { x: 0, y: 0, width: 0, height: 0 };
+  const full = { x: 0, y: 0, width: 3, height: 2 };
+  assert.deepEqual(colorBounds(b, 0xffffffff, 0x80e04020, true), full);
+  // A non-zero alpha in the target cannot match a mask that omits it.
+  assert.deepEqual(colorBounds(b, 0x00ffffff, 0x80e04020, true), none);
+  // The target premultiplies to zero. Only the clear pixel matches it.
+  b.setPixel32(2, 1, 0);
+  assert.deepEqual(colorBounds(b, 0x00ffffff, 0x00e04020, true), {
+    x: 2,
+    y: 1,
+    width: 1,
+    height: 1,
+  });
+  assert.deepEqual(colorBounds(b, 0x00ffffff, 0x00e04020, false), full);
+
+  const opaque = new BitmapStore(3, 2, false, 0xffe04020);
+  assert.deepEqual(colorBounds(opaque, 0x00ffffff, 0x80e04020, true), full);
+  assert.deepEqual(colorBounds(opaque, 0x00ff0000, 0x00e04020, true), none);
+  assert.deepEqual(colorBounds(opaque, 0x00ff0000, 0x00e00000, true), full);
+});
+
+test("colour bounds by any mask find the same extents as a full scan", () => {
   const next = lcg(21);
   for (let round = 0; round < 40; round++) {
     const transparent = round % 2 === 0;
@@ -939,13 +1442,11 @@ test("colour bounds by any mask find what unmultiplying each pixel found", () =>
     ]) {
       for (const color of [0, some, 0xff000000, next()]) {
         for (const find of [true, false]) {
-          for (const premultiplied of [false, true]) {
-            assert.deepEqual(
-              colorBounds(store, mask, color, find, premultiplied),
-              referenceBounds(store, mask, color, find, premultiplied),
-              JSON.stringify({ round, transparent, mask, color, find, premultiplied }),
-            );
-          }
+          assert.deepEqual(
+            colorBounds(store, mask, color, find),
+            referenceBounds(store, mask, color, find),
+            JSON.stringify({ round, transparent, mask, color, find }),
+          );
         }
       }
     }
@@ -1088,6 +1589,92 @@ test("scroll moves the pixels as a pixel at a time does, leaving what nothing mo
   }
 });
 
+test("a flood follows runs back around a corner and across a growing stack", () => {
+  const width = 2053;
+  const store = new BitmapStore(width, 5, true, 0xff00ff00);
+  const wall = 0xff0000ff;
+  for (let x = 1; x < width; x += 2) {
+    store.setPixel32(x, 1, wall);
+  }
+
+  // The bottom row is reached through just one gap. Its two wings
+  // then reach back up, stopping at an isolated pocket of green.
+  const pixels = store.pixels;
+  pixels.fill(wall, width * 3, width * 4);
+  pixels[width * 3 + 1026] = 0xff00ff00;
+  pixels[width * 4 - 1] = 0xff00ff00;
+  pixels[width * 3 - 1] = wall;
+  pixels[width * 5 - 1] = wall;
+  const expected = pixels.slice();
+  for (let i = 0; i < expected.length; i++) {
+    if (expected[i] !== wall && i !== width * 4 - 1) {
+      expected[i] = 0xffff0000;
+    }
+  }
+
+  // Start in the middle so the span extending back reaches both ends.
+  floodFill(store, 1026, 1, 0xffff0000);
+  assert.deepEqual(store.pixels, expected);
+});
+
+test("scans of a solid store and a flood leave its pixels deferred", () => {
+  const a = new BitmapStore(19, 7, true, 0x80ff0000);
+  const b = new BitmapStore(19, 7, true, 0x40000000);
+  assert.equal(hitPoint(a, 128, 9, 0), true);
+  assert.equal(hitPixels(a, 128, 0, 0, 19, 7, b, 64), true);
+  assert.equal(hitPixels(a, 128, 0, 0, 19, 7, b, 65), false);
+  const bins = histogram(a, { x: 4, y: -3, width: 10, height: 7 });
+  assert.equal(bins[0][255], 40);
+  assert.equal(bins[3][128], 40);
+  assert.equal(a.solidPixel, 0x80800000);
+  assert.equal(b.solidPixel, 0x40000000);
+  assert.equal(floodFill(a, 7, 5, 0xffabcdef), true);
+  assert.equal(floodFill(a, 7, 5, 0xffabcdef), false);
+  assert.equal(floodFill(a, -1, 5, 0xffabcdef), false);
+  assert.equal(a.solidPixel, 0xffabcdef);
+  assert.equal(a.getPixel32(0, 0), 0xffabcdef);
+});
+
+test("a histogram counts every stored byte and keeps its results across later scans", () => {
+  const rect = { x: 0, y: 0, width: 256, height: 256 };
+  const b = new BitmapStore(256, 256, true, 0);
+  const pixels = b.pixels;
+  // Include colours above alpha. Some AVM1 operations leave them in the store.
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = ((i << 16) | (((i * 13 + 19) & 255) << 8) | ((i >>> 8) ^ (i & 255))) >>> 0;
+  }
+
+  const bins = histogram(b, rect);
+  const expected = Array.from({ length: 4 }, () => new Array<number>(256).fill(0));
+  for (const word of pixels) {
+    const p = readColor(word);
+    expected[0][(p >>> 16) & 255]++;
+    expected[1][(p >>> 8) & 255]++;
+    expected[2][p & 255]++;
+    expected[3][p >>> 24]++;
+  }
+
+  assert.deepEqual(bins, expected);
+  pixels.fill(0);
+  assert.equal(histogram(b, rect)[0][0], 65536);
+  assert.deepEqual(bins, expected);
+});
+
+test("eight alphas combined can exceed a threshold even when every pixel misses it", () => {
+  const a = new BitmapStore(22, 3, true, 0);
+  const b = new BitmapStore(19, 5, true, 0);
+  for (let x = 0; x < 19; x++) {
+    b.setPixel32(x, 2, x & 1 ? 0x80000000 : 0x40000000);
+  }
+
+  a.setPixel32(20, 1, 0xff555555);
+  assert.equal(hitPixels(b, 192, 0, 0, 19, 5), false);
+  assert.equal(hitPixels(a, 1, 2, -1, 19, 5, b, 192), false);
+  b.setPixel32(18, 2, 0xc0000000);
+  assert.equal(hitPixels(a, 1, 2, -1, 19, 5, b, 192), true);
+  assert.equal(hitPixels(b, 192, -2, 1, 22, 3, a, 1), true);
+});
+
 test("floodFill fills the 4-connected region of the start's value, as a pixel at a time does", () => {
   const next = generator(11);
   for (let k = 0; k < 400; k++) {
@@ -1161,9 +1748,8 @@ test("threshold tests and writes each pixel as the operations a pixel at a time 
     const value = k % 5 === 0 ? source.getPixel32(0, 0) : next();
     const color = next();
     const copySource = next() % 2 === 0;
-    const premultiplied = k % 7 === 0;
 
-    // As the operation was written, on a copy of both.
+    // Work on copies so an overlapping write also changes the following reads.
     const into = new BitmapStore(store.width, store.height, store.transparent, 0);
     into.pixels.set(store.pixels);
     into.holdsAlpha = store.holdsAlpha;
@@ -1182,41 +1768,216 @@ test("threshold tests and writes each pixel as the operations a pixel at a time 
       const sx = s.x + (d.x - (dx + s.x - rect.x));
       const sy = s.y + (d.y - (dy + s.y - rect.y));
       const target = (value & mask) >>> 0;
-      const opaque = into.transparent ? 0 : 0xff000000;
-      const fill = premultiplied
-        ? (premultiply(color >>> 0) | opaque) >>> 0
-        : into.premultiplied(color >>> 0);
+      const fill = premultiply(color >>> 0);
       for (let row = 0; row < d.height; row++) {
         for (let i = 0; i < d.width; i++) {
           const to = (d.y + row) * into.width + d.x + i;
           const raw = from.pixels[(sy + row) * from.width + sx + i];
-          if (ops[op](((premultiplied ? raw : unmultiply(raw)) & mask) >>> 0, target)) {
+          if (ops[op]((raw & mask) >>> 0, target)) {
             into.pixels[to] = fill;
             count++;
           } else if (copySource) {
-            into.pixels[to] = (raw | opaque) >>> 0;
+            into.pixels[to] = raw;
           }
         }
       }
     }
 
-    const got = threshold(
-      store,
-      source,
-      rect,
-      dx,
-      dy,
-      op,
-      value,
-      color,
-      mask,
-      copySource,
-      premultiplied,
-    );
-    const label = `${op} ${mask.toString(16)} ${premultiplied}`;
+    const got = threshold(store, source, rect, dx, dy, op, value, color, mask, copySource);
+    const label = `${op} ${mask.toString(16)}`;
     assert.equal(got, count, label);
     assert.deepEqual(store.pixels, into.pixels, label);
   }
+});
+
+test("plain copies respect an offset view, narrow rows, both strides and whole bands", () => {
+  for (const w of [1, 16, 23, 24, 64]) {
+    const h = 7;
+    const from = Uint32Array.from({ length: 11 + w * h }, (_, i) => (0xff000000 | i) >>> 0);
+    const src = new BitmapStore(w, h, false, 0, from.subarray(9, 9 + w * h));
+    for (const padding of [0, 3]) {
+      const dst = new BitmapStore(w + padding, h, true, 0);
+      const region = { x: 0, y: 1, width: w, height: 5 };
+      dst.copyPixels(src, region, padding, 2, false);
+      const expected = new Uint32Array(dst.width * h);
+      for (let y = 0; y < 5; y++) {
+        const first = 9 + (y + 1) * w;
+        expected.set(from.subarray(first, first + w), (y + 2) * dst.width + padding);
+      }
+
+      assert.deepEqual(dst.pixels, expected);
+    }
+  }
+});
+
+test("fillRect keeps row padding and clips narrow and wide rectangles alike", () => {
+  const store = new BitmapStore(71, 5, true, 0);
+  const pixels = store.pixels;
+  const expected = pixels.slice();
+  for (const w of [1, 15, 16, 63, 64, 65, 71]) {
+    for (const x of [-2, 0, 3]) {
+      const color = (0x80801234 + 883 * w + x) >>> 0;
+      store.fillRect({ x, y: 1, width: w, height: 6 }, color);
+      for (let y = 1; y < store.height; y++) {
+        const row = y * store.width;
+        expected.fill(premultiply(color), row + Math.max(0, x), row + Math.min(store.width, x + w));
+      }
+
+      assert.deepEqual(pixels, expected);
+    }
+  }
+});
+
+test("compare skips identical words only when the two stores read them alike", () => {
+  const values = Uint32Array.of(0xff102030, 0x80404040, 0, 0x00123456);
+  const a = new BitmapStore(4, 1, true, 0, values);
+  const b = new BitmapStore(4, 1, true, 0, values.slice());
+  assert.equal(comparePixels(a, b), null);
+  b.pixels[3] = 0;
+  assert.equal(comparePixels(a, b), null, "transparent colours can read the same");
+
+  const c = new BitmapStore(4, 1, false, 0, values);
+  assert.deepEqual(comparePixels(a, c), Uint32Array.of(0, 0xff3f3f3f, 0x01010101, 0xffeeccaa));
+  assert.equal(a.readable, values);
+  b.pixels[2] = 0x01000000;
+  assert.deepEqual(comparePixels(a, b), Uint32Array.of(0, 0, 0xffffffff, 0));
+});
+
+test("compare treats alpha as 255 on opaque stores, even after colorTransform", () => {
+  const b = new BitmapStore(2, 1, false, 0xff123456);
+  const area = { x: 0, y: 0, width: 2, height: 1 };
+  colorTransform(b, area, {
+    rMul: 1,
+    gMul: 1,
+    bMul: 1,
+    aMul: 0.5,
+    rAdd: 0,
+    gAdd: 0,
+    bAdd: 0,
+    aAdd: 0,
+  });
+
+  assert.equal(b.getPixel32(1, 0), 0x7f091a2b);
+  assert.equal(b.drawable[1], 0xff091a2b);
+  assert.equal(comparePixels(b, new BitmapStore(2, 1, false, 0xff091a2b)), null);
+  const t = new BitmapStore(2, 1, true, 0xff091a2b);
+  assert.equal(comparePixels(t, b), null);
+  t.setPixel32(0, 0, 0x7f123456);
+  assert.equal(comparePixels(t, b)?.[0], 0xff091a2b);
+  assert.equal(comparePixels(b, t)?.[0], 0xfff7e6d5);
+});
+
+test("histogram reads the clipped colours without detaching shared library pixels", () => {
+  const pixels = Uint32Array.of(0x80402010, 0, 0xff123456, 0x80402010);
+  const store = new BitmapStore(2, 2, true, 0, pixels);
+  const bins = histogram(store, { x: 1, y: -1, width: 3, height: 3 });
+  assert.equal(store.readable, pixels);
+  assert.deepEqual(
+    bins.map((row) => row.reduce((a, b) => a + b)),
+    [2, 2, 2, 2],
+  );
+  assert.ok(bins.every((row) => row[0] === 1));
+  assert.equal(bins[0][127], 1);
+  assert.equal(bins[1][64], 1);
+  assert.equal(bins[2][32], 1);
+  assert.equal(bins[3][128], 1);
+});
+
+test("at the exact threshold a point misses black but a rectangle hits it", () => {
+  const b = new BitmapStore(2, 1, true, 0);
+  for (let a = 0; a <= 255; a++) {
+    b.setPixel32(0, 0, a << 24);
+    b.setPixel32(1, 0, (a << 24) | 255);
+    assert.equal(hitPoint(b, a, 0, 0), false);
+    assert.equal(hitPoint(b, a, 1, 0), a !== 0);
+    assert.equal(hitPoint(b, a, 2, 0), false);
+    assert.equal(hitPixels(b, a, 0, 0, 1, 1), true);
+  }
+});
+
+test("only two opaque bitmaps hit where just their edges touch", () => {
+  const opaque = new BitmapStore(4, 3, false, 0);
+  const a = new BitmapStore(2, 2, false, 0);
+  const b = new BitmapStore(2, 2, true, 0xffffffff);
+  for (const [x, y] of [
+    [-2, -2],
+    [0, -2],
+    [4, 2],
+    [4, 3],
+    [-1, 3],
+  ]) {
+    assert.equal(hitPixels(opaque, 1, x, y, 2, 2, a, 1), true);
+    assert.equal(hitPixels(opaque, 1, x, y, 2, 2, b, 1), false);
+    assert.equal(hitPixels(opaque, 1, x, y, 2, 2), false);
+  }
+
+  assert.equal(hitPixels(opaque, 1, 5, 3, 2, 2, a, 1), false);
+  assert.equal(hitPixels(opaque, 1, -2, -3, 2, 2, a, 1), false);
+});
+
+test("hitTest reads only the overlap and defers the second bitmap until a first hit", () => {
+  const a = new BitmapStore(5, 3, true, 0);
+  const b = new BitmapStore(3, 5, true, 0x40000000);
+  assert.equal(hitPixels(a, 1, -2, 0, 3, 5, b, 64), false);
+  assert.equal(b.lastRead, -1);
+  a.setPixel32(1, 2, 0x80000000);
+  assert.equal(hitPixels(a, 128, -2, 0, 3, 5, b, 64), false);
+  assert.equal(hitPixels(a, 128, -1, 0, 3, 5, b, 64), true);
+  assert.equal(hitPixels(a, 128, -1, 0, 3, 5, b, 65), false);
+  assert.equal(hitPixels(a, 129, -1, 0, 3, 5), false);
+  assert.equal(hitPixels(a, 128, 1, 2, 1, 1), true);
+  assert.equal(hitPixels(a, 0, 5, 0, 1, 1), false);
+  assert.equal(hitPixels(a, 0, -1, -1, 2, 2), true);
+
+  const opaque = new BitmapStore(2, 2, false, 0);
+  opaque.pixels[0] = 0;
+  assert.equal(hitPixels(opaque, 255, 0, 0, 1, 1), true);
+  assert.equal(hitPoint(opaque, 255, 2, 2), true);
+  assert.equal(hitPixels(opaque, 255, 2, 2, 1, 1), false);
+  assert.equal(hitPixels(a, 128, 1, 2, 2, 2, opaque, 255), true);
+  assert.equal(hitPixels(opaque, 255, -1, -2, 5, 3, a, 128), true);
+});
+
+test("threshold writes alpha on opaque stores, which histogram reads but a copy to transparency ignores", () => {
+  const rect = { x: 0, y: 0, width: 2, height: 1 };
+  const src = new BitmapStore(2, 1, true, 0x80123456);
+  src.setPixel32(1, 0, 0);
+  const dst = new BitmapStore(2, 1, false, 0xff112233);
+  const fill = 0x7f112233;
+  assert.equal(threshold(dst, src, rect, 0, 0, "==", 0, fill, 0xffffffff, true), 1);
+  assert.deepEqual(dst.pixels, Uint32Array.of(0x80091a2b, 0x7f081119));
+  assert.equal(dst.getPixel32(0, 0), 0x80091a2b);
+  assert.equal(dst.getPixel32(1, 0), 0x7f081119);
+  const bins = histogram(dst, rect);
+  assert.equal(bins[0][9], 1);
+  assert.equal(bins[0][8], 1);
+  assert.equal(bins[3][127], 1);
+  assert.equal(bins[3][128], 1);
+
+  const copy = new BitmapStore(2, 1, true, 0);
+  copy.copyPixels(dst, rect, 0, 0, false);
+  assert.deepEqual(copy.pixels, Uint32Array.of(0xff091a2b, 0xff081119));
+  assert.equal(threshold(copy, dst, rect, 0, 0, "!=", 0, 0, 0, true), 0);
+  assert.deepEqual(copy.pixels, dst.pixels);
+});
+
+test("threshold compares the stored colour of a transparent source, as adl does", () => {
+  const rect = { x: 0, y: 0, width: 2, height: 1 };
+  const src = new BitmapStore(2, 1, true, 0x80700000);
+  src.setPixel32(1, 0, 0x01ffffff);
+  const dst = new BitmapStore(2, 1, true, 0);
+  const fill = 0xff00ff00;
+  assert.equal(src.getPixel32(0, 0), 0x80700000);
+
+  // The stored red channels are 56 and 1. Neither is the value getPixel32 returns.
+  const mask = 0x00ff0000;
+  assert.equal(threshold(dst, src, rect, 0, 0, "==", 56 << 16, fill, mask, true), 1);
+  assert.deepEqual(dst.pixels, Uint32Array.of(fill, 0x01010101));
+  assert.equal(threshold(dst, src, rect, 0, 0, "==", 112 << 16, fill, mask, false), 0);
+  assert.equal(threshold(dst, src, rect, 0, 0, "<", 2 << 16, fill, mask, true), 1);
+  assert.deepEqual(dst.pixels, Uint32Array.of(0x80380000, fill));
+  assert.equal(threshold(dst, src, rect, 0, 0, ">", 0x7fffffff, fill, 0xffffffff, true), 1);
+  assert.deepEqual(dst.pixels, Uint32Array.of(fill, 0x01010101));
 });
 
 test("threshold compares an opaque source's stored pixel, its alpha lowered by colorTransform, as adl does", () => {

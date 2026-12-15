@@ -186,6 +186,8 @@ export interface Configuration {
    * experiment; RenderViewOptions' `bitmapResolution`).
    */
   bitmapResolution?: "stage" | "display";
+  /** Choose between GPU and CPU for BitmapData draws by default. Set "gpu" to force WebGL. */
+  drawer?: "gpu" | "auto";
   /** The page's build, a short commit or a version, which the context menu's About item names. */
   build?: string;
   /**

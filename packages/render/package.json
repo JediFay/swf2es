@@ -1,7 +1,7 @@
 {
   "name": "@swf2es/render",
-  "version": "0.1.57",
-  "description": "swf2es's own renderer: a scene list, a planner and a WebGL 2 backend (docs/renderer.md)",
+  "version": "0.1.58",
+  "description": "swf2es's own renderer: a scene list, a planner, a WebGL 2 backend and a CPU backend (docs/renderer.md)",
   "keywords": [
     "swf",
     "flash",
@@ -22,6 +22,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./cpu": {
+      "types": "./dist/cpu/index.d.ts",
+      "default": "./dist/cpu/index.js"
+    },
     "./ramps": {
       "types": "./dist/ramps.d.ts",
       "default": "./dist/ramps.js"
@@ -37,6 +41,7 @@
     "src"
   ],
   "dependencies": {
-    "@swf2es/context3d": "workspace:*"
+    "@swf2es/context3d": "workspace:*",
+    "@swf2es/native": "workspace:*"
   }
 }

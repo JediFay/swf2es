@@ -15,6 +15,7 @@ import {
   readStaticText,
   readSwf,
   readSymbolClass,
+  readVideoStream,
   scanShape,
   tags,
 } from "@swf2es/format";
@@ -172,6 +173,29 @@ test("a DefineShape's styles may come in its records, as Flash reads them", () =
     { type: "line", dx: 400, dy: 0 },
     { type: "line", dx: -400, dy: 0 },
   ]);
+});
+
+test("DefineVideoStream gives the display size in pixels and both video flags", () => {
+  const body = new w.BitWriter().u16(512).u16(18).u16(640).u16(360).u8(0xf7).u8(4);
+  const swf = readSwf(
+    w.swf({
+      width: 10,
+      height: 10,
+      frameCount: 1,
+      tags: [w.tag(60, body.done()), w.showFrame(), w.end()],
+    }),
+  );
+
+  assert.equal(swf.tags[0].code, tags.DefineVideoStream);
+  assert.deepEqual(readVideoStream(swf.bytes, swf.tags[0]), {
+    id: 512,
+    frameCount: 18,
+    width: 640,
+    height: 360,
+    deblocking: 3,
+    smoothing: true,
+    codec: 4,
+  });
 });
 
 test("places, removes, sprites, scaling grids and symbols read as written", () => {

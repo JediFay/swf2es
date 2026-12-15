@@ -116,7 +116,7 @@ over the builtins, then each conformance case (also compiled with asc's
 | `codegen` | bytecode → IR → ES modules, in Zig (`zig/src/`)                 | format                    |
 | `runtime` | AS3 and AVM1 language semantics called by generated code        | format                    |
 | `context3d` | Stage3D's renderer contracts, AGAL translation and optional WebGL2 backend; the WebGL 2 device layer it shares with `render` | — |
-| `render`  | the renderer ([renderer.md](../renderer.md)): scene list, planner and WebGL 2 backend | context3d |
+| `render`  | the renderer ([renderer.md](../renderer.md)): scene list, planner, WebGL 2 backend and CPU backend | context3d (and native, in `@swf2es/render/cpu` alone) |
 | `player`  | display list, timeline, playerglobal, and the view that drives `render` | format, codegen, context3d, native, render, runtime |
 | `cli`     | the `swf2es` command: a SWF's modules ahead of time, ABCs run as avmshell runs them | format, codegen, player (its libraries alone, `@swf2es/player/libraries`), runtime |
 | `player-hosts` | optional hosts for the player: Node TCP and TLS judged by socket policies, headless playback in node (`playInNode`), the cross-domain policy files the desktop shares, a WebSocket relay, an IndexedDB module cache, modules compiled ahead of time, Stage3D canvas layers, Web Worker and node threads for `flash.system.Worker` | codegen (for node playback, which compiles as the player does), player |
@@ -189,13 +189,26 @@ and a cache of its state, so that nothing is set twice
 `@swf2es/render` is the renderer ([renderer.md](../renderer.md)). Its core
 (scene list, rows, geometries, the planner and the command buffer it
 writes) loads no DOM or node types and is tested as data;
-`@swf2es/render/webgl` executes the commands. `@swf2es/render/ramps` is
+`@swf2es/render/webgl` executes the commands. `@swf2es/render/cpu` executes
+them on the CPU, for BitmapData's draws, in `@swf2es/native/render`'s raster
+kernel: it is the one part of `render` that imports `native`, and loads no
+DOM or node types either, so that the core and the WebGL backend pull
+nothing of native in. `@swf2es/render/ramps` is
 the gradient ramps alone, which the player's own gradients import without
 the rest of the core, so its workers' unbundled tree copies one file of
 it. The player drives it through `RenderView` (`@swf2es/player/scene`,
 kept off the player's index so that a host that draws nothing loads none
 of it), which owns its canvas and walks the display list into the scene
-list.
+list. `@swf2es/player/cpu` is a canvas-less `RenderView` over
+`@swf2es/render/cpu` for BitmapData's draws in node. By default a WebGL view
+dynamically imports a companion CPU backend for draws
+likely to be read back. Only these two drawers import the CPU backend.
+Set `drawer: "gpu"` to skip the companion import. The player's index and workers
+load neither drawer.
+The stage stays on WebGL. The [rasterizer design](../cpu-raster.md)
+covers the CPU's input, memory limits, optional drawing threads and
+comparison with SwiftShader.
+
 Flash bindings and validation are an explicit experimental entry,
 `@swf2es/player/context3d`. `installContext3D` must run before loading
 playerglobal, and its returned teardown must run before destroying Scripting.

@@ -2,8 +2,16 @@
 
 The renderer of [swf2es](https://github.com/swf2es/swf2es): what a frame
 draws as typed arrays (shapes, bitmaps, text, filters, blend modes, masks),
-the planner that turns it into commands, and a WebGL 2 backend at
-`@swf2es/render/webgl`. The core uses no GPU and no DOM;
+the planner that turns it into commands, a WebGL 2 backend at
+`@swf2es/render/webgl`, and a CPU backend for BitmapData's draws at
+`@swf2es/render/cpu`, over
+[`@swf2es/native`](https://www.npmjs.com/package/@swf2es/native)'s raster
+kernel. This backend draws shapes, bitmaps, gradients, embedded
+text, masks, blend layers and filters into bitmaps. Stage frames
+still need WebGL. `new CpuBackend({ textureLimit })` limits the
+target's width and height in samples, 32768 by default. A shared
+view also respects the GPU's limit so both paths take the same
+samples. The core uses no GPU and no DOM.
 `@swf2es/render/ramps` is its gradient ramps alone, which the player
 imports with itself. The player drives it
 ([`@swf2es/player`](https://www.npmjs.com/package/@swf2es/player),

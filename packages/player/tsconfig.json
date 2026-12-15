@@ -28,6 +28,9 @@
     },
     {
       "path": "../render/tsconfig.webgl.json"
+    },
+    {
+      "path": "../render/tsconfig.cpu.json"
     }
   ]
 }

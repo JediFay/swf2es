@@ -1,8 +1,9 @@
 # Camera and microphone
 
-The player supports AS3 camera capture, live Video rendering, microphone samples
-and loopback through an optional capture host. Browser and desktop hosts use
-Chromium media APIs; node and hand-stepped tests can omit or substitute the host.
+The player supports live camera previews and microphone loopback in AVM1
+and AS3 through an optional capture host. AS3 also exposes microphone samples.
+Browser and desktop hosts use Chromium media APIs. Node and hand-stepped
+tests can omit or substitute the host.
 
 ## Scope
 
@@ -333,16 +334,55 @@ content running in a web embedding. It briefly opens and closes the requested
 device through the browser's normal consent, without attaching it to a Video
 or listening to its samples. Embedding refusal and lifetime abort still apply.
 
+## AVM1 capture
+
+The [Camera](https://open-flash.github.io/mirrors/as2-language-reference/Camera.html)
+and [Microphone](https://open-flash.github.io/mirrors/as2-language-reference/Microphone.html)
+APIs follow Adobe's ActionScript 2.0 reference. The player scans action blocks for
+the globals before running the first frame, including in loaded movies. Access
+through a dynamically constructed name may need a later call while the host
+prepares. Without devices, each class lists no names and its `get()` returns null.
+
+```actionscript
+// preview is a Video symbol on the stage. speaker is a MovieClip.
+var cam = Camera.get();
+var mic = Microphone.get();
+if (cam) {
+  cam.onStatus = function(info) { trace(info.code); };
+  preview.attachVideo(cam);
+}
+if (mic) {
+  mic.onActivity = function(active) { trace(active); };
+  speaker.attachAudio(mic);
+}
+```
+
+Looking up or configuring a device never prompts. Attaching it starts capture.
+The microphone plays through the clip's sound transform. Each device has one
+local destination at a time. Use `speaker.attachAudio(false)` to stop audio
+and `preview.attachVideo(null)` to stop video. An explicit detach keeps the last
+picture until `preview.clear()`. Removing the preview skips that copy.
+
+`loadMovie` shares device objects. Unloading the SWF that made an attachment
+releases it even if the destination belongs to its parent or an imported
+script made the attachment. A later attachment
+by the parent survives. An AS3 Loader child has its own device objects and
+shares the player's enumeration and Stop control.
+
 ## 7. Not in scope
 
-AVM1 `Camera.get` and `Video.attachVideo` are not supported. Embedded SWF video
-streams and NetStream playback are also not implemented.
+Embedded SWF video frames and NetStream playback are not implemented.
 
 `NetStream.attachCamera` and `attachAudio` publish to a media server over
 RTMP; without RTMP they go nowhere, as today, until a separate project
 says otherwise. `CameraUI` and `CameraRoll` are AIR mobile's.
 
 ## Tests and reference limits
+
+`tests/web/avm1-capture.ts` runs an AS2 movie against fake devices in Chrome.
+It checks the preview pixels, settings, activity, permission changes and
+reattachment. The same movie exercises Electron's dialogs and Stop menu.
+The AVM1 unit tests cover sound transforms and ownership across movie loads.
 
 `tests/web/capture-devices.ts` compiles AS3 movies and runs them in the web
 component with Chrome's fake camera: no prompt before use, consent and revocation,

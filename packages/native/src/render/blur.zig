@@ -1,14 +1,11 @@
-//! BitmapData's blur, glow, drop shadow, bevel and gradient glow and bevel,
-//! on the CPU, as adl computes them and the player's JS did before this
-//! replaced it: a blur's runs truncated to 8 bits each, a glow's alpha from
-//! the blur so truncated times strength, a bevel's from the difference of
-//! two reads of it. The arithmetic is the JS's, in the same order in f64,
-//! so the pixels are its to the bit; where the JS converted a number to an
-//! int, toInt32 does as it did. A glow or a shadow sums in integers, which
-//! give the f64's sums exactly, and its tests hold it to the f64 kernel
-//! (glowReference). bitmap.zig wraps it for Wasm.
+//! BitmapData and display filters on the CPU. Both truncate after each
+//! blur pass. BitmapData groups the passes by axis, samples offsets with
+//! fixed weights and masks premultiplied colours. Display filters keep
+//! the stage's pass order and layer blend (glowReference). The filters
+//! share the running sums, with integer reciprocals only where exact.
 const std = @import("std");
 const color = @import("color.zig");
+const blend = @import("pixels.zig");
 const premultiply = color.premultiply;
 const unmultiply = color.unmultiply;
 const toInt32 = color.toInt32;
@@ -39,7 +36,10 @@ pub const Flags = packed struct(u32) {
     type_outer: bool = false,
     /// The reads blur 255 less the alpha, as an inner glow blurs what the source leaves.
     invert: bool = false,
-    unused: u26 = 0,
+    /// BitmapData.applyFilter's runs and colour mask. The stage uses
+    /// the layer blend matched against the display renderer.
+    bitmap: bool = false,
+    unused: u25 = 0,
 };
 
 /// A block of the source whose alpha is blurred: rw × rh bytes at `alpha`,
@@ -191,6 +191,7 @@ const Box = struct {
 /// One run along x over each row of `plane` (w × h), in place; `line`
 /// holds a row between zeros as far as the taps reach past its ends.
 fn runX(plane: []u8, w: usize, h: usize, box: Box, line: []i32) void {
+    const weights = FixedBox.of(box);
     const full = box.full;
     const pad = full + 1;
     @memset(line, 0);
@@ -203,7 +204,7 @@ fn runX(plane: []u8, w: usize, h: usize, box: Box, line: []i32) void {
             const at = i + pad;
             const near = line[at - full - 1];
             const far = line[at + full + 1];
-            row[i] = box.value(float(sum), float(near + far));
+            row[i] = if (weights) |b| b.one(sum, near + far) else box.value(float(sum), float(near + far));
             sum += far - line[at - full];
         }
     }
@@ -247,9 +248,7 @@ fn runY(plane: []u8, pending: []u8, w: usize, h: usize, box: Box, sums: []i32) v
         for (0..w) |x| sums[x] += rows.one(j, x);
     }
 
-    const part: F = @splat(box.part);
-    const scale: F = @splat(box.scale);
-    const hair: F = @splat(1e-7);
+    const weights = FixedBox.of(box);
     const delay = pending.len / w;
     var slot: usize = 0;
     for (0..h) |yu| {
@@ -265,16 +264,15 @@ fn runY(plane: []u8, pending: []u8, w: usize, h: usize, box: Box, sums: []i32) v
             const hi = widen(rows.at(y + f + 1, x));
             const leaving = widen(rows.at(y - f, x));
             const s: V = sums[x..][0..lanes].*;
-            const v = (@as(F, @floatFromInt(s)) + part * @as(F, @floatFromInt(lo + hi))) * scale + hair;
-            const o: B = @intFromFloat(v);
-            out[x..][0..lanes].* = o;
+            const px = if (weights) |b| b.pixel(s, lo + hi) else fractionalPixel(box, s, lo + hi);
+            out[x..][0..lanes].* = @bitCast(px);
             sums[x..][0..lanes].* = s + hi - leaving;
         }
 
         while (x < w) : (x += 1) {
             const lo = rows.one(y - f - 1, x);
             const hi = rows.one(y + f + 1, x);
-            out[x] = box.value(float(sums[x]), float(lo + hi));
+            out[x] = if (weights) |b| b.one(sums[x], lo + hi) else box.value(float(sums[x]), float(lo + hi));
             sums[x] += hi - rows.one(y - f, x);
         }
     }
@@ -285,8 +283,8 @@ fn runY(plane: []u8, pending: []u8, w: usize, h: usize, box: Box, sums: []i32) v
     @memcpy(tail[pending.len - split ..], pending[0..split]);
 }
 
-/// The blur's runs over `plane` (w × h): each quality's along x, then along y.
-fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, blur_y: f64, quality: u32) Error!void {
+/// Truncation after each pass makes grouping observable at quality two and up.
+fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, blur_y: f64, quality: u32, grouped: bool) Error!void {
     const bx = Box.of(blur_x);
     const by = Box.of(blur_y);
     if (quality == 0 or w == 0 or h == 0 or (bx == null and by == null)) return;
@@ -302,24 +300,240 @@ fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, bl
     const sums = scratch[columns..sums_end];
     const pending = std.mem.sliceAsBytes(scratch[sums_end..])[0..bytes];
 
+    if (grouped) {
+        if (bx) |b| {
+            for (0..quality) |_| runX(plane, w, h, b, line);
+        }
+        if (by) |b| {
+            for (0..quality) |_| runY(plane, pending, w, h, b, sums);
+        }
+        return;
+    }
+
     for (0..quality) |_| {
         if (bx) |b| runX(plane, w, h, b, line);
         if (by) |b| runY(plane, pending, w, h, b, sums);
     }
 }
 
-/// The blur filter over `pixels` (w × h), in place: each channel blurred apart.
-pub fn blurPixels(gpa: std.mem.Allocator, pixels: []u32, p: *const BlurParams) Error!void {
-    if (p.quality == 0 or (Box.of(p.blur_x) == null and Box.of(p.blur_y) == null)) return;
+/// A blur with small integer tap weights can divide four sums at once
+/// exactly with one reciprocal. With divisor d <= 256, rounding 2^24 / d
+/// up adds less than 255*d / 2^24 < 1/d to the quotient. It cannot reach
+/// the next integer and even the largest product fits in 32 bits.
+const FixedBox = struct {
+    whole: V,
+    edge: V,
 
-    const plane = try gpa.alloc(u8, pixels.len);
-    defer gpa.free(plane);
+    fn of(b: Box) ?FixedBox {
+        for ([_]i32{ 1, 2, 4, 8, 16, 32, 64 }) |unit_weight| {
+            const edge = b.part * float(unit_weight);
+            if (edge != @floor(edge)) continue;
+            const part: i32 = @intFromFloat(edge);
+            const divisor = @as(i32, @intCast(2 * b.full + 1)) * unit_weight + 2 * part;
+            if (divisor > 256) return null;
+            const factor = @divTrunc((1 << 24) + divisor - 1, divisor);
+            return .{ .whole = @splat(unit_weight * factor), .edge = @splat(part * factor) };
+        }
+        return null;
+    }
 
-    inline for (.{ 24, 16, 8, 0 }) |shift| {
-        for (plane, pixels) |*v, px| v.* = @truncate(px >> shift);
-        try blur(gpa, plane, p.w, p.h, p.blur_x, p.blur_y, p.quality);
-        const mask: u32 = ~(@as(u32, 0xff) << shift);
-        for (pixels, plane) |*px, v| px.* = (px.* & mask) | (@as(u32, v) << shift);
+    inline fn one(b: FixedBox, sum: i32, ends: i32) u8 {
+        const product: u32 = @bitCast(sum *% b.whole[0] +% ends *% b.edge[0]);
+        return @intCast(product >> 24);
+    }
+
+    inline fn pixel(b: FixedBox, sum: V, ends: V) u32 {
+        const products: @Vector(4, u32) = @bitCast(sum *% b.whole +% ends *% b.edge);
+        return @bitCast(@as(B, @truncate(products >> @splat(24))));
+    }
+};
+
+inline fn unpack(px: u32) V {
+    return widen(@bitCast(px));
+}
+
+inline fn fractionalPixel(b: Box, sum: V, ends: V) u32 {
+    const whole: F = @floatFromInt(sum);
+    const outer: F = @floatFromInt(ends);
+    const value = (whole + @as(F, @splat(b.part)) * outer) * @as(F, @splat(b.scale)) + @as(F, @splat(1e-7));
+    return @bitCast(@as(B, @intFromFloat(value)));
+}
+
+/// Read a line between two margins and write it into the other line.
+/// Moving one pixel adds the far tap to the sum and loses the first
+/// whole one, which becomes the near fractional tap.
+fn pass(input: []const u32, output: []u32, full: usize, weights: anytype) void {
+    var sum: V = @splat(0);
+    for (input[1 .. 2 * full + 2]) |px| sum += unpack(px);
+    var near = unpack(input[0]);
+    for (output, 0..) |*px, i| {
+        const far = unpack(input[i + 2 * full + 2]);
+        px.* = if (@TypeOf(weights) == FixedBox) weights.pixel(sum, near + far) else fractionalPixel(weights, sum, near + far);
+        near = unpack(input[i + 1]);
+        sum += far - near;
+    }
+}
+
+/// All runs of one axis together, with the channels of a pixel in four
+/// lanes. A row or column is read and written only once even at high
+/// quality. Only the two lines are scratch, reused across both axes.
+fn axis(pixels: []u32, w: usize, h: usize, b: Box, quality: u32, clamp: bool, scratch: []u32, comptime across: bool) void {
+    const count = if (across) h else w;
+    const length = if (across) w else h;
+    const pad = b.full + 1;
+    const size = length + 2 * pad;
+    const fixed = FixedBox.of(b);
+    var from = scratch[0..size];
+    var into = scratch[size..][0..size];
+    for (0..count) |j| {
+        const line = from[pad..][0..length];
+        if (across) {
+            @memcpy(line, pixels[j * w ..][0..w]);
+        } else {
+            for (line, 0..) |*px, y| px.* = pixels[y * w + j];
+        }
+        for (0..quality) |_| {
+            @memset(from[0..pad], if (clamp) from[pad] else 0);
+            @memset(from[pad + length ..], if (clamp) from[pad + length - 1] else 0);
+            const out = into[pad..][0..length];
+            if (fixed) |weights| {
+                pass(from, out, b.full, weights);
+            } else {
+                pass(from, out, b.full, b);
+            }
+            std.mem.swap([]u32, &from, &into);
+        }
+        const result = from[pad..][0..length];
+        if (across) {
+            @memcpy(pixels[j * w ..][0..w], result);
+        } else {
+            for (result, 0..) |px, y| pixels[y * w + j] = px;
+        }
+    }
+}
+
+pub const BlurMode = enum(u32) { stage, expanded, clamped, _ };
+
+/// The display filter alternates its axes. BitmapData.applyFilter does
+/// all horizontal runs first, truncating between runs even on one axis.
+pub fn blurPixels(gpa: std.mem.Allocator, pixels: []u32, p: *const BlurParams, mode: BlurMode) Error!void {
+    const bx = Box.of(p.blur_x);
+    const by = Box.of(p.blur_y);
+    if (p.quality == 0 or (bx == null and by == null)) return;
+    const nx = if (bx) |b| p.w + 2 * (b.full + 1) else 0;
+    const ny = if (by) |b| p.h + 2 * (b.full + 1) else 0;
+    const scratch = try gpa.alloc(u32, 2 * @max(nx, ny));
+    defer gpa.free(scratch);
+    const groups = if (mode == .stage) p.quality else 1;
+    const runs = if (mode == .stage) 1 else p.quality;
+    for (0..groups) |_| {
+        if (bx) |b| axis(pixels, p.w, p.h, b, runs, mode == .clamped, scratch, true);
+        if (by) |b| axis(pixels, p.w, p.h, b, runs, mode == .clamped, scratch, false);
+    }
+}
+
+/// BitmapData truncates three of the four products to 8.8 and uses the
+/// remaining weight for the top left. The forward read of a bevel uses
+/// the same four weights reflected about the centre, including the remainder.
+const Weights = struct {
+    tl: u16,
+    tr: u16,
+    bl: u16,
+    br: u16,
+
+    fn from(x: f64, y: f64, forward: bool) Weights {
+        const fx: u32 = @intFromFloat((x - @floor(x)) * 256);
+        const fy: u32 = @intFromFloat((y - @floor(y)) * 256);
+        var tl = (256 - fx) * (256 - fy) >> 8;
+        const tr = fx * (256 - fy) >> 8;
+        const bl = (256 - fx) * fy >> 8;
+        var br = fx * fy >> 8;
+        if (forward) {
+            br = 256 - tl - tr - bl;
+        } else {
+            tl = 256 - tr - bl - br;
+        }
+
+        return .{ .tl = @intCast(tl), .tr = @intCast(tr), .bl = @intCast(bl), .br = @intCast(br) };
+    }
+
+    inline fn sample(b: Weights, tl: u16, tr: u16, bl: u16, br: u16) u8 {
+        return @intCast((b.tl * tl + b.tr * tr + b.bl * bl + b.br * br) >> 8);
+    }
+
+    /// The weights add to 256, so even the sum fits in a 16-bit lane.
+    fn row(b: Weights, out: []u8, top: []const u8, bottom: []const u8) void {
+        const Eight = @Vector(8, u16);
+        const Bytes = @Vector(8, u8);
+        const unpack8 = struct {
+            inline fn read(p: []const u8) Eight {
+                const v: Bytes = p[0..8].*;
+                return @intCast(v);
+            }
+        }.read;
+        var i: usize = 0;
+        while (i + 8 <= out.len) : (i += 8) {
+            const a = @as(Eight, @splat(b.tl)) * unpack8(top[i..]) + @as(Eight, @splat(b.tr)) * unpack8(top[i + 1 ..]);
+            const c = @as(Eight, @splat(b.bl)) * unpack8(bottom[i..]) + @as(Eight, @splat(b.br)) * unpack8(bottom[i + 1 ..]);
+            out[i..][0..8].* = @as(Bytes, @truncate((a + c) >> @splat(8)));
+        }
+
+        while (i < out.len) : (i += 1) out[i] = b.sample(top[i], top[i + 1], bottom[i], bottom[i + 1]);
+    }
+};
+
+/// A whole-pixel move needs no column table or interpolation.
+fn wholeMove(plane: []const u8, w: usize, h: usize, first: i64, y0: i64, outside: u8, out: []u8, ow: usize, oh: usize) void {
+    const W: i64 = @intCast(w);
+    const H: i64 = @intCast(h);
+    const lo: usize = @intCast(std.math.clamp(-first, 0, @as(i64, @intCast(ow))));
+    const hi: usize = @intCast(std.math.clamp(W - first, @as(i64, @intCast(lo)), @as(i64, @intCast(ow))));
+    for (0..oh) |y| {
+        const row = out[y * ow ..][0..ow];
+        const sy = @as(i64, @intCast(y)) + y0;
+        if (sy < 0 or sy >= H) {
+            @memset(row, outside);
+            continue;
+        }
+
+        const line = plane[@intCast(sy * W)..][0..w];
+        @memset(row[0..lo], outside);
+        if (hi > lo) @memcpy(row[lo..hi], line[@intCast(first + @as(i64, @intCast(lo)))..][0 .. hi - lo]);
+        @memset(row[hi..], outside);
+    }
+}
+
+fn bitmapShift(plane: []const u8, r: Read, mv: Move, forward: bool, outside: u8, out: []u8, ow: usize, oh: usize) void {
+    const x0 = @as(i64, @intFromFloat(@floor(mv.x))) - r.x;
+    const y0 = @as(i64, @intFromFloat(@floor(mv.y))) - r.y;
+    if (mv.x == @floor(mv.x) and mv.y == @floor(mv.y)) {
+        return wholeMove(plane, r.rw, r.rh, x0, y0, outside, out, ow, oh);
+    }
+
+    const weights = Weights.from(mv.x, mv.y, forward);
+    const value = struct {
+        inline fn at(data: []const u8, area: Read, x: i64, y: i64, past: u8) u8 {
+            return if (x >= 0 and x < area.rw and y >= 0 and y < area.rh) data[@intCast(y * area.rw + x)] else past;
+        }
+    }.at;
+    for (0..oh) |dy| {
+        const sy = y0 + @as(i64, @intCast(dy));
+        const row = out[dy * ow ..][0..ow];
+        if (sy >= 0 and sy + 1 < r.rh and x0 >= 0 and x0 + @as(i64, @intCast(ow)) < r.rw) {
+            const start: usize = @intCast(sy * r.rw + x0);
+            weights.row(row, plane[start..], plane[start + r.rw ..]);
+            continue;
+        }
+
+        for (row, 0..) |*px, dx| {
+            const sx = x0 + @as(i64, @intCast(dx));
+            px.* = weights.sample(
+                value(plane, r, sx, sy, outside),
+                value(plane, r, sx + 1, sy, outside),
+                value(plane, r, sx, sy + 1, outside),
+                value(plane, r, sx + 1, sy + 1, outside),
+            );
+        }
     }
 }
 
@@ -346,25 +560,10 @@ fn shifted(gpa: std.mem.Allocator, plane: []const u8, w: usize, h: usize, cx: i6
     // Moved by whole pixels, as a glow reads: rows copied, `outside` past the plane.
     if (oy == @floor(oy) and @abs(oy) < 1e15 and std.mem.allEqual(f64, fxs, 0)) {
         const y0: i64 = @as(i64, @intFromFloat(oy)) - cy;
-        for (0..oh) |y| {
-            const row = out[y * ow ..][0..ow];
-            const sy = @as(i64, @intCast(y)) + y0;
-            if (sy < 0 or sy >= H or ow == 0) {
-                @memset(row, outside);
-                continue;
-            }
-
-            const line = plane[@intCast(sy * W)..][0..w];
-            const first = xs[0];
-            const lo: usize = @intCast(std.math.clamp(-first, 0, @as(i64, @intCast(ow))));
-            const hi: usize = @intCast(std.math.clamp(W - first, @as(i64, @intCast(lo)), @as(i64, @intCast(ow))));
-            @memset(row[0..lo], outside);
-            if (hi > lo) @memcpy(row[lo..hi], line[@intCast(first + @as(i64, @intCast(lo)))..][0 .. hi - lo]);
-            @memset(row[hi..], outside);
-        }
-
+        if (ow != 0) wholeMove(plane, w, h, xs[0], y0, outside, out, ow, oh);
         return;
     }
+
     const value = struct {
         inline fn of(p: []const u8, pw: i64, ph: i64, x: i64, yy: i64, o2: u8) f64 {
             return float(if (x >= 0 and x < pw and yy >= 0 and yy < ph) p[@intCast(yy * pw + x)] else o2);
@@ -405,6 +604,85 @@ fn shifted(gpa: std.mem.Allocator, plane: []const u8, w: usize, h: usize, cx: i6
 /// JS's `(a << 24) | (r << 16) | (g << 8) | b`, each converted as JS converts.
 fn pack(a: f64, r: f64, g: f64, b: f64) u32 {
     return (int(a) << 24) | (int(r) << 16) | (int(g) << 8) | int(b);
+}
+
+/// Mask premultiplied bytes including alpha. A knockout applies two
+/// masks, with an observable round between them.
+fn maskPixel(pixel: u32, alpha: u32) u32 {
+    var word: u32 = 0;
+    inline for (.{ 24, 16, 8, 0 }) |shift| {
+        word |= ((((pixel >> shift) & 255) * alpha + 127) / 255) << shift;
+    }
+    return word;
+}
+
+/// Both sides use the same mask as a glow. Index the colour by the
+/// signed difference, with 255 for equal coverage.
+fn bitmapBevel(pixels: []u32, on: []const u8, back: []const u8, p: *const LayerParams) void {
+    const light = premultiply((int(round(p.highlight_alpha * 255)) << 24) | p.highlight_color);
+    const dark = premultiply((int(round(p.shadow_alpha * 255)) << 24) | p.shadow_color);
+    var shades: [511]u32 = undefined;
+    shades[255] = 0;
+    for (1..256) |i| {
+        const coverage: u32 = @intFromFloat(min(255, @floor(float(i) * p.strength)));
+        shades[255 + i] = maskPixel(light, coverage);
+        shades[255 - i] = maskPixel(dark, coverage);
+    }
+
+    for (pixels, on, back) |*px, o, b| {
+        const s = px.*;
+        const shade = shades[255 + @as(u32, o) - b];
+        if (p.flags.knockout) {
+            px.* = maskPixel(shade, if (p.flags.type_inner) s >> 24 else if (p.flags.type_outer) 255 - (s >> 24) else 255);
+        } else if (p.flags.type_inner) {
+            px.* = innerPixel(s, shade);
+        } else if (p.flags.type_outer) {
+            px.* = blend.overOne(s, shade);
+        } else {
+            px.* = blend.overOne(shade, s);
+        }
+    }
+}
+
+fn innerPixel(s: u32, shade: u32) u32 {
+    const mixed = blend.overOne(shade, unmultiply(s));
+    return premultiply((s & 0xff000000) | (mixed & 0xffffff));
+}
+
+/// BitmapData premultiplies the filter colour once before masking it
+/// with the blurred alpha. A normal outer glow then composites the
+/// source over that pixel with copyPixels' integer blend.
+fn bitmapGlow(pixels: []u32, moved: []const u8, p: *const LayerParams) void {
+    const ink = premultiply((int(round(p.alpha * 255)) << 24) | p.color);
+    var shades: [256]u32 = undefined;
+    for (&shades, 0..) |*shade, i| {
+        const coverage: u32 = @intFromFloat(min(255, @floor(float(i) * p.strength)));
+        shade.* = maskPixel(ink, coverage);
+    }
+
+    const hide = p.kind == .shadow and p.flags.hide_object;
+    if (!p.flags.inner and !hide and !p.flags.knockout) {
+        var i: usize = 0;
+        while (i + 4 <= pixels.len) : (i += 4) {
+            const values = moved[i..][0..4];
+            const glow_pixels: @Vector(4, u32) = .{ shades[values[0]], shades[values[1]], shades[values[2]], shades[values[3]] };
+            pixels[i..][0..4].* = blend.overFour(pixels[i..][0..4].*, glow_pixels);
+        }
+        for (pixels[i..], moved[i..]) |*px, v| px.* = blend.overOne(px.*, shades[v]);
+        return;
+    }
+
+    for (pixels, moved) |*px, v| {
+        const s = px.*;
+        const shade = shades[v];
+        if (p.flags.knockout or (hide and p.flags.inner)) {
+            px.* = maskPixel(shade, if (p.flags.inner) s >> 24 else 255 - (s >> 24));
+        } else if (hide) {
+            px.* = shade;
+        } else {
+            px.* = innerPixel(s, shade);
+        }
+    }
 }
 
 /// A glow or a shadow: the moved blur times strength (to 255) and alpha,
@@ -599,7 +877,7 @@ pub fn layer(gpa: std.mem.Allocator, pixels: []u32, reads: []const []u8, p: *con
         }
 
         const r = p.read[k];
-        try blur(gpa, plane, r.rw, r.rh, p.blur_x, p.blur_y, p.quality);
+        try blur(gpa, plane, r.rw, r.rh, p.blur_x, p.blur_y, p.quality, p.flags.bitmap);
     }
 
     var moved: [2][]u8 = .{ &.{}, &.{} };
@@ -608,14 +886,19 @@ pub fn layer(gpa: std.mem.Allocator, pixels: []u32, reads: []const []u8, p: *con
         const mv = p.move[k];
         const r = p.read[mv.read];
         moved[k] = try gpa.alloc(u8, n);
-        try shifted(gpa, reads[mv.read], r.rw, r.rh, r.x, r.y, mv.x, mv.y, if (p.flags.invert) 255 else 0, moved[k], p.w, p.h);
+        const past: u8 = if (p.flags.invert) 255 else 0;
+        if (p.flags.bitmap) {
+            bitmapShift(reads[mv.read], r, mv, p.moves == 2 and k == 0, past, moved[k], p.w, p.h);
+        } else {
+            try shifted(gpa, reads[mv.read], r.rw, r.rh, r.x, r.y, mv.x, mv.y, past, moved[k], p.w, p.h);
+        }
     }
 
     switch (p.kind) {
-        .bevel => bevel(pixels, moved[0], moved[1], p),
+        .bevel => if (p.flags.bitmap) bitmapBevel(pixels, moved[0], moved[1], p) else bevel(pixels, moved[0], moved[1], p),
         .gradient_bevel => gradientBevel(pixels, moved[0], moved[1], table, p),
         .gradient_glow => gradientGlow(pixels, moved[0], table, p),
-        else => glow(pixels, moved[0], p),
+        else => if (p.flags.bitmap) bitmapGlow(pixels, moved[0], p) else glow(pixels, moved[0], p),
     }
 }
 
@@ -641,12 +924,45 @@ test "runs along y give what runs along x give the plane turned" {
     for (0..7) |y| for (0..5) |x| try std.testing.expectEqual(rows[y * 5 + x], turned[x * 7 + y]);
 }
 
-test "a bitmap blur needs one channel plane and a few rows of scratch" {
+test "stage blur retains the alternating single-channel runs" {
+    const allocator = std.testing.allocator;
+    const w = 23;
+    const h = 29;
+    var random = std.Random.DefaultPrng.init(117);
+    var input: [w * h]u32 = undefined;
+    for (&input) |*px| px.* = random.random().int(u32);
+
+    for ([_]f64{ 1.09375, 1.3, 2.4, 3.125, 4, 9, 16.125, 64, 254.5 }) |size| {
+        var pixels = input;
+        const params: BlurParams = .{ .w = w, .h = h, .quality = 3, .pixels = 0, .blur_x = size, .blur_y = 5.5 };
+        try blurPixels(allocator, &pixels, &params, .stage);
+        var plane: [w * h]u8 = undefined;
+        inline for (.{ 24, 16, 8, 0 }) |shift| {
+            for (&plane, input) |*value, px| value.* = @truncate(px >> shift);
+            try blur(allocator, &plane, w, h, size, params.blur_y, params.quality, false);
+            for (plane, pixels) |value, px| try std.testing.expectEqual(value, @as(u8, @truncate(px >> shift)));
+        }
+    }
+}
+
+test "integer box weights retain every quotient including exact multiples" {
+    for (2..257) |d| {
+        const divisor: u32 = @intCast(d);
+        const scale = ((1 << 24) + divisor - 1) / divisor;
+        for (0..256) |i| {
+            const n = divisor * @as(u32, @intCast(i));
+            try std.testing.expectEqual(i, (n * scale) >> 24);
+            if (n > 0) try std.testing.expectEqual(i - 1, ((n - 1) * scale) >> 24);
+        }
+    }
+}
+
+test "a bitmap blur needs two lines of scratch" {
     var pixels: [64 * 128]u32 = @splat(0xff224488);
     const params: BlurParams = .{ .w = 64, .h = 128, .quality = 3, .pixels = 0, .blur_x = 4, .blur_y = 8 };
-    var space: [pixels.len + 2048]u8 = undefined;
+    var space: [2 * (128 + 8) * 4]u8 align(4) = undefined;
     var buffer = std.heap.FixedBufferAllocator.init(&space);
-    try blurPixels(buffer.allocator(), &pixels, &params);
+    try blurPixels(buffer.allocator(), &pixels, &params, .stage);
     try std.testing.expectEqual(@as(u32, 0xff224488), pixels[64 * 64 + 32]);
 }
 
@@ -708,7 +1024,7 @@ test "every failed allocation is reported" {
     const p: BlurParams = .{ .w = 4, .h = 4, .quality = 2, .pixels = 0, .blur_x = 3, .blur_y = 3 };
     try std.testing.checkAllAllocationFailures(std.testing.allocator, struct {
         fn run(gpa: std.mem.Allocator, px: []u32, params: *const BlurParams) !void {
-            try blurPixels(gpa, px, params);
+            try blurPixels(gpa, px, params, .clamped);
         }
     }.run, .{ &pixels, &p });
 }

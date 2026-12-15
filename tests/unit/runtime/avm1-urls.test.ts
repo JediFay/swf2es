@@ -20,6 +20,7 @@ function routed(version = 6) {
     level: (n) => (n === 0 ? rootObject : undefined),
     clipOf: (o) => (o === rootObject ? root : undefined),
     fsCommand: (command, args) => calls.push(["fsCommand", command, args]),
+    printMovie: (target, box, bitmap, v) => calls.push(["print", target, box, bitmap, v]),
     navigate: (url, window, form) => calls.push(["navigate", url, window, form]),
     loadMovie: (into, url, form) => calls.push(["loadMovie", into, url, form]),
     loadVariables: (into, url, form) => calls.push(["loadVariables", into, url, form]),
@@ -126,5 +127,21 @@ test("GetURL2 converts its target before its URL", () => {
     ["toString", "_blank"],
     ["toString", "http://e/"],
     ["navigate", "http://e/", "_blank", null],
+  ]);
+});
+
+test("print actions take a level or clip before navigation and loading", () => {
+  const { V, cx, calls } = routed();
+  V.getUrl(cx, "print:#bmovie", "_level0");
+  V.getUrl2(cx, "_level3", "printasbitmap:#bframe", 0);
+  V.getUrl2(cx, "page", "print:#bmax", 0);
+  V.getUrl(cx, "printasbitmap:", "clip");
+  V.getUrl(cx, "print.swf", "_level1");
+  assert.deepEqual(calls, [
+    ["print", "_level0", "bmovie", false, 6],
+    ["print", "_level3", "bframe", true, 6],
+    ["print", "page", "bmax", false, 6],
+    ["print", "clip", "", true, 6],
+    ["loadMovie", 1, "print.swf", null],
   ]);
 });

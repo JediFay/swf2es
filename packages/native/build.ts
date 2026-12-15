@@ -211,6 +211,32 @@ W3C Software and Document License:
 https://www.w3.org/Consortium/Legal/2015/copyright-software-and-document
 `;
 
+/**
+ * raster.zig's clipping, planes and texture reading, translated from SwiftShader, which ships no
+ * NOTICE file.
+ */
+const SWIFTSHADER_RASTER = `src/render/raster.zig's clipping of a triangle to the target, its setup
+and reading of a triangle's planes, and its reading of a texture are
+translated from SwiftShader's src/Device/Clipper.cpp,
+src/Pipeline/SetupRoutine.cpp, src/Device/QuadRasterizer.cpp and
+src/Pipeline/SamplerCore.cpp, https://swiftshader.googlesource.com/SwiftShader,
+each of which carries this notice:
+
+Copyright 2016 The SwiftShader Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+`;
+
 interface LyonRelease {
   repository: string;
   tag: string;
@@ -247,6 +273,10 @@ function notices(): string {
     ["@swf2es/native/render: libtess2", readFileSync(join(vendor, "libtess2/LICENSE.txt"), "utf8")],
     ["@swf2es/native/render: lyon, the crates it uses, and Rust's core and alloc", lyonNotice()],
     ["@swf2es/native/render: SVG's feTurbulence (perlinNoise)", FE_TURBULENCE],
+    [
+      "@swf2es/native/render: SwiftShader's clipper and setup (the raster kernel)",
+      SWIFTSHADER_RASTER,
+    ],
     ["@swf2es/native/atf: jxrlib", readFileSync(join(vendor, "jxrlib/LICENSE"), "utf8")],
     ["@swf2es/native/image: Wuffs", readFileSync(join(vendor, "wuffs/LICENSE"), "utf8")],
     ["@swf2es/native: Zig's standard library and compiler-rt", ZIG],

@@ -63,16 +63,22 @@ and the player's paths in this document are relative to it:
   controller's values in a SWF with the buttons the browser reports. The
   page also offers the SWF for download.
 - `printing.ts` captures each `PrintJob.addPage` from the renderer. The
-  browser and desktop player offer one virtual printer, initially A4
+  [AVM1 print actions](../avm1.md#printing) share the same renderer and
+  dialog. The browser and desktop player offer one virtual printer, initially A4
   portrait. A user gesture starts the job. The system dialog opens at
   `send()`, when the pages are ready, so `start()` cannot report a later
-  cancellation. Paper selection, orientation and copies apply to the
+  cancellation. In AIR, paper selection, orientation and copies apply to the
   document. The dialog owns the final printer, page range and margins.
   AIR cannot print silently or open a separate page setup dialog.
   Pages are raster images at up to 144 ppi, including vector content.
   One job holds up to 32 million pixels or 256 sheets, counting copies.
   After `pnpm build`, run `node tests/web/printing.ts --serve` to print
   two sample pages or save them as a PDF.
+- `cpu/`: the CPU drawer (`@swf2es/player/cpu`, `cpuDrawer`): a
+  `RenderView` of no canvas over render's CPU backend, BitmapData's draws
+  of display objects for a host with no GPU. The same directory holds
+  the optional backend that a WebGL view loads with `drawer: "auto"`.
+  Only this directory imports `@swf2es/render/cpu`.
 - `scene/`: the view that drives `@swf2es/render` (`view.ts`,
   `RenderView`, `@swf2es/player/scene`: the display list's walk, its
   passes for `BitmapData.draw` and 3D objects, the canvas and its

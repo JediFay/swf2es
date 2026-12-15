@@ -734,6 +734,43 @@ export const bitmapCases: PlayerCase[] = [
     maxOutliers: 768,
   },
   {
+    // Gradients drawn into bitmaps (scripts/DrawGradients.as): linear ramps read back entry by
+    // entry at low quality, traced, Flash's integers in RGB, in linear RGB and under a colour
+    // transform that clamps their stops; and a sheet of linear and radial gradients at each
+    // quality and through a matrix, a colour transform and a clipRect, shown. The ramps shown
+    // are Flash's exactly. On the sheets the cells' round corners and the ring's edges are each
+    // rasteriser's own, a dozen pixels a cell at low quality; a repeating gradient's seams are
+    // softer or harder than Flash's by the samples taken, and a radial one's rings about a focal
+    // point lie a pixel off where Flash's fixed point has them: some 3,200 channels in all.
+    name: "draw-gradients",
+    swf: (abc) => bare(abc, 1, "DrawGradients", 732, 246),
+    script: "DrawGradients",
+    frames: 1,
+    capture: [1],
+    tolerance: 32,
+    maxOutliers: 3600,
+  },
+  {
+    // Masks, scroll rectangles and nine-slice objects drawn into bitmaps (scripts/DrawClips.as):
+    // scenes whose edges lie on whole pixels, under masks one within another, scroll rectangles
+    // and a nine-slice grid, drawn at low and at high quality and through a clipRect, traced,
+    // with the bounds a draw of a scrolled object's parent goes by; and a sheet of round and
+    // turned masks, scroll rectangles under matrices and nine-slice plates at each quality, and
+    // through a matrix, a colour transform and a clipRect, shown live and drawn. The scenes
+    // traced are Flash's exactly, shown too. On the sheets the masks' and the plates' round
+    // edges are each rasteriser's own, most at low and medium quality, where a pixel is all or
+    // a quarter of a fill; through the matrix a checker's texels fall a pixel to either side,
+    // and a scroll rectangle off whole pixels lies a part of a pixel from where Flash has it:
+    // some 5,100 channels in all.
+    name: "draw-clips",
+    swf: (abc) => bare(abc, 1, "DrawClips", 894, 266),
+    script: "DrawClips",
+    frames: 3,
+    capture: [3],
+    tolerance: 32,
+    maxOutliers: 5400,
+  },
+  {
     name: "palette-compare",
     swf: (abc) => bare(abc, 1, "PaletteCompare"),
     script: "PaletteCompare",

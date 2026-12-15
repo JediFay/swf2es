@@ -80,7 +80,7 @@ function drawObject(
   const before = follows ? store.version : 0;
   const solid = follows ? store.solidPixel : null;
 
-  // Plain source over goes on the GPU, the store left there until a script reads it.
+  // A renderer can composite plain source over as part of the draw.
   if (
     !c &&
     blend === "normal" &&
@@ -99,9 +99,10 @@ function drawObject(
   const drawn = new BitmapStore(x1 - x0, y1 - y0, true, 0);
   drawn.pixels = drawer.snapshot(d, placed, x1 - x0, y1 - y0, grid);
   const at = { a: 1, b: 0, c: 0, d: 1, tx: x0, ty: y0 };
-  drawBitmap(store, drawn, at, c, blend, r, false, false, "drawing");
+  const transform = c && !unchanging(c) ? c : null;
+  drawBitmap(store, drawn, at, transform, blend, r, false, false, "drawing");
   if (follows) {
-    const plain = blend === "normal" && (!c || unchanging(c));
+    const plain = blend === "normal" && !transform;
     drawer.drawn?.(store, d, placed, x0, y0, x1 - x0, y1 - y0, samples, plain, before, solid);
   }
 }

@@ -144,6 +144,11 @@ writeFileSync(
   `${site}index.html`,
   page(`${origin}/${VERSION}/dist/swf2es.js`, ["as3.swf", "avm1.swf"]),
 );
+writeFileSync(`${site}gpu.html`, page("gpu.js", ["as3.swf", "avm1.swf"]));
+writeFileSync(
+  `${site}gpu.js`,
+  `import { configure } from "${origin}/${VERSION}/dist/swf2es.js";\nconfigure({ drawer: "gpu" });\n`,
+);
 writeFileSync(`${site}workers.html`, page(`${origin}/${VERSION}`, ["worker-mutex.swf"]));
 // An old page that looks for Flash as soon as its script loads, as swfobject does, and writes the
 // <object> for watchFlash only if it finds it: the bundle's classic plugin.js, loaded before, has
@@ -292,6 +297,27 @@ await check("an AS3 and an AVM1 SWF play from the bundle's file on another origi
       assert.ok(asked.includes(`/${VERSION}/dist/codegen.wasm`), asked.join(" "));
       assert.ok(
         asked.some((path) => path.startsWith(`/${VERSION}/dist/chunks/`)),
+        asked.join(" "),
+      );
+    },
+    false,
+    { page: "cdn-test/gpu.html", mounts, isolated: false },
+  ),
+);
+
+const gpuRequests = new Set(asked);
+asked.length = 0;
+await check("the default drawer loads the CPU chunk from the CDN", () =>
+  withPage(
+    ready,
+    async (_evaluate, send, fresh, listen) => {
+      const { traces, errors } = await play(fresh, listen, send, (t) =>
+        [as3Line, avm1Line].every((line) => t.includes(line)),
+      );
+      assert.deepEqual(errors, []);
+      assert.deepEqual([...traces].sort(), [as3Line, avm1Line].sort());
+      assert.ok(
+        asked.some((path) => path.startsWith(`/${VERSION}/dist/chunks/`) && !gpuRequests.has(path)),
         asked.join(" "),
       );
     },

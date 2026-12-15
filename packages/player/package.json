@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/player",
-  "version": "0.1.57",
+  "version": "0.1.58",
   "description": "Browser SWF player: display list, timeline, playerglobal and renderer adapters",
   "keywords": [
     "swf",
@@ -35,6 +35,14 @@
     "./context3d": {
       "types": "./dist/playerglobal/context3d.d.ts",
       "default": "./dist/playerglobal/context3d.js"
+    },
+    "./cpu": {
+      "types": "./dist/cpu/index.d.ts",
+      "default": "./dist/cpu/index.js"
+    },
+    "./cpu-thread": {
+      "types": "./dist/raster-thread.d.ts",
+      "default": "./dist/raster-thread.js"
     },
     "./libraries": {
       "types": "./dist/playerglobal/libraries.d.ts",

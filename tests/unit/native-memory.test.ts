@@ -4,7 +4,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { deflate, memoryInUse } from "@swf2es/native/compress";
 import { measured, nativeMemory, track } from "@swf2es/native/memory";
-import { Tessellator } from "@swf2es/native/render";
+import { RasterKernel, Tessellator } from "@swf2es/native/render";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -82,4 +82,26 @@ test("nativeMemory follows a memory's growth as its owner measures it", () => {
   memory.grow(2);
   measured(memory);
   assert.equal(nativeMemory(), before + 3 * PAGE);
+});
+
+test("nativeMemory follows the rasterizer's instance as its bands grow", () => {
+  const kernel = new RasterKernel();
+  const before = nativeMemory();
+  const draw = (size: number) => {
+    kernel.begin({
+      width: size,
+      height: size,
+      samples: 4,
+      view: [2 / size, 2 / size, -1, -1],
+      unit: 1,
+      clear: 0,
+    });
+    assert.ok(kernel.finish(new Uint32Array(size * size)));
+    assert.equal(nativeMemory(), before + kernel.capacity);
+  };
+  draw(4);
+  const small = kernel.capacity;
+  draw(1024);
+  assert.ok(kernel.capacity > small);
+  kernel.dispose();
 });

@@ -100,7 +100,7 @@ const { value, exception } = await withPage(
     // A renderer whose halvings are checked as it draws them, each one's textures listed in
     // \`lands\`: the input's and the output's size, and where in them the rectangles lie.
     const viewOf = (lands) => {
-      const view = new RenderView({ width: 32, height: 32, resolution: 1, transparent: true, samples: 1 });
+      const view = new RenderView({ drawer: "gpu", width: 32, height: 32, resolution: 1, transparent: true, samples: 1 });
       const gl = view.gl;
       const names = gl.getExtension("WEBGL_debug_renderer_info");
       result.renderer = String(gl.getParameter(names ? names.UNMASKED_RENDERER_WEBGL : gl.RENDERER));

@@ -117,6 +117,25 @@ export interface Backend {
     samples: number,
   ): Uint8Array;
   /**
+   * The commands drawn as `snapshot` draws them, as premultiplied ARGB
+   * words, as BitmapData holds its pixels: for a backend that has them so,
+   * which spares the swap to RGBA bytes and back. Left out, the caller
+   * swaps `snapshot`'s.
+   */
+  snapshotArgb?(
+    commands: Commands,
+    scene: SceneList,
+    rows: Rows,
+    geometries: Geometries,
+    textures: Textures,
+    filters: Filters,
+    keeps: Keeps,
+    target: Target,
+    width: number,
+    height: number,
+    samples: number,
+  ): Uint32Array;
+  /**
    * The commands drawn as `snapshot` draws them, then composited source
    * over into texture `id` at (x, y), where they stay; `opaque` for an
    * opaque store's texture. Drawn `margin` pixels wider each way, only what
@@ -182,7 +201,7 @@ export interface Backend {
     height: number,
     samples: number,
   ): void;
-  /** Advanced text's outlines, the first `count` floats of `data`, as of `epoch`. */
+  /** Advanced text's outlines, the first `count` four-float segments of `data`, as of `epoch`. */
   uploadOutlines(data: Float32Array, count: number, epoch: number): void;
   /** What it made, let go of. */
   destroy(): void;

@@ -40,7 +40,9 @@ npm install @swf2es/player-hosts
   policy was read at (`ignorePolicyFiles` asks none of the public hosts,
   or of the hosts it lists; `sandboxType: "localTrusted"` asks none
   anywhere), and `nodeWorkerHost()`,
-  flash.system.Worker on worker threads. TLS uses node's default and system
+  flash.system.Worker on worker threads. `nodeRasterThreads()` runs the CPU
+  drawer's bands on worker threads (`@swf2es/player-hosts/node-raster-thread`).
+  TLS uses node's default and system
   trust stores, plus certificates the SWF adds to that socket. `NodeNetwork`
   judges a SWF's requests and sockets by its sandbox and the sites' policy
   files, and `nodeMemory()` reports the process's memory for

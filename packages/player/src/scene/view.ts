@@ -12,6 +12,7 @@ import {
   blendsDirect,
   CLAMP,
   Commands,
+  DRAW,
   FILL_SHADER,
   Filters,
   firstDifference,
@@ -38,6 +39,7 @@ import {
 } from "@swf2es/render";
 import { WebGLBackend } from "@swf2es/render/webgl";
 import { argbOf, type BitmapStore, noticesRead } from "../bitmap/bitmap.js";
+import type { BitmapOutput } from "../bitmap/output.js";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { concatColorInto, IDENTITY_COLOR, sameColor } from "../display/color.js";
 import { Container } from "../display/container.js";
@@ -88,6 +90,18 @@ import {
 import { placedRowAt, TextItems } from "./text-items.js";
 import { Videos } from "./videos.js";
 
+/** A second backend for bitmap draws. The GPU still owns the stage and registry lists. */
+interface BitmapBackend {
+  readonly drainsRegistries: boolean;
+  readonly filteredRects: readonly number[];
+  dropTexture(id: number): void;
+  uploadOutlines: Backend["uploadOutlines"];
+  trySnapshotArgb(
+    ...args: [...Parameters<NonNullable<Backend["snapshotArgb"]>>, BitmapOutput?]
+  ): Uint32Array | null;
+  destroy(): void;
+}
+
 export interface RenderViewOptions {
   /** The stage's size in pixels, and the canvas' pixels a stage pixel. */
   width: number;
@@ -103,6 +117,12 @@ export interface RenderViewOptions {
    * with itself.
    */
   backend?: Backend;
+  /**
+   * A WebGL view chooses between CPU and GPU for BitmapData draws by default.
+   * Set "gpu" to keep them on WebGL and skip loading the CPU drawer.
+   * The stage stays on WebGL. See drawerReady for asynchronous setup.
+   */
+  drawer?: "gpu" | "auto";
   /** The stage's colour, 0xRRGGBB, and whether the canvas is left clear instead. */
   background?: number;
   transparent?: boolean;
@@ -124,7 +144,8 @@ export interface RenderViewOptions {
    * walked in full as well, as a frame with no spans would walk it, the two
    * compared entry for entry and row for row, and an error thrown where they
    * differ, naming the object and where. For tests (`pnpm test:checked`);
-   * RenderView.checkSpans if left out. Spans follow the objects' flags, which
+   * RenderView.checkSpans if left out. With the automatic drawer, each CPU
+   * draw is also compared with WebGL. Spans follow the objects' flags, which
    * a walk clears, so they are read only while this view alone walks its
    * display list: one walked by another view since (several views of one
    * list, as a test may make) is walked whole.
@@ -233,6 +254,15 @@ export class RenderView implements Drawer {
   private height: number;
   private stageQuality = "HIGH";
   private readonly backend: Backend;
+  private companion: BitmapBackend | null = null;
+  /**
+   * For an automatic WebGL view, resolves when the CPU drawer is installed.
+   * Until then and on failure (false) draws stay on WebGL. Null otherwise.
+   */
+  readonly drawerReady: Promise<boolean> | null = null;
+  private destroyed = false;
+  /** A frame played, to let an idle CPU backend give its memory back. */
+  frame?: () => void;
   /** The backend where it is WebGL's on a canvas, as by default; null for another. */
   private readonly webgl: WebGLBackend | null;
   /** The size the canvas, or another backend's target, was asked to be (resize). */
@@ -435,6 +465,38 @@ export class RenderView implements Drawer {
 
       this.backend.onRestore(this.restored);
       this.resize(this.width, this.height, this.resolution);
+      if (this.webgl && (options.drawer ?? "auto") === "auto") {
+        // A host can start the stage before the import settles. Keep CPU
+        // sources from the first upload, even for those early draws.
+        this.textures.share((id) => this.companion?.dropTexture(id));
+        this.drawerReady = import("../cpu/auto.js")
+          .then(({ automatic }) => {
+            if (this.destroyed) {
+              return false;
+            }
+            const { backend, choice, frame } = automatic(this.backend.textureLimit);
+            this.companion = backend;
+            this.paints.choice = choice;
+
+            // The player can tick without rendering (a hidden stage). Age
+            // the registries once then too. Drop the stage spans first:
+            // a gradient slot can be refilled in place once its last use
+            // is more than one texture frame ago, with the same generation.
+            let rendered = -1;
+            this.frame = () => {
+              if (rendered === this.frames) {
+                this.spans.drop();
+                this.endFrame();
+              }
+
+              rendered = this.frames;
+              frame();
+            };
+
+            return true;
+          })
+          .catch(() => false);
+      }
     } catch (e) {
       if (!options.backend) {
         this.backend.destroy();
@@ -442,6 +504,17 @@ export class RenderView implements Drawer {
 
       throw e;
     }
+  }
+
+  /** Draws made by the automatic drawer and the events behind its decisions. */
+  get drawerCounts() {
+    const choice = this.paints.choice;
+    if (!choice) {
+      return null;
+    }
+
+    const { cpu, gpu, readbacks, uploads, checked, fallbacks } = choice;
+    return { cpu, gpu, readbacks, uploads, checked, fallbacks };
   }
 
   /** The canvas the view draws on, which a host shows; a view given another backend has none. */
@@ -461,6 +534,18 @@ export class RenderView implements Drawer {
     }
 
     return this.webgl;
+  }
+
+  /**
+   * Share the view's registries from the first upload. The companion may
+   * read across a GPU release and must leave the stage's lists intact.
+   */
+  protected shareDraws(backend: BitmapBackend): void {
+    if (this.drawerReady || this.companion || this.textures.size || backend.drainsRegistries) {
+      throw new Error("a shared drawer needs fresh registries owned by the stage backend");
+    }
+    this.companion = backend;
+    this.textures.share((id) => backend.dropTexture(id));
   }
 
   /** The context came back: the backend made again, and every texture added again as it is drawn. */
@@ -543,6 +628,14 @@ export class RenderView implements Drawer {
   /** How many glyphs and runs of device text it has rasterized, which a page may check for churn. */
   get textRasterized(): number {
     return this.textItems.rasterized;
+  }
+
+  /**
+   * How many runs of device text it left out for want of a canvas to
+   * rasterize them on, as in node, where no document makes one.
+   */
+  get undrawnTexts(): number {
+    return this.textItems.undrawnRuns;
   }
 
   /** The canvas made `width` by `height` stage pixels at `resolution` canvas pixels each. */
@@ -735,10 +828,7 @@ export class RenderView implements Drawer {
       this.keeps,
       target,
     );
-    this.geometries.endFrame();
-    this.parts.endFrame();
-    this.textures.endFrame();
-    this.keeps.endFrame();
+    this.endFrame();
 
     // The walk has found each bitmap's scale and its stage commands have run. Capture the
     // art now, while it still shows the frame the SWF drew into the bitmap.
@@ -758,6 +848,20 @@ export class RenderView implements Drawer {
     this.drawnRoot = root;
     this.drawnQuality = this.stageQuality;
     this.inputsInto(this.drawnInputs);
+  }
+
+  /**
+   * A frame ended: what no frame and no draw into BitmapData used for the
+   * registries' idle frames let go of. `render` calls it after the stage's
+   * frame; whatever holds a view that draws BitmapData's draws alone, as the
+   * CPU drawer's does, calls it each frame, or the registries keep all it
+   * ever drew.
+   */
+  endFrame(): void {
+    this.geometries.endFrame();
+    this.parts.endFrame();
+    this.textures.endFrame();
+    this.keeps.endFrame();
   }
 
   /**
@@ -2192,31 +2296,179 @@ export class RenderView implements Drawer {
     height: number,
     samples = 4,
   ): Uint32Array {
-    const pixels = this.drawAlone(o, m, width, height, samples, (n) =>
-      argbOf(
-        this.backend.snapshot(
-          this.commands,
-          this.scene,
-          this.rows,
-          this.geometries,
-          this.textures,
-          this.filters,
-          this.keeps,
-          this.target,
-          width,
-          height,
-          n,
-        ),
+    const pixels = this.drawAlone(o, m, width, height, samples, (n) => {
+      const choice = this.paints.choice;
+      const area = width * height * n * n;
+      const timed = choice && !this.checked;
+      const start = timed ? performance.now() : 0;
+      if (this.companion && (!choice || choice.prefers(o, null, area))) {
+        const cpu = this.snapshotOnCpu(this.companion, o, width, height, n);
+        if (cpu) {
+          if (timed) {
+            choice.snapshotTime(o, area, true, performance.now() - start);
+          }
+          return cpu;
+        }
+        // A refused CPU draw breaks the timing streak. Its fallback includes
+        // the failed CPU attempt and cannot measure an independent GPU trial.
+        if (timed) {
+          choice.snapshotTime(o, area, true, 0);
+        }
+      }
+
+      const gpu = this.snapshotOnBackend(width, height, n);
+      if (timed && !this.backend.lost && !this.backend.stale) {
+        choice.snapshotTime(o, area, false, performance.now() - start);
+      }
+      return gpu;
+    });
+    return pixels ?? new Uint32Array(Math.max(0, width * height));
+  }
+
+  private snapshotOnBackend(width: number, height: number, n: number): Uint32Array {
+    const backend = this.backend;
+    this.uploadOutlines();
+    // ARGB as the backend has it where it does (the CPU's), else its RGBA swapped.
+    if (backend.snapshotArgb) {
+      return backend.snapshotArgb(
+        this.commands,
+        this.scene,
+        this.rows,
+        this.geometries,
+        this.textures,
+        this.filters,
+        this.keeps,
+        this.target,
+        width,
+        height,
+        n,
+      );
+    }
+
+    return argbOf(
+      backend.snapshot(
+        this.commands,
+        this.scene,
+        this.rows,
+        this.geometries,
+        this.textures,
+        this.filters,
+        this.keeps,
+        this.target,
+        width,
+        height,
+        n,
       ),
     );
-    return pixels ?? new Uint32Array(Math.max(0, width * height));
+  }
+
+  /** A CPU-only drawer's plain source-over draw, sharing the snapshot's walk and plan. */
+  drawOver(
+    cpu: BitmapBackend,
+    o: DisplayObject,
+    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
+    width: number,
+    height: number,
+    samples: number,
+    output: BitmapOutput,
+  ): void {
+    const pixels = this.drawAlone(o, m, width, height, samples, (n) =>
+      this.runCpu(cpu, width, height, n, output),
+    );
+    if (pixels) {
+      output.complete(pixels, width, height);
+    }
+  }
+
+  private runCpu(
+    cpu: BitmapBackend,
+    width: number,
+    height: number,
+    n: number,
+    output?: BitmapOutput,
+  ): Uint32Array | null {
+    cpu.uploadOutlines(saffronStore.data, saffronStore.used, saffronStore.epoch);
+    return cpu.trySnapshotArgb(
+      this.commands,
+      this.scene,
+      this.rows,
+      this.geometries,
+      this.textures,
+      this.filters,
+      this.keeps,
+      this.target,
+      width,
+      height,
+      n,
+      output,
+    );
+  }
+
+  /**
+   * A GPU upload can have released a geometry's arrays. Remove every
+   * released geometry the pass named, invalidate spans naming those ids
+   * and let the owners build them again in one more walk. If that still
+   * leaves an unavailable source, the GPU draws the same plan.
+   */
+  private snapshotOnCpu(
+    cpu: BitmapBackend,
+    o: DisplayObject,
+    width: number,
+    height: number,
+    n: number,
+    output?: BitmapOutput,
+  ): Uint32Array | null {
+    const choice = this.paints.choice;
+    if (choice && (this.backend.lost || this.backend.stale)) {
+      return null;
+    }
+
+    const { scene, geometries } = this;
+    let rebuild = false;
+    for (let i = 0; i < scene.length; i++) {
+      if (scene.kind[i] === DRAW && geometries.rebuild(scene.geometry[i])) {
+        rebuild = true;
+      }
+    }
+
+    if (rebuild) {
+      this.drawnRoot = null;
+      this.spans.drop();
+      this.planAlone(o);
+    }
+
+    // A checked draw still needs the separate source to compare to WebGL.
+    const pixels = this.runCpu(cpu, width, height, n, this.checked ? undefined : output);
+    if (pixels) {
+      if (choice && this.checked) {
+        const reference = this.snapshotOnBackend(width, height, n);
+        // A context lost during the reference returns clear pixels. Keep
+        // WebGL's usual fallback, since there is no draw to compare with.
+        if (this.backend.lost || this.backend.stale) {
+          return null;
+        }
+
+        choice.check(pixels, reference, width, height, cpu.filteredRects);
+      }
+
+      choice?.drawnOnCpu();
+      for (let i = 0; i < scene.length; i++) {
+        if (scene.kind[i] === DRAW) {
+          geometries.hold(scene.geometry[i]);
+        }
+      }
+    } else if (choice) {
+      choice.fallbacks++;
+    }
+
+    return pixels;
   }
 
   /**
    * `o` drawn as `snapshot` draws it, then composited source over into
-   * `store` at (x, y) on the GPU, into the store's texture, where it stays
-   * till a script reads the pixels (Paints): nothing is read back, nor the
-   * store uploaded again to show it. Not for a store too large for a
+   * `store` at (x, y). The automatic drawer can composite it on the CPU.
+   * On the GPU it stays in the store's texture till a script reads the
+   * pixels (Paints). Not for a store too large for a
    * texture, nor an opaque one holding alpha, whose pixels read two ways
    * (BitmapStore.holdsAlpha); false, having drawn nothing, for those.
    */
@@ -2239,9 +2491,35 @@ export class RenderView implements Drawer {
       return false;
     }
 
-    const handle = this.paints.storeTexture(store);
-    const drawn = this.drawAlone(o, m, width, height, samples, (n) =>
-      this.backend.drawIntoTexture(
+    const choice = this.paints.choice;
+    // Defer the destination upload in auto mode. Writing the CPU pixels
+    // needs no texture, unless the draw itself samples the destination.
+    const handle = choice ? null : this.paints.storeTexture(store);
+    let cpu = false;
+    let area = 0;
+    const start = choice && !this.checked ? performance.now() : 0;
+    const drawn = this.drawAlone(o, m, width, height, samples, (n) => {
+      area = width * height * n * n;
+      if (choice && this.companion && choice.prefers(o, store, area, this.paints)) {
+        const output = choice.output(store, x, y);
+        const pixels = this.snapshotOnCpu(
+          this.companion,
+          o,
+          width,
+          height,
+          n,
+          output.fits(width, height) ? output : undefined,
+        );
+        if (pixels) {
+          output.complete(pixels, width, height);
+          cpu = true;
+          return true;
+        }
+      }
+
+      const destination = handle ?? this.paints.storeTexture(store);
+      this.uploadOutlines();
+      return this.backend.drawIntoTexture(
         this.commands,
         this.scene,
         this.rows,
@@ -2253,17 +2531,21 @@ export class RenderView implements Drawer {
         width,
         height,
         n,
-        handle.id,
+        destination.id,
         x,
         y,
         !store.transparent,
-      ),
-    );
+      );
+    });
     if (!drawn) {
       return false;
     }
 
-    this.paints.drawn(store);
+    if (!cpu) {
+      this.paints.drawn(store);
+    }
+
+    choice?.wrote(o, store, cpu, start ? area : 0, start ? performance.now() - start : 0);
     return true;
   }
 
@@ -2344,8 +2626,9 @@ export class RenderView implements Drawer {
       across,
       down,
       samples,
-      (n) =>
-        this.backend.drawIntoTexture(
+      (n) => {
+        this.uploadOutlines();
+        return this.backend.drawIntoTexture(
           this.commands,
           this.scene,
           this.rows,
@@ -2362,7 +2645,8 @@ export class RenderView implements Drawer {
           y,
           opaque,
           margin,
-        ),
+        );
+      },
       zoom,
     );
     return !!drawn;
@@ -2421,26 +2705,31 @@ export class RenderView implements Drawer {
     this.drawRoot = o;
     this.snapshotting = true;
     this.drawMatrix = o.scroll ? shifted(m, o.scroll) : m;
+    this.paints.choice?.begin();
     try {
-      this.scene.reset();
-      this.rows.reset();
-      this.filters.reset();
       if (saffronStore.used > MOST * 0.75) {
         resetSegments();
       }
 
       allowResets(false);
-      this.walkFrom(o);
-      measureLayers(this.scene, this.rows, this.geometries, this.target);
-      plan(this.scene, 0, this.commands);
-      this.uploadOutlines();
+      this.planAlone(o);
       return draw(n);
     } finally {
+      this.paints.choice?.end();
       allowResets(true);
       this.restorePass(stage);
       // What the pass named is drawn: none of it is named by a draw to come (usedSinceDrawn).
       this.textures.executed();
     }
+  }
+
+  private planAlone(o: DisplayObject): void {
+    this.scene.reset();
+    this.rows.reset();
+    this.filters.reset();
+    this.walkFrom(o);
+    measureLayers(this.scene, this.rows, this.geometries, this.target);
+    plan(this.scene, 0, this.commands);
   }
 
   /**
@@ -2575,7 +2864,9 @@ export class RenderView implements Drawer {
    * context with it where the canvas is its own, and its tessellator.
    */
   destroy(): void {
+    this.destroyed = true;
     this.displayBitmaps?.destroy();
+    this.companion?.destroy();
     this.backend.destroy();
     this.parts.destroy();
     this.releaseOutlines();

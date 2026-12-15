@@ -552,7 +552,7 @@ export const filterCases: PlayerCase[] = [
     script: "BevelDraw",
     frames: 1,
     capture: [1],
-    // Off the axes adl reads its offset a 256th further out: within 2 a channel.
+    // The pinned browser is within two levels per channel on these off-axis bevels.
     tolerance: 12,
     maxOutliers: 0,
   },
@@ -571,8 +571,7 @@ export const filterCases: PlayerCase[] = [
     script: "GradientDraw",
     frames: 1,
     capture: [1],
-    // Within 12 a channel, at the corners of a bevel at 45°, where adl reads its offset a 256th
-    // further out.
+    // Within 12 levels per channel near the corners of a bevel at 45°.
     tolerance: 12,
     maxOutliers: 0,
   },

@@ -405,3 +405,59 @@ test("a gradient's ramp is a line, radial or linear, sampled texel by texel as i
     }
   }
 });
+
+test("shared paints recover stores and ramps after upload, without a second pending upload", () => {
+  const textures = new Textures();
+  textures.share(() => {});
+  const paints = new Paints(textures);
+  const library = Uint32Array.of(0xff00cc11, 0xff050405);
+  const reads: boolean[] = [];
+  const source = new BitmapStore(2, 1, true, 0, library, (keep) => {
+    reads.push(keep);
+    return library;
+  });
+  const image = paints.storeTexture(source);
+  frame(textures, image.id);
+  assert.ok(source.releasedPixels);
+  const borrowed = textures.read(image.id);
+  assert.deepEqual(borrowed?.pixels, rgbaOf(library));
+  assert.equal(textures.get(image.id)?.pixels, null);
+  assert.equal(textures.read(image.id), borrowed);
+  assert.deepEqual(reads, [false]);
+  assert.ok(source.releasedPixels);
+  assert.deepEqual(textures.pending, []);
+  const scratch = borrowed?.pixels;
+  textures.endReads();
+  assert.equal(textures.read(image.id)?.pixels, scratch, "scratch bytes reused");
+  textures.endReads();
+
+  const opaque = new BitmapStore(2, 1, false, 0);
+  opaque.pixels.set([0x12345678, 0x8899aabb]);
+  opaque.holdsAlpha = true;
+  const id = paints.storeTexture(opaque).id;
+  frame(textures, id);
+  assert.deepEqual(
+    textures.read(id)?.pixels,
+    Uint8Array.of(0x34, 0x56, 0x78, 255, 0x99, 0xaa, 0xbb, 255),
+  );
+  textures.endReads();
+  assert.equal(opaque.readable[0], 0x12345678);
+
+  // The slot is reused as the stop transform changes, including while
+  // a previous upload's bytes are being used for something else.
+  const part = gradientPart();
+  const ids = new Set<number>();
+  for (let i = 0; i < 20; i++) {
+    const ramp = paints.paintTexture(part, tint(i + 1));
+    assert.ok(ramp);
+    ids.add(ramp.id);
+    const expected = textures.get(ramp.id)?.pixels?.slice();
+    assert.ok(expected);
+    frame(textures, ramp.id);
+    textures.bytes(expected.byteLength).fill(0);
+    assert.deepEqual(textures.read(ramp.id)?.pixels, expected);
+    assert.deepEqual(textures.pending, []);
+    textures.endReads();
+  }
+  assert.ok(ids.size < 20, "test missed slot reuse");
+});

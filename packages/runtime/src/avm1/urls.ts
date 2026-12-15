@@ -26,6 +26,17 @@ function fsCommandOf(url: string): string | null {
   return url.length >= 10 && url.slice(0, 10).toLowerCase() === "fscommand:" ? url.slice(10) : null;
 }
 
+// Resolve these before _levelN would load a movie, even without a printer.
+function printUrl(cx: Activation, url: string, target: string, version: number): boolean {
+  const match = /^print(asbitmap)?:#?(.*)$/i.exec(url);
+  if (!match) {
+    return false;
+  }
+
+  cx.host.printMovie?.(target, match[2].toLowerCase(), !!match[1], version);
+  return true;
+}
+
 /** "blank" with or without its underscore, in any case, as "_blank"; any other window as given. */
 function windowOf(target: string): string {
   return /^_?blank$/i.test(target) ? "_blank" : target;
@@ -94,7 +105,11 @@ function formOf(cx: Activation, flags: number, version: number): UrlForm | null 
  * unloads it, nothing where N is no number; any other target is a window
  * the page opens in.
  */
-export function getUrl(cx: Activation, url: string, target: string): void {
+export function getUrl(cx: Activation, url: string, target: string, version: number): void {
+  if (printUrl(cx, url, target, version)) {
+    return;
+  }
+
   if (target.startsWith("_level") && target.length > 6) {
     const level = levelInt(target.slice(6));
     if (level !== null) {
@@ -131,6 +146,10 @@ export function getUrlMethod(cx: Activation, args: Value[], version: number): vo
   }
 
   const window = args.length > 1 ? stringOf(args[1], version) : "";
+  if (printUrl(cx, url, window, version)) {
+    return;
+  }
+
   const method = typeof args[2] === "string" ? args[2].toLowerCase() : "";
   const flags = method === "get" ? 1 : method === "post" ? 2 : 0;
   cx.host.navigate?.(url, windowOf(window), formOf(cx, flags, version));
@@ -156,6 +175,10 @@ export function getUrl2(
   const command = fsCommandOf(url);
   if (command !== null) {
     cx.host.fsCommand?.(command, target);
+    return;
+  }
+
+  if (printUrl(cx, url, target, version)) {
     return;
   }
 

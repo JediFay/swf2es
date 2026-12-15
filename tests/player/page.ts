@@ -19,12 +19,13 @@
 // draws: the samples are then each resolved from the multisampled targets,
 // blends' backdrops and the stage alike, before the page averages them.
 import { createCodegen } from "@swf2es/codegen";
-import { definesInput, fileAttributes, isAs3, readActions, readSwf, tags } from "@swf2es/format";
+import { readSwf } from "@swf2es/format";
 import {
   Avm1,
   airLibrary,
   Container,
   type DisplayObject,
+  type Drawer,
   type FetchHost,
   type FetchProgress,
   type FetchRequest,
@@ -38,7 +39,7 @@ import {
 import { RenderView } from "@swf2es/player/scene";
 import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";
 import { precompiledModules } from "@swf2es/player-hosts/precompiled";
-import { webWorkerHost } from "@swf2es/player-hosts/workers";
+import { webRasterThreads, webWorkerHost } from "@swf2es/player-hosts/workers";
 import {
   type Commands,
   DRAW,
@@ -68,6 +69,16 @@ import {
   SUB_RUN_INTS,
   walkCensus,
 } from "./census.ts";
+import { CheckingDrawer, type CpuCounts, type DrawChecks } from "./check-drawer.ts";
+import {
+  avm1Options,
+  type Collections,
+  describe,
+  playFrames,
+  playsAvm1,
+  playsAvm2,
+  scriptingOptions,
+} from "./play.ts";
 import { type RecordedEvent, Replay } from "./replay.ts";
 
 /**
@@ -120,46 +131,140 @@ if (new URLSearchParams(location.search).has("checked")) {
   RenderView.checkSpans = true;
 }
 
+// For stable WebGL references runSwf uses the stage's GPU drawer by default.
+// Under ?drawer=cpu it uses the CPU's drawer (@swf2es/player/cpu), the stage still
+// drawn by WebGL, so that a case's references hold its draws; under ?drawer=check both, each draw
+// compared and the GPU's kept; under ?drawer=auto the view chooses. Whichever draws, a CheckingDrawer around it counts the draws
+// (check-drawer.ts), passing every call through. chrome.ts's `drawer` option sets it.
+const DRAWER = new URLSearchParams(location.search).get("drawer") ?? "gpu";
+// Under ?threads=N the CPU's drawer draws every draw's bands on N Web Workers besides the page's
+// thread, however small the draw (chrome.ts's `threads`): the pixels must be the same.
+const THREADS = Number(new URLSearchParams(location.search).get("threads") ?? 0);
+let cpuDigest = 0x811c9dc5;
+if (!["gpu", "cpu", "check", "auto"].includes(DRAWER)) {
+  throw new Error(`?drawer=${DRAWER}: not gpu, cpu, check or auto`);
+}
+
+/**
+ * The drawer of BitmapData's draws for `surface`'s page under DRAWER, and the
+ * CPU's drawer it draws with, if any, for the caller to destroy.
+ */
+async function drawerFor(
+  surface: RenderView,
+): Promise<{ checking: CheckingDrawer; cpu: CpuCounts | null }> {
+  if (DRAWER === "gpu" || DRAWER === "auto") {
+    return { checking: new CheckingDrawer(surface), cpu: null };
+  }
+
+  // The GPU's texture limit, at most the CPU's, so that a draw takes the same samples on either.
+  const { cpuDrawer } = await import("@swf2es/player/cpu");
+  const gl = surface.gl;
+  const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+  const threads = THREADS
+    ? webRasterThreads({
+        url: "/worker/player-hosts/web-raster-thread.js",
+        threads: THREADS,
+        minSamples: 0,
+      })
+    : undefined;
+  const cpu = cpuDrawer({ textureLimit: Math.min(limit, 32768), threads });
+  if (THREADS && (await cpu.startThreads()) !== THREADS) {
+    throw new Error(`fewer than ${THREADS} of the CPU drawer's threads loaded`);
+  }
+
+  // FNV-1a of every pixel the CPU drew, which the count of threads must not change.
+  const snapshot = cpu.snapshot.bind(cpu);
+  cpu.snapshot = (...args) => {
+    const pixels = snapshot(...args);
+    for (let i = 0; i < pixels.length; i++) {
+      cpuDigest = Math.imul(cpuDigest ^ (pixels[i] as number), 16777619) >>> 0;
+    }
+
+    return pixels;
+  };
+
+  // A direct draw has no snapshot. Hash the composited rectangle on
+  // both the single-threaded path and the threaded fallback.
+  const into = cpu.drawInto.bind(cpu);
+  cpu.drawInto = (...args) => {
+    if (!into(...args)) {
+      return false;
+    }
+    const [store, , , x, y, w, h] = args;
+    const pixels = store.readable;
+    for (let row = y; row < y + h; row++) {
+      let at = row * store.width + x;
+      for (let i = 0; i < w; i++) {
+        cpuDigest = Math.imul(cpuDigest ^ (pixels[at++] as number), 16777619) >>> 0;
+      }
+    }
+    return true;
+  };
+
+  const checking = DRAWER === "cpu" ? new CheckingDrawer(cpu) : new CheckingDrawer(surface, cpu);
+
+  return { checking, cpu };
+}
+
+/** Premultiplied ARGB words as RGBA bytes, in base64, for node to write as a PNG (run.ts). */
+function rgbaBase64(words: Uint32Array): string {
+  const bytes = new Uint8Array(words.length * 4);
+  for (let i = 0, at = 0; i < words.length; i++, at += 4) {
+    const pixel = words[i];
+    bytes[at] = pixel >>> 16;
+    bytes[at + 1] = pixel >>> 8;
+    bytes[at + 2] = pixel;
+    bytes[at + 3] = pixel >>> 24;
+  }
+
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+
+  return btoa(text);
+}
+
+/**
+ * What `checking` came to, as runSwf answers it: under ?drawer=cpu what the
+ * CPU's drawer left out and refused, which it alone counts there.
+ */
+function drawerRun(
+  checking: CheckingDrawer | null,
+  cpu: CpuCounts | null,
+): DrawChecks<string> | null {
+  if (!checking) {
+    return null;
+  }
+
+  const { mismatches, ...counts } = checking.checks;
+  const left =
+    DRAWER === "cpu" && cpu ? { unsupported: cpu.unsupported, refused: cpu.refused } : {};
+  const threads = THREADS && cpu ? { threadBands: cpu.threadBands ?? 0 } : {};
+  const digest = cpu ? { cpuDigest } : {};
+
+  return {
+    ...counts,
+    ...left,
+    ...threads,
+    ...digest,
+    mismatches: mismatches.map(({ gpu, cpu, ...m }) => ({
+      ...m,
+      ...(gpu && cpu ? { gpu: rgbaBase64(gpu), cpu: rgbaBase64(cpu) } : {}),
+    })),
+  };
+}
+
 interface Run {
+  timing?: { start: number; frames: number[] };
   images: Record<number, string>;
   /** What the SWF's scripts traced, a line each. */
   trace: string[];
   /** What drew: the GL renderer's name. */
   gl: string;
+  /** What BitmapData's draws came to: how many, and under ?drawer=check how they compared. */
+  drawer: DrawChecks<string> | null;
   error: string | null;
-}
-
-/** Whether `error` is the player's report of an ErrorEvent no listener heard, Error #2044. */
-function unheardEvent(rt: Scripting["rt"], error: unknown): boolean {
-  try {
-    return rt.getProperty(error as never, rt.publicName("errorID")) === 2044;
-  } catch {
-    return false;
-  }
-}
-
-/** Whether a SWF's System.gc asked for a collection since the last frame. */
-let collectionAsked = false;
-
-/** A task of its own, after the job that asked for it. */
-const task = () => new Promise((done) => setTimeout(done, 0));
-
-/**
- * V8's full collection, before the next frame, three times, each in a task
- * of its own: V8 keeps what a job reached through a WeakRef alive until the
- * job ends, so a collection within the frame would take nothing it
- * touched; and after a SWF that allocated much in the same document, one
- * collection, or now and then two, left the weak-listeners case's panels
- * (15 of 30 runs failed with one, 3 of 40 with two, none of 140 with
- * three). In adl, too, a weak listener collected at System.gc is heard no
- * more from the next frame on.
- */
-async function collect(): Promise<void> {
-  const gc = (globalThis as { gc?: () => void }).gc;
-  for (let i = 0; i < 3; i++) {
-    await task();
-    gc?.();
-  }
 }
 
 /**
@@ -179,6 +284,7 @@ async function scriptingFor(
     apiVersion = "latest",
     logFetch = false,
     realTime = false,
+    collections = { asked: false },
   }: {
     moduleCache?: ModuleCache | null;
     onCompile?: () => void;
@@ -190,12 +296,12 @@ async function scriptingFor(
     logFetch?: boolean;
     /** getTimer and timers by the wall clock, as a benchmark needs, not by the frames. */
     realTime?: boolean;
+    /** Where its System.gc calls go, for playFrames. */
+    collections?: Collections;
   } = {},
 ): Promise<Scripting | null> {
   const swf = readSwf(bytes);
-  // As the element: a SWF with no code that defines buttons or fields gets its VM for their input.
-  const code = swf.tags.some((t) => t.code === tags.DoABC || t.code === tags.DoABC2);
-  if (!isAs3(swf) || !(code || definesInput(swf))) {
+  if (!playsAvm2(swf)) {
     return null;
   }
 
@@ -220,15 +326,12 @@ async function scriptingFor(
   const fileUrl = swfUrl
     ? `file:///${swfUrl.pathname.split("/").pop()}${swfUrl.search}`
     : undefined;
-  const scripting = new Scripting(codegen, {
+  const scripting: Scripting = new Scripting(codegen, {
+    ...scriptingOptions(bytes, trace, uncaught, () => scripting, fileUrl, air, collections),
     moduleCache,
     air,
     apiVersion,
     swfVersion: swf.header.version,
-    // A trace of several lines is several lines of Flash's log, which breaks at "\r" as at "\n".
-    print: (line) => trace.push(...line.split(/\r|\n/)),
-    // The debugger player, as adl is and as Ruffle's traces were recorded: errors carry their text.
-    debugger: true,
     // The frame clock, so that traces that tell getTimer are the same on every run; or the
     // wall clock, the player's own, for a benchmark that times itself by it.
     realTime: realTime ? undefined : null,
@@ -236,20 +339,6 @@ async function scriptingFor(
     screenCapabilities: url?.startsWith("/corpus/")
       ? { screenResolutionX: 1536, screenResolutionY: 864, pixelAspectRatio: 1, screenDPI: 72 }
       : undefined,
-    url: fileUrl,
-    sandboxType: fileUrl && !air ? localSandbox(bytes) : undefined,
-    // A navigateToURL to "_self" would take the page itself away.
-    navigate: null,
-    collectGarbage: () => {
-      collectionAsked = true;
-    },
-    // An ErrorEvent no listener heard (#2044) ends no run: Flash tells its debugger of it and
-    // plays on, tracing nothing, and a test without a socket or a Context3D has many.
-    onUncaught: (error) => {
-      if (!unheardEvent(scripting.rt, error)) {
-        uncaught.push(error);
-      }
-    },
     fetch: testFetch(swfUrl?.href, trace, logFetch, true),
     // Background workers on Web Workers, which load the packages as serve.ts resolves them for one.
     workerHost: webWorkerHost({ codegen: wasm, url: "/worker/player-hosts/web-worker.js" }),
@@ -480,26 +569,20 @@ async function avm1For(
   logFetch: boolean,
   socket: SocketStep[] | null,
 ): Promise<Avm1 | null> {
-  const swf = readSwf(bytes);
-  if (isAs3(swf) || (readActions(swf).blocks.length === 0 && !definesInput(swf))) {
+  if (!playsAvm1(readSwf(bytes))) {
     return null;
   }
 
   // One codegen for every AVM1 SWF the page plays: its actions need no
   // domain, and an instance each would hold a wasm memory each until collected.
   avm1Codegen ??= WebAssembly.compileStreaming(fetch("/codegen/codegen.wasm")).then(createCodegen);
-  // Timers and getTimer go by the frames, as the tests step them.
   // Its files are served, but Flash played it from disk: its URL is a file's, its host
   // localhost, at the disk's root as the corpus's outputs show it (`file:///test.swf`), its
   // relative URLs against it and what it loads, the fetch serving them from beside it.
   const swfUrl = url ? new URL(url, location.href).href : undefined;
   const fileName = swfUrl ? new URL(swfUrl).pathname.split("/").pop() : undefined;
   return new Avm1(await avm1Codegen, {
-    print: (line) => trace.push(...line.split(/\r|\n/)),
-    onUncaught: (error) => uncaught.push(error),
-    realTime: null,
-    url: fileName === undefined ? undefined : `file:///${fileName}`,
-    sandboxType: fileName === undefined ? undefined : localSandbox(bytes),
+    ...avm1Options(bytes, trace, uncaught, fileName),
     fetch: testFetch(swfUrl, trace, logFetch),
     socket: scriptedSockets(socket, trace, logFetch, uncaught),
     // A page is never opened: a test that logs fetches traces it as Ruffle's navigator logs it.
@@ -515,15 +598,6 @@ async function avm1For(
         }
       : null,
   });
-}
-
-/**
- * The sandbox of a SWF Flash played from disk, as the desktop app chooses
- * it: localWithNetwork if its FileAttributes ask for the network, else
- * localWithFile.
- */
-function localSandbox(bytes: Uint8Array): string {
-  return fileAttributes(bytes) & 0x01 ? "localWithNetwork" : "localWithFile";
 }
 
 /**
@@ -587,6 +661,7 @@ function downsample(from: HTMLCanvasElement, to: HTMLCanvasElement, n: number): 
 
 /** How runSwf plays a SWF: chrome.ts's PlayerJob, as the page takes it, by name. */
 interface RunSwfOptions {
+  measure?: boolean;
   frames: number;
   /** The frames to draw, 1 the first. */
   capture?: number[];
@@ -628,14 +703,19 @@ async function runSwf(
     apiVersion = "latest",
     draw = false,
     realTime = false,
+    measure = false,
   }: RunSwfOptions,
 ): Promise<Run> {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const images: Record<number, string> = {};
   const trace: string[] = [];
-  collectionAsked = false;
+  const collections: Collections = { asked: false };
+  const begun = measure ? performance.now() : 0;
+  const timing = measure ? { start: 0, frames: [] as number[] } : undefined;
   let gl = "none";
   let scripting: Scripting | null = null;
+  let cpu: CpuCounts | null = null;
+  let checking: CheckingDrawer | null = null;
   const uncaught: unknown[] = [];
   // A run ends at the first error nothing caught, after the frame it came in.
   const stopOnUncaught = () => {
@@ -649,6 +729,7 @@ async function runSwf(
       apiVersion,
       logFetch,
       realTime,
+      collections,
     });
     const player = new Player(
       bytes,
@@ -670,38 +751,25 @@ async function runSwf(
     output.height = Math.round(player.height * shownAt);
     document.body.replaceChildren(output);
     // BitmapData.draw of a display object renders with it, from the document class on.
+    ({ checking, cpu } = await drawerFor(surface));
     if (scripting) {
-      scripting.drawer = surface;
+      scripting.drawer = checking;
     }
 
     if (player.avm1) {
-      player.avm1.drawer = surface;
+      player.avm1.drawer = checking;
     }
 
     await player.start();
     stopOnUncaught();
+    let previous = 0;
+    if (timing) {
+      previous = performance.now();
+      timing.start = previous - begun;
+    }
     const replay = input ? new Replay(player, input, viewport) : null;
     let drawn = -1;
-    for (let frame = 1; frame <= frames; frame++) {
-      if (frame > 1) {
-        // What a frame asked to load is linked between frames, as in a browser's.
-        await scripting?.settled();
-        if (collectionAsked) {
-          collectionAsked = false;
-          await collect();
-        }
-
-        player.tick();
-        stopOnUncaught();
-      }
-
-      // What an AVM1 frame asked of the network answers after it, as Ruffle's test runner has it.
-      if (player.avm1) {
-        await player.avm1.settled();
-        player.avm1.network();
-        stopOnUncaught();
-      }
-
+    await playFrames(player, scripting, frames, stopOnUncaught, collections, (frame) => {
       // Ruffle plays a frame's input after the frame, before it draws.
       if (replay) {
         replay.frame();
@@ -719,6 +787,9 @@ async function runSwf(
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
       }
 
+      if (timing) {
+        timing.frames.push(performance.now() - previous);
+      }
       if (capture.includes(frame)) {
         rendered = true;
         surface.render(player.stage);
@@ -737,23 +808,21 @@ async function runSwf(
       if (!rendered) {
         player.undrawn();
       }
-    }
-
-    // What the last frame asked to load comes after it, as Ruffle's test runner runs a tick's
-    // loads before the tick ends; the frames before had theirs as the next began.
-    if (scripting) {
-      await scripting.settled();
-      for (const end of scripting.loads.completeLoads()) {
-        end();
+      if (timing) {
+        previous = performance.now();
       }
-
-      stopOnUncaught();
+    });
+    const automatic = surface.drawerCounts;
+    if (automatic) {
+      checking.checks.automatic = automatic;
     }
 
     surface.destroy();
-    return { images, trace, gl, error: null };
+    return { images, trace, gl, drawer: drawerRun(checking, cpu), error: null, timing };
   } catch (e) {
-    return { images, trace, gl, error: describe(e, scripting) };
+    return { images, trace, gl, drawer: drawerRun(checking, cpu), error: describe(e, scripting) };
+  } finally {
+    cpu?.destroy();
   }
 }
 
@@ -780,6 +849,7 @@ async function surfaceFor(
   const view = new RenderView({
     canvas,
     bitmapResolution,
+    drawer: DRAWER === "auto" ? "auto" : "gpu",
     width: player.width,
     height: player.height,
     resolution,
@@ -790,6 +860,11 @@ async function surfaceFor(
     // As many samples as a browser's antialiased context takes by default.
     samples: antialias ? 4 : 1,
   });
+  if (DRAWER === "auto" && !(await view.drawerReady)) {
+    view.destroy();
+    throw new Error("the automatic drawer did not load");
+  }
+
   view.quality = player.quality;
   // The SWF's frame, which starts where its header says.
   view.setViewport(player.originX, player.originY, player.width, player.height);
@@ -799,17 +874,12 @@ async function surfaceFor(
   return view;
 }
 
-/** An error's text: a JavaScript one's name and message, an AS3 one's as its runtime prints it. */
-function describe(e: unknown, scripting: Scripting | null): string {
-  if (e instanceof Error) {
-    return `${e.name}: ${e.message}`;
-  }
-
-  try {
-    return scripting ? scripting.rt.toString(e as never) : String(e);
-  } catch {
-    return "an error that could not be described";
-  }
+// Leave the checking drawer and pixel digest out of the timings.
+async function benchCpu(view: RenderView) {
+  const { cpuDrawer } = await import("@swf2es/player/cpu");
+  return cpuDrawer({
+    textureLimit: Math.min(view.gl.getParameter(view.gl.MAX_TEXTURE_SIZE), 32768),
+  });
 }
 
 interface Bench {
@@ -913,7 +983,7 @@ function morphMetrics(player: Player) {
  * texture uploads and their bytes, and readbacks. `read` gives the counts
  * since the last read.
  */
-function meter(gl: WebGL2RenderingContext): { read(): Record<string, number> } {
+function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<string, number> } {
   let counts: Record<string, number> = {};
   const add = (key: string, by = 1) => {
     counts[key] = (counts[key] ?? 0) + by;
@@ -921,7 +991,8 @@ function meter(gl: WebGL2RenderingContext): { read(): Record<string, number> } {
   const wrap = <T extends object>(
     target: T | null | undefined,
     method: string,
-    count: (args: unknown[]) => void,
+    count: (args: unknown[], ms: number) => void,
+    timed = false,
   ) => {
     const object = target as Record<string, unknown> | null | undefined;
     const original = object?.[method] as ((...args: unknown[]) => unknown) | undefined;
@@ -930,8 +1001,9 @@ function meter(gl: WebGL2RenderingContext): { read(): Record<string, number> } {
     }
 
     object[method] = function (this: T, ...args: unknown[]) {
+      const start = timed ? performance.now() : 0;
       const out = original.apply(this, args);
-      count(args);
+      count(args, timed ? performance.now() - start : 0);
       return out;
     };
   };
@@ -956,15 +1028,46 @@ function meter(gl: WebGL2RenderingContext): { read(): Record<string, number> } {
       add("texUploads");
     }
   });
-  // Pixels brought back from the GPU, each a wait for it to finish; the
-  // bench's own wait, a single pixel, is not the player's.
-  wrap(gl, "readPixels", (args) => {
-    const pixels = (args[2] as number) * (args[3] as number);
-    if (pixels > 1) {
+  wrap(
+    gl,
+    "readPixels",
+    (args, ms) => {
       add("readbacks");
-      add("readbackPixels", pixels);
+      add("readbackPixels", (args[2] as number) * (args[3] as number));
+      add("readbackMs", ms);
+    },
+    true,
+  );
+
+  // Count each bitmap draw once, at the samples drawAlone can fit.
+  // A declined drawInto is counted when the player takes its snapshot.
+  const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+  const samples = (width: number, height: number, n: number) => {
+    const side = Math.max(width, height);
+    if (side > limit) {
+      return;
     }
-  });
+
+    while (n > 1 && side * n > limit) {
+      n /= 2;
+    }
+
+    add("bitmapSamples", width * height * n * n);
+  };
+  const into = drawer.drawInto.bind(drawer);
+  drawer.drawInto = (...args) => {
+    const drawn = into(...args);
+    if (drawn) {
+      samples(args[5], args[6], args[7]);
+    }
+
+    return drawn;
+  };
+  const snapshot = drawer.snapshot.bind(drawer);
+  drawer.snapshot = (...args) => {
+    samples(args[2], args[3], args[4]);
+    return snapshot(...args);
+  };
   for (const method of ["bufferData", "bufferSubData"]) {
     wrap(gl, method, (args) => {
       add("uploads");
@@ -1530,12 +1633,13 @@ async function benchSwf(
     // Its drawing buffer not kept: a bench's frames are read not.
     const view = await surfaceFor(player, 1, 1, 1, antialias, false);
     document.body.replaceChildren(view.canvas);
+    const cpu = DRAWER === "cpu" ? await benchCpu(view) : null;
     if (scripting) {
-      scripting.drawer = view;
+      scripting.drawer = cpu ?? view;
     }
 
     if (player.avm1) {
-      player.avm1.drawer = view;
+      player.avm1.drawer = cpu ?? view;
     }
 
     await player.start();
@@ -1550,8 +1654,11 @@ async function benchSwf(
 
     const gl = view.gl;
     name = rendererName(gl);
-    // Chrome's finish returns before the GPU process has drawn; a read waits for it.
-    const finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    // Chrome's finish returns early. Wait on a pixel, keeping this read
+    // outside the meter so the player's own one-pixel reads count too.
+    const read = gl.readPixels.bind(gl);
+    const pixel = new Uint8Array(4);
+    const finish = () => read(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     const heapNow = () =>
       (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ??
       0;
@@ -1562,7 +1669,9 @@ async function benchSwf(
     const heapBefore = heapNow();
     const meters: Record<string, number>[] = [];
     // Only when asked for: each call wrapped and timed would slow the frames timed.
-    const counter = metered ? meter(gl) : { read: () => ({}) as Record<string, number> };
+    const counter = metered
+      ? meter(gl, cpu ?? view)
+      : { read: () => ({}) as Record<string, number> };
     // Only when asked for, as the meter: the census wraps the renderer's own methods.
     const censused = census ? installCensus(view) : null;
     const lineCounts = view.counts;
@@ -1652,7 +1761,11 @@ async function benchSwf(
       (console as Profiling).profileEnd("frames");
     }
 
-    const counts = { ...lineCounts };
+    const counts = {
+      ...lineCounts,
+      ...view.drawerCounts,
+      ...(cpu ? { unsupported: cpu.unsupported, refused: cpu.refused } : {}),
+    };
     const heap: [number, number] = [heapBefore, heapNow()];
     const geometry = geometryTally(view);
     // Everything still held while chrome.ts collects and measures what the frames left (benchHold).
@@ -1662,6 +1775,7 @@ async function benchSwf(
       });
     }
 
+    cpu?.destroy();
     view.destroy();
     return {
       counts,
@@ -1736,6 +1850,7 @@ interface Played {
   census: Record<string, number>[];
   /** The bytes of texture bitmaps at display resolution held at the end (bitmapResolution). */
   displayBytes: number;
+  drawerCounts?: Record<string, number>;
   error: string | null;
 }
 
@@ -1912,12 +2027,13 @@ async function playSwf(
     view.resize(player.width, player.height, resolution);
     view.canvas.style.width = `${player.width}px`;
     document.body.replaceChildren(view.canvas);
+    const cpu = DRAWER === "cpu" ? await benchCpu(view) : null;
     if (scripting) {
-      scripting.drawer = view;
+      scripting.drawer = cpu ?? view;
     }
 
     if (player.avm1) {
-      player.avm1.drawer = view;
+      player.avm1.drawer = cpu ?? view;
     }
 
     const gl = view.gl;
@@ -2029,6 +2145,10 @@ async function playSwf(
     }
 
     const displayBytes = view.displayBitmapBytes;
+    const drawerCounts =
+      view.drawerCounts ??
+      (cpu ? { unsupported: cpu.unsupported, refused: cpu.refused } : undefined);
+    cpu?.destroy();
     view.destroy();
     return {
       steps,
@@ -2043,6 +2163,7 @@ async function playSwf(
       parallel,
       census: censused?.frames ?? [],
       displayBytes,
+      drawerCounts,
       error: null,
     };
   } catch (e) {
@@ -2303,6 +2424,7 @@ async function displayBitmapsSwf(
     fillTessellator: await fillTessellator(),
     bitmapResolution: mode,
   });
+  await view.drawerReady;
   view.quality = player.quality;
   scripting.drawer = view;
   try {

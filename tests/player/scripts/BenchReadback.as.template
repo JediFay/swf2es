@@ -1,5 +1,6 @@
 package
 {
+	import flash.display.Bitmap;
 	import flash.display.BitmapData;
 	import flash.display.Shape;
 	import flash.display.Sprite;
@@ -11,8 +12,12 @@ package
 
 	public class Main extends Sprite
 	{
-		private const WIDTH:int = 546;
-		private const HEIGHT:int = 693;
+		private const WIDTH:int = PIXELS;
+		private const HEIGHT:int = ROWS;
+		private const SCALE:Number = WIDTH / 546;
+		private const pattern:String = "CYCLE";
+
+		private var shown:Bitmap;
 
 		private var shape:Shape = new Shape();
 		private var bytes:ByteArray = new ByteArray();
@@ -41,6 +46,12 @@ package
 
 			shape.graphics.endFill();
 			bytes.endian = Endian.LITTLE_ENDIAN;
+			if (pattern.indexOf("U") >= 0)
+			{
+				shown = new Bitmap();
+				addChild(shown);
+			}
+
 			addEventListener(Event.ENTER_FRAME, step);
 		}
 
@@ -51,8 +62,31 @@ package
 			// pixels read after a 54-byte header, as a SWF that writes an image file each frame does.
 			var data:BitmapData = new BitmapData(WIDTH, HEIGHT, TRANSPARENT, 0);
 			matrix.identity();
-			matrix.translate(WIDTH / 2 + (frame % 20) - 10, HEIGHT / 2);
-			data.draw(shape, matrix);
+			matrix.scale(SCALE, SCALE);
+			matrix.translate(WIDTH / 2 + ((frame % 20) - 10) * SCALE, HEIGHT / 2);
+			if (FRESH)
+			{
+				// A new draw key each frame, the same art within it.
+				var root:Sprite = new Sprite();
+				root.addChild(shape);
+				data.draw(root, matrix, null, DRAW_MODE);
+			}
+			else
+			{
+				data.draw(shape, matrix, null, DRAW_MODE);
+			}
+
+			if (pattern.charAt((frame - 1) % pattern.length) == "U")
+			{
+				shown.bitmapData = data;
+				return;
+			}
+
+			if (shown)
+			{
+				shown.bitmapData = null;
+			}
+
 			var rect:Rectangle = data.getColorBoundsRect(0xff000000, 0, false);
 			bytes.length = 0;
 			bytes.position = 54;

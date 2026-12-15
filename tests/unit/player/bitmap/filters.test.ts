@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import {
   applyFilter,
+  blurMisses,
   filterRect,
   filterRefusal,
   integerKernel,
@@ -26,7 +27,6 @@ function source(): BitmapStore {
 
 test("a destination showing part of a filter's result shows what the whole result has there", () => {
   const filters = [
-    { ...filterDefaults("blur"), blurX: 7, blurY: 3.5, quality: 2 },
     { ...filterDefaults("glow"), blurX: 5, blurY: 5, strength: 3 },
     { ...filterDefaults("glow"), blurX: 4, blurY: 4, inner: true },
     { ...filterDefaults("dropShadow"), distance: 4.5, angle: 30, blurX: 3, blurY: 3 },
@@ -100,6 +100,280 @@ test("a destination showing part of a filter's result shows what the whole resul
   }
 });
 
+test("AIR masks an already premultiplied shadow and rounds twice on knockout", () => {
+  const src = new BitmapStore(3, 1, true, 0);
+  src.setPixel32(0, 0, 0x10a363c1);
+  src.setPixel32(1, 0, 0x7fa363c1);
+  src.setPixel32(2, 0, 0xc9a363c1);
+  const dest = new BitmapStore(3, 1, true, 0);
+  const rect = { x: 0, y: 0, width: 3, height: 1 };
+
+  const output = (inner: boolean, knockout: boolean, hideObject: boolean) => {
+    applyFilter(dest, src, rect, 0, 0, {
+      ...filterDefaults("dropShadow"),
+      distance: 0,
+      blurX: 0,
+      blurY: 0,
+      color: 0x33ccff,
+      alpha: 140 / 255,
+      strength: 345 / 256,
+      inner,
+      knockout,
+      hideObject,
+    });
+    return [...dest.pixels];
+  };
+
+  assert.deepEqual(output(false, false, false), [0x1b0b0e17, 0xae5a568f, 0xe78666b6]);
+  assert.deepEqual(output(true, false, false), [0x10060a0e, 0x7f3d456c, 0xc9725b9f]);
+  assert.deepEqual(output(false, true, false), [0x0b02080b, 0x2f0a262f, 0x1e06181e]);
+  assert.deepEqual(output(true, true, false), [0x09020709, 0x2f09262f, 0x20061920]);
+  assert.deepEqual(output(false, false, true), [0x0c02090c, 0x5e134b5e, 0x8c1c708c]);
+  assert.deepEqual(output(true, false, true), [0x09020709, 0x2f09262f, 0x20061920]);
+});
+
+test("AIR gives the last 256ths of a shadow to one corner and mirrors a bevel's weights", () => {
+  const src = new BitmapStore(31, 17, true, 0);
+  const dest = new BitmapStore(31, 17, true, 0);
+  const rect = { x: 0, y: 0, width: 31, height: 17 };
+  src.setPixel32(0, 0, 0xffffffff);
+  const shadow = { ...filterDefaults("dropShadow"), blurX: 0, blurY: 0, hideObject: true };
+  applyFilter(dest, src, rect, 0, 0, shadow);
+  assert.deepEqual(
+    [64, 65, 95, 96].map((i) => dest.pixels[i] >>> 24),
+    [6, 35, 35, 176],
+  );
+
+  for (const [offset, alpha] of [
+    [100.5, 99],
+    [101.5, 101],
+  ]) {
+    applyFilter(dest, src, rect, 0, 0, { ...shadow, angle: 0, distance: offset / 256 });
+    assert.equal(dest.pixels[1] >>> 24, alpha);
+  }
+
+  for (let i = 0; i < 31 * 17; i++) {
+    src.setPixel32(i % 31, Math.floor(i / 31), ((i * 37 + 11) << 24) | 0x80eeca);
+  }
+
+  applyFilter(dest, src, rect, 0, 0, filterDefaults("bevel"));
+  assert.equal(dest.pixels[6 * 31 + 27], 0xd4519982);
+  applyFilter(dest, src, rect, 0, 0, {
+    ...filterDefaults("bevel"),
+    highlightColor: 0x33ccff,
+    highlightAlpha: 0.8,
+    shadowColor: 0xc79625,
+    shadowAlpha: 140 / 255,
+    strength: 345 / 256,
+  });
+  assert.equal(dest.pixels[12 * 31 + 5], 0x88467b65);
+});
+
+test("AIR blurs a glow horizontally twice before either vertical pass", () => {
+  const src = new BitmapStore(31, 17, true, 0xc0a363c1);
+  const dest = new BitmapStore(31, 17, true, 0);
+  const rect = { x: 0, y: 0, width: 31, height: 17 };
+  applyFilter(dest, src, rect, 0, 0, {
+    ...filterDefaults("glow"),
+    blurX: 4.2,
+    blurY: 5.3,
+    quality: 2,
+    color: 0x33ccff,
+    alpha: 0.8,
+    strength: 2,
+  });
+
+  assert.deepEqual(
+    [...dest.pixels.slice(0, 5)],
+    [0xdb8060ac, 0xe38267b4, 0xe8836bb9, 0xec836ebd, 0xed846fbe],
+  );
+});
+
+test("a blur filling its destination repeats that window's edges (AIR)", () => {
+  const f = { ...filterDefaults("blur"), blurX: 7, blurY: 3.5, quality: 2 };
+  const rect = { x: 0, y: 0, width: 40, height: 40 };
+  const part = new BitmapStore(9, 7, true, 0xff0000ff);
+  applyFilter(part, source(), rect, -21, -15, f);
+  assert.deepEqual(
+    [0, 4, 8, 27, 31, 35, 54, 58, 62].map((i) => part.pixels[i]),
+    [
+      0x85790b00, 0x4f480600, 0x03020000, 0xcf2f9f00, 0x7b1b5f00, 0x05000300, 0xfe00fd00,
+      0x98009800, 0x06000600,
+    ],
+  );
+  const whole = new BitmapStore(60, 60, true, 0xff0000ff);
+  applyFilter(whole, source(), rect, 10, 10, f);
+  assert.deepEqual(
+    [
+      [31, 25],
+      [35, 28],
+      [39, 31],
+    ].map(([x, y]) => whole.pixels[y * 60 + x]),
+    [0x7b740700, 0x731c5700, 0x1d001d00],
+  );
+});
+
+test("AIR truncates each fractional blur tap before filtering", () => {
+  const src = new BitmapStore(573, 1, true, 0);
+  for (let i = 0; i < 573; i++) {
+    src.setPixel32(i, 0, (((i * 37 + 11) & 255) << 24) | 0x80eeca);
+  }
+
+  const rect = { x: 0, y: 0, width: 573, height: 1 };
+  const output = (blurX: number) => {
+    const dest = new BitmapStore(573, 1, true, 0);
+    applyFilter(dest, src, rect, 0, 0, { ...filterDefaults("blur"), blurX, blurY: 0 });
+    return dest.pixels;
+  };
+
+  for (const [width, exact] of [
+    [1.03, 1],
+    [2.4, 2.375],
+    [5.35, 5.25],
+    [64, 63],
+    [254.99, 253],
+  ]) {
+    assert.deepEqual(output(width), output(exact));
+  }
+
+  const tiny = new BitmapStore(3, 1, true, 0);
+  const ramp = new BitmapStore(5, 11, true, 0);
+  for (let i = 0; i < 55; i++) {
+    ramp.setPixel32(i % 5, Math.floor(i / 5), (((i * 37 + 11) & 255) << 24) | 0x80eeca);
+  }
+
+  applyFilter(tiny, ramp, { x: 0, y: 0, width: 5, height: 11 }, 0, 0, {
+    ...filterDefaults("blur"),
+    blurX: NaN,
+    blurY: 4.2,
+  });
+  assert.equal(tiny.pixels[0], 0x43213e35);
+});
+
+test("a full blur positions the source first, including its overlap with itself (AIR)", () => {
+  const rect = { x: 0, y: 0, width: 13, height: 5 };
+  const f = { ...filterDefaults("blur"), blurX: 4, blurY: 2 };
+  const ramp = () => {
+    const store = new BitmapStore(13, 5, true, 0);
+    for (let i = 0; i < 65; i++) {
+      store.setPixel32(i % 13, Math.floor(i / 13), (((i * 37 + 11) & 255) << 24) | 0x80eeca);
+    }
+
+    return store;
+  };
+
+  const opaque = new BitmapStore(13, 5, false, 0xaa00ffaa);
+  const target = opaque.pixels.subarray(0, 3);
+  applyFilter(opaque, ramp(), rect, 1, 0, f);
+  assert.deepEqual([...target], [0x5f0a5e41, 0x9f119c6e, 0xdf1dda9b]);
+  assert.equal(opaque.drawable[0], 0xff0a5e41);
+
+  const across = ramp();
+  applyFilter(across, across, rect, 1, 0, f);
+  assert.deepEqual([...across.pixels.subarray(0, 3)], [0x05020403, 0x1309120e, 0x2b152822]);
+
+  const down = ramp();
+  applyFilter(down, down, rect, 1, 1, f);
+  assert.ok(down.pixels.every((p) => p === 0));
+});
+
+test("only blurs refuse a destination strictly apart from the expanded rectangle", () => {
+  const dest = { width: 13, height: 11 };
+  const rect = { x: 2, y: -3, width: 9, height: 7 };
+  for (const [size, quality, spread] of [
+    [0, 0, 0],
+    [1, 1, 1],
+    [4, 1, 2],
+    [6, 2, 7],
+  ]) {
+    const f = { ...filterDefaults("blur"), blurX: size, blurY: size, quality };
+    for (const [x, y] of [
+      [-9 - spread, 0],
+      [13 + spread, 0],
+      [0, -7 - spread],
+      [0, 11 + spread],
+    ]) {
+      assert.equal(blurMisses(dest, rect, x, y, f), false);
+      assert.equal(blurMisses(dest, rect, x + Math.sign(x), y + Math.sign(y), f), true);
+    }
+  }
+
+  assert.equal(blurMisses(dest, rect, 32, 32, filterDefaults("glow")), false);
+});
+
+test("a displacement reads only a map that overlaps the visible output and keeps shared inputs", () => {
+  const red = 0xffff0000;
+  const blue = 0xff0000ff;
+  const pixels = Uint32Array.of(0, 0, 0, 0, 0, 0, red, blue);
+  const input = new BitmapStore(4, 2, true, 0, pixels);
+  let reads = 0;
+  const texel = Uint32Array.of(0xffc08000);
+  const map = new BitmapStore(1, 1, true, 0, texel, () => {
+    reads++;
+    return texel;
+  });
+  map.uploaded();
+  const output = new BitmapStore(1, 1, true, 0);
+  // Only (2, 1) of the source shows, one pixel right of the rect's origin.
+  const rect = { x: 1, y: 1, width: 3, height: 1 };
+  const filter = filterDefaults("displacementMap");
+  filter.componentX = 1;
+  filter.scaleX = 4;
+  for (const [x, y] of [
+    [0, 0],
+    [2, 0],
+    [1, -1],
+    [1, 1],
+    [Infinity, 0],
+    [1, -Infinity],
+  ]) {
+    filter.mapPoint = [x, y];
+    assert.ok(applyFilter(output, input, rect, -1, 0, filter, map));
+    assert.equal(output.readable[0], red);
+    assert.equal(reads, 0);
+    assert.ok(map.releasedPixels);
+  }
+
+  filter.mapPoint = [1, 0];
+  assert.ok(applyFilter(output, input, rect, -1, 0, filter, map));
+  assert.equal(output.readable[0], blue);
+  assert.equal(reads, 1);
+  assert.equal(map.readable, texel);
+  assert.equal(input.readable, pixels);
+  map.uploaded();
+  assert.ok(map.releasedPixels);
+});
+
+test("a displacement does not read a newer GPU copy of an offscreen map", () => {
+  const map = new BitmapStore(1, 1, true, 0);
+  let reads = 0;
+  map.drawnOnGpu({
+    version: 0,
+    read() {
+      reads++;
+      return Uint32Array.of(0xffc08000);
+    },
+    copy: () => false,
+    fill: () => false,
+    destroy: () => {},
+  });
+  const input = new BitmapStore(2, 1, true, 0, Uint32Array.of(0xffff0000, 0xff0000ff));
+  const output = new BitmapStore(1, 1, true, 0);
+  const filter = filterDefaults("displacementMap");
+  filter.componentX = 1;
+  filter.scaleX = 4;
+  const draw = (x: number) => {
+    filter.mapPoint = [x, 0];
+    assert.ok(applyFilter(output, input, { x: 0, y: 0, width: 2, height: 1 }, 0, 0, filter, map));
+    return output.readable[0];
+  };
+  assert.equal(draw(1), 0xffff0000);
+  assert.ok(map.newerOnGpu);
+  assert.equal(reads, 0);
+  assert.equal(draw(0), 0xff0000ff);
+  assert.equal(reads, 1);
+});
+
 test("a rect far larger than the destination is filtered as far as the destination shows", () => {
   const dest = new BitmapStore(1, 1, true, 0);
   const tiny = new BitmapStore(1, 1, true, 0xffffffff);
@@ -109,9 +383,18 @@ test("a rect far larger than the destination is filtered as far as the destinati
     blurX: 4,
     blurY: 4,
   });
-  // The pixel's own share of a 4 by 4 box, a quarter each way: 255 to 63, then to 15.
-  assert.equal(dest.pixels[0] >>> 24, 15);
+  // This tests the clipped work directly. The AS3 size check refuses a
+  // rect this large before the kernel. A complete window repeats its pixel.
+  assert.equal(dest.pixels[0] >>> 24, 255);
   assert.ok(performance.now() - started < 200);
+
+  // AIR with a one-pixel source and destination, just below and at the
+  // cutoff. The small boxes include the clear surround (255 to 63 to 15).
+  const f = { ...filterDefaults("blur"), blurX: 4, blurY: 4 };
+  for (const side of [1, 2, 3, 4, 7, 9, 13, 16, 24, 64, 256, 1024]) {
+    applyFilter(dest, tiny, { x: 0, y: 0, width: side, height: side }, 0, 0, f);
+    assert.equal(dest.pixels[0] >>> 24, side < 4 ? 15 : 255);
+  }
 });
 
 /** A 5 by 5 opaque black source with one pixel of red `red`, convolved by a 3 by 3 kernel with a bias of 128. */
@@ -353,6 +636,22 @@ test("a shadow's or a bevel's distance past what adl holds: wrapped, stopped, re
     width: 8388874,
     height: 12,
   });
+  // Exactly half a 256th behind an even offset. Rounding the tie
+  // with a bitwise mask would wrap a negative distance to the right.
+  assert.deepEqual(filterRect(src, shadow(-8388710 - 1 / 512, 0)), {
+    x: -8388712,
+    y: -2,
+    width: 8388720,
+    height: 12,
+  });
+  // The biased fixed-point offset truncates towards zero. It changes
+  // direction at -256 pixels and overflows at 2^23 - 256.
+  assert.equal(filterRect(src, shadow(-255.5, 0)).x, -258);
+  assert.equal(filterRect(src, shadow(-256.5, 0)).x, -258);
+  assert.equal(filterRect(src, shadow(-257.5, 0)).x, -259);
+  assert.equal(filterRect(src, shadow(8388352 - 2 / 512, 0)).x, 0);
+  assert.equal(filterRect(src, shadow(8388352 - 1 / 512, 0)).x, -8388866);
+  assert.equal(filterRect(src, bevel(-257.5, 90)).y, -259);
   assert.deepEqual(filterRect(src, shadow(4e9, 0)), {
     x: -8388866,
     y: -30,

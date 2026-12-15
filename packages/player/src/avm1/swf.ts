@@ -79,6 +79,8 @@ const NO_BUTTON_HANDLERS: readonly ButtonHandler[] = [];
  * library). Every SWF shares the player's realm, `_global` among it.
  */
 export class Avm1Swf {
+  /** The authored Stage, in twips, even when loaded into a differently sized SWF. */
+  frameSize?: Swf["frameSize"];
   /** Its module's blocks, by index. */
   blocks: avm1.Blocks = [];
   /** By its root's frame, 1 the first. */
@@ -115,6 +117,7 @@ export class Avm1Swf {
 
 /** Each root frame's exports, DoInitAction blocks, the tags Flash cannot read and its ScriptLimits. */
 export function readRootFrames(swf: Swf, into: Avm1Swf): void {
+  into.frameSize = swf.frameSize;
   const list = into.list;
   if (list === null) {
     return;

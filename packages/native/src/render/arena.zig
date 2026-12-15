@@ -9,6 +9,10 @@
 //! written between calls, libtess2's output) is good only while the
 //! generation is the one it was made in, so an instance that calls another
 //! of the module's families in between reads none of it.
+//!
+//! An instance may keep the arena's first bytes from call to call (keep),
+//! as the raster kernel keeps its textures: a reset then lets go of what
+//! lies past them alone.
 const std = @import("std");
 
 extern var __heap_base: u8;
@@ -17,21 +21,47 @@ const page = 65536;
 const header_size = 16;
 
 var base: usize = 0;
+/// The bytes from the base that a reset keeps (keep).
+var floor: usize = 0;
 pub var top: usize = 0;
 var spent: usize = 0;
 /// Absolute address ceiling, including static data and the C stack.
 var ceiling: usize = 128 << 20;
 pub var generation: u32 = 0;
 
-/// Everything allocated let go of, for the call about to start.
+/// Everything allocated let go of, for the call about to start, but what is kept (keep).
 pub fn reset() void {
     if (base == 0) {
         base = std.mem.alignForward(usize, @intFromPtr(&__heap_base), 16);
     }
 
-    top = base;
+    top = base + floor;
     spent = 0;
     generation +%= 1;
+}
+
+/// The arena's first `bytes` kept by every reset from now on, more or fewer
+/// than before, what they held staying where it is, and everything else let
+/// go of as by a reset: their address, or 0, with what was kept kept still,
+/// where the memory cannot grow to hold them.
+pub fn keep(bytes: usize) usize {
+    if (base == 0) {
+        base = std.mem.alignForward(usize, @intFromPtr(&__heap_base), 16);
+    }
+
+    const size = std.mem.alignForward(u64, bytes, 16);
+    if (!reserve(base + size)) {
+        return 0;
+    }
+
+    floor = @intCast(size);
+    reset();
+    return base;
+}
+
+/// Whether [at, at + bytes) lies in what is kept.
+pub fn keeps(at: usize, bytes: u64) bool {
+    return at >= base and at <= base + floor and bytes <= base + floor - at;
 }
 
 export fn setLimit(n: usize) void {

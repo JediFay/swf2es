@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/player-hosts",
-  "version": "0.1.57",
+  "version": "0.1.58",
   "description": "Optional Node and WebSocket transports, headless playback in Node, worker threads, an IndexedDB module cache and precompiled modules for the swf2es player",
   "keywords": [
     "swf",
@@ -67,6 +67,14 @@
     "./node-worker": {
       "types": "./dist/node-worker.d.ts",
       "default": "./dist/node-worker.js"
+    },
+    "./web-raster-thread": {
+      "types": "./dist/web-raster-thread.d.ts",
+      "default": "./dist/web-raster-thread.js"
+    },
+    "./node-raster-thread": {
+      "types": "./dist/node-raster-thread.d.ts",
+      "default": "./dist/node-raster-thread.js"
     },
     "./websocket": {
       "types": "./dist/websocket.d.ts",

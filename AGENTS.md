@@ -72,6 +72,15 @@ node tests/player/run.ts [--shard i/n] [case...]   # the player's cases in Chrom
                               # frames (--shard: every n-th from the i-th, as CI splits them)
 node tests/player/run.ts --update [case...]  # draw the player's references in Flash
                               # (SWF2ES_FLASH_FRESH=1: not from oracle/out/flash's cache)
+node tests/player/run.ts --drawer cpu|check|auto [--all | case...] [--threads N]
+                              # CPU_CASES vs Flash, CHECK_CASES on both drawers (check-floors.json)
+                              # or the WebGL view's opt-in choice. --all skips only known gaps.
+                              # --threads N gives cpu and check N extra threads for the CPU's bands
+node tests/player/auto-drawer.ts     # automatic choice, GPU readbacks, CPU uploads and fallback
+node tests/player/shared-draws.ts    # a shared view after GPU uploads released its sources
+node tests/player/node.ts [case...] [--threads N]   # the player's traced cases in node vs
+                              # Flash's traces; those it lists as needing what node lacks must
+                              # differ, so that one that passes comes off the list (pnpm test)
 node tests/player/corpus/fetch-ruffle.ts     # Ruffle's test corpus, for the two below
 pnpm corpus [--update-baseline] [--diff [--dump]] [prefix...]   # the player on the corpus's avm1, avm2,
                               # timeline and import_assets tests vs corpus/baseline.json (Chrome; about 5 minutes; CI's
@@ -102,6 +111,13 @@ node tests/fuzz/image.ts [cases, 2000] [seed, 1]   # malformed PNGs, JPEGs and G
                               # bytes alike, and a valid image decodes right after
 node tests/fuzz/tessellate.ts [cases, 2000] [seed, 1]   # native fills match independent point
                               # coverage under both winding rules, including crossing contours
+node tests/fuzz/raster.ts [cases, 2000] [seed, 1]   # the raster kernel's triangles: meshes cover
+                              # each sample once, as the top-left rule read a sample at a time,
+                              # flat fills blend as whole numbers, halved as their samples halved
+                              # here, the same shaded sample by sample; malformed draws never trap
+node tests/fuzz/displace.ts [cases, 2000] [seed, 1]   # BitmapData's displacement map in native:
+                              # random filters, rects and maps give the JS reference's pixels bit
+                              # for bit or are refused, and params of random words never trap
 node tests/fuzz/domains.ts [steps, 3000] [seed, 1]   # drops, evictions, revivals and rebuilds of
                               # application domains change no module against a reference
 node tests/fuzz/recovery.ts [seeds, 20] [first seed, 1] [steps, 300]   # panics injected into
@@ -170,8 +186,38 @@ node tests/player/display-bitmaps.ts [--write DIR]   # bitmaps shown at the disp
 node tests/player/draw-counts.ts [--update] [--gpu] [--runs N] [case...]   # GL draw calls,
                               # sub-draws, binds and uniform calls a frame in Chrome vs
                               # draw-counts.json, which may only go down (part of pnpm test)
+node tests/player/shared-draws.ts   # switch to CPU draws after WebGL releases geometry and
+                              # texture pixels, then back, including GPU writes (part of pnpm test)
 node tests/player/context-loss.ts   # a WebGL context lost and given back mid-play draws the same
                               # in Chrome (part of pnpm test)
+node tests/player/raster-kernel.ts [--gpu] [cases, 4000]   # the raster kernel against the WebGL
+                              # backend's snapshot in Chrome: on SwiftShader its samples byte for
+                              # byte, and its halved pixels too (part of pnpm test)
+node tests/player/raster-textures.ts [--gpu] [cases, 3000]   # its textured fills the same way:
+                              # bitmap fills nearest and smoothed, clamped, repeated and mirrored,
+                              # of one colour and at the stage's pixel, byte for byte, by hand
+                              # and through the CPU backend (part of pnpm test)
+node tests/player/raster-gradients.ts [--gpu] [cases, 3000]   # and its gradients: ramps from
+                              # records and of bytes, on lines and of their own, linear and radial
+                              # about focal points, padded, reflected and repeated, byte for byte,
+                              # each entry read the GPU's (part of pnpm test)
+node tests/player/raster-masks.ts [--gpu] [cases, 3000]   # and its masks: masks within masks to
+                              # the 255 a stencil counts and past it, of every paint, overlapping,
+                              # of nothing, clipped by the target, scroll rectangles' unit quads,
+                              # and commands no planner writes, byte for byte, by hand and through
+                              # the CPU backend (part of pnpm test)
+node tests/player/raster-blends.ts [--gpu] [cases, 1500]   # and its layers: every blend mode and
+                              # alpha masks, nested, masked, colour-transformed, drawn straight,
+                              # halved and held, across the target's sides and bands, through the
+                              # CPU backend byte for byte, each formula mutated (part of pnpm test)
+node tests/player/raster-filters.ts [--gpu] [cases, 600]   # and its filtered layers: random chains
+                              # of every filter it runs, held and nested, against the GPU's: one
+                              # filter's within the checking drawer's bounds, chains' measured
+                              # and reported (part of pnpm test);
+                              # --bench [--runs N] times filtered draws, CPU against GPU, by size
+node tests/player/raster-glyphs.ts [--gpu] [cases, 600]   # advanced text against the glyph
+                              # program, turned, reflected, grid fitted and as a stencil, at 1,
+                              # 2 and 4 samples a side before and after halving (part of pnpm test)
 node tests/player/pixel-bender.ts [--gpu]   # Pixel Bender kernels as GLSL in Chrome against the CPU
                               # interpreter on random images (part of pnpm test)
 node tests/player/native-images.ts [--update]   # the images node decodes with Wuffs
@@ -205,6 +251,13 @@ node tests/desktop/smoke.ts         # the desktop app in headless Electron: play
 node tests/desktop/relay-bench.ts [<checkout A> <checkout B>] [runs] [--burst N] [--busy MS]
                               # the desktop app's sockets and WebSockets relayed in node from servers
                               # sending many small messages: IPC messages, reads, buffers, CPU
+node tests/player/raster-bench.ts [--before DIR] [--runs N] [case...]   # CPU bitmap draws in
+                              # Chrome, alternating with another built checkout, same pixel hashes
+node tests/player/bench.ts --readback N [--drawer gpu|auto|cpu] [--readback-width W] [--gpu]
+                              # N edges drawn into a bitmap, its pixels read back each frame
+                              # (--readback-cycle RRUU uses R for read, U for display only)
+node tests/player/bench.ts --avatar N [--filtered K] --node [--threads 0,1,3,7] [--digest]
+                              # the CPU drawer alone with extra threads, checked by pixel hashes
 node tests/player/bench.ts [--shapes N] [--frames N] [--town N] [--blends N] [--gpu]   # time the
                               # player on a busy synthetic timeline in Chrome (--town: a busy room's
                               # mix, see docs/renderer.md; --blends: shapes alone in blend modes;
@@ -354,14 +407,14 @@ of its own.
   method's output never depends on what was compiled before it.
   `codegen.wasm` may import only `env.abort`; a unit test enforces this.
 - **Package boundaries.** `native` and `context3d` depend on nothing, `format` on `native`,
-  `render` on `context3d`, `codegen` and `runtime` on `format`, `cli` on `format`, `codegen`,
-  `runtime` and `player` (its libraries alone), `player` on `format`, `codegen`, `runtime`,
-  `context3d`, `native` and `render`, `player-hosts` on `codegen` and `player`, `web` on
-  `codegen`, `format`, `player` and `player-hosts`, and `swf2es`, the browser build,
-  on `codegen`, `player-hosts` and `web`, which it bundles. `codegen` never imports the
-  runtime implementation. `native`, `format`, `codegen`, `runtime`, and `context3d`'s and
-  `render`'s cores load no DOM or node types. Apps
-  (`apps/*`) may use any package; no package may use an app.
+  `render` on `context3d` (and `native`, in `render/cpu` alone), `codegen` and `runtime` on
+  `format`, `cli` on `format`, `codegen`, `runtime` and `player` (its libraries alone),
+  `player` on `format`, `codegen`, `runtime`, `context3d`, `native` and `render`,
+  `player-hosts` on `codegen` and `player`, `web` on `codegen`, `format`, `player` and
+  `player-hosts`, and `swf2es`, the browser build, on `codegen`, `player-hosts` and `web`,
+  which it bundles. `codegen` never imports the runtime implementation. `native`, `format`,
+  `codegen`, `runtime`, `context3d`'s and `render`'s cores, and `render/cpu` load no DOM or
+  node types. Apps (`apps/*`) may use any package; no package may use an app.
   `tests/unit/boundaries.test.ts` checks this; change the table there only
   together with docs/architecture/overview.md.
 - **The Tamarin baseline is avmshell's behaviour**, failures included:

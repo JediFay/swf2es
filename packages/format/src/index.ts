@@ -80,7 +80,9 @@ export {
   readSprite,
   readString,
   readSymbolClass,
+  readVideoStream,
   type SceneData,
+  type VideoStream,
 } from "./display.js";
 export { type FilterColor, readFilters, type SwfFilter } from "./filters.js";
 export {

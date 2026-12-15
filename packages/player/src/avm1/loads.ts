@@ -437,6 +437,8 @@ export class MovieLoads {
         const swf = new Avm1Swf(null, null, 0, load.url, arrived.size);
         this.movie.fill(target, swf);
         if (arrived.pixels !== null) {
+          const { width, height } = arrived.pixels;
+          swf.frameSize = { xMin: 0, yMin: 0, xMax: 20 * width, yMax: 20 * height };
           target.placeAtDepth(new BitmapObject(BitmapStore.of(arrived.pixels)), 1);
         }
 

@@ -4,10 +4,11 @@
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import { BitmapStore, symbolStore } from "../../../bitmap/bitmap.js";
-import { type Affine, drawBitmap } from "../../../bitmap/composite.js";
+import { type Affine, type BitmapQuality, drawBitmap } from "../../../bitmap/composite.js";
 import { drawDisplayObject, videoNeedsRenderer } from "../../../bitmap/draw.js";
 import {
   applyFilter,
+  blurMisses,
   filterRefusal,
   filtersDrawn,
   GLOWS,
@@ -16,13 +17,14 @@ import {
 import { encodeJpeg } from "../../../bitmap/jpeg.js";
 import { encodeJpegXr, JPEG_XR_COLOR_SPACES } from "../../../bitmap/jpegxr.js";
 import {
-  alphaAt,
   colorBounds,
   colorTransform,
   comparePixels,
   copyChannel,
   floodFill,
   histogram,
+  hitPixels,
+  hitPoint,
   isThresholdOperation,
   merge,
   noise,
@@ -35,6 +37,7 @@ import {
 import { shaderFilter } from "../../../bitmap/pixel-bender.js";
 import { type PixelRect, pixelRect, spanRect } from "../../../bitmap/pixel-rect.js";
 import { encodePng } from "../../../bitmap/png.js";
+import type { BitmapObject } from "../../../display/bitmapobject.js";
 import type { Filter } from "../../../display/filters.js";
 import type { BitmapCharacter } from "../../../display/timeline.js";
 import { VideoObject } from "../../../display/videoobject.js";
@@ -42,6 +45,7 @@ import { geomSlots } from "../../../scripting/geom-slots.js";
 import type { Scripting } from "../../../scripting.js";
 import { filterKindOf, recordOf } from "../filters/BitmapFilter.js";
 import { colorOf } from "../geom/Transform.js";
+import { blendModeOf } from "./DisplayObject.js";
 import { programOf } from "./ShaderData.js";
 import { kernelOfShader, READ, shaderUse } from "./shaders.js";
 
@@ -162,7 +166,7 @@ function sourceOf(s: Scripting, v: Value): BitmapStore {
 /**
  * draw: a BitmapData, or a Bitmap as its data, its own transform ignored,
  * composited on the CPU (bitmap/composite.ts); any other display
- * object rendered by the Scripting's drawer at `samples` a side, over its
+ * object rendered by the Scripting's drawer at the given quality, over its
  * own bounds alone, then composited the same way. A null source is
  * ArgumentError 2005, as Flash words it.
  */
@@ -175,7 +179,7 @@ function drawInto(
   mode: Value,
   clip: Value,
   smoothing: Value,
-  samples = 4,
+  quality: Value = null,
 ): void {
   if (source === null || source === undefined) {
     throw s.rt.error("ArgumentError", 2005, 0);
@@ -184,8 +188,17 @@ function drawInto(
   const o = source as AsObject;
   const data: AsObject | null =
     o.$store !== undefined ? o : o.$display?.store !== undefined ? (o.$bitmapData ?? null) : null;
-  if (data === null && o.$display === undefined) {
+  if ((data === null && o.$display === undefined) || o.$store?.disposed) {
     throw s.rt.error("ArgumentError", 2005, 0);
+  }
+
+  // adl checks these names even on an empty Bitmap, after checking the source.
+  const sampling = samplesOf(s, quality);
+  const name = mode === null || mode === undefined ? "normal" : blendModeOf(s, mode);
+  // A BitmapData draw has no blendShader. adl draws "shader" as "normal".
+  const blend = name === "shader" ? "normal" : name;
+  if (o.$display?.store !== undefined && (!data || data.$store?.disposed)) {
+    return;
   }
 
   const m =
@@ -193,7 +206,6 @@ function drawInto(
       ? { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }
       : matrixOf(s, matrix as AsObject);
   const c = ct === null || ct === undefined ? null : colorOf(s, ct as AsObject);
-  const blend = mode === null || mode === undefined ? "normal" : s.rt.toString(mode);
   const r = clip === null || clip === undefined ? null : rectOf(s, clip);
   if (data === null) {
     // Any other display object, through the renderer, then composited as a bitmap is.
@@ -201,17 +213,15 @@ function drawInto(
       throw s.rt.unsupported("BitmapData#draw of a display object without a renderer");
     }
 
+    const samples = typeof sampling === "string" ? 4 : Math.min(4, sampling);
     drawDisplayObject(s.drawer, store, o.$display, m, c, blend, r, samples);
     return;
   }
 
-  if (data.$bitmapData === null && data.$store === undefined) {
-    return;
-  }
-
-  // A BitmapData drawn into itself goes a row at a time; through a Bitmap, in scan order. A
-  // Bitmap is a display object, whose erase and alpha blends a BitmapData's are not.
-  const bitmap = o.$store === undefined;
+  // A Bitmap brings its own smoothing and snapping settings, and a
+  // layer for erase and alpha. When drawn into its own data it can
+  // also read ahead by a different number of pixels.
+  const bitmap = o.$store === undefined ? (o.$display as BitmapObject) : null;
   drawBitmap(
     store,
     storeOf(s, data),
@@ -219,10 +229,12 @@ function drawInto(
     c,
     blend,
     r,
-    !!smoothing,
+    bitmap ? bitmap.smoothing && sampling !== 1 : !!smoothing,
     !bitmap,
     bitmap ? "bitmap" : null,
     s.rt.swfVersion,
+    sampling,
+    bitmap?.pixelSnapping,
   );
 }
 
@@ -258,19 +270,31 @@ function matrixOf(s: Scripting, o: AsObject): Affine {
   return m;
 }
 
-/** Samples a side of each pixel a display object is rendered at, by drawWithQuality's quality: Flash's 1, 2 and 4. */
-function samplesOf(s: Scripting, quality: Value): number {
+/** Bitmap draws can use a finer grid than display object snapshots. */
+function samplesOf(s: Scripting, quality: Value): BitmapQuality {
   if (quality === null || quality === undefined) {
     return 4;
   }
 
-  switch (s.rt.toString(quality).toLowerCase()) {
+  switch (s.rt.toString(quality)) {
     case "low":
       return 1;
     case "medium":
       return 2;
-    default:
+    case "high":
       return 4;
+    case "best":
+      return "best";
+    case "8x8":
+      return 8;
+    case "16x16":
+      return 16;
+    case "8x8linear":
+      return "8x8linear";
+    case "16x16linear":
+      return "16x16linear";
+    default:
+      throw s.rt.error("ArgumentError", 2004);
   }
 }
 
@@ -449,6 +473,10 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
           throw s.rt.error("ArgumentError", 2015);
         case 2077:
           throw s.rt.error("flash.errors::IllegalOperationError", 2077);
+      }
+
+      if (blurMisses(store, r, dx, dy, f)) {
+        throw s.rt.error("flash.errors::IllegalOperationError", 2077);
       }
 
       // A displacement map's map as it is now, not as it was when set.
@@ -719,16 +747,12 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
 
     /**
      * 0 for the same pixels, a BitmapData of their differences, or -3 and
-     * -4 for another width and height, as Flash's; -1 for this one disposed.
+     * -4 for another width and height. Both stores must be live.
      */
     compare(other: Value): Value {
+      const own = storeOf(s, this);
       if (other === null || other === undefined) {
         throw s.rt.error("TypeError", 2007, "otherBitmapData");
-      }
-
-      const own: BitmapStore | null = this.$store;
-      if (!own || own.disposed) {
-        return -1;
       }
 
       const theirs = storeOf(s, other as AsObject);
@@ -752,7 +776,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         true,
         0,
       ) as AsObject;
-      (o.$store as BitmapStore).pixels.set(pixels);
+      (o.$store as BitmapStore).pixels = pixels;
       (o.$store as BitmapStore).changed();
       return o;
     }
@@ -883,7 +907,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("ArgumentError", 1508, "firstPoint");
       }
 
-      const a1 = s.rt.toUint(firstAlpha);
+      const a1 = Math.min(255, s.rt.toUint(firstAlpha));
       const other = second as AsObject;
       if (other === null || other === undefined) {
         throw s.rt.error("ArgumentError", 2005, 2);
@@ -899,28 +923,17 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
             : null;
       const isPoint = name === "flash.geom::Point";
       const isRect = name === "flash.geom::Rectangle";
-      if (isPoint || isRect) {
-        // A point truncated, a rect's edges rounded, as everywhere else.
-        const area = isRect ? rectOf(s, other) : null;
-        const [px, py] = isPoint ? pointOf(s, other, "secondObject") : [0, 0];
-        const x0 = (area ? area.x : px) - fx;
-        const y0 = (area ? area.y : py) - fy;
-        const w = area ? area.width : 1;
-        const h = area ? area.height : 1;
-        for (let y = Math.max(0, y0); y < Math.min(store.height, y0 + h); y++) {
-          for (let x = Math.max(0, x0); x < Math.min(store.width, x0 + w); x++) {
-            // A point or rect hits no pixel of alpha 0, at threshold 0 too (bitmapdata_hittest_threshold).
-            const a = alphaAt(store, x, y);
-            if (a > 0 && a >= a1) {
-              return true;
-            }
-          }
-        }
-
-        return false;
+      if (isPoint) {
+        const [px, py] = pointOf(s, other, "secondObject");
+        return hitPoint(store, a1, px - fx, py - fy);
       }
 
-      if (data) {
+      if (isRect) {
+        const r = rectOf(s, other);
+        return hitPixels(store, a1, r.x - fx, r.y - fy, r.width, r.height);
+      }
+
+      if (data && !data.$store?.disposed) {
         const second = storeOf(s, data);
         // Against a bitmap, its point is required.
         const [sx, sy] = pointOf(s, secondPoint, "secondBitmapDataPoint");
@@ -928,18 +941,10 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
           throw s.rt.error("ArgumentError", 1508, "secondBitmapDataPoint");
         }
 
-        const a2 = secondAlpha === undefined ? 1 : s.rt.toUint(secondAlpha);
+        const a2 = secondAlpha === undefined ? 1 : Math.min(255, s.rt.toUint(secondAlpha));
         const ox = sx - fx;
         const oy = sy - fy;
-        for (let y = Math.max(0, oy); y < Math.min(store.height, oy + second.height); y++) {
-          for (let x = Math.max(0, ox); x < Math.min(store.width, ox + second.width); x++) {
-            if (alphaAt(store, x, y) >= a1 && alphaAt(second, x - ox, y - oy) >= a2) {
-              return true;
-            }
-          }
-        }
-
-        return false;
+        return hitPixels(store, a1, ox, oy, second.width, second.height, second, a2);
       }
 
       throw s.rt.error("ArgumentError", 2005, 2);
@@ -1004,17 +1009,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
       smoothing: Value,
       quality: Value,
     ): void {
-      drawInto(
-        s,
-        storeOf(s, this),
-        source,
-        matrix,
-        ct,
-        mode,
-        clip,
-        smoothing,
-        samplesOf(s, quality),
-      );
+      drawInto(s, storeOf(s, this), source, matrix, ct, mode, clip, smoothing, quality);
     }
 
     lock(): void {

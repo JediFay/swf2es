@@ -145,13 +145,13 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "Camera and microphone",
     status: "partial",
-    note: "Camera and Microphone in ActionScript 3, asked for as a SWF attaches them: through the browser's prompt, and in the desktop app through its own. AVM1's Camera.get and publishing to a media server are not supported.",
+    note: "ActionScript 1, 2 and 3 can show a live camera and play microphone audio locally. The browser or desktop app asks for permission on first use. Publishing to a media server is still missing.",
     href: source("docs/camera-microphone.md"),
   },
   {
     name: "Printing",
-    status: "partial",
-    note: "ActionScript 3 can start a PrintJob from a user gesture. The browser and desktop app send rasterized pages to the system print dialog. Silent printing and AVM1 printing are unavailable.",
+    status: "supported",
+    note: "ActionScript 1, 2 and 3 can print from a user gesture. The browser and desktop app send rasterized pages to the system print dialog. Silent printing and separate page setup are unavailable.",
     href: source("docs/architecture/player.md"),
   },
   {

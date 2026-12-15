@@ -1,11 +1,12 @@
 //! What the bitmap kernels' wrapper (bitmap-kernel.ts) calls: the module's
 //! arena (arena.zig), which resetArena resets before each call, and
-//! convolve.zig's, blur.zig's and pixels.zig's kernels over the input
+//! convolve.zig's, blur.zig's, displace.zig's and pixels.zig's kernels over the input
 //! written into it.
 const std = @import("std");
 const kernel = @import("convolve.zig");
 const filters = @import("blur.zig");
 const ops = @import("pixels.zig");
+const displacement = @import("displace.zig");
 const arena = @import("arena.zig");
 
 const page = 65536;
@@ -60,7 +61,8 @@ export fn convolve(address: usize) usize {
 
 /// Blurs the pixels the BlurParams at `address` name, in place: their
 /// address, or 0 where the params are invalid or memory runs out.
-export fn blurFilter(address: usize) usize {
+export fn blurFilter(address: usize, mode: u32) usize {
+    if (mode > @backingInt(filters.BlurMode.clamped)) return 0;
     if (!holds(address, @sizeOf(filters.BlurParams), @alignOf(filters.BlurParams))) return 0;
     // A copy, which the blocks the call writes into, wherever they lie in the input, leave be.
     const params = @as(*const filters.BlurParams, @ptrFromInt(address)).*;
@@ -69,7 +71,7 @@ export fn blurFilter(address: usize) usize {
     const count = @as(usize, p.w) * p.h;
     if (!holds(p.pixels, count * @sizeOf(u32), @alignOf(u32))) return 0;
     const pixels = @as([*]u32, @ptrFromInt(p.pixels))[0..count];
-    filters.blurPixels(arena.allocator, pixels, p) catch return 0;
+    filters.blurPixels(arena.allocator, pixels, p, @fromBackingInt(@intCast(mode))) catch return 0;
     return p.pixels;
 }
 
@@ -100,9 +102,35 @@ export fn layerFilter(address: usize) usize {
     return p.pixels;
 }
 
+/// Displaces the tile the displacement Params at `address` describe into
+/// their output, or their sums for a chunk of the block: the output's
+/// address, or 0 where the params are invalid.
+export fn displaceFilter(address: usize) usize {
+    if (!holds(address, @sizeOf(displacement.Params), @alignOf(displacement.Params))) return 0;
+    // A copy, which the output, wherever it lies in the input, leaves be.
+    const params = @as(*const displacement.Params, @ptrFromInt(address)).*;
+    const p = &params;
+    if (!displacement.valid(p)) return 0;
+    const n = displacement.bytes(p);
+    // Sizes past the address space are refused here, not wrapped.
+    const pixel_bytes = std.math.cast(usize, n.pixels) orelse return 0;
+    const map_bytes = std.math.cast(usize, n.map) orelse return 0;
+    const out_bytes = std.math.cast(usize, n.out) orelse return 0;
+    const acc_bytes = std.math.cast(usize, n.acc) orelse return 0;
+    if (!holds(p.pixels, pixel_bytes, @alignOf(u32)) or !holds(p.map, map_bytes, @alignOf(u32)) or !holds(p.out, out_bytes, @alignOf(u32))) return 0;
+    if (acc_bytes > 0 and !holds(p.acc, acc_bytes, @alignOf(@Vector(4, u32)))) return 0;
+    const pixels = @as([*]const u32, @ptrFromInt(p.pixels))[0 .. pixel_bytes / 4];
+    const map = @as([*]const u32, @ptrFromInt(p.map))[0 .. map_bytes / 4];
+    const out = @as([*]u32, @ptrFromInt(p.out))[0 .. out_bytes / 4];
+    const acc: []@Vector(4, u32) = if (acc_bytes > 0) @as([*]@Vector(4, u32), @ptrFromInt(p.acc))[0 .. acc_bytes / 16] else &.{};
+    // Inlined, as it was before the sizes were checked here: out of line it ran 16% slower.
+    @call(.always_inline, displacement.displace, .{ p, pixels, map, out, acc });
+    return p.out;
+}
+
 /// The destination and source rows a copy's params name, within the input: null where they are not.
 fn copyRows(r: ops.Rows) ?struct { dst: [*]u32, src: [*]u32 } {
-    if (r.transparent > 1 or r.unused != 0) return null;
+    if (r.transparent > 1 or r.source_opaque > 1) return null;
     const dst_bytes = ops.rowsBytes(r.w, r.h, r.dst_stride) orelse return null;
     const src_bytes = ops.rowsBytes(r.w, r.h, r.src_stride) orelse return null;
     if (!holds(r.dst, dst_bytes, 4) or !holds(r.src, src_bytes, 4)) return null;
@@ -120,12 +148,24 @@ export fn channelPixels(address: usize) usize {
     return 1;
 }
 
-/// copyPixels' blend over the rows the Rows at `address` name: 1, or 0 where they are invalid.
-export fn overPixels(address: usize) usize {
+/// copyPixels on the given rows, optionally with a tightly packed alpha
+/// bitmap. Replacement needs no old destination. Return 0 on invalid input.
+export fn overPixels(address: usize, mask: usize, replace: u32) usize {
     if (!holds(address, @sizeOf(ops.Rows), @alignOf(ops.Rows))) return 0;
     const p = @as(*const ops.Rows, @ptrFromInt(address)).*;
     const rows = copyRows(p) orelse return 0;
-    ops.over(rows.dst, rows.src, p);
+    if (mask == 0) {
+        if (replace != 0) return 0;
+        ops.over(rows.dst, rows.src, p, null, false);
+    } else {
+        const bytes = ops.rowsBytes(p.w, p.h, p.w) orelse return 0;
+        if (!holds(mask, bytes, 4)) return 0;
+        if (replace != 0) {
+            ops.over(rows.dst, rows.src, p, @ptrFromInt(mask), true);
+        } else {
+            ops.over(rows.dst, rows.src, p, @ptrFromInt(mask), false);
+        }
+    }
     return 1;
 }
 
@@ -136,6 +176,16 @@ export fn mergePixels(address: usize) usize {
     const rows = copyRows(p.rows) orelse return 0;
     ops.merge(rows.dst, rows.src, &p);
     return 1;
+}
+
+/// Return one plus the number of hits. The row bounds guarantee that
+/// even if every word matches, the result fits. Zero refuses the band.
+export fn thresholdPixels(address: usize) usize {
+    if (!holds(address, @sizeOf(ops.ThresholdParams), @alignOf(ops.ThresholdParams))) return 0;
+    const p = @as(*const ops.ThresholdParams, @ptrFromInt(address)).*;
+    if (p.comparison > 5 or p.copy_source > 1) return 0;
+    const rows = copyRows(p.rows) orelse return 0;
+    return ops.threshold(rows.dst, rows.src, &p) + 1;
 }
 
 /// paletteMap over the rows the PaletteParams at `address` name: 1, or 0 where they are invalid.
@@ -152,19 +202,19 @@ export fn palettePixels(address: usize) usize {
 export fn matrixPixels(address: usize) usize {
     if (!holds(address, @sizeOf(ops.MatrixParams), @alignOf(ops.MatrixParams))) return 0;
     const p = @as(*const ops.MatrixParams, @ptrFromInt(address)).*;
-    if (p.unused != 0) return 0;
+    if (@backingInt(p.source_kind) > @backingInt(ops.MatrixSource.transparent)) return 0;
     const rows = copyRows(p.rows) orelse return 0;
     ops.colorMatrix(rows.dst, rows.src, &p);
     return 1;
 }
 
 /// colorTransform over the pixels the TransformParams at `address` name, in place: 1, or 0 where they are invalid.
-export fn transformPixels(address: usize) usize {
+export fn transformPixels(address: usize, is_opaque: u32) usize {
     if (!holds(address, @sizeOf(ops.TransformParams), @alignOf(ops.TransformParams))) return 0;
     const p = @as(*const ops.TransformParams, @ptrFromInt(address)).*;
     const bytes = ops.rowsBytes(p.w, p.h, p.stride) orelse return 0;
     if (!holds(p.pixels, bytes, 4)) return 0;
-    ops.colorTransform(@ptrFromInt(p.pixels), &p);
+    ops.colorTransform(@ptrFromInt(p.pixels), &p, is_opaque != 0);
     return 1;
 }
 
@@ -188,6 +238,21 @@ export fn wordsPixels(address: usize) usize {
     const bytes = ops.bytesOf(p.count, 4) orelse return 0;
     if (p.count == 0 or !holds(p.words, bytes, 4)) return 0;
     ops.words(@as([*]u32, @ptrFromInt(p.words))[0..p.count], @fromBackingInt(@intCast(p.kind)), p.swap != 0);
+    return 1;
+}
+
+/// The counters come first, followed by the pixels of the band.
+export fn histogramPixels(address: usize, n: u32, transparent: u32) usize {
+    if (transparent > 1 or n == 0) return 0;
+    const bytes = ops.bytesOf(1024 + @as(u64, n), 4) orelse return 0;
+    if (!holds(address, bytes, 4)) return 0;
+    const words: [*]u32 = @ptrFromInt(address);
+    const pixels = words[1024..][0..n];
+    if (transparent != 0) {
+        ops.histogram(words[0..1024], pixels, true);
+    } else {
+        ops.histogram(words[0..1024], pixels, false);
+    }
     return 1;
 }
 

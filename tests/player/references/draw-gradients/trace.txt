@@ -1,0 +1,25 @@
+ramp 0 95f4f1a6 ff9549b0 ff6191cd ffa52f77
+ramp 1 b2c85c23 ff617df7 ff34763a ffed2ad1
+ramp 2 1d67eb44 ffafa844 ffa5146f ffba808c
+ramp 3 4f9001a3 ff3d26e4 ff7e2eb9 ff157ede
+ramp 4 446e640 ff214ca7 ff2f954d ff40f72b
+ramp 5 84784ec5 ffea5b74 ff95a54f ffd0007d
+ramp 6 8debce6e ffd1e187 ff2d9e64 ff2d9e64
+ramp 7 64265016 fffbc63a ff6f349d ffc7c8df
+ramp 8 3a786626 fff78af7 ffea87f8 ffc480fd
+ramp 9 95e1a5b4 fff6cf6f ffd05464 ff61e1ee
+ramp 10 7ba9a21 ff3debf5 ff495444 ffa42c75
+ramp 11 8af520df ff4b3d64 ff9ccd2e ffadfe3f
+ramp 12 c3be23c1 ff4e8992 ff469977 ff29d711
+ramp 13 ecca7de9 ff0c4f8c ff645bd0 ffbcb8e1
+ramp 14 a2be25c6 ff4cf707 ff7eb641 ff5c0357
+ramp 15 fc6e651d ff4b85ec ff2189d7 ff00d461
+ramp 16 4f27deee ffacb263 ffacb263 ffff0e7f
+ramp 17 4eab13a0 ff54a637 ff64a337 fffa3d3a
+ramp 18 a796925d ffff0021 ff60003b ff293d1d
+ramp 19 d1222287 fffe3721 fffe210c fffe1c67
+ramp 20 6c5af400 ff3a6e75 ff3a6e75 ffff0575
+ramp 21 f97ed680 ff870015 ff37a12e ff3fa02a
+ramp 22 5e2c059e ff7d2010 ffc51e41 ff41670e
+ramp 23 3a7fc904 ff42004d ff5db81c ff5db81c
+drawn

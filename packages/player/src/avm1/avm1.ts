@@ -45,6 +45,7 @@ import type { Library, SoundCharacter, Timeline } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
   browserNavigate,
+  type CaptureHost,
   type Drawer,
   defaultStorage,
   type ExternalInterfaceHost,
@@ -61,6 +62,7 @@ import { readImported, take } from "../imports.js";
 import type { MenuItem } from "../input/context-menu.js";
 import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
+import type { CaptureSession } from "../media/capture-session.js";
 import {
   finishTimelineSounds,
   type SharedMixer,
@@ -70,6 +72,7 @@ import {
   timelineSoundsOf,
 } from "../media/sounds.js";
 import { type BindingHost, VariableBindings } from "./bindings.js";
+import { Avm1Capture } from "./capture.js";
 import { RegisteredClasses } from "./classes.js";
 import { constructBlocks, ScriptClips } from "./clips.js";
 import { lazyBlocks } from "./compile.js";
@@ -98,7 +101,7 @@ import {
 import { movieClipLoaderClass } from "./globals/MovieClipLoader.js";
 import { cameraClass, microphoneClass, netStreamClass, videoClass } from "./globals/media.js";
 import { netConnectionClass, Remoting } from "./globals/NetConnection.js";
-import { printJobClass } from "./globals/PrintJob.js";
+import { Avm1Printing } from "./globals/PrintJob.js";
 import { type FocusState, selectionObject } from "./globals/Selection.js";
 import { sharedObjectClass } from "./globals/SharedObject.js";
 import { soundClass } from "./globals/Sound.js";
@@ -109,6 +112,7 @@ import { textFieldClass } from "./globals/TextField.js";
 import { textFormatClass } from "./globals/TextFormat.js";
 import { textPackage } from "./globals/TextRenderer.js";
 import { textSnapshotClass } from "./globals/TextSnapshot.js";
+import { videoPrototype } from "./globals/Video.js";
 import { xmlClass } from "./globals/XML.js";
 import { type XmlNodes, xmlNodeClass, serialize as xmlString } from "./globals/XMLNode.js";
 import { xmlSocketClass } from "./globals/XMLSocket.js";
@@ -234,10 +238,16 @@ export interface Avm1Options {
   storage?: SharedObjectStorage;
   /** What plays the timeline's sounds and Sound's: the browser's Web Audio by default; null for none. */
   audio?: AudioHost | null;
+  /** Without a host, Camera.get() and Microphone.get() return null. */
+  capture?: CaptureHost | null;
+  /** A movie loaded by AS3 shares its player's device list. */
+  captureSession?: CaptureSession;
   /** The mixer of the AS3 player that loaded the movie, which its sounds play under; its own without one. */
   mixer?: SharedMixer;
   /** What keeps the quality of the AS3 player that loaded the movie, which _quality reads and sets; its own without one. */
   quality?: { quality: string };
+  /** A loaded movie draws and prints with the AS3 player's current renderer. */
+  drawing?: { drawer: Drawer | null };
   /**
    * fscommand's commands, as a plug-in passed them to its page. Without
    * one, "quit" stops the SWF after its frame, as a projector quits and
@@ -366,7 +376,19 @@ const METHODS = new Map<number, string>([
 export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly rt = new avm1.Runtime();
   /** Whether the SWF has stopped for good at what Flash cannot read: nothing plays or runs after. */
-  halted = false;
+  private ended = false;
+  get halted(): boolean {
+    return this.ended;
+  }
+
+  set halted(value: boolean) {
+    this.ended = value;
+    if (value) {
+      // Player skips future ticks for a halted movie.
+      this.capture.destroy();
+    }
+  }
+
   /**
    * The main SWF, the one the player plays, and each SWF by its library,
    * loaded ones among them.
@@ -420,6 +442,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private clipProto: avm1.Avm1Object | null = null;
   private buttonProto: avm1.Avm1Object | null = null;
   private textFieldProto: avm1.Avm1Object | null = null;
+  private video: ReturnType<typeof videoClass> | null = null;
   /** The clip actions of clips being placed, by their places, until they are made. */
   private readonly places = new WeakMap<MovieClip, ClipActions>();
   /** The clips removed with an unload handler, kept until the next frame. */
@@ -432,6 +455,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The quality, where no AS3 player that loaded the movie keeps it. */
   private ownQuality = "HIGH";
   private readonly sharedQuality: { quality: string } | null;
+  private readonly drawing: { drawer: Drawer | null };
   focusRect = true;
   soundBufferTime = 5;
   newInvalidBounds = false;
@@ -456,6 +480,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly dropTargets = new WeakMap<DisplayObject, DisplayObject | null>();
   /** The keys, the pointer's buttons and Key's and Mouse's listeners. */
   readonly input = new Avm1Input(this);
+  readonly capture: Avm1Capture;
+  readonly printing = new Avm1Printing(this);
   /** The focus, what Tab moves it through and Selection's listeners. */
   readonly focusTracker = new FocusTracker(this);
   readonly url: string;
@@ -522,6 +548,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.parameters = options.parameters ?? {};
     this.localConnections = options.localConnections ?? new LocalConnections();
     this.sharedQuality = options.quality ?? null;
+    // A Loader may attach a movie before its host has a renderer.
+    this.drawing = options.drawing ?? { drawer: null };
     this.deferLocalTo = options.deferLocal ?? null;
     this.storage = options.storage ?? defaultStorage();
     this.net = new Avm1Net(
@@ -533,7 +561,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
     const decode = options.decodeImage === undefined ? decodeImage : options.decodeImage;
     this.loads = new MovieLoads(this, decode);
-    this.imports = new Avm1Imports((url) => this.readImport(url), decode);
+    this.capture = new Avm1Capture(this, options.capture ?? null, options.captureSession);
+    this.imports = new Avm1Imports((url) => this.readImport(url), decode, this.capture.session);
     this.external = new ExternalCalls(this, options.externalInterface ?? null);
     this.media = new Avm1Sounds(this, this.audio, options.mixer ?? null);
     this.sounds = this.media.sounds;
@@ -597,6 +626,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       loadVariables: (into, url, form) => this.loadVariables(into as DisplayObject, url, form),
       loadMovie: (into, url, form) =>
         this.loadMovie(typeof into === "number" ? into : (into as DisplayObject), url, form),
+      printMovie: (target, box, bitmap, v) => this.printing.printMovie(target, box, bitmap, v),
       fsCommand: (command, args) => {
         if (options.fsCommand === undefined) {
           this.fsCommand(command);
@@ -716,8 +746,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     realm.global.define("XMLSocket", xmlSocketClass(this, xml), avm1.DONT_ENUM);
     realm.global.define("NetConnection", netConnectionClass(this, this.remoting), avm1.DONT_ENUM);
     realm.global.define("NetStream", netStreamClass(realm, this.remoting), avm1.DONT_ENUM);
-    realm.global.define("Camera", cameraClass(realm), avm1.DONT_ENUM);
-    realm.global.define("Microphone", microphoneClass(realm), avm1.DONT_ENUM);
+    realm.global.define("Camera", cameraClass(realm, this.capture), avm1.DONT_ENUM);
+    realm.global.define("Microphone", microphoneClass(realm, this.capture), avm1.DONT_ENUM);
     const flash = flashPackage(this);
     flash.define("text", textPackage(realm), 0);
     flash.define("net", fileReferenceClasses(this), 0);
@@ -747,11 +777,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       movieClipLoaderClass(this, this.swfVersion),
       avm1.DONT_ENUM,
     );
-    realm.global.define("PrintJob", printJobClass(realm), avm1.DONT_ENUM);
+    realm.global.define("PrintJob", this.printing.printJobClass(), avm1.DONT_ENUM);
     const menus = contextMenuClasses(realm);
     realm.global.define("ContextMenu", menus.ContextMenu, avm1.DONT_ENUM);
     realm.global.define("ContextMenuItem", menus.ContextMenuItem, avm1.DONT_ENUM);
-    realm.global.define("Video", videoClass(realm), avm1.DONT_ENUM);
+    this.video = videoClass(realm, this.capture);
+    realm.global.define("Video", this.video.constr, avm1.DONT_ENUM);
     realm.global.define("Accessibility", accessibilityObject(realm), avm1.DONT_ENUM);
     realm.global.define(
       "System",
@@ -899,6 +930,14 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * runs none of them.
    */
   async load(swf: Swf): Promise<void> {
+    const ready = this.capture.session.prepareActions(swf, this.main.list);
+    if (ready) {
+      await ready;
+      if (this.destroyed) {
+        return;
+      }
+    }
+
     this.startScripts(swf);
   }
 
@@ -985,6 +1024,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         }
 
         this.adopt(swf);
+        if (importer) {
+          this.capture.imported(swf, importer);
+        }
+
         readRootFrames(imported, swf);
         this.installImports(from.library, from.imports, root);
         for (const frame of [...swf.frames.keys()].sort((a, b) => a - b)) {
@@ -1021,6 +1064,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   async compile(swf: Swf, list: ActionList | null): Promise<avm1.Blocks> {
     if (list === null || list.blocks.length === 0) {
       return [];
+    }
+
+    const ready = this.capture.session.prepareActions(swf, list);
+    if (ready) {
+      await ready;
     }
 
     return this.lazyBlocks(swf.bytes, list);
@@ -1351,13 +1399,13 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       !clip &&
       !(d instanceof ButtonObject) &&
       !(d instanceof TextObject) &&
-      !(d instanceof VideoObject)
+      !(d instanceof VideoObject && d.name !== "")
     ) {
       return;
     }
 
-    // Flash names each clip, button, text field and video without a name of its own as it
-    // is made (the corpus's default_names).
+    // Flash assigns names to clips, buttons and text fields. An unnamed video
+    // has no script object (adl and the corpus's place_and_lookup).
     if (d.name === "" && !this.levelNumbers.has(d)) {
       d.name = `instance${++this.instances}`;
     }
@@ -1371,7 +1419,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
           ? this.buttonProto
           : d instanceof TextObject
             ? this.textFieldPrototype()
-            : this.rt.realm.objectProto,
+            : videoPrototype(this.realm, this.video, this.swfVersion),
     );
     const native = new ClipNative(this, d);
     face.display = native;
@@ -1536,6 +1584,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   private stop(): void {
     this.fileLifetime.abort();
+    this.capture.destroy();
     this.net.destroy();
     this.sharedObjects?.flush(this.swfVersion);
     stopTimelineSounds(this.sounds);
@@ -1617,10 +1666,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /** `o[name](...args)` in the root's activation, as a network callback between frames runs it. */
-  callback(o: avm1.Avm1Object, name: string, args: Value[]): void {
+  callback(
+    o: avm1.Avm1Object,
+    name: string,
+    args: Value[],
+    accept?: (method: Value) => boolean,
+  ): void {
     const cx = this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
     if (cx !== null) {
-      this.rt.callMethod(cx, o, name, args, this.swfVersion);
+      this.rt.callMethod(cx, o, name, args, this.swfVersion, accept);
     }
   }
 
@@ -1683,7 +1737,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
           }
 
           chosen = true;
-          run(() => this.callback(item, "onSelect", [menu.owner, item]));
+          this.printing.gesture(() =>
+            run(() => this.callback(item, "onSelect", [menu.owner, item])),
+          );
         },
       })),
     };
@@ -1903,6 +1959,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       this.unloadSounds(target);
     }
 
+    this.capture.removed(target);
     for (const child of target.children) {
       this.markPaths(child);
       target.library.sounds?.removed(child);
@@ -1948,8 +2005,14 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.unload(d);
   }
 
-  /** The host's renderer, which BitmapData's draw of a display object draws by; null where there is none. */
-  drawer: Drawer | null = null;
+  /** The host's renderer for BitmapData.draw and printing. */
+  get drawer(): Drawer | null {
+    return this.drawing.drawer;
+  }
+
+  set drawer(value: Drawer | null) {
+    this.drawing.drawer = value;
+  }
 
   /** The one focus of the AS3 host that loaded the movie, which its focus moves (input/avm1.ts). */
   focusHost: FocusHost | null = null;
@@ -2035,6 +2098,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** Where `d` and what is in it are, the paths their references keep. */
   private markPaths(d: DisplayObject): void {
     const mark = (o: DisplayObject) => {
+      this.capture.removed(o);
       const native = o.avm1?.display;
       if (native instanceof ClipNative && native.removedAt === null) {
         native.removedAt = this.pathOf(o);
@@ -2054,6 +2118,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     // Code running on a clip in it returns after the call that removed it.
     this.realm.removals++;
     this.bindings.unloaded(d);
+    if (d instanceof MovieClip && (d === this.movieRoot || this.contents.has(d))) {
+      this.capture.unload(this.swfOf(d));
+    }
+
     if (d instanceof Container) {
       for (const child of [...d.children]) {
         this.unload(child);

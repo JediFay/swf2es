@@ -106,7 +106,7 @@ export function copyChannelReference(
 ): void {
   const fromShift = shiftOf(from);
   const toShift = shiftOf(to);
-  if (toShift < 0 || (toShift === 24 && !store.transparent)) {
+  if (toShift < 0 || (toShift === 24 && !store.transparent && !store.holdsAlpha)) {
     return;
   }
 
@@ -118,12 +118,9 @@ export function copyChannelReference(
 }
 
 /**
- * colorTransform as Flash computes it, fitted under adl: each channel read
- * back as p * 255 / a, floored; then (c * floor(mul * 256) >> 8) +
- * trunc(offset), clamped to 0..255, the alpha alike; and written
- * premultiplied as c * (a + 1) >> 8, not as setPixel32 rounds. A pixel
- * of alpha 0 is left as it is; an opaque bitmap's alpha is transformed
- * like a transparent one's.
+ * AIR's scalar rows use 8.8 reciprocals and truncate before the last
+ * multiply. In long rows the complete fours keep fractions until the end.
+ * A change of alpha alone scales the stored bytes in either case.
  */
 export function colorTransformReference(
   store: BitmapStore,
@@ -144,17 +141,53 @@ export function colorTransformReference(
     return;
   }
 
-  const fixed = (m: number) => Math.trunc(m * 256);
-  const [rm, gm, bm, am] = [ct.rMul, ct.gMul, ct.bMul, ct.aMul].map(fixed);
-  const [ro, go, bo, ao] = [ct.rAdd, ct.gAdd, ct.bAdd, ct.aAdd].map(Math.trunc);
+  const narrow = (n: number) => (Math.trunc(n) === (n | 0) ? n : 0);
+  const [rm, gm, bm, am] = Int16Array.from([ct.rMul, ct.gMul, ct.bMul, ct.aMul], (m) =>
+    narrow(m * 256),
+  );
+  const [ro, go, bo, ao] = Int16Array.from([ct.rAdd, ct.gAdd, ct.bAdd, ct.aAdd], narrow);
+  const alphaOnly =
+    rm === 256 && gm === 256 && bm === 256 && ro === 0 && go === 0 && bo === 0 && ao === 0;
+  const scale = Math.max(0, Math.min(256, am));
+  const wide = c.width >= 16;
+  const limit = c.x + (wide ? c.width - (c.width % 4) : 0);
 
   for (let y = c.y; y < c.y + c.height; y++) {
     for (let x = c.x; x < c.x + c.width; x++) {
       const i = y * store.width + x;
       const p = store.pixels[i];
       const a0 = p >>> 24;
-      // A pixel of alpha 0 is left as it is, offsets and all.
+      if (alphaOnly) {
+        let out = 0;
+        for (let shift = 0; shift < 32; shift += 8) {
+          out |= ((((p >>> shift) & 255) * scale) >>> 8) << shift;
+        }
+
+        store.pixels[i] = out;
+        continue;
+      }
+
+      if (!store.transparent && am >= 256 && ao >= 0) {
+        const a = a0 === 0 && x >= limit ? 0 : colorChannel(a0, am, ao);
+        const r = colorChannel((p >>> 16) & 255, rm, ro);
+        const g = colorChannel((p >>> 8) & 255, gm, go);
+        const b = colorChannel(p & 255, bm, bo);
+        store.pixels[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        continue;
+      }
+
       if (a0 === 0) {
+        store.pixels[i] = 0;
+        continue;
+      }
+
+      if (x < limit) {
+        const a = Math.max(0, Math.min(255, (a0 * am) / 256 + ao));
+        const alpha = Math.fround(a * Math.fround(1 / 255));
+        const r = wideChannel(p, 16, rm, ro, alpha);
+        const g = wideChannel(p, 8, gm, go, alpha);
+        const b = wideChannel(p, 0, bm, bo, alpha);
+        store.pixels[i] = (a << 24) | (r << 16) | (g << 8) | b;
         continue;
       }
 
@@ -242,8 +275,8 @@ function forEachCopied(
   for (let row = 0; row < d.height; row++) {
     for (let i = 0; i < d.width; i++) {
       const to = (d.y + row) * store.width + d.x + i;
-      const p = unmultiply(pixels[(sy + row) * source.width + sx + i]);
-      into[to] = store.premultiplied(f(p, unmultiply(into[to])));
+      const p = source.unmultiplied(pixels[(sy + row) * source.width + sx + i]);
+      into[to] = store.premultiplied(f(p, store.unmultiplied(into[to])));
     }
   }
 
@@ -277,9 +310,9 @@ export function paletteMapReference(
 
 /**
  * perlinNoise: each pixel's channels from turbulence.ts, a channel left
- * out its least, alpha left out opaque, written as they come, not
- * premultiplied, as Flash writes them (Ruffle's operations.rs, whose
- * conversion to a byte is Flash's). A channel's noise is drawn from the
+ * out its least, alpha left out opaque. Each colour is capped at alpha
+ * after conversion to a byte (Ruffle's operations.rs for the conversion,
+ * adl's threshold for the stored bits). A channel's noise is drawn from the
  * next of the generator's four only for the channels asked for.
  */
 export function perlinNoiseReference(
@@ -325,7 +358,11 @@ export function perlinNoiseReference(
 
       const a = store.transparent ? byte(noise[3]) : 255;
       store.pixels[y * width + x] =
-        ((a << 24) | (byte(noise[0]) << 16) | (byte(noise[1]) << 8) | byte(noise[2])) >>> 0;
+        ((a << 24) |
+          (Math.min(a, byte(noise[0])) << 16) |
+          (Math.min(a, byte(noise[1])) << 8) |
+          Math.min(a, byte(noise[2]))) >>>
+        0;
     }
   }
 
@@ -338,7 +375,39 @@ function colorChannel(v: number, mul: number, add: number): number {
 }
 
 function straightChannel(p: number, alpha: number, shift: number): number {
-  return alpha === 0 ? 0 : Math.min(255, Math.floor((((p >>> shift) & 0xff) * 255) / alpha));
+  const scale = Math.floor(65280 / alpha);
+  return ((((p >>> shift) & 255) * scale) >>> 8) & 255;
+}
+
+// The approximate reciprocals in the x64 AIR oracle, in units of 1/8192.
+// The full greyscale sweep in native-pixels.test.ts also checks the result
+// against the hash of the stored bytes in adl.
+const factors = [
+  0, 2080512, 1042304, 695296, 521664, 417472, 347968, 298240, 260960, 232000, 208800, 189824,
+  174048, 160640, 149184, 139200, 130496, 122832, 116016, 109920, 104416, 99456, 94928, 90816,
+  87024, 83536, 80336, 77360, 74592, 72032, 69616, 67376, 65264, 63288, 61432, 59672, 58016, 56448,
+  54968, 53552, 52224, 50944, 49736, 48576, 47472, 46416, 45416, 44440, 43520, 42624, 41776, 40952,
+  40176, 39408, 38688, 37976, 37304, 36640, 36016, 35400, 34816, 34240, 33688, 33152, 32632, 32136,
+  31652, 31176, 30716, 30276, 29844, 29420, 29008, 28612, 28228, 27852, 27484, 27128, 26780, 26440,
+  26112, 25792, 25480, 25164, 24868, 24576, 24292, 24008, 23736, 23472, 23212, 22956, 22708, 22464,
+  22224, 21988, 21760, 21536, 21316, 21096, 20888, 20684, 20480, 20280, 20088, 19896, 19708, 19520,
+  19344, 19168, 18992, 18820, 18652, 18488, 18324, 18164, 18008, 17852, 17700, 17552, 17408, 17264,
+  17124, 16980, 16844, 16712, 16580, 16448, 16316, 16190, 16068, 15946, 15826, 15708, 15592, 15472,
+  15358, 15248, 15138, 15030, 14922, 14818, 14714, 14608, 14504, 14404, 14306, 14210, 14114, 14020,
+  13928, 13834, 13742, 13652, 13564, 13476, 13390, 13306, 13222, 13138, 13056, 12976, 12896, 12818,
+  12740, 12662, 12586, 12508, 12434, 12360, 12288, 12216, 12146, 12076, 12006, 11936, 11868, 11802,
+  11736, 11670, 11606, 11542, 11480, 11414, 11354, 11292, 11232, 11172, 11112, 11054, 10996, 10936,
+  10880, 10822, 10768, 10712, 10658, 10604, 10550, 10496, 10444, 10392, 10342, 10290, 10240, 10190,
+  10142, 10090, 10044, 9996, 9948, 9902, 9854, 9808, 9762, 9716, 9672, 9628, 9584, 9540, 9496, 9454,
+  9412, 9366, 9326, 9284, 9244, 9204, 9162, 9122, 9084, 9042, 9004, 8964, 8926, 8888, 8850, 8814,
+  8776, 8740, 8704, 8668, 8632, 8598, 8562, 8528, 8492, 8456, 8422, 8388, 8356, 8322, 8290, 8256,
+  8224, 8190,
+];
+
+function wideChannel(p: number, shift: number, m: number, b: number, alpha: number): number {
+  const v = ((p >>> shift) & 255) * (factors[p >>> 24] / 8192);
+  const c = Math.fround(Math.fround((v * m) / 256) + b);
+  return Math.trunc(Math.fround(Math.min(255, Math.max(0, c)) * alpha));
 }
 
 function premultipliedChannel(v: number, alpha: number): number {
@@ -353,41 +422,17 @@ function intersect(p: PixelRect, q: PixelRect): PixelRect | null {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
 }
 
-/** The bounds of the pixels of `rect` of the source that are not transparent: null for none. */
-function contentOf(source: BitmapStore, rect: PixelRect): PixelRect | null {
-  const area = intersect(rect, { x: 0, y: 0, width: source.width, height: source.height });
-  if (!area) {
-    return null;
-  }
-
-  const pixels = source.pixels;
-  let x0 = Number.POSITIVE_INFINITY;
-  let y0 = Number.POSITIVE_INFINITY;
-  let x1 = -1;
-  let y1 = -1;
-  for (let y = area.y; y < area.y + area.height; y++) {
-    for (let x = area.x; x < area.x + area.width; x++) {
-      if (pixels[y * source.width + x] >>> 24) {
-        x0 = Math.min(x0, x);
-        y0 = Math.min(y0, y);
-        x1 = Math.max(x1, x);
-        y1 = Math.max(y1, y);
-      }
-    }
-  }
-
-  return x1 < 0 ? null : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+function nearest(value: number): number {
+  const down = Math.floor(value);
+  return value === down + 0.5 && down % 2 === 0 ? down : Math.round(value);
 }
 
-/**
- * A colour matrix of each pixel's straight colour, rounded, into `dest`.
- * adl maps the pixels about what the source has, its bounds and one more
- * each way, one by one, their colour premultiplied by the new alpha and
- * truncated; the rest of the rect it fills with the map of a transparent
- * pixel, written as the store premultiplies it. Of the rect, only what
- * lies within the source is written, the point moved with the clip, as a
- * copy's is.
- */
+function matrixByte(value: number): number {
+  const n = nearest(value);
+  return n > 0 && n < 2147483648 ? Math.min(255, n) : 0;
+}
+
+/** Scalar model of the three precisions in adl's ColorMatrixFilter. */
 export function colorMatrixReference(
   dest: BitmapStore,
   source: BitmapStore,
@@ -404,80 +449,80 @@ export function colorMatrixReference(
     return;
   }
 
-  // The map of straight (r, g, b, a) into `mapped`, each clamped and rounded.
-  const mapped = [0, 0, 0, 0];
-  const map = (cr: number, cg: number, cb: number, ca: number) => {
-    for (let row = 0; row < 4; row++) {
-      const v =
-        m[row * 5] * cr +
-        m[row * 5 + 1] * cg +
-        m[row * 5 + 2] * cb +
-        m[row * 5 + 3] * ca +
-        m[row * 5 + 4];
-      mapped[row] = Math.max(0, Math.min(255, Math.round(Number.isNaN(v) ? 0 : v)));
+  const values = m.map((x) => Math.fround(x || 0));
+  const identity = values.every((v, k) => v === (k % 6 === 0 ? 1 : 0));
+  const rows = [0, 5, 10, 15].map((k) => values.slice(k, k + 5));
+  const fixed = rows.every((row) =>
+    [1, -1].every(
+      (sign) =>
+        row.reduce(
+          (sum, v, k) => Math.fround(sum + Math.max(0, v * sign) * (k === 4 ? 4 : 2048)),
+          0,
+        ) <= 32000,
+    ),
+  );
+  const offsets = rows.map((r) => matrixByte(r[4]));
+  const empty = dest.premultiplied(
+    (offsets[3] << 24) | (((offsets[0] + offsets[1]) & 255) << 16) | offsets[2],
+  );
+
+  const pixel = (p: number, paired: number): number => {
+    if (identity) {
+      return p;
     }
 
-    return mapped;
-  };
-  const [er, eg, eb, ea] = map(0, 0, 0, 0);
-  const empty = dest.premultiplied(((ea << 24) | (er << 16) | (eg << 8) | eb) >>> 0);
-
-  // What the source has, and one more each way.
-  const content = contentOf(source, area);
-  const near = content && {
-    x: content.x - 1,
-    y: content.y - 1,
-    width: content.width + 2,
-    height: content.height + 2,
-  };
-  const from = source.pixels;
-  const into = dest.pixels;
-  const opaque = dest.transparent ? 0 : 0xff000000;
-  const pixel = (x: number, y: number): number => {
-    if (
-      !near ||
-      x < near.x ||
-      y < near.y ||
-      x >= near.x + near.width ||
-      y >= near.y + near.height
-    ) {
+    const a = p >>> 24;
+    if (source.transparent && a === 0 && paired <= 0) {
       return empty;
     }
 
-    const p = from[y * source.width + x];
-    const a = p >>> 24;
-    const s = a > 0 ? 255 / a : 0;
-    const [nr, ng, nb, na] = map(
-      ((p >>> 16) & 0xff) * s,
-      ((p >>> 8) & 0xff) * s,
-      (p & 0xff) * s,
-      a,
-    );
-    return (
-      ((na << 24) |
-        (Math.floor((nr * na) / 255) << 16) |
-        (Math.floor((ng * na) / 255) << 8) |
-        Math.floor((nb * na) / 255)) >>>
-      0
-    );
+    // Only the four-wide path keeps fractions of a straight channel.
+    const extra = source.transparent && paired !== -1 && (paired < 255 || a < 255);
+    const straight = source.transparent && !extra ? unmultiply(p) : p;
+    const channels = [16, 8, 0, 24].map((shift) => {
+      const c = (straight >>> shift) & 255;
+      if (!extra) {
+        return c;
+      }
+
+      const scale = shift === 24 ? 256 : a === 0 ? 0 : Math.floor(65280 / a);
+      return Math.floor((c * scale + 127) / 2) / 128;
+    });
+    const [r, g, b, na] = rows.map((row) => {
+      if (!fixed) {
+        return matrixByte(channels.reduce((n, c, k) => n + c * row[k], row[4]));
+      }
+
+      let quarters = nearest(row[4] * 4);
+      for (let k = 0; k < channels.length; k++) {
+        quarters += Math.floor((channels[k] * nearest(row[k] * 2048)) / 512);
+      }
+
+      return Math.max(0, Math.min(255, Math.round(quarters / 4)));
+    });
+    if (!fixed) {
+      return dest.premultiplied((na << 24) | (r << 16) | (g << 8) | b);
+    }
+
+    const alpha = dest.transparent ? na : 255;
+    const scale = (c: number) => Math.floor((c * alpha) / 255);
+    return ((alpha << 24) | (scale(r) << 16) | (scale(g) << 8) | scale(b)) >>> 0;
   };
 
-  // Rows down, each in fours from its start, a four read whole before it is
-  // written, the rest one by one: in place, a move right repeats what the
-  // fours before wrote, as 480 rows under adl show.
-  const four = [0, 0, 0, 0];
+  const into = dest.pixels;
+  const from = source.readable;
   const end = shown.x + shown.width;
   for (let y = shown.y; y < shown.y + shown.height; y++) {
-    const row = (y + my) * dest.width + mx;
     for (let x = shown.x; x < end; ) {
-      const n = end - x >= 4 ? 4 : 1;
+      const n = fixed && end - x >= 4 ? 4 : 1;
+      const i = y * source.width + x;
+      const group = from.slice(i, i + n);
       for (let k = 0; k < n; k++) {
-        four[k] = pixel(x + k, y);
+        const partner = n === 4 ? group[k ^ 1] >>> 24 : -1;
+        into[(y + my) * dest.width + x + mx + k] = pixel(group[k], partner);
       }
 
-      for (let k = 0; k < n; k++, x++) {
-        into[row + x] = (four[k] | opaque) >>> 0;
-      }
+      x += n;
     }
   }
 

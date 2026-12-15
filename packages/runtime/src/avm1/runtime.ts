@@ -700,7 +700,9 @@ function operations(version: number): Operations {
     stopDrag(cx) {
       cx.host.stopDrag?.();
     },
-    getUrl,
+    getUrl(cx, url, target) {
+      getUrl(cx, url, target, version);
+    },
     getUrl2(cx, target, url, flags) {
       getUrl2(cx, target, url, flags, version);
     },
@@ -1206,10 +1208,13 @@ export class Runtime {
     name: string,
     args: Value[],
     version: number,
+    accept?: (method: Value) => boolean,
   ): void {
     this.call(cx, () => {
       const method = get(object, name, version, object, false);
-      invoke(method, object, args, version, Math.max(foundDepth, 1));
+      if (!accept || accept(method)) {
+        invoke(method, object, args, version, Math.max(foundDepth, 1));
+      }
     });
   }
 

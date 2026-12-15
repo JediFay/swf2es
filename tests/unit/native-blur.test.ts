@@ -161,13 +161,23 @@ test("a filter over a large bitmap is filtered whole, in tiles, as the reference
       [Math.floor(width / 2) - 32, Math.floor(height / 3)],
       [1023, 2047 % height],
     ]) {
-      const window = new BitmapStore(64, 64, true, 0);
-      applyBlurFamily(window, source, rect, -x, -y, f);
+      // A blur reaching every edge of the destination repeats those
+      // edges and caps its widths at half the destination size. Keep
+      // them beyond every sampled tap except at real bitmap edges.
+      const margin =
+        f.kind === "blur" ? Math.max(2 * f.blurX, Math.ceil(f.blurX / 2) * f.quality) : 0;
+      const left = Math.max(0, x - margin);
+      const top = Math.max(0, y - margin);
+      const right = Math.min(width, x + 64 + margin);
+      const bottom = Math.min(height, y + 64 + margin);
+      const window = new BitmapStore(right - left, bottom - top, true, 0);
+      applyBlurFamily(window, source, rect, -left, -top, f);
       for (let row = 0; row < 64; row++) {
         const at = (y + row) * width + x;
+        const start = (y - top + row) * window.width + x - left;
         assert.deepEqual(
           Array.from(dest.pixels.subarray(at, at + 64)),
-          Array.from(window.pixels.subarray(row * 64, row * 64 + 64)),
+          Array.from(window.pixels.subarray(start, start + 64)),
           `${f.kind} ${width}x${height}, window at ${x}, ${y}, row ${row}`,
         );
       }
@@ -284,6 +294,50 @@ test("values a SWF's filter tags hold past the player's ranges filter as their n
       `case ${k}: ${JSON.stringify(f)}`,
     );
   }
+});
+
+test("a clamped blur counts only the taps within the destination against the memory limit", () => {
+  // At quality 15 charging another 1,920 pixels on each side would
+  // exceed 120 MiB. The clamped block itself takes under 13 MiB.
+  const side = 1800;
+  const source = new BitmapStore(side, side, true, 0xffffffff);
+  const dest = new BitmapStore(side, side, true, 0);
+  const rect = { x: 0, y: 0, width: side, height: side };
+  applyFilter(dest, source, rect, 0, 0, {
+    ...filterDefaults("blur"),
+    blurX: 255,
+    blurY: 255,
+    quality: 15,
+  });
+
+  assert.ok(dest.readable.every((p) => p === 0xffffffff));
+});
+
+test("a blur input callback cannot reset its own scratch", () => {
+  const kernel = new BitmapKernel();
+  const area = { x: 0, y: 0, width: 3, height: 1 };
+  const src = {
+    ...area,
+    transparent: true,
+    pixels: new Uint32Array([0xffff0000, 0xff00ff00, 0xff0000ff]),
+  };
+  const other = { ...area, transparent: true, pixels: new Uint32Array(3).fill(0xffffffff) };
+  const nested = () => kernel.blur(other, area, 1, 1, 1, "clamped");
+  let attempted = false;
+  const result = kernel.blur(src, area, 1, 1, 1, "clamped", (p, x) => {
+    if (x === 1) {
+      attempted = true;
+      assert.equal(nested(), null);
+    }
+
+    return p;
+  });
+
+  assert.ok(attempted);
+  assert.deepEqual(result, src.pixels);
+  assert.deepEqual(nested(), other.pixels);
+  const short = { ...src, pixels: src.pixels.subarray(1) };
+  assert.equal(kernel.blur(short, area, 1, 1, 1, "clamped"), null);
 });
 
 test("a blur reaching far past a small bitmap is filtered in about the time of one block", () => {

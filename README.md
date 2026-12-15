@@ -37,9 +37,9 @@ It needs Node 22.18 or later; the first run downloads Electron, about
   filters, blends and fills), each checked against Flash under AIR's
   `adl`. Stage3D covers every profile and AGAL 1 to 3: on in the desktop
   app, an opt-in on a page.
-- **Gamepads and printing** work in ActionScript 3. `GameInput` reads
-  controllers exposed by the browser. `PrintJob` opens the system print
-  dialog in the browser or desktop app.
+- **Gamepads and printing.** ActionScript 3's `GameInput` reads controllers
+  exposed by the browser. Both AVM1 and AVM2 can open the system print
+  dialog from a user gesture in the browser or desktop app.
 - **Not yet:** video streams and Pixel Bender's shader lines.
   Compatibility is incomplete.
 
@@ -69,7 +69,7 @@ npm install @swf2es/web
 loads. ActionScript 3 needs no setup: swf2es ships `builtin.abc` (avmplus'
 standard library) and its own playerglobal. The packages are ES modules:
 serve them through a bundler or an import map that also maps
-`@swf2es/player/scene`, `@swf2es/render/webgl`, `@swf2es/render/ramps`,
+`@swf2es/player/scene`, `@swf2es/render/cpu`, `@swf2es/render/webgl`, `@swf2es/render/ramps`,
 `@swf2es/context3d/device` and `@swf2es/native/render`, which the player
 loads with itself. The page must let it compile WebAssembly (SIMD, and
 `'wasm-unsafe-eval'` under a CSP).
@@ -79,7 +79,7 @@ that defines the element (CSP, isolation and self-hosting in
 [the guide](docs/guide.md#from-a-cdn)):
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.57"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.58"></script>
 ```
 
 Or turn an existing page's Flash tags into players:

@@ -14,7 +14,8 @@ const allowed: Record<string, string[]> = {
   context3d: [],
   codegen: ["format"],
   runtime: ["format"],
-  render: ["context3d"],
+  // native for its CPU backend alone (render/cpu), below.
+  render: ["context3d", "native"],
   player: ["codegen", "context3d", "format", "native", "render", "runtime"],
   "player-hosts": ["codegen", "player"],
   web: ["codegen", "format", "player", "player-hosts"],
@@ -119,13 +120,85 @@ for (const name of portable) {
   });
 }
 
-for (const core of ["context3d", "render"]) {
-  test(`${core}'s core has no DOM or node types`, () => {
-    const { compilerOptions } = readJsonc(`${core}/tsconfig.core.json`);
+for (const [name, config] of [
+  ["context3d", "core"],
+  ["render", "core"],
+  ["render", "cpu"],
+]) {
+  test(`${name}'s ${config} has no DOM or node types`, () => {
+    const { compilerOptions } = readJsonc(`${name}/tsconfig.${config}.json`);
     assert.deepEqual(compilerOptions.types, []);
     assert.deepEqual(compilerOptions.lib, ["ES2022"]);
   });
 }
+
+// render depends on native for its CPU backend alone, so that a page that never draws on the
+// CPU pulls nothing of native in through render's core or its WebGL backend.
+test("only render's src/cpu/ imports native", () => {
+  const src = fileURLToPath(new URL("render/src/", root));
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".ts"));
+  assert.ok(files.some((file) => file.startsWith("cpu/")));
+
+  const importers = files.filter((file) =>
+    /(?:from|import)\s*\(?\s*"@swf2es\/native[/"]/.test(readFileSync(join(src, file), "utf8")),
+  );
+  assert.ok(importers.length > 0, "nothing imports native: drop the dependency");
+  assert.deepEqual(
+    importers.filter((file) => !file.startsWith("cpu/")),
+    [],
+  );
+
+  // Nor through src/cpu/ by a relative path.
+  const throughCpu = files.filter(
+    (file) =>
+      !file.startsWith("cpu/") &&
+      /(?:from|import)\s*\(?\s*"\.\.?\/cpu\//.test(readFileSync(join(src, file), "utf8")),
+  );
+  assert.deepEqual(throughCpu, []);
+
+  // Its tsconfig builds src/cpu alone, and the core's and the WebGL backend's take none of it.
+  assert.deepEqual(readJsonc("render/tsconfig.cpu.json").include, ["src/cpu"]);
+  assert.deepEqual(readJsonc("render/tsconfig.core.json").include, ["src/*.ts"]);
+  assert.deepEqual(readJsonc("render/tsconfig.webgl.json").include, ["src/webgl"]);
+});
+
+// Only the player's CPU drawers import render's CPU backend. The WebGL
+// view loads its companion on demand. No worker pulls it in (build-thread.test.ts).
+test("only the player's src/cpu/ imports render's CPU backend", () => {
+  const src = fileURLToPath(new URL("player/src/", root));
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".ts"));
+  const importers = files.filter((file) =>
+    /(?:from|import)\s*\(?\s*"@swf2es\/render\/cpu["/]/.test(readFileSync(join(src, file), "utf8")),
+  );
+  assert.deepEqual(importers.sort(), ["cpu/auto.ts", "cpu/drawer.ts"]);
+
+  // No relative path either, except the WebGL view's one dynamic import.
+  const throughCpu = files.filter((file) => {
+    if (file.startsWith("cpu/")) {
+      return false;
+    }
+
+    let source = readFileSync(join(src, file), "utf8");
+    if (file === "scene/view.ts") {
+      assert.ok(source.includes('import("../cpu/auto.js")'));
+      source = source.replace('import("../cpu/auto.js")', "");
+    }
+
+    return [...source.matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]*)"/g)].some(([, specifier]) =>
+      relative(src, join(src, dirname(file), specifier))
+        .replaceAll("\\", "/")
+        .startsWith("cpu/"),
+    );
+  });
+  assert.deepEqual(throughCpu, []);
+
+  const exports = readJson("player/package.json").exports;
+  assert.equal(exports["./cpu"].default, "./dist/cpu/index.js");
+});
 
 // Inside the player, playerglobal/ is AS3's bindings only: it imports the
 // player, and the player imports it once, where Scripting registers its

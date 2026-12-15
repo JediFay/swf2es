@@ -42,6 +42,7 @@ import {
   operandMode,
   operandSolid,
   plan,
+  RELEASE_FRAMES,
   ROW_FLOATS,
   Rows,
   RUN,
@@ -151,6 +152,37 @@ test("a geometry undrawn too long is let go of, and its handle says so", () => {
   assert.ok(!geometries.alive(idle));
   assert.deepEqual(geometries.removed, [idle.id]);
   assert.ok(geometries.holds(kept.id) && !geometries.holds(idle.id));
+});
+
+test("a CPU draw holds geometry through a GPU upload, until idle or replaced", () => {
+  const gs = new Geometries();
+  const data = triangle();
+  const { id } = gs.add(data);
+  gs.hold(id);
+  for (let i = 0; i < RELEASE_FRAMES; i++) {
+    assert.equal(gs.release(id), false);
+    assert.equal(gs.get(id), data);
+    gs.endFrame();
+  }
+  gs.hold(id);
+  assert.equal(gs.release(id), false);
+  for (let i = 0; i < RELEASE_FRAMES; i++) {
+    gs.use(id);
+    gs.endFrame();
+  }
+  assert.equal(gs.release(id), true);
+  assert.ok(gs.released(id));
+  assert.ok(gs.rebuild(id));
+  assert.equal(gs.add(triangle()).id, id);
+  gs.hold(id);
+  gs.remove(id);
+  assert.equal(gs.add(triangle()).id, id);
+  gs.release(id);
+  assert.ok(gs.released(id), "a new generation inherited the hold");
+  const kept = gs.add(triangle(), true);
+  gs.hold(kept.id);
+  gs.release(kept.id);
+  assert.ok(gs.get(kept.id));
 });
 
 test("a geometry's arrays are let go of once the backend copied them, unless added to be kept", () => {

@@ -1,0 +1,444 @@
+// Backend selection for BitmapData.draw in a WebGL view. A script may
+// draw the same object into a new BitmapData each time. Learn from the
+// object, and keep only its counters on each outstanding store write.
+import type { BitmapStore } from "../bitmap/bitmap.js";
+import { BitmapOutput } from "../bitmap/output.js";
+import type { DisplayObject } from "../display/displayobject.js";
+import type { Paints } from "./paints.js";
+
+// See docs/benchmarks.md. A pair of reads then a run of uploads kept
+// choosing the wrong backend for both halves at 2 and 8.
+const READS = 3;
+const UPLOADS = 4;
+const PRIOR = 12;
+const LARGE_STORE = 1024 * 1024;
+const SAMPLE_BUDGET = 6 * 1024 * 1024;
+
+// Small draws can pay off even for a fast read. Above that, allow more
+// samples only where readPixels has actually stalled the caller.
+function readBudget(ms: number): number {
+  return Math.min(SAMPLE_BUDGET, Math.max(64 * 1024, (ms - 0.4) * 384 * 1024));
+}
+
+// A trial runs the requested draw once on the other backend. For a plain
+// GPU write the comparable time is available only if the result is read.
+class DrawTrial {
+  private cpuMs = 0;
+  private slow = 0;
+  private probes = 0;
+  private wins = 0;
+  private hold = 0;
+
+  constructor(
+    private readonly samples: number,
+    private readonly storePixels: number,
+  ) {}
+
+  similar(samples: number, storePixels = 0): boolean {
+    return (
+      this.storePixels === storePixels &&
+      samples >= this.samples * 0.8 &&
+      samples <= this.samples * 1.25
+    );
+  }
+
+  prefersCpu(): boolean {
+    if (this.hold > 0) {
+      this.hold--;
+      return this.wins < 2;
+    }
+
+    return this.probes === 0;
+  }
+
+  cpu(ms: number): void {
+    if (this.hold > 0) {
+      return;
+    }
+
+    // Use the fastest of three consecutive expensive CPU draws.
+    this.cpuMs = this.slow ? Math.min(this.cpuMs, ms) : ms;
+    if (++this.slow === 3) {
+      this.probes = 2;
+      this.wins = 0;
+      this.slow = 0;
+    }
+  }
+
+  gpu(ms: number): void {
+    if (this.probes === 0) {
+      return;
+    }
+
+    const won = ms < this.cpuMs * 0.8;
+    if (won) {
+      this.wins++;
+    }
+
+    if (--this.probes === 0) {
+      // The first snapshot may pay for a cold shader. If only the second
+      // won, ask for one more win. A third result always settles the trial.
+      if (this.storePixels === 0 && won && this.wins === 1) {
+        this.probes = 1;
+        return;
+      }
+
+      // Revisit even a winning GPU when the object's content changes in place.
+      this.hold = 96;
+    }
+  }
+}
+
+function cpuTrial(
+  trial: DrawTrial | undefined,
+  samples: number,
+  ms: number,
+  storePixels = 0,
+): DrawTrial | undefined {
+  if (ms < 2) {
+    return undefined;
+  }
+
+  const next = trial?.similar(samples, storePixels) ? trial : new DrawTrial(samples, storePixels);
+  next.cpu(ms);
+  return next;
+}
+
+interface Mode {
+  cpu: boolean;
+  budget: number;
+  last: number;
+  consecutive: number;
+  scored: boolean;
+  trial?: DrawTrial;
+  testing: boolean;
+  awaitingRead: boolean;
+}
+
+interface Write {
+  mode: Mode;
+  version: number;
+  serial: number;
+  /** Position in the history of the GPU write, or 0 for a CPU draw. */
+  gpu: number;
+  ms: number;
+}
+
+export class DrawChoice {
+  private readonly snapshots = new WeakMap<DisplayObject, DrawTrial>();
+  private readonly modes = new WeakMap<DisplayObject, Mode>();
+  private readonly writes = new WeakMap<BitmapStore, Write>();
+  private serial = 0;
+  // The budget each of the last sixteen GPU results earned. An
+  // unread upload also ages out a result, so even a stream of entirely
+  // new objects can return to WebGL when the reads stop.
+  private readonly history = new Float64Array(16);
+  private events = 0;
+  /** Which stores the walk took as sources, until the plan picks a backend. */
+  private readonly sources: BitmapStore[] = [];
+  private walking = false;
+  private usedCpu = false;
+  private costlySource = false;
+
+  /** Counts for the player tests and bench.ts. */
+  cpu = 0;
+  gpu = 0;
+  readbacks = 0;
+  uploads = 0;
+  checked = 0;
+  fallbacks = 0;
+
+  /** A snapshot already needs its pixels on the CPU. Only plain draws leave them on the GPU. */
+  prefers(o: DisplayObject, store: BitmapStore | null, samples: number, paints?: Paints): boolean {
+    if (!store) {
+      const trial = this.snapshots.get(o);
+      return samples <= SAMPLE_BUDGET && (!trial?.similar(samples) || trial.prefersCpu());
+    }
+
+    let mode = this.modes.get(o);
+    if (!mode) {
+      const budget = store.newerOnGpu ? 0 : this.prior(samples);
+      mode = {
+        cpu: budget > 0,
+        budget,
+        last: 0,
+        consecutive: 0,
+        scored: false,
+        testing: false,
+        awaitingRead: false,
+      };
+      this.modes.set(o, mode);
+    }
+
+    if (mode.awaitingRead) {
+      // The previous trial was displayed, overwritten or left unread. Resume
+      // the ordinary policy until actual reads justify CPU ownership again.
+      mode.awaitingRead = false;
+      mode.cpu = false;
+      mode.consecutive = 0;
+      mode.trial = undefined;
+    }
+
+    // A cold key can avoid uploading an entire recently edited CPU bitmap
+    // for a small draw. Recheck the destination each time. A key that
+    // switched to WebGL still needs ordinary readback evidence to return.
+    const eligible =
+      (mode.cpu && samples <= mode.budget) ||
+      ((mode.last === 0 || mode.cpu) &&
+        !this.costlySource &&
+        samples <= 4096 &&
+        store.width * store.height >= LARGE_STORE &&
+        store.version > 0 &&
+        store.lastRead >= store.version - 1 &&
+        paints?.needsPixelUpload(store) === true);
+    mode.testing = !!(
+      eligible &&
+      mode.trial?.similar(samples, store.width * store.height) &&
+      !mode.trial.prefersCpu()
+    );
+    return eligible && !mode.testing;
+  }
+
+  snapshotTime(o: DisplayObject, samples: number, cpu: boolean, ms: number): void {
+    const trial = this.snapshots.get(o);
+    if (cpu) {
+      const next = cpuTrial(trial, samples, ms);
+      if (next !== trial) {
+        if (next) {
+          this.snapshots.set(o, next);
+        } else {
+          this.snapshots.delete(o);
+        }
+      }
+    } else if (samples <= SAMPLE_BUDGET && trial?.similar(samples)) {
+      trial.gpu(ms);
+    }
+  }
+
+  private prior(samples: number): number {
+    let count = 0;
+    let budget = SAMPLE_BUDGET;
+    for (const limit of this.history) {
+      if (limit >= samples) {
+        count++;
+        budget = Math.min(budget, limit);
+      }
+    }
+
+    return count >= PRIOR ? budget : 0;
+  }
+
+  private advance(): number {
+    this.events++;
+    this.history[this.events % this.history.length] = 0;
+    return this.events;
+  }
+
+  /** A successful plain draw, after the store has its new version. */
+  wrote(o: DisplayObject, store: BitmapStore, cpu: boolean, samples = 0, ms = 0): void {
+    const mode = this.modes.get(o);
+    if (!mode) {
+      return;
+    }
+
+    if (!mode.scored || cpu !== mode.cpu) {
+      mode.consecutive = 0;
+    }
+
+    // The walk may have uploaded a fourth unread CPU result after prefers().
+    mode.awaitingRead = !cpu && mode.testing && mode.cpu;
+    if (cpu && samples) {
+      mode.trial = cpuTrial(mode.trial, samples, ms, store.width * store.height);
+    } else if (!cpu && !mode.awaitingRead) {
+      mode.trial = undefined;
+    }
+
+    // Only a deliberate GPU trial keeps the existing readback eligibility.
+    mode.scored = false;
+    mode.cpu = cpu || mode.awaitingRead;
+    mode.last = ++this.serial;
+
+    let write = this.writes.get(store);
+    if (!write) {
+      write = { mode, version: 0, serial: 0, gpu: 0, ms: 0 };
+      this.writes.set(store, write);
+    }
+
+    write.ms = ms;
+    write.mode = mode;
+    write.serial = mode.last;
+    write.version = store.version;
+    write.gpu = cpu ? 0 : this.advance();
+  }
+
+  /** R: a successful readPixels before the result was shown or changed. */
+  read(store: BitmapStore, ms: number, totalMs = ms): void {
+    const write = this.writes.get(store);
+    if (!write?.gpu || write.version !== store.version) {
+      return;
+    }
+
+    write.version = -1;
+    this.readbacks++;
+    const budget = readBudget(ms);
+    if (this.events - write.gpu < this.history.length) {
+      this.history[write.gpu % this.history.length] = budget;
+    }
+
+    if (write.serial === write.mode.last && write.mode.awaitingRead) {
+      write.mode.awaitingRead = false;
+      write.mode.trial?.gpu(write.ms + totalMs);
+      return;
+    }
+
+    this.score(write, budget);
+  }
+
+  private score(write: Write, budget: number): void {
+    const mode = write.mode;
+    // A delayed read of an older store may count for the prior, but it
+    // cannot complete a streak interrupted by a newer draw of this object.
+    if (write.serial !== mode.last) {
+      return;
+    }
+
+    // Take the fastest read of the streak. A slow first shader compile
+    // alone must not move large draws to the CPU.
+    if (write.gpu) {
+      mode.budget = mode.consecutive ? Math.min(mode.budget, budget) : budget;
+    }
+
+    mode.scored = true;
+    if (++mode.consecutive >= (write.gpu ? READS : UPLOADS)) {
+      mode.cpu = !!write.gpu;
+      mode.consecutive = 0;
+    }
+  }
+
+  /** A store taken for a texture. A bitmap draw may still take it on the CPU. */
+  source(store: BitmapStore): void {
+    // A small clip can still need a full source readback, decode, or copy
+    // into the raster kernel. Keep these draws on the ordinary policy.
+    if (
+      this.walking &&
+      !this.costlySource &&
+      (store.newerOnGpu ||
+        store.releasedPixels ||
+        (store.width * store.height >= LARGE_STORE && store.solidPixel === null))
+    ) {
+      this.costlySource = true;
+    }
+    const write = this.writes.get(store);
+    if (write?.version === store.version) {
+      if (this.walking) {
+        this.sources.push(store);
+      } else {
+        this.shown(store, write);
+      }
+    }
+  }
+
+  private shown(store: BitmapStore, write: Write): void {
+    write.version = -1;
+    // U: a CPU result uploaded with no intervening read of its pixels.
+    if (!write.gpu && store.lastRead !== store.version) {
+      this.uploads++;
+      this.advance();
+      this.score(write, 0);
+    }
+  }
+
+  begin(): void {
+    this.walking = true;
+    this.usedCpu = false;
+    this.costlySource = false;
+  }
+
+  drawnOnCpu(): void {
+    this.usedCpu = true;
+    this.cpu++;
+  }
+
+  end(): void {
+    this.walking = false;
+    if (!this.usedCpu) {
+      this.gpu++;
+    }
+
+    for (const store of this.sources) {
+      const write = this.writes.get(store);
+      if (write?.version === store.version) {
+        if (this.usedCpu) {
+          write.version = -1;
+        } else {
+          this.shown(store, write);
+        }
+      }
+    }
+
+    this.sources.length = 0;
+  }
+
+  check(
+    cpu: Uint32Array,
+    gpu: Uint32Array,
+    width: number,
+    height: number,
+    rects: readonly number[],
+  ): void {
+    checkDraw(cpu, gpu, width, height, rects);
+    this.checked++;
+  }
+
+  /** Keep composition code in the optional CPU chunk. */
+  output(store: BitmapStore, x: number, y: number): BitmapOutput {
+    return new BitmapOutput(store, x, y);
+  }
+}
+
+/** SwiftShader bounds from check-drawer.ts. A filtered layer only relaxes its own pixels. */
+function checkDraw(
+  cpu: Uint32Array,
+  gpu: Uint32Array,
+  width: number,
+  height: number,
+  rects: readonly number[],
+): void {
+  if (cpu.length !== width * height || cpu.length !== gpu.length) {
+    throw new Error("CPU bitmap draw has a different size from WebGL");
+  }
+
+  let inside: Uint8Array | null = null;
+  let outliers = 0;
+  for (let i = 0; i < cpu.length; i++) {
+    if (cpu[i] === gpu[i]) {
+      continue;
+    }
+
+    if (rects.length && !inside) {
+      inside = new Uint8Array(cpu.length);
+      for (let r = 0; r < rects.length; r += 4) {
+        const left = Math.max(0, rects[r]);
+        const right = Math.min(width, rects[r] + rects[r + 2]);
+        const bottom = Math.min(height, rects[r + 1] + rects[r + 3]);
+        for (let y = Math.max(0, rects[r + 1]); y < bottom && left < right; y++) {
+          inside.fill(1, y * width + left, y * width + right);
+        }
+      }
+    }
+
+    for (let shift = 0; shift < 32; shift += 8) {
+      const d = Math.abs(((cpu[i] >>> shift) & 255) - ((gpu[i] >>> shift) & 255));
+      if (d > (inside?.[i] ? 8 : 0)) {
+        throw new Error(
+          `CPU bitmap draw differs from WebGL at (${i % width}, ${Math.floor(i / width)}) by ${d}`,
+        );
+      }
+      outliers += d > 3 ? 1 : 0;
+    }
+  }
+
+  if (inside && outliers && outliers * 1000 > inside.reduce((a, b) => a + b, 0)) {
+    throw new Error(`CPU bitmap draw differs from WebGL in ${outliers} filtered channels past 3`);
+  }
+}

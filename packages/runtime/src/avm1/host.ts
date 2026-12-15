@@ -136,6 +136,8 @@ export interface Host {
   returned?(): void;
   /** ToggleQuality: the stage's quality from high or best to low, or back. */
   toggleQuality?(): void;
+  /** The old print and printAsBitmap actions, encoded as URLs. */
+  printMovie?(target: string, box: string, bitmap: boolean, version: number): void;
   /** fscommand: a GetURL's or GetURL2's URL `FSCommand:command`, its target the arguments. */
   fsCommand?(command: string, args: string): void;
   /**

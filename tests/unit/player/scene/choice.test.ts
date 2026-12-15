@@ -1,0 +1,239 @@
+// Feed known read times to the same choice the browser tests exercise
+// with real readbacks. No timing assertion depends on the test machine.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { BitmapObject } from "../../../../packages/player/dist/display/bitmapobject.js";
+import { DrawChoice } from "../../../../packages/player/dist/scene/choice.js";
+
+const small = 64 * 1024;
+const large = 1024 * 1024;
+const cap = 6 * large;
+
+function store(): BitmapStore {
+  return new BitmapStore(1, 1, true, 0);
+}
+
+function read(choice: DrawChoice, key: BitmapObject, ms: number): void {
+  const dst = store();
+  assert.equal(choice.prefers(key, dst, large), false);
+  choice.wrote(key, dst, false);
+  choice.read(dst, ms);
+}
+
+test("a single fast read limits the next draw, even after a slow first shader compile", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  read(choice, key, 40);
+  read(choice, key, 0.3);
+  read(choice, key, 8);
+  assert.equal(choice.prefers(key, store(), small), true);
+  assert.equal(choice.prefers(key, store(), small + 1), false);
+
+  // The key stayed on WebGL for its larger draw. A new streak can raise the limit.
+  read(choice, key, 4);
+  read(choice, key, 4);
+  read(choice, key, 4);
+  assert.equal(choice.prefers(key, store(), large), true);
+  assert.equal(choice.prefers(key, store(), 2 * large), false);
+});
+
+test("even repeated long stalls cannot exceed the main thread budget", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  for (let i = 0; i < 3; i++) {
+    read(choice, key, 32);
+  }
+
+  for (const dst of [null, store()]) {
+    assert.equal(choice.prefers(key, dst, cap), true);
+    assert.equal(choice.prefers(key, dst, cap + 1), false);
+  }
+});
+
+test("a fresh key needs twelve reads slow enough for this draw in the last sixteen", () => {
+  const choice = new DrawChoice();
+  const fresh = () => new BitmapObject(store());
+  for (let i = 0; i < 11; i++) {
+    read(choice, fresh(), 4);
+  }
+
+  read(choice, fresh(), 0.2);
+  assert.equal(choice.prefers(fresh(), store(), small), true);
+  assert.equal(choice.prefers(fresh(), store(), large), false);
+  read(choice, fresh(), 4);
+  assert.equal(choice.prefers(fresh(), store(), large), true);
+});
+
+test("snapshot trials require three expensive draws and two GPU wins of the same size", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  const wantsCpu = () => choice.prefers(key, null, large);
+  const cpu = (ms: number) => {
+    assert(wantsCpu());
+    choice.snapshotTime(key, large, true, ms);
+  };
+  const gpu = (ms: number) => {
+    assert(!wantsCpu());
+    choice.snapshotTime(key, large, false, ms);
+  };
+
+  cpu(10);
+  cpu(1);
+  cpu(9);
+  cpu(6);
+  cpu(8);
+  assert(choice.prefers(key, null, small));
+  gpu(2);
+  gpu(5); // Above 80% of the fastest CPU draw.
+  for (let i = 0; i < 96; i++) {
+    cpu(10);
+  }
+
+  // The cooldown's final CPU draw may begin the next sample.
+  for (let i = 0; i < 3 && wantsCpu(); i++) {
+    choice.snapshotTime(key, large, true, 10);
+  }
+  gpu(4);
+  gpu(4);
+  for (let i = 0; i < 96; i++) {
+    gpu(4);
+  }
+  assert(wantsCpu());
+  assert(!choice.prefers(key, null, cap + 1));
+});
+
+test("only a slow first snapshot followed by a win earns a deciding WebGL draw", () => {
+  for (const [times, preferCpu] of [
+    [[25, 10, 11], false],
+    [[25, 10, 24], true],
+    [[25, 24], true],
+    [[10, 25], true],
+  ] as const) {
+    const choice = new DrawChoice();
+    const key = new BitmapObject(store());
+    for (const ms of [50, 30, 31]) {
+      assert(choice.prefers(key, null, large));
+      choice.snapshotTime(key, large, true, ms);
+    }
+
+    for (const ms of times) {
+      assert(!choice.prefers(key, null, large));
+      choice.snapshotTime(key, large, false, ms);
+    }
+
+    for (let i = 0; i < 96; i++) {
+      assert.equal(choice.prefers(key, null, large), preferCpu);
+      choice.snapshotTime(key, large, preferCpu, 30);
+    }
+    assert(choice.prefers(key, null, large));
+  }
+});
+
+test("plain trials count a deferred readback before choosing WebGL", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  for (let i = 0; i < 3; i++) {
+    read(choice, key, 25);
+  }
+  for (let i = 0; i < 3; i++) {
+    const dst = store();
+    assert(choice.prefers(key, dst, large));
+    choice.wrote(key, dst, true, large, 8);
+  }
+
+  // A slow deferred read followed by a win gets no extra snapshot trial.
+  for (const totalMs of [17, 0.1]) {
+    const dst = store();
+    assert(!choice.prefers(key, dst, large));
+    choice.wrote(key, dst, false, large, 0.2);
+    choice.read(dst, 0.1, totalMs);
+  }
+  assert(choice.prefers(key, store(), large));
+});
+
+test("a plain GPU trial waits for a current read and rechecks after its hold", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  for (let i = 0; i < 3; i++) {
+    read(choice, key, 25);
+  }
+  for (let i = 0; i < 3; i++) {
+    const dst = store();
+    assert(choice.prefers(key, dst, large));
+    choice.wrote(key, dst, true, large, 8);
+  }
+  assert(choice.prefers(key, new BitmapStore(2048, 2048, true, 0), large));
+  for (let i = 0; i < 98; i++) {
+    const dst = store();
+    assert(!choice.prefers(key, dst, large));
+    choice.wrote(key, dst, false, large, 0.2);
+    choice.read(dst, 0.1);
+  }
+  assert(choice.prefers(key, store(), large));
+});
+
+test("an unread WebGL probe cannot vote on a later write", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  for (let i = 0; i < 3; i++) {
+    read(choice, key, 25);
+  }
+  for (let i = 0; i < 3; i++) {
+    const dst = store();
+    assert(choice.prefers(key, dst, large));
+    choice.wrote(key, dst, true, large, 8);
+  }
+  const old = store();
+  assert(!choice.prefers(key, old, large));
+  choice.wrote(key, old, false, large, 0.2);
+  read(choice, key, 25);
+  choice.read(old, 0.1);
+  read(choice, key, 25);
+  read(choice, key, 25);
+  assert(choice.prefers(key, store(), large));
+});
+
+test("forced snapshots above the cap cannot complete GPU trials", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  for (let i = 0; i < 3; i++) {
+    assert(choice.prefers(key, null, cap));
+    choice.snapshotTime(key, cap, true, 8);
+  }
+  for (let i = 0; i < 2; i++) {
+    assert(!choice.prefers(key, null, cap + 1));
+    choice.snapshotTime(key, cap + 1, false, 1);
+  }
+  for (let i = 0; i < 2; i++) {
+    assert(!choice.prefers(key, null, cap));
+    choice.snapshotTime(key, cap, false, 12);
+  }
+  assert(choice.prefers(key, null, cap));
+});
+
+test("a fourth unread upload during a GPU trial restores ordinary readback scoring", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  for (let i = 0; i < 3; i++) {
+    read(choice, key, 25);
+  }
+  const dst = store();
+  for (const ms of [0.6, 8, 8, 8]) {
+    assert(choice.prefers(key, dst, large));
+    choice.wrote(key, dst, true, large, ms);
+    if (choice.uploads < 3) {
+      choice.source(dst);
+    }
+  }
+  choice.begin();
+  assert(!choice.prefers(key, dst, large));
+  choice.source(dst);
+  choice.end();
+  assert.equal(choice.uploads, 4);
+  choice.wrote(key, dst, false, large, 0.2);
+  choice.read(dst, 25);
+  read(choice, key, 25);
+  read(choice, key, 25);
+  assert(choice.prefers(key, store(), large));
+});
