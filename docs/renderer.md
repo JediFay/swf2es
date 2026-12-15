@@ -702,8 +702,8 @@ including its registries. A later draw starts a fresh view.
 
 ### Automatic choice in WebGL views
 
-`drawer: "gpu"` is the default. With `drawer: "auto"`, the view
-loads a second backend for bitmap draws. The `drawerReady` promise
+The default, `drawer: "auto"`, loads a second backend for bitmap draws.
+Set `drawer: "gpu"` to skip loading it and use WebGL for every draw. The `drawerReady` promise
 reports whether it loaded. WebGL draws until then and handles any
 draw the CPU declines. It always draws the stage, including display-resolution
 copies of bitmaps.
@@ -713,8 +713,7 @@ draw may keep them on the GPU until a script reads them. For the latter
 the view learns from readbacks and uploads, limiting CPU work by the
 cost of the fastest recent readback. The [choice and budget](cpu-raster.md#2-where-it-plugs-in)
 and [benchmark results](benchmarks.md#bitmap-draws-followed-by-a-read)
-describe when switching helps. The choice is opt-in because hardware
-GPUs vary in both speed and rounding. A checked view compares each CPU
+describe when switching helps. Hardware GPUs vary in both speed and rounding. A checked view compares each CPU
 source to WebGL before composition. Use SwiftShader for this check.
 
 ## Alongside

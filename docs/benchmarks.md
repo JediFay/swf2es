@@ -757,7 +757,7 @@ thread. The stage in Chrome stays on WebGL in all three modes.
     node tests/player/bench.ts --readback 500 --frames 101 --drawer auto --gpu --json
     node tests/player/bench.ts --readback 500 --frames 81 --node --threads 0 --runs 3 --json
 
-Change `--drawer` to `gpu` (the default) or `cpu` to force either path.
+Change `--drawer` to `gpu` (the benchmark default) or `cpu` to force either path.
 `--readback-width W` scales both the bitmap and the art from 546 by 693.
 Add `--counts` for `perFrame.bitmapSamples` and the time in
 `readPixels` on frames with a read (`readbackMs`). The extra counters

@@ -102,7 +102,7 @@ async function measure(dir: string | null): Promise<Result[]> {
         if (name === "tile") {
           // A different tile of a large store every time. WebGL has
           // uploaded it already and let the upload bytes go.
-          const view = new RenderView({ width: 32, height: 32 });
+          const view = new RenderView({ drawer: "gpu", width: 32, height: 32 });
           const cpu = new CpuBackend({ drainsRegistries: false });
           view.shareDraws(cpu);
           const store = new BitmapStore(512, 512, true, 0);

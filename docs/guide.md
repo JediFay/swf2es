@@ -359,19 +359,19 @@ for eligibility, replay and lifetime limits.
 ### Drawing into bitmaps
 
 A SWF that calls `BitmapData.draw` on a display object and then reads
-the pixels can spend much of its time waiting for WebGL. To let the
-player choose a CPU draw when it sees this pattern, set `drawer` before
-the first load.
+the pixels can spend much of its time waiting for WebGL. By default the
+player can draw on the CPU when it sees this pattern. To force WebGL for
+bitmap draws, set `drawer` before the first load.
 
 ```js
-configure({ drawer: "auto" });
+configure({ drawer: "gpu" });
 ```
 
-The web player waits for the optional module before starting playback.
+In automatic mode the web player waits for the CPU module before starting playback.
 It uses WebGL if the module fails to load, if a draw needs a feature
 only WebGL provides, or if the draw is too large for the time saved on
 readback. The stage always uses WebGL. A SWF that mainly displays its
-bitmaps can run faster with the default `"gpu"`. The two paths can
+bitmaps can run faster with `"gpu"`. The two paths can
 differ at edges on hardware GPUs. Even with software WebGL, filters
 can amplify rounding differences in nearly transparent pixels. See the
 [readback measurements](benchmarks.md#bitmap-draws-followed-by-a-read).

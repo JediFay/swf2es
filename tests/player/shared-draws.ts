@@ -19,7 +19,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     const h = 88;
     const identity = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
     const view = new RenderView({
-      width: w, height: h, transparent: true, checked: true, preserveDrawingBuffer: true,
+      drawer: "gpu", width: w, height: h, transparent: true, checked: true, preserveDrawingBuffer: true,
     });
     const cpu = new CpuBackend({
       textureLimit: view.backend.textureLimit, drainsRegistries: false,
