@@ -167,11 +167,17 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       assert(draw(stamps, stamp, reused).newerOnGpu, "missed current texture after display");
       same(reused, draw(reference, stamp, control).readable);
 
-      const source = draw(stamps, object(), new BitmapStore(1024, 1024, true, 0));
+      const source = draw(stamps, object(), new BitmapStore(32, 32, true, 0));
       assert(source.newerOnGpu, "missing GPU source fixture");
       const sampled = draw(stamps, new BitmapObject(source), edited());
       assert(source.newerOnGpu && sampled.newerOnGpu, "read the GPU source for a clipped stamp");
 
+      const image = new Uint32Array(32 * 32).fill(0xff427597);
+      const library = new BitmapStore(32, 32, false, 0, image, () => image);
+      const sprite = new BitmapObject(library);
+      stamps.render(sprite);
+      assert(library.releasedPixels, "missing released source fixture");
+      assert(draw(stamps, sprite, edited()).newerOnGpu && library.releasedPixels, "decoded a released source for a stamp");
       const largeSource = new BitmapObject(edited());
       stamps.render(largeSource);
       assert(draw(stamps, largeSource, edited()).newerOnGpu, "copied a large source for a clipped stamp");
