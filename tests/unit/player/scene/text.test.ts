@@ -57,6 +57,65 @@ test("blank, declined and incomplete glyphs alone keep neither a page nor font t
   assert.notEqual(glyphs.cell(provider, font, font, 0, "C"), first);
 });
 
+test("a full glyph page remains readable by both backends until the draw ends", () => {
+  const textures = new Textures();
+  textures.share(() => {});
+  const glyphs = new DeviceGlyphs(textures);
+  const pixels = new Uint8Array(256 * 256 * 4);
+  const provider = {
+    measureText: () => ({
+      width: 254,
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: 254,
+      actualBoundingBoxAscent: 254,
+      actualBoundingBoxDescent: 0,
+    }),
+    rasterize: () => pixels,
+  };
+  const cell = (i: number) => glyphs.cell(provider, "font", "254px serif", 0, String(i));
+
+  pixels[3] = 123;
+  for (let i = 0; i < 64; i++) {
+    assert.ok(cell(i));
+  }
+  const first = glyphs.texture();
+  textures.use(first.id);
+  textures.endFrame();
+  glyphs.endDraw();
+
+  // The GPU took the upload. A CPU pass still names the first
+  // texture when a new character no longer fits beside the others.
+  const data = textures.get(first.id);
+  assert.ok(data);
+  data.pixels = null;
+  textures.use(first.id);
+  pixels[3] = 45;
+  assert.equal(cell(64), undefined);
+  assert.equal(glyphs.full, true);
+  assert.equal(glyphs.rollover(), true);
+  assert.ok(cell(64));
+  const next = glyphs.texture();
+  textures.use(next.id);
+  assert.notEqual(first.id, next.id);
+  assert.equal(textures.read(first.id)?.pixels?.[3], 123);
+  assert.equal(textures.read(next.id)?.pixels?.[3], 45);
+  assert.equal(data.pixels, null);
+  textures.endReads();
+
+  // At most one extra page may be live, even when this one fills too.
+  for (let i = 65; i < 128; i++) {
+    assert.ok(cell(i));
+  }
+  assert.equal(cell(128), undefined);
+  assert.equal(glyphs.rollover(), false);
+  textures.executed();
+  glyphs.endDraw();
+  assert.equal(textures.alive(first), false);
+  assert.equal(textures.alive(next), true);
+  assert.equal(glyphs.full, false);
+  assert.ok(cell(128));
+});
+
 test("device text resolves its largest stretch, including skew, reflection and screen pixels", () => {
   assert.equal(deviceTextResolution([1, 0, 0, 1], 1), 1);
   assert.equal(deviceTextResolution([3, 0, 0, 3], 1), 3);

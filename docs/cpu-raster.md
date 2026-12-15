@@ -706,6 +706,15 @@ to bitmap and stage draws. Its glyphs and runs use the existing
 texture path, including when threads draw the bands. Without the
 provider the drawer reports missing ink and draws the rest.
 
+Sharing a drawer between 768 consecutive movies with fresh canvas
+providers held the glyph page at 1 MiB, down from 16 MiB. All 768
+captures matched a fresh drawer. Two had differed when old cells
+forced a field to fall back to a whole run. In a separate test of
+3,600 standalone snapshots with distinct labels, the run cache
+peaked at 513 entries with either one provider or a new one per
+snapshot, for both glyphs and shaped runs. Before the sweep counted
+these draws the registry retained 3,600 geometries or textures.
+
 **A path rasterizer, as an alternative for fills.** `validate.zig` already
 finds each scanline's crossings and decides coverage under even-odd and
 non-zero. Run at the sample rows, (i + 0.5)/n of a pixel, the same walk
@@ -1805,8 +1814,9 @@ Decided on 2026-12-05:
 5. **Textures: one shared `Paints` pixel source,** not separate registries
    for the CPU backend: a second registry would mean a second set of
    tessellations and uploads for the same art.
-6. **Device text in node: not drawn,** with a host hook for glyph rasters
-   later; no new dependency.
+6. **Device text in node.** An optional host supplies both measurements
+   and pixels. Applications choose their font library. The player adds
+   no dependency and reports missing text when no provider is available.
 7. **Memory.** The CPU backend runs in a wasm instance of its own,
    with its own 128 MiB ceiling apart from the tessellators'.
    `drawAlone` halves n only to fit the texture limit. At memory

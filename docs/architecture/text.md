@@ -190,6 +190,17 @@ its atlas or a run's texture, premultiplying as it goes. Raster
 threads receive these pixels. Flash Workers have their own VMs and
 do not inherit host callbacks.
 
+The first glyph with ink allocates a 1 MiB page. It grows to 16 MiB
+at most. A drawer remembers the last eight provider ids, so players
+drawing in turns can share a page. An unfamiliar provider reuses the
+space once all quads naming the old cells have been drawn. If old
+glyphs crowd out a run, the renderer retries it once on a fresh page.
+Only when queued quads still name the old page does it keep both,
+until that frame or standalone draw finishes. That is also when
+evicted runs release their geometry or textures. The cache sweep
+counts standalone draws too, since an application taking snapshots
+need never advance the stage frame.
+
 `canvasFonts` adapts a host's 2D canvas factory. It uses one canvas
 on demand, resetting the font, spacing and direction after a resize.
 The browser keeps its own measurement and drawing canvases by default.

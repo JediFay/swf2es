@@ -865,6 +865,7 @@ export class RenderView implements Drawer {
     this.geometries.endFrame();
     this.parts.endFrame();
     this.textures.endFrame();
+    this.textItems.endDraw();
     this.keeps.endFrame();
   }
 
@@ -2760,6 +2761,7 @@ export class RenderView implements Drawer {
       drawn.length = 0;
       // What the pass named is drawn: none of it is named by a draw to come (usedSinceDrawn).
       this.textures.executed();
+      this.textItems.endDraw();
     }
   }
 

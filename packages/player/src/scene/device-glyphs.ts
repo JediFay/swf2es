@@ -64,6 +64,10 @@ export class DeviceGlyphs {
   private shelfHeight = 0;
   private along = 0;
   private handle: TextureHandle | null = null;
+  /** Whether some of this page was filled by earlier draws. */
+  private carried = false;
+  /** Its predecessor, only while queued quads still name it. */
+  private retired: TextureHandle | null = null;
 
   constructor(private readonly textures: Textures) {}
 
@@ -197,12 +201,64 @@ export class DeviceGlyphs {
     return cell;
   }
 
-  /** Emptied, its cells forgotten and the generation moved on, for an atlas full. */
+  /** A nonempty page, free once every draw naming its cells has run. */
+  get reclaimable(): boolean {
+    const handle = this.handle;
+    return (
+      this.cells.size > 0 &&
+      (!handle || !this.textures.alive(handle) || !this.textures.usedSinceDrawn(handle.id))
+    );
+  }
+
+  /**
+   * Retry a run on a fresh page if old cells might have crowded it out.
+   * Only once per draw. Text beyond a fresh page can still use whole runs.
+   */
+  rollover(): boolean {
+    if (!this.carried) {
+      return false;
+    }
+
+    const handle = this.handle;
+    if (handle && this.textures.alive(handle) && this.textures.usedSinceDrawn(handle.id)) {
+      this.retired = handle;
+      if (this.textures.shared) {
+        const page = this.page;
+        this.textures.provide(handle.id, () => page);
+      }
+
+      this.handle = null;
+      this.height = 0;
+      this.page = new Uint8Array(0);
+    }
+
+    this.clear();
+    return true;
+  }
+
+  /** All quads planned for a frame or a standalone draw have been consumed. */
+  endDraw(): void {
+    if (this.retired) {
+      if (this.textures.alive(this.retired)) {
+        this.textures.remove(this.retired.id);
+      }
+      this.retired = null;
+    }
+
+    if (this.full) {
+      this.clear();
+    }
+
+    this.carried = this.cells.size > 0;
+  }
+
+  /** Forget every cell and invalidate the quads built for them. */
   clear(): void {
     this.cells.clear();
     this.font = "";
     this.fontCells = [];
     this.scratch = false;
+    this.carried = false;
     this.full = false;
     this.page.fill(0);
     this.shelf = 0;

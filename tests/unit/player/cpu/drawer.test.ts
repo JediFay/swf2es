@@ -50,6 +50,132 @@ function square(paint: Paint = { type: "solid", color: RED }, x = 2, y = 3): Sha
   return shape;
 }
 
+function deviceLabels(first: string, second: string): Uint8Array {
+  return w.swf({
+    width: 600,
+    height: 48,
+    frameCount: 1,
+    tags: [
+      w.fontName(1, "_sans"),
+      w.editText(2, first, 11200, 440, 0, { font: 1, fontHeight: 240 }),
+      w.editText(3, second, 11200, 440, 0, { font: 1, fontHeight: 240 }),
+      w.place({ depth: 1, character: 2 }),
+      w.place({ depth: 2, character: 3, matrix: { tx: 0, ty: 500 } }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+test("standalone snapshots release old glyph quads and whole runs without a stage frame", async () => {
+  const drawer = cpuDrawer();
+  const state = drawer as unknown as {
+    view: { geometries: { size: number }; textures: { size: number } };
+  };
+  const fonts = {
+    measureText: (_font: string, text: string) => ({
+      width: 6 * text.length,
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: 4,
+      actualBoundingBoxAscent: 6,
+      actualBoundingBoxDescent: 2,
+      fontBoundingBoxAscent: 8,
+      fontBoundingBoxDescent: 2,
+    }),
+    rasterize: (_font: string, _text: string, box: { width: number; height: number }) =>
+      new Uint8Array(box.width * box.height * 4).fill(255),
+  };
+  try {
+    for (let i = 0; i < 1100; i++) {
+      // One run on the atlas, one with a combining mark on its own
+      // texture. Switch to a fresh provider each time in the second half.
+      const swf = deviceLabels(`A${i}`, `A\u0301${i}`);
+      const player = new Player(swf, null, null, i < 550 ? fonts : { ...fonts });
+      try {
+        await player.start();
+        const image = drawer.snapshot(player.stage, identity, 56, 48, 1);
+        assert.equal(image[6 * 56 + 4] >>> 24, 255);
+        assert.equal(image[31 * 56 + 4] >>> 24, 255);
+      } finally {
+        player.destroy();
+      }
+    }
+
+    assert.equal(drawer.unsupported, 0);
+    // The sweep starts at 512 strings. Both registries reuse their ids.
+    assert.ok(state.view.geometries.size < 512);
+    assert.ok(state.view.textures.size < 512);
+  } finally {
+    drawer.destroy();
+  }
+});
+
+test("one movie's device glyphs cannot force the next snapshot into drawing whole runs", async () => {
+  // Each cell is 250 by 250 with its gutters. Only 64 fit at once.
+  const pixels = new Uint8Array(250 * 250 * 4).fill(255);
+  const fonts = {
+    measureText: (_font: string, text: string) => ({
+      width: 8 * text.length,
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: 248,
+      actualBoundingBoxAscent: 242,
+      actualBoundingBoxDescent: 6,
+      fontBoundingBoxAscent: 8,
+      fontBoundingBoxDescent: 2,
+    }),
+    rasterize: (_font: string, text: string) => (text.length === 1 ? pixels : null),
+  };
+  const drawer = cpuDrawer();
+  const small = deviceLabels("ABC", "DE");
+  const hosts = Array.from({ length: 16 }, () => ({ ...fonts }));
+  async function draw(host: typeof fonts, swf = small) {
+    const player = new Player(swf, null, null, host);
+    try {
+      await player.start();
+      return drawer.snapshot(player.stage, identity, 600, 48, 1);
+    } finally {
+      player.destroy();
+    }
+  }
+
+  try {
+    for (let pass = 0; pass < 2; pass++) {
+      for (const host of hosts) {
+        const image = await draw(host);
+        assert.equal(image[6 * 600 + 4] >>> 24, 255);
+        assert.equal(image[31 * 600 + 4] >>> 24, 255);
+      }
+    }
+
+    assert.equal(drawer.unsupported, 0);
+
+    const full = Array.from({ length: 64 }, (_, i) => String.fromCharCode(i + 33)).join("");
+    await draw(fonts, deviceLabels(full, ""));
+    await draw(fonts, deviceLabels("ab", "cd"));
+    assert.equal(drawer.unsupported, 0);
+
+    // The first field still needs the old page while the second
+    // runs out of space on it. Both must survive the same pass.
+    const mixed = { ...fonts };
+    await draw(mixed, deviceLabels(full, ""));
+    const fields = await draw(mixed, deviceLabels("AB", "cd"));
+    assert.equal(fields[6 * 600 + 4] >>> 24, 255);
+    assert.equal(fields[31 * 600 + 4] >>> 24, 255);
+    assert.equal(drawer.unsupported, 0);
+
+    // A run too large on its own can fall back. The next snapshot
+    // in the same frame should have an empty page to draw on.
+    const host = { ...fonts };
+    await draw(host, deviceLabels(`${full}a`, ""));
+    assert.equal(drawer.unsupported, 1);
+    const image = await draw(host);
+    assert.equal(image[31 * 600 + 4] >>> 24, 255);
+    assert.equal(drawer.unsupported, 1);
+  } finally {
+    drawer.destroy();
+  }
+});
+
 test("the stage grid follows quality and texture limits without changing bitmap draws", () => {
   const player = new Player(
     w.swf({ width: 10, height: 8, frameCount: 1, tags: [w.showFrame(), w.end()] }),

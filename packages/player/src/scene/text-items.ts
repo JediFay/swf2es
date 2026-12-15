@@ -59,6 +59,7 @@ const WHITE = 0xffffffff;
  */
 interface DeviceRun {
   providerId: number;
+  lastDraw: number;
   glyphs: GeometryHandle | null;
   generation: number;
   pens: number[] | null;
@@ -94,8 +95,11 @@ export class TextItems {
   private sweepAt = RUN_KEYS;
   private browser: DeviceFontProvider | null | undefined;
   private readonly glyphs: DeviceGlyphs;
-  /** The frame the glyph atlas filled in, after which it is emptied; -1 while it has room. */
-  private fullAt = -1;
+  /** Providers drawing in turns on one drawer, the latest last. */
+  private readonly hosts: number[] = [];
+  /** Evicting a run cannot release what earlier quads in the same pass still name. */
+  private readonly dropped: DeviceRun[] = [];
+  private draw = 0;
   private runsRasterized = 0;
   /** Device text runs the host could not rasterize. */
   private undrawn = 0;
@@ -121,6 +125,15 @@ export class TextItems {
   /** How many glyphs and runs of device text it has rasterized. */
   get rasterized(): number {
     return this.glyphs.rasterized + this.runsRasterized;
+  }
+
+  endDraw(): void {
+    this.draw++;
+    for (let i = 0; i < this.dropped.length; i++) {
+      this.dropRun(this.dropped[i]);
+    }
+    this.dropped.length = 0;
+    this.glyphs.endDraw();
   }
 
   /**
@@ -263,11 +276,10 @@ export class TextItems {
     }
 
     const providerId = measurements(item.provider).id;
-    // The atlas that filled in a frame before is emptied as this one starts, before any run on it
-    // is drawn, which leaves them stale with its generation.
-    if (this.fullAt >= 0 && this.fullAt !== this.textures.frame) {
+    // Unrelated movies should not push each other's fields onto the
+    // whole-run fallback. Providers drawing in turns can share a page.
+    if (this.visit(providerId) && this.glyphs.reclaimable) {
       this.glyphs.clear();
-      this.fullAt = -1;
     }
 
     // By its text, a string there is already; then its style compared as values, and the pens of
@@ -290,11 +302,17 @@ export class TextItems {
         (run.pens === null || samePens(run.pens, item.pens)) &&
         this.runAlive(run)
       ) {
+        run.lastDraw = this.draw;
         return i === (runs as DeviceRun[]).length - 1 ? run : moveLast(runs as DeviceRun[], i);
       }
     }
 
-    const glyphed = this.glyphRun(item, resolution, provider, providerId);
+    let glyphed = this.glyphRun(item, resolution, provider, providerId);
+    if (this.glyphs.full && this.glyphs.rollover()) {
+      // Earlier glyphs of this run still have coordinates on the old page.
+      glyphed = this.glyphRun(item, resolution, provider, providerId);
+    }
+
     if (glyphed !== undefined) {
       return glyphed && this.keepRun(item, glyphed);
     }
@@ -368,6 +386,7 @@ export class TextItems {
     }
     return this.keepRun(item, {
       providerId,
+      lastDraw: this.draw,
       glyphs: null,
       generation: 0,
       pens: null,
@@ -404,7 +423,7 @@ export class TextItems {
     const text = item.text;
     const pens = item.pens;
     if (
-      this.fullAt >= 0 ||
+      this.glyphs.full ||
       (item.ascent + item.descent) * resolution + 2 > GLYPH_MOST ||
       item.rtl ||
       !plainText(text)
@@ -436,10 +455,6 @@ export class TextItems {
 
       const cell = this.glyphs.cell(provider, key, font, phase, text[i]);
       if (cell === undefined) {
-        if (this.glyphs.full) {
-          this.fullAt = this.textures.frame;
-        }
-
         return undefined;
       }
 
@@ -482,6 +497,7 @@ export class TextItems {
     this.geometries.idleWithin(glyphs.id, GLYPHS_IDLE_FRAMES);
     return {
       providerId,
+      lastDraw: this.draw,
       glyphs,
       generation: this.glyphs.generation,
       pens,
@@ -502,6 +518,27 @@ export class TextItems {
     };
   }
 
+  /** A host outside the working set of runs cannot expect to reuse any of them. */
+  private visit(id: number): boolean {
+    const hosts = this.hosts;
+    if (hosts[hosts.length - 1] === id) {
+      return false;
+    }
+
+    const i = hosts.indexOf(id);
+    if (i >= 0) {
+      moveLast(hosts, i);
+      return false;
+    }
+
+    if (hosts.length >= TEXT_RUNS) {
+      hosts.shift();
+    }
+
+    hosts.push(id);
+    return hosts.length > 1;
+  }
+
   /** Whether a run can still be drawn: its quads, on the atlas they were placed on, or its texture. */
   private runAlive(run: DeviceRun): boolean {
     return run.glyphs
@@ -517,8 +554,13 @@ export class TextItems {
       for (const [text, list] of this.runs) {
         let kept = 0;
         for (const r of list) {
-          if (this.runAlive(r)) {
+          // A series of standalone snapshots need never advance the
+          // stage frame that ages the geometry and texture registries.
+          const idle = r.glyphs ? GLYPHS_IDLE_FRAMES : TEXT_IDLE_FRAMES;
+          if (this.draw - r.lastDraw <= idle && this.runAlive(r)) {
             list[kept++] = r;
+          } else {
+            this.dropped.push(r);
           }
         }
 
@@ -542,7 +584,7 @@ export class TextItems {
       runs,
       TEXT_RUNS,
       (r) => !this.runAlive(r),
-      (r) => this.dropRun(r),
+      (r) => this.dropped.push(r),
     );
     runs.push(run);
     return run;
