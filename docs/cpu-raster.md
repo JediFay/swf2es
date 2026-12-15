@@ -1030,6 +1030,16 @@ stage took 36.4 ms alone and 9.8 ms shared after the first frame.
 These are medians of 17 renders after three warmups, alternating paths
 with the workers ready and checking each image against the serial draw.
 
+For a movie of your own, run
+`node tests/player/bench.ts --node --stage --swf movie.swf --threads 0,3 --frames 60 --digest`.
+The thread counts on the command line are extra workers. The table
+includes the caller. Stage time covers only `render`, frame time also
+includes stepping the movie. The digest covers raw pixels including
+the warmup, so use a deterministic movie for that check. Omit
+`--digest` when measuring process CPU time. Use `--resolution 0.5`
+for a half-size capture or a synthetic scene such as `--shapes 100`
+in place of `--swf`.
+
 A shared-memory threaded build (wasm threads, one memory for all) would
 save the input's copy and each thread's setup, and let the filter kernels
 share the layers in place. It would pay off where those dominate: many

@@ -258,6 +258,9 @@ node tests/player/bench.ts --readback N [--drawer gpu|auto|cpu] [--readback-widt
                               # (--readback-cycle RRUU uses R for read, U for display only)
 node tests/player/bench.ts --avatar N [--filtered K] --node [--threads 0,1,3,7] [--digest]
                               # the CPU drawer alone with extra threads, checked by pixel hashes
+node tests/player/bench.ts --node --stage [--swf file.swf] [--resolution R] [--threads 0,3] [--digest]
+                              # CPU stage captures and whole frames timed separately. --digest
+                              # checks the raw stage pixels at each thread count, without PNG encoding.
 node tests/player/bench.ts [--shapes N] [--frames N] [--town N] [--blends N] [--gpu]   # time the
                               # player on a busy synthetic timeline in Chrome (--town: a busy room's
                               # mix, see docs/renderer.md; --blends: shapes alone in blend modes;
