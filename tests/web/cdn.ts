@@ -294,7 +294,9 @@ await check("an AS3 and an AVM1 SWF play from the bundle's file on another origi
       assert.deepEqual(errors, []);
       assert.deepEqual([...traces].sort(), [as3Line, avm1Line].sort());
       const controls = await evaluate<number>(`(async () => {
-        const { scripting } = await import("${origin}/${VERSION}/dist/swf2es.js");
+        // The helper may come from a second module instance on a page
+        // whose first import already registered the element.
+        const { scripting } = await import("${origin}/${VERSION}/dist/swf2es.js?second");
         const element = document.querySelector("swf2es-player");
         await element.ready;
         const { root } = scripting(element);

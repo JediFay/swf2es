@@ -288,7 +288,7 @@ See the [full interface](#configuration-reference) and
 | `bgcolor` | Override the stage's background colour. |
 | `wmode` | `transparent` lets the page show through the stage. |
 | `flashvars` | URL-encoded name/value pairs passed to the SWF. |
-| `allowscriptaccess` | `sameDomain`, `always` or `never` for calls from the SWF to the page. |
+| `allowscriptaccess` | `sameDomain`, `always` or `never` for [ExternalInterface](#externalinterface) and fscommand. |
 | `preloadas3` | `true` prepares [scripting](#scripting-a-movie) for an AS3 timeline with no code of its own. |
 | `allownetworking` | `all`, `internal` or `none` for networking and page access. |
 | `base`, `relativeurls` | Where the SWF's relative asset URLs resolve. |

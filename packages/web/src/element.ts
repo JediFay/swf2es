@@ -176,26 +176,17 @@ function deferred(): Deferred {
  */
 const RESERVED = new Set(["then", "toJSON", "handleEvent"]);
 
-let readySession: (element: Swf2esPlayerElement) => Session | null;
+// An app and a script tag can load separate copies of the package. Ask
+// the registered element's copy to work with its own VM and display types.
+const CONTROLS = Symbol.for("swf2es.scripting");
 
 /** Control the current AS3 movie from the page after awaiting element.ready.
  * This grants the movie no additional access to the page. */
 export function scripting(element: Swf2esPlayerElement): ScriptedMovie {
-  const session = readySession(element);
-  const player = session?.player;
-  if (!session || !player?.scripting || player.destroyed || !player.root.object) {
-    throw new Error("swf2es: scripting needs a loaded ActionScript 3 movie");
-  }
-
-  session.controls ??= movieControls(player.scripting, player.root);
-  return session.controls;
+  return element[CONTROLS]();
 }
 
 export class Swf2esPlayerElement extends ElementBase {
-  static {
-    readySession = (element) => (element.#readiness.settled ? element.#session : null);
-  }
-
   static readonly observedAttributes = [
     "src",
     "width",
@@ -278,6 +269,23 @@ export class Swf2esPlayerElement extends ElementBase {
   /** Resolves once the SWF loading, or the next one asked for, plays; rejects if it fails. */
   get ready(): Promise<void> {
     return this.#readiness.promise;
+  }
+
+  [CONTROLS](): ScriptedMovie {
+    const session = this.#session;
+    const player = session?.player;
+    if (
+      !this.#readiness.settled ||
+      !session ||
+      !player?.scripting ||
+      player.destroyed ||
+      !player.root.object
+    ) {
+      throw new Error("swf2es: scripting needs a loaded ActionScript 3 movie");
+    }
+
+    session.controls ??= movieControls(player.scripting, player.root);
+    return session.controls;
   }
 
   /** The player playing, for a host that needs more than the element gives; null before a load and after destroy. */
