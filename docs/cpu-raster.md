@@ -812,6 +812,11 @@ tolerance against the triangles.
 
 - One wasm call sets up a draw. A snapshot takes a call per band. The arena keeps
   textures by version and large immutable geometry between calls.
+- In `packages/native/src/render/`, `texture-copies.ts` tracks texture
+  versions and packs the surviving copies before a draw. A dropped
+  texture or a failed load can leave a gap even if the next draw names
+  no textures. `RasterKernel` reserves the space in wasm and resets
+  `GeometryCopies` when the end of the texture region moves.
 - **Geometry reuse** (5d). A geometry's handle, unique on every
   addition even when its id or its arrays come back, keys a weak map
   of copies in the instance. Positions, colours, indices and texels
