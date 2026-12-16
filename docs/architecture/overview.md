@@ -227,9 +227,10 @@ canvas supports transparency from creation and clears to transparent black while
 Stage3D contexts exist; the stage background sits below the opaque viewports.
 An isolated stack keeps different players' layers from interleaving. Viewport
 positions follow embedding scale/alignment, while configured buffer dimensions
-stay in pixels, as AIR's window capture verifies. Resize/DPR changes never
-silently reconfigure AS buffers. An optional surface `destroy` hook releases the
-browser context after resources and listeners are gone, also on attachment failure.
+stay in pixels, as AIR's window capture verifies. Ordinary buffers keep their
+pixel dimensions when the viewport or device pixel ratio changes. An optional
+surface `destroy` hook releases the browser context after resources and
+listeners are gone, including after an attachment failure.
 Web teardown disposes the display-list scene before the renderer so cached font
 measurements cannot retain the scene through text style listeners.
 A page that configures no factory still reports unavailable Context3D. The
@@ -259,7 +260,8 @@ Its fullscreen button fits the composed Stage3D player to the screen with a
 CSS transform, preserving the SWF viewport and back-buffer sizes. The 2D overlay
 and input use the same presentation scale. Leaving fullscreen restores responsive
 layout; ordinary playback retains its existing fullscreen resizing.
-Best-resolution buffers remain separate work.
+[Best-resolution buffers](web.md#stage3d-profiles-and-resolution) follow
+the device pixel ratio.
 
 An AS3 SWF's Stage scale and alignment settings are live: the web host shares
 them with player natives through Scripting's synchronous `onStageLayout`

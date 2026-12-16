@@ -12,8 +12,14 @@ idiomatic pass, whose changes on purpose since `zig-parity-2` are in
 reading a saved domain: bytes past its last finding are refused (#1234),
 and a malformed save that would also run out of memory reads as refused
 rather than out of memory (#1233).
-Parity runs against `zig-parity-3` since.
-The port was done on stacked pull requests from stage 0 (`zig/stage-0`,
+Parity runs against `zig-parity-3` since. The current build ships the Zig
+compiler as `codegen.wasm`. The [compiler architecture](architecture/compiler.md)
+describes the current implementation.
+
+## Migration plan and results
+
+The remaining sections record the port, including the temporary build
+names and commands used during it. The port was done on stacked pull requests from stage 0 (`zig/stage-0`,
 on `dev` at 52aac10d, the merge of #1185). The plan was read against
 `dev` at fcecef29 and #1185; the earlier spikes are on local branches,
 `experiment/zig-abc` and `experiment/zig-avm1`. Where this says
