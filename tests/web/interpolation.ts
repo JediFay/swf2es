@@ -6,11 +6,11 @@ import { abc, tables } from "../unit/codegen/abc-builder.ts";
 
 // A 4-pixel dot moves 8 pixels at a time. At each presentation the row of pixels
 // shows the rendered placement, and the SWF's own matrix shows the logical one.
-const movie = (glowing: boolean) =>
+const movie = (glowing: boolean, frameRate = 24) =>
   w.swf({
     width: 256,
     height: 16,
-    frameRate: 24,
+    frameRate,
     frameCount: 30,
     tags: [
       w.fileAttributes(true),
@@ -50,11 +50,12 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     configure({cache:false});
     const bytes = Uint8Array.from(${JSON.stringify([...movie(false)])});
     const glowing = Uint8Array.from(${JSON.stringify([...movie(true)])});
+    const thirty = Uint8Array.from(${JSON.stringify([...movie(false, 30)])});
     const wait = new Map();
     let next = 0;
     window.requestAnimationFrame = fn => { wait.set(++next, fn); return next; };
     window.cancelAnimationFrame = id => wait.delete(id);
-    const run = async (rate, interpolate, changes = null, source = bytes) => {
+    const run = async (rate, interpolate, changes = null, source = bytes, precision = 0) => {
       configure({interpolate});
       const p = document.createElement('swf2es-player');
       p.style.cssText = "position:fixed;left:0;top:0;width:256px;height:16px";
@@ -83,9 +84,10 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         }
         const callbacks = Array.from(wait.values());
         wait.clear();
-        // Just beyond the grid to avoid a call falling short by a fraction of a microsecond.
+        // Quantize real display times, or step just beyond the grid for exact tick assertions.
         for (const fn of callbacks) {
-          fn(tick ? tick*1000/rate+0.01 : 0);
+          const time = tick*1000/rate;
+          fn(precision ? Math.round(time*precision)/precision : tick ? time+0.01 : 0);
         }
       }
       p.destroy();
@@ -96,11 +98,34 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       await run(60, false), await run(60, true), await run(240, true), await run(30, true),
       await run(60, true, null, glowing),
       await run(240, true, {18:60, 25:48, 34:30, 52:24, 65:false, 68:true}),
+      await run(60, false, null, thirty, 10), await run(60, true, null, thirty, 10),
+      await run(60, false, null, thirty, 1000), await run(60, true, null, thirty, 1000),
     ];
   })()`),
 );
 assert.equal(exception, null, exception ?? "browser exception");
 assert.ok(value);
+// Quantized display timestamps can land on either side of the movie clock.
+// A late tick snaps. Every midpoint shown must have time to reach its end.
+for (const precision of [1000, 10]) {
+  const smooth = value.pop();
+  const exact = value.pop();
+  assert.ok(smooth && exact);
+  const ticks = (list: Capture[]) =>
+    list.filter((c) => !c.extra).map((c) => [c.tick, c.frames, c.x]);
+  assert.deepEqual(ticks(smooth), ticks(exact));
+  const extra = smooth.filter((c) => c.extra).length;
+  console.log(`30 fps at 60 Hz with 1/${precision} ms timestamps — ${extra} extra draws`);
+  assert.ok(extra >= 8, `only ${extra} extra draws with 1/${precision} ms timestamps`);
+  for (const [i, c] of smooth.entries()) {
+    if (c.pixel !== c.x) {
+      assert.equal(c.pixel, c.x - 4);
+      assert.equal(smooth[i + 1]?.pixel, c.x);
+      assert.equal(smooth[i + 1]?.tick, c.tick + 1);
+      assert.equal(smooth[i + 1]?.extra, true);
+    }
+  }
+}
 const changed = value.pop();
 assert.ok(changed);
 assert.deepEqual(value.pop(), value[1], "the glowing dot should move just like the plain one");

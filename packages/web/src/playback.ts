@@ -22,6 +22,10 @@ import {
 } from "./layout.js";
 import type { Stage3DSession } from "./stage3d.js";
 
+// A display timestamp may fall just short of the half-frame boundary.
+// Allow for rounding in presentation only, never in the movie's clock.
+const PRESENTATION_SLOP = 0.5;
+
 /** How the element shows its player, read again as the page changes them. */
 export interface Look {
   scale: ScaleMode;
@@ -296,7 +300,9 @@ export class Playback {
     const smooth = this.smoothing;
     if (
       show &&
-      (this.player.changes !== this.drawn || this.dirty || (smooth && now >= smooth.finishAt))
+      (this.player.changes !== this.drawn ||
+        this.dirty ||
+        (smooth && now + PRESENTATION_SLOP >= smooth.finishAt))
     ) {
       // Reported as a frame's error is: a bitmap whose pixels cannot be made again for want of
       // memory throws from the draw that uploads it.
@@ -397,9 +403,9 @@ export class Playback {
       !pending &&
       played === 1 &&
       dt > 0 &&
-      dt <= half + 0.5 &&
+      dt <= half + PRESENTATION_SLOP &&
       this.busy < half &&
-      this.player.frameElapsed < half;
+      this.player.frameElapsed < half - PRESENTATION_SLOP;
     smooth.finishAt = Infinity;
     if (this.draw(halfway ? "midpoint" : "sample")) {
       smooth.finishAt = now + half - this.player.frameElapsed;
