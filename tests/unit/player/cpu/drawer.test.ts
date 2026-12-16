@@ -1037,7 +1037,7 @@ test("successive bitmap draws release their planes without waiting for a stage f
   const drawer = cpuDrawer();
   const state = drawer as unknown as {
     view: { keeps: { count: number } };
-    backend: { textureBytes: number; keptBytes: number };
+    backend: { textureBytes: number; outputs: { keptBytes: number } };
   };
   for (let i = 0; i < 10; i++) {
     const source = new Container();
@@ -1047,12 +1047,12 @@ test("successive bitmap draws release their planes without waiting for a stage f
     assert.equal(drawer.snapshot(source, identity, 20, 20, 1)[8 * 20 + 7], RED);
     assert.equal(state.view.keeps.count, 0);
     // The next draw takes the removals, even if its own plane reuses an id.
-    assert.equal(state.backend.keptBytes, 12 * 12 * 4);
-    assert.equal(state.backend.textureBytes, state.backend.keptBytes);
+    assert.equal(state.backend.outputs.keptBytes, 12 * 12 * 4);
+    assert.equal(state.backend.textureBytes, state.backend.outputs.keptBytes);
   }
 
   drawer.snapshot(square(), identity, 20, 20, 1);
-  assert.equal(state.backend.keptBytes, 0);
+  assert.equal(state.backend.outputs.keptBytes, 0);
   assert.equal(state.backend.textureBytes, 0);
   assert.equal(drawer.unsupported + drawer.refused, 0);
   drawer.destroy();

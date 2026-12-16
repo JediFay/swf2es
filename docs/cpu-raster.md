@@ -715,8 +715,15 @@ checks both sets of pixels on the same random inputs. It uses JS references
 for those differences and compares the shared convolution and displacement
 paths directly inside the object's box.
 
-The CPU backend retains its own filtered pixels and projected bitmaps
-by `Keeps` id, removing expired ids before reusing any.
+In `render/src/cpu/`, `backend.ts` walks the commands, `filters.ts`
+runs the chain and `layer-outputs.ts` owns the buffers. The kernel
+can drop its texture copies after each pass. The draw keeps the
+intermediate pixels until it ends, even if a later pass fails. A
+chain that returns its input gives that buffer to the output unless
+a smaller copy lets the backend reuse the scratch buffer.
+
+`LayerOutputs` retains filtered pixels and projected bitmaps across
+frames by `Keeps` id, removing expired ids before reusing any.
 A `COMPOSITE` can place those pixels beside new filter outputs. Each
 output has its own texture id, separate from the registry's ids. The
 backend forgets them on failure or release, invalidating the handles

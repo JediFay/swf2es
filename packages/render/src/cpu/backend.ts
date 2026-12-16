@@ -1,5 +1,4 @@
 import {
-  BitmapKernel,
   RASTER_GL_ADD,
   RASTER_GL_ALPHA_MASK,
   RASTER_GL_MULTIPLY,
@@ -65,7 +64,8 @@ import {
   SNAP,
 } from "../scene.js";
 import { LINE_TEXELS, type TextureData, type Textures } from "../textures.js";
-import { chainRuns, runChain } from "./filters.js";
+import { chainRuns } from "./filters.js";
+import { asRgba, LayerOutputs, LITTLE_ENDIAN, OUTPUT_BYTES } from "./layer-outputs.js";
 
 /**
  * The widest or tallest target the raster kernel draws, in samples
@@ -74,12 +74,6 @@ import { chainRuns, runChain } from "./filters.js";
  * (RenderView's drawAlone).
  */
 const TEXTURE_LIMIT = 32768;
-
-/** Limit all the filtered textures retained by a draw to one render arena (arena.zig). */
-const OUTPUT_BYTES = 128 << 20;
-
-/** The input to one 512 × 512 layer at most, reused until the backend goes idle. */
-const FILTER_INPUT_BYTES = 1 << 20;
 
 /**
  * The most masks a sample's count holds, the eight bits of the WebGL
@@ -123,9 +117,6 @@ interface Level {
   depth: number;
   past: number;
 }
-
-/** Whether the machine keeps a word's low byte first, as a texel's red is in rampOf's swapped words. */
-const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
 
 /** An optional source-over destination. The caller owns its pixels.
  * `written` stays undefined where a regular snapshot comes back. */
@@ -208,11 +199,6 @@ export class CpuBackend implements Backend {
   private framePixels: Uint32Array | null = null;
   private frameClears = false;
   private presenting = false;
-  /** Filters and planes kept by one view. A null records a refused plane, so
-   * the draw that needs it reports the refusal once, even through nested planes. */
-  private owner: Keeps | null = null;
-  private readonly kept = new Map<number, RasterTexture | null>();
-  private keptBytes = 0;
   readonly lost = false;
   readonly stale = false;
   readonly textureLimit: number;
@@ -231,18 +217,6 @@ export class CpuBackend implements Backend {
   /** A filtered layer's own draw's view and stage (filtered), apart from its layers'. */
   private readonly filteredView = new Float32Array(4);
   private readonly filteredStage = new Float32Array(4);
-  /**
-   * The outputs of the draw's filtered layers of filters that run, each as a
-   * texture a layer begins holding (RasterKernel's layer): by held layer, and
-   * by the LAYER_PUSH of each layer under FILTER, with where its FILTER is.
-   */
-  private readonly heldOutputs: (RasterTexture | null)[] = [];
-  private readonly layerOutputs = new Map<number, RasterTexture>();
-  private readonly filterAt = new Map<number, number>();
-  /** The outputs named to the kernel's draw begun, let go of as it finishes. */
-  private readonly named: number[] = [];
-  /** Moves on with every output, so that no copy of one is taken for another's. */
-  private outputVersion = 0;
   /** Bytes the nonempty chains need together, counted before recovering any pixels. */
   private outputBytes = 0;
   /**
@@ -252,9 +226,6 @@ export class CpuBackend implements Backend {
    */
   private originX = 0;
   private originY = 0;
-  /** native's filter kernels, which applyFilter runs, made as a chain first runs. */
-  private bitmaps: BitmapKernel | null = null;
-  private filterInput: Uint32Array | null = null;
   /**
    * The pixels of the filtered layers whose chains ran, of every draw, a
    * nested one's counted once: the area the checking drawer allows its
@@ -266,9 +237,6 @@ export class CpuBackend implements Backend {
    * width and height of each, a nested one's within its outer one's.
    */
   readonly filteredRects: number[] = [];
-  /** Scratch for the union of two or more filtered rectangles (coveredPixels). */
-  private readonly filterOrder: number[] = [];
-  private filterRight: Uint32Array | null = null;
   private readonly rect: RasterRect = { x: 0, y: 0, width: 0, height: 0 };
   private readonly blend: RasterBlend = {
     gl: 0,
@@ -289,6 +257,7 @@ export class CpuBackend implements Backend {
   private width = 0;
   private height = 0;
   private readonly kernel: RasterKernel;
+  private readonly outputs: LayerOutputs;
   private readonly drains: boolean;
   private outlines: Float32Array | null = null;
   private segments = 0;
@@ -332,6 +301,7 @@ export class CpuBackend implements Backend {
     this.drains = drainsRegistries;
     this.reuse = !this.drains && !kernel.threads;
     this.kernel = new RasterKernel(kernel);
+    this.outputs = new LayerOutputs(this.kernel);
   }
 
   /** A shared view needs the GPU to take the registry lists. */
@@ -341,12 +311,7 @@ export class CpuBackend implements Backend {
 
   /** A failed raster draw can leave the filter instance or shared buffers to release when idle. */
   get held(): boolean {
-    return (
-      this.kernel.held ||
-      !!this.bitmaps?.capacity ||
-      this.kernel.sharedBytes > 0 ||
-      this.filterInput !== null
-    );
+    return this.kernel.held || this.outputs.hasStorage || this.kernel.sharedBytes > 0;
   }
 
   /** The bytes of the textures' copies the kernel's instance holds. */
@@ -381,16 +346,11 @@ export class CpuBackend implements Backend {
    */
   release(): void {
     this.framePixels = null;
-    this.forgetKept();
+    this.outputs.release();
     this.outlines = null;
     this.segments = 0;
     this.ramps.length = 0;
-    this.filterOrder.length = 0;
-    this.filterRight = null;
-    this.filterInput = null;
     this.kernel.release();
-    this.bitmaps?.dispose();
-    this.bitmaps = null;
   }
 
   get targetWidth(): number {
@@ -450,9 +410,8 @@ export class CpuBackend implements Backend {
   ): void {
     this.framePixels = null;
     this.frameClears = commands.clearsTarget;
-    if (this.drains && this.owner !== keeps) {
-      this.forgetKept();
-      this.owner = keeps;
+    if (this.drains) {
+      this.outputs.use(keeps);
     }
 
     this.presenting = true;
@@ -492,32 +451,9 @@ export class CpuBackend implements Backend {
       // The view marked this frame's layers for reuse before the draw.
       // On failure their pixels may still be the previous frame's.
       if (!this.framePixels) {
-        this.forgetKept();
+        this.outputs.forgetKept();
       }
     }
-  }
-
-  private forgetKept(): void {
-    this.owner?.lost();
-    this.owner = null;
-    for (const texture of this.kept.values()) {
-      if (texture) {
-        this.kernel.dropTexture(texture.id);
-      }
-    }
-
-    this.kept.clear();
-    this.keptBytes = 0;
-  }
-
-  private dropKept(id: number): void {
-    const old = this.kept.get(id);
-    if (old) {
-      this.kernel.dropTexture(old.id);
-      this.keptBytes -= old.width * old.height * 4;
-    }
-
-    this.kept.delete(id);
   }
 
   /**
@@ -699,7 +635,7 @@ export class CpuBackend implements Backend {
 
         case COMPOSITE: {
           const p = ops[at + 1];
-          const output = this.kept.get(params[p + 4]);
+          const output = this.outputs.get(params[p + 4]);
           if (
             !output ||
             operandMode(ops[at + 2]) >= KERNEL ||
@@ -908,10 +844,7 @@ export class CpuBackend implements Backend {
       this.sources = null;
       this.target = null;
       this.blend.rows = null;
-      this.forgetOutputs();
-      this.heldOutputs.length = 0;
-      this.layerOutputs.clear();
-      this.filterAt.clear();
+      this.outputs.endDraw();
       for (const id of this.borrowed) {
         const texture = this.told[id];
         if (texture) {
@@ -1008,56 +941,8 @@ export class CpuBackend implements Backend {
 
       drawn = kernel.finish(pixels);
     }
-    this.filteredPixels += this.coveredPixels(width, height);
+    this.filteredPixels += this.outputs.coveredPixels(this.filteredRects, width, height);
     return drawn ? pixels : null;
-  }
-
-  /** Count the pixels covered by one or more filtered layers, including overlaps only once. */
-  private coveredPixels(width: number, height: number): number {
-    const rects = this.filteredRects;
-    if (rects.length === 0) {
-      return 0;
-    }
-
-    if (rects.length === 4) {
-      const x0 = Math.max(0, rects[0]);
-      const y0 = Math.max(0, rects[1]);
-      const x1 = Math.min(width, rects[0] + rects[2]);
-      const y1 = Math.min(height, rects[1] + rects[3]);
-      return Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
-    }
-
-    // Visit the layers by left edge. On each row, any earlier layer
-    // reaching past this one's start covers the whole interval to its
-    // right edge. Only the part past the furthest edge can add pixels.
-    const order = this.filterOrder;
-    order.length = rects.length / 4;
-    for (let i = 0; i < order.length; i++) {
-      order[i] = i * 4;
-    }
-    order.sort((a, b) => rects[a] - rects[b]);
-
-    if (!this.filterRight || this.filterRight.length < height) {
-      this.filterRight = new Uint32Array(height);
-    } else {
-      this.filterRight.fill(0, 0, height);
-    }
-    const right = this.filterRight;
-    let count = 0;
-    for (const r of order) {
-      const x0 = Math.max(0, rects[r]);
-      const x1 = Math.min(width, rects[r] + rects[r + 2]);
-      const y1 = Math.min(height, rects[r + 1] + rects[r + 3]);
-      for (let y = Math.max(0, rects[r + 1]); y < y1; y++) {
-        const start = Math.max(x0, right[y]);
-        if (x1 > start) {
-          count += x1 - start;
-          right[y] = x1;
-        }
-      }
-    }
-
-    return count;
   }
 
   /**
@@ -1083,7 +968,7 @@ export class CpuBackend implements Backend {
       const first = this.holdFirst[h] as number;
       const end = this.holdEnd[h] as number;
       const chain = ops[end * 4 + 1];
-      this.heldOutputs[h] = null;
+      this.outputs.held[h] = null;
       if (emptyChain(filters, chain)) {
         continue;
       }
@@ -1105,7 +990,7 @@ export class CpuBackend implements Backend {
         return false;
       }
 
-      this.heldOutputs[h] = output;
+      this.outputs.held[h] = output;
     }
 
     const pushes: number[] = [];
@@ -1123,18 +1008,8 @@ export class CpuBackend implements Backend {
         case LAYER_POP: {
           const push = pushes.pop() as number;
           const keep = ops[at + 3];
-          if (this.presenting && keep >= 0 && this.owner?.holds(keep)) {
-            this.dropKept(keep);
-            const output = this.layerOutputs.get(push);
-            const bytes = output ? output.width * output.height * 4 : 0;
-            if (output && this.keptBytes + bytes <= OUTPUT_BYTES) {
-              this.kept.set(keep, output);
-              this.keptBytes += bytes;
-            } else {
-              // An empty chain runs in the bands themselves. Draw it
-              // again, as for a layer that would exceed the cache budget.
-              this.owner.remove(keep);
-            }
+          if (this.presenting && keep >= 0) {
+            this.outputs.keepLayer(keep, push);
           }
 
           break;
@@ -1163,8 +1038,7 @@ export class CpuBackend implements Backend {
             return false;
           }
 
-          this.layerOutputs.set(push, output);
-          this.filterAt.set(push, k);
+          this.outputs.setLayer(push, k, output);
           break;
         }
       }
@@ -1223,74 +1097,14 @@ export class CpuBackend implements Backend {
     this.openLevel(x, y, width, height, false, fresh, 0, false);
     this.walk(commands, scene, rows, geometries, textures, from, end);
 
-    this.bitmaps ??= new BitmapKernel();
-    const bitmaps = this.bitmaps;
-    const size = w * h;
-    const spare = this.filterInput;
-    const buffer = spare && spare.length >= size ? spare : new Uint32Array(size);
-    const pixels = buffer.length === size ? buffer : buffer.subarray(0, size);
-
-    // A layer owns the input until we know which pixels its chain returns.
-    if (buffer === spare) {
-      this.filterInput = null;
-    }
-
-    const drawn = this.kernel.finish(pixels);
-    this.forgetOutputs();
-    if (!drawn) {
-      return null;
-    }
-
-    let output = runChain(bitmaps, filters, chain, textures, pixels, w, h);
-    if (!output) {
-      return null;
-    }
-
-    // A chain with a missing map may return its input. A kept texture
-    // must own its pixels and count the full allocation against its limit.
-    if (output.buffer === buffer.buffer && output.byteLength < buffer.byteLength) {
-      output = output.slice();
-    }
-
-    if (
-      this.bitmaps === bitmaps &&
-      output.buffer !== buffer.buffer &&
-      buffer.byteLength <= FILTER_INPUT_BYTES
-    ) {
-      this.filterInput = buffer;
-    }
-
+    const output = this.outputs.finish(filters, chain, textures, w, h);
     // Inside a plane these are local supersampled texels. They give
     // no rectangle in the pixels the checking drawer compares.
-    if (target.planeUnits === undefined) {
+    if (output && target.planeUnits === undefined) {
       this.filteredRects.push(x / n, y / n, w, h);
     }
 
-    return this.output(output, w, h);
-  }
-
-  private output(pixels: Uint32Array, width: number, height: number): RasterTexture {
-    // A kept output can be drawn beside one made this frame. Give each
-    // its own id, distinct also from the registry's non-negative ids.
-    this.outputVersion++;
-    return {
-      id: -this.outputVersion,
-      generation: 0,
-      version: this.outputVersion,
-      width,
-      height,
-      pixels: asRgba(pixels),
-      fill: 0,
-    };
-  }
-
-  /** The outputs the kernel's draw named let go of from its instance: each is of one draw. */
-  private forgetOutputs(): void {
-    for (const id of this.named) {
-      this.kernel.dropTexture(id);
-    }
-
-    this.named.length = 0;
+    return output;
   }
 
   /**
@@ -1442,7 +1256,7 @@ export class CpuBackend implements Backend {
           }
 
           const p = ops[at + 1];
-          const output = this.layerOutputs.get(k);
+          const output = this.outputs.layers.get(k);
           this.pushLayer(
             params[p],
             params[p + 1],
@@ -1455,7 +1269,7 @@ export class CpuBackend implements Backend {
           );
           // Filtered already, its output held from the start: on to its pop.
           if (output) {
-            k = this.filterAt.get(k) as number;
+            k = this.outputs.filterAt.get(k) as number;
           }
 
           break;
@@ -1478,8 +1292,8 @@ export class CpuBackend implements Backend {
           const p = kept ? hold : ops[first * 4 + 1];
           const operand = ops[at + 2];
           const output = kept
-            ? (this.kept.get(params[p + 4]) as RasterTexture)
-            : (this.heldOutputs[hold] ?? null);
+            ? (this.outputs.get(params[p + 4]) as RasterTexture)
+            : (this.outputs.held[hold] ?? null);
           this.pushLayer(
             params[p],
             params[p + 1],
@@ -1573,7 +1387,7 @@ export class CpuBackend implements Backend {
     this.openLevel(x, y, width, height, false, fresh, below, solid);
     // A filtered layer's output, a texel a pixel of the bitmap, as the GPU's draws it back.
     if (output) {
-      this.named.push(output.id);
+      this.outputs.name(output.id);
     }
 
     this.kernel.layer(rect, this.layerView, this.layerStage, output, target.filterPixel);
@@ -1777,7 +1591,7 @@ export class CpuBackend implements Backend {
       }
 
       // A texture gone draws nothing, as on the GPU, which holds none for it then.
-      const texture = sampler & PLANE ? this.kept.get(id) : this.textureOf(textures, id);
+      const texture = sampler & PLANE ? this.outputs.get(id) : this.textureOf(textures, id);
       if (texture) {
         kernel.fill(
           data.positions,
@@ -1880,20 +1694,17 @@ export class CpuBackend implements Backend {
       return;
     }
 
-    this.owner = keeps;
-    this.dropKept(keep);
-    const bytes = width * height * 4;
     if (
+      !this.outputs.beginPlane(keeps, keep, width, height) ||
       !Number.isInteger(width) ||
       !Number.isInteger(height) ||
       width < 1 ||
       height < 1 ||
       (samples !== 1 && samples !== 2 && samples !== 4) ||
       Math.max(width, height) > TEXTURE_SIDE ||
-      Math.max(width, height) * samples > this.textureLimit ||
-      this.keptBytes + bytes > OUTPUT_BYTES
+      Math.max(width, height) * samples > this.textureLimit
     ) {
-      this.kept.set(keep, null);
+      this.outputs.setPlane(keep, null, width, height);
       return;
     }
 
@@ -1910,11 +1721,8 @@ export class CpuBackend implements Backend {
       height,
       samples,
     );
-    if (pixels === null) {
-      this.kept.set(keep, null);
-    } else if (pixels) {
-      this.kept.set(keep, this.output(pixels, width, height));
-      this.keptBytes += bytes;
+    if (pixels !== undefined) {
+      this.outputs.setPlane(keep, pixels, width, height);
     }
   }
 
@@ -1960,12 +1768,7 @@ export class CpuBackend implements Backend {
       return;
     }
 
-    if (this.owner && this.owner !== keeps) {
-      this.forgetKept();
-    }
-    for (const id of keeps.removed) {
-      this.dropKept(id);
-    }
+    this.outputs.take(keeps);
 
     geometries.added.length = 0;
     geometries.updated.length = 0;
@@ -2173,7 +1976,7 @@ export class CpuBackend implements Backend {
 
       if (sampler & PLANE) {
         // Keeps and Textures number their entries independently.
-        const output = this.kept.get(scene.texture[i]);
+        const output = this.outputs.get(scene.texture[i]);
         if (output === undefined) {
           return false;
         }
@@ -2227,26 +2030,6 @@ export class CpuBackend implements Backend {
 
     return true;
   }
-}
-
-/**
- * A snapshot or a filter chain gives us the words to keep, even for a
- * chain that did nothing. Turn them into RGBA bytes in their own buffer.
- */
-function asRgba(words: Uint32Array): Uint8Array {
-  if (LITTLE_ENDIAN) {
-    for (let i = 0; i < words.length; i++) {
-      const p = words[i];
-      words[i] = (p & 0xff00ff00) | ((p & 0xff) << 16) | ((p >>> 16) & 0xff);
-    }
-  } else {
-    for (let i = 0; i < words.length; i++) {
-      const p = words[i];
-      words[i] = (p << 8) | (p >>> 24);
-    }
-  }
-
-  return new Uint8Array(words.buffer, words.byteOffset, words.byteLength);
 }
 
 /** The widest and tallest texture the kernel reads (raster.zig's max_texture). */
