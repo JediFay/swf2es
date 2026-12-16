@@ -43,7 +43,7 @@ import type { BitmapOutput } from "../bitmap/output.js";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { concatColorInto, IDENTITY_COLOR, sameColor } from "../display/color.js";
 import { Container } from "../display/container.js";
-import { blendsBelow, CLEAN, type DisplayObject } from "../display/displayobject.js";
+import { blendsBelow, CLEAN, type DisplayObject, LOCAL_MATRIX } from "../display/displayobject.js";
 import { concat, invert, shifted } from "../display/geometry.js";
 import { leastEntry, transformsStops } from "../display/gradients.js";
 import { bitmapScale, drawnRect, outsideMaskMap, placeQuad } from "../display/plane.js";
@@ -967,7 +967,7 @@ export class RenderView implements Drawer {
     const root = o === this.drawRoot;
     // An alpha mask drawn for what it masks is placed by its parent's slot alone (drawAlphaMask).
     const placing = o === this.placedAlphaMask;
-    let m = root ? this.drawMatrix : placing ? IDENTITY : o.flatPlaced;
+    let m = root ? this.drawMatrix : placing ? IDENTITY : o.scroll ? o.flatPlaced : o[LOCAL_MATRIX];
     // Only the stage walk's stack changes. Picking, scripts and draws into
     // BitmapData always see the real matrices. A layer that spanBegun ruled
     // out for reuse can still move as a unit if it has no children.

@@ -11,7 +11,7 @@ import { type Filter, filterOfSwf } from "./filters.js";
 import { type Rect, sameLinear, shifted } from "./geometry.js";
 import { compose3D, decompose3D, identity3D } from "./matrix3d.js";
 import { placedInPerspective } from "./perspective.js";
-import type { Places } from "./places.js";
+import { type Places, SHARED_MATRIX } from "./places.js";
 import type { Character } from "./timeline.js";
 
 /** Nothing changed since the renderer last looked, or what did. */
@@ -26,6 +26,9 @@ export const PIXELS = 8;
 const VISIBILITY = 16;
 // A 2D matrix write can turn or scale without changing the artwork.
 const MATRIX = 32;
+
+/** The stage reads the placement without exposing a mutable matrix to the host. */
+export const LOCAL_MATRIX = Symbol();
 
 /**
  * A count that moves whenever something changes that a round of frame
@@ -343,12 +346,29 @@ export class DisplayObject {
   name = "";
   /** Whether its name is one the timeline gave it, which its parent has a property of; not a default instanceN. */
   timelineNamed = false;
+  [LOCAL_MATRIX]: Readonly<Matrix> = { ...IDENTITY };
+  private sharedMatrix = false;
+
   /**
    * Its transform in its parent, translation in pixels: made from the
    * scales, rotation and skew below, which are the object's own, as Flash
    * keeps them apart from the matrix; set whole, it is taken apart into them.
    */
-  matrix: Matrix = { ...IDENTITY };
+  get matrix(): Matrix {
+    // Hosts can write through matrix, placed and flatPlaced. Give this
+    // object its own copy the first time one of those exposes it.
+    if (this.sharedMatrix) {
+      this.matrix = { ...this[LOCAL_MATRIX] };
+    }
+
+    return this[LOCAL_MATRIX];
+  }
+
+  set matrix(m: Matrix) {
+    this[LOCAL_MATRIX] = m;
+    this.sharedMatrix = false;
+  }
+
   private _scaleX = 1;
   private _scaleY = 1;
   private _rotation = 0;
@@ -728,7 +748,7 @@ export class DisplayObject {
 
   /** Take the adopted 2D matrix apart into scales, rotation and skew on first need. */
   private decompose(): void {
-    const m = this.matrix;
+    const m = this[LOCAL_MATRIX];
     this._scaleX = Math.hypot(m.a, m.b);
     this._scaleY = Math.hypot(m.c, m.d);
     this._rotation = Math.atan2(m.b, m.a) * DEGREES;
@@ -743,17 +763,18 @@ export class DisplayObject {
    * half turn is what the matrix says. It leaves 3D.
    */
   setMatrix(m: Matrix): void {
-    this.adoptMatrix({ ...m });
+    this.adoptMatrix({ ...m }, false);
   }
 
-  /** As setMatrix, with a matrix made for it, which it keeps: a place's, on each move of each frame. */
-  private adoptMatrix(m: Matrix): void {
+  /** Keep a matrix by reference. Timeline placements can share it until a setter replaces it. */
+  private adoptMatrix(m: Readonly<Matrix>, shared: boolean): void {
     // Out of 3D, or scaled, turned or skewed, it may draw otherwise than moved.
     const flat = this.space === null;
-    const move = flat && sameLinear(this.matrix, m);
+    const move = flat && sameLinear(this[LOCAL_MATRIX], m);
     this.space = null;
     this.unmade = false;
-    this.matrix = m;
+    this[LOCAL_MATRIX] = m;
+    this.sharedMatrix = shared;
     this.decomposed = false;
     this.invalidate(flat ? TRANSFORM | MATRIX : TRANSFORM, move);
   }
@@ -783,10 +804,10 @@ export class DisplayObject {
       return;
     }
 
-    const column = scaled(v, this._scaleX, this.matrix.a, this.matrix.b);
+    const column = scaled(v, this._scaleX, this[LOCAL_MATRIX].a, this[LOCAL_MATRIX].b);
     this._scaleX = v;
     if (column) {
-      this.matrix = { ...this.matrix, a: column[0], b: column[1] };
+      this.matrix = { ...this[LOCAL_MATRIX], a: column[0], b: column[1] };
       this.invalidate(TRANSFORM | MATRIX);
     } else {
       this.remake();
@@ -809,10 +830,10 @@ export class DisplayObject {
       return;
     }
 
-    const column = scaled(v, this._scaleY, this.matrix.c, this.matrix.d);
+    const column = scaled(v, this._scaleY, this[LOCAL_MATRIX].c, this[LOCAL_MATRIX].d);
     this._scaleY = v;
     if (column) {
-      this.matrix = { ...this.matrix, c: column[0], d: column[1] };
+      this.matrix = { ...this[LOCAL_MATRIX], c: column[0], d: column[1] };
       this.invalidate(TRANSFORM | MATRIX);
     } else {
       this.remake();
@@ -844,8 +865,8 @@ export class DisplayObject {
       b: (this._scaleX || 0) * sinR,
       c: -(this._scaleY || 0) * sinQ,
       d: (this._scaleY || 0) * cosQ,
-      tx: this.matrix.tx,
-      ty: this.matrix.ty,
+      tx: this[LOCAL_MATRIX].tx,
+      ty: this[LOCAL_MATRIX].ty,
     };
     this.invalidate(TRANSFORM | MATRIX);
   }
@@ -853,7 +874,7 @@ export class DisplayObject {
   /** Its 3D transform, made from the 2D matrix the first time, a -0 in it taken as 0. */
   enter3D(): Space {
     if (!this.space) {
-      const m = this.matrix;
+      const m = this[LOCAL_MATRIX];
       this.setMatrix3D(
         Float32Array.of(m.a, m.b, 0, 0, m.c, m.d, 0, 0, 0, 0, 1, 0, m.tx, m.ty, 0, 1).map(
           (v) => v + 0,
@@ -1021,7 +1042,7 @@ export class DisplayObject {
 
     const matrix = places.matrix(i);
     if (matrix >= 0) {
-      this.adoptMatrix(places.pixelMatrix(matrix));
+      this.adoptMatrix(places[SHARED_MATRIX](matrix), true);
     }
 
     const color = places.colorTransform(i);

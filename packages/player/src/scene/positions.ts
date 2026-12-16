@@ -1,5 +1,5 @@
 import type { Matrix } from "@swf2es/format";
-import type { DisplayObject } from "../display/displayobject.js";
+import { type DisplayObject, LOCAL_MATRIX } from "../display/displayobject.js";
 import { concat, sameLinear } from "../display/geometry.js";
 
 /** The six matrix fields are scratch for the midpoint, never the object's own matrix. */
@@ -80,7 +80,7 @@ export class Positions {
       return null;
     }
 
-    const m = o.matrix;
+    const m = o[LOCAL_MATRIX];
     const stamp = o.changedBeyondMatrixAt;
     const last = this.samples.get(o);
     if (!last) {

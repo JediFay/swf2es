@@ -9,6 +9,15 @@ import type { ColorTransform, Matrix, Place } from "@swf2es/format";
 import { IDENTITY_COLOR } from "./color.js";
 import type { Timeline } from "./timeline.js";
 
+// A loop or several instances of one sprite often place the same matrix.
+// Bound the expanded objects across all SWFs. A slot remembers only the
+// table's token, so it cannot keep an unloaded movie or its packed data alive.
+export const SHARED_MATRIX = Symbol();
+const MATRIX_SLOTS = 512;
+const matrixOwners = new Array<symbol>(MATRIX_SLOTS);
+const matrixIndices = new Int32Array(MATRIX_SLOTS);
+const matrixObjects = new Array<Matrix>(MATRIX_SLOTS);
+
 /** A frame command's kinds: a place (its record), a removal (its depth) and AVM1's DoAction (its tag's offset). */
 export const PLACE = 0;
 export const REMOVE = 1;
@@ -148,6 +157,7 @@ export class Places {
   /** a, b, c, d in 16.16, tx, ty in twips, by matrix. */
   matrices: Int32Array;
   matrixCount = 1;
+  private matrixTable = Symbol();
   /** Multipliers in 256ths, offsets, by colour transform: r, g, b, a of each. */
   colors: Int16Array;
   colorCount = 1;
@@ -375,7 +385,20 @@ export class Places {
     return this.rows[i * STRIDE + MATRIX];
   }
 
-  /** Matrix `k`, its translation in pixels, as a new object for a display object to keep. */
+  /** A shared placement. On a collision replace the slot, never a matrix
+   * that a display object or its previous frame can still be using. */
+  [SHARED_MATRIX](k: number): Readonly<Matrix> {
+    const slot = k & (MATRIX_SLOTS - 1);
+    if (matrixOwners[slot] !== this.matrixTable || matrixIndices[slot] !== k) {
+      matrixObjects[slot] = this.pixelMatrix(k);
+      matrixOwners[slot] = this.matrixTable;
+      matrixIndices[slot] = k;
+    }
+
+    return matrixObjects[slot];
+  }
+
+  /** A fresh copy with its translation in pixels. */
   pixelMatrix(k: number): Matrix {
     const m = this.matrices;
     const o = k * 6;
@@ -495,6 +518,7 @@ export class Places {
   reset(store: Places): void {
     this.release();
     this.matrices = store.matrices;
+    this.matrixTable = store.matrixTable;
     this.matrixCount = store.matrixCount;
     this.colors = store.colors;
     this.colorCount = store.colorCount;
@@ -515,6 +539,7 @@ export class Places {
     this.count = 0;
     this.rareCount = 0;
     this.matrices = IDENTITY_STORE.matrices;
+    this.matrixTable = IDENTITY_STORE.matrixTable;
     this.matrixCount = 1;
     this.colors = IDENTITY_STORE.colors;
     this.colorCount = 1;
