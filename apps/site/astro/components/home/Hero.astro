@@ -2,7 +2,7 @@
 // Starlight's hero, which only the home page has: the release the site ships, the title, the
 // tagline, the way to the player and the install command, over streaks of dithered dots in
 // the accent that drift across it, and under them the repository's figures as the site builds.
-import { benchmarks, compatibility, facts, percent, REPOSITORY } from "../../site.ts";
+import { benchmarks, compatibility, facts, guide, percent, REPOSITORY } from "../../site.ts";
 
 const {
   title = "",
@@ -46,21 +46,22 @@ const install = "npm install @swf2es/web";
           </a>
         )
       }
+      <a class="button quiet" href={guide}>Read the guide</a>
       <button type="button" class="install" data-copy={install} aria-label={`Copy ${install}`}>
         <span class="prompt" aria-hidden="true">$</span>{install}
         <span class="copied" aria-live="polite"></span>
       </button>
     </div>
-    <ul class="stats">
-      {
-        stats.map((stat) => (
-          <li>
-            <b>{stat.figure}</b> {stat.text}
-          </li>
-        ))
-      }
-    </ul>
   </div>
+  <ul class="stats">
+    {
+      stats.map((stat) => (
+        <li>
+          <b>{stat.figure}</b> {stat.text}
+        </li>
+      ))
+    }
+  </ul>
 </section>
 
 <script>
@@ -89,8 +90,7 @@ const install = "npm install @swf2es/web";
 
   // The streaks: each a band of dots in the accent, swaying, its head sweeping across, drawn
   // through a 4 by 4 ordered dither on a grid of 5-pixel cells, clear of the words in the
-  // middle (on a narrow screen, faint behind them instead: style). 30 frames a second while it
-  // shows; one still frame for reduced motion.
+  // middle. 30 frames a second while visible, one still frame for reduced motion.
   const canvas = document.querySelector<HTMLCanvasElement>(".hero .streaks");
   const context = canvas?.getContext("2d");
   if (canvas && context) {
@@ -118,12 +118,28 @@ const install = "npm install @swf2es/web";
         canvas.height = height;
       }
 
-      const narrow = width < 640;
+      const narrow = width < 1024;
+      const padding = 80;
       const accent = getComputedStyle(canvas).getPropertyValue("--swf2es-brand").trim();
       context.clearRect(0, 0, width, height);
       context.fillStyle = accent || "#6e9bff";
       for (let y = 0; y < height; y += CELL) {
-        const ny = y / height;
+        // On small screens the text can span the whole width. Draw only in the top
+        // and bottom padding, fading the dots before they reach the content.
+        const edge = Math.min(y, height - y);
+        if (narrow && edge >= padding) {
+          continue;
+        }
+
+        let ny = y / height;
+        let fade = 1;
+        if (narrow) {
+          // Fit the first and last quarter of the pattern into the two margins.
+          const offset = edge / (4 * padding);
+          ny = y < height / 2 ? offset : 1 - offset;
+          fade = Math.min(1, (padding - edge) / (padding / 2));
+        }
+
         for (let x = 0; x < width; x += CELL) {
           const nx = x / width;
           let level = 0;
@@ -137,7 +153,7 @@ const install = "npm install @swf2es/web";
             }
           }
 
-          // Clear of the words: an ellipse about the middle, easing in at its edge.
+          // On wide screens, fade the dots around the centre of the hero.
           if (!narrow) {
             const cx = (nx - 0.5) / 0.36;
             const cy = (ny - 0.45) / 0.42;
@@ -145,7 +161,7 @@ const install = "npm install @swf2es/web";
           }
 
           const threshold = ((BAYER[((y / CELL) % 4) * 4 + ((x / CELL) % 4)] ?? 0) + 0.5) / 16;
-          if (level > threshold) {
+          if (level * fade > threshold) {
             context.fillRect(x, y, CELL - 1, CELL - 1);
           }
         }
@@ -181,24 +197,20 @@ const install = "npm install @swf2es/web";
 
 <style>
   .hero {
+    display: grid;
     position: relative;
     overflow: hidden;
     border-bottom: 1px solid var(--swf2es-line);
   }
 
+  /* Keep the moving dots above the stats, even when the figures wrap. */
   .streaks {
+    grid-row: 1 / 2;
     position: absolute;
     inset: 0;
     display: block;
     width: 100%;
     height: 100%;
-  }
-
-  /* Where the words fill the width, the streaks run behind them, faint enough to read through. */
-  @media (max-width: 40rem) {
-    .streaks {
-      opacity: 0.28;
-    }
   }
 
   .copy {
@@ -208,7 +220,7 @@ const install = "npm install @swf2es/web";
     flex-direction: column;
     align-items: center;
     margin: 0 auto;
-    padding: clamp(5rem, 12vw, 8rem) var(--home-pad) 0;
+    padding: clamp(5rem, 12vw, 8rem) var(--home-pad) clamp(5rem, 14vw, 10rem);
     text-align: center;
   }
 
@@ -252,6 +264,7 @@ const install = "npm install @swf2es/web";
   }
 
   .tagline {
+    text-wrap: balance;
     max-width: 37.5rem;
     margin-top: 1.625rem;
     color: var(--swf2es-muted);
@@ -267,7 +280,14 @@ const install = "npm install @swf2es/web";
     margin-top: 2.25rem;
   }
 
+  @media (max-width: 24rem) {
+    .actions .button {
+      padding-inline: 0.75rem;
+    }
+  }
+
   .install {
+    position: relative;
     display: inline-flex;
     height: 3rem;
     align-items: center;
@@ -286,6 +306,12 @@ const install = "npm install @swf2es/web";
     border-color: var(--swf2es-muted);
   }
 
+  .copied {
+    position: absolute;
+    top: calc(100% + 0.375rem);
+    inset-inline: 0;
+  }
+
   .prompt,
   .copied {
     color: var(--swf2es-muted);
@@ -296,8 +322,8 @@ const install = "npm install @swf2es/web";
     flex-wrap: wrap;
     justify-content: center;
     gap: 0.75rem 3rem;
-    margin-top: clamp(5rem, 14vw, 10rem);
-    padding: 1.375rem 0 1.75rem;
+    padding: clamp(2rem, 3vw, 2.5rem) var(--home-pad) 1.75rem;
+    text-align: center;
     list-style: none;
     color: var(--swf2es-muted);
     font-size: 0.875rem;
