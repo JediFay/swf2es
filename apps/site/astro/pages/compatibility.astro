@@ -67,7 +67,7 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "Display list, timelines, shapes and morphs",
     status: "supported",
-    note: "Drawn by a WebGL 2 renderer of swf2es's own.",
+    note: "Browser and desktop stages use WebGL 2. In Node, the CPU drawer can capture 2D stage frames without a GPU.",
     href: source("docs/architecture/player.md"),
   },
   {
@@ -79,7 +79,7 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "Bitmaps, filters and blend modes",
     status: "supported",
-    note: "BitmapData's operations and filters in WebAssembly and on the GPU.",
+    note: "BitmapData operations use WebAssembly and the GPU. Display-object draws into bitmaps can also use the CPU rasterizer.",
     href: source("docs/architecture/bitmaps.md"),
   },
   {
@@ -97,7 +97,7 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "Mouse, keyboard and touch",
     status: "supported",
-    note: "Touchscreens support individual touch points and swipes. With two fingers you can pan, zoom, rotate, tap or press and tap. The first finger also moves the mouse by default.",
+    note: "AS3 SWFs can receive touch points and gestures, including swipes, pinches and rotation. The primary touch acts as a mouse by default.",
     href: source("docs/architecture/input.md"),
   },
   {
@@ -133,13 +133,13 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "Stage3D",
     status: "supported",
-    note: "Every profile, AGAL 1 to 3, on WebGL 2: on by default in the desktop app, and on a page that configures it, as this site's player does with its Stage3D box. Without it a SWF is told there is no GPU, as Flash would tell it.",
+    note: "All profiles and AGAL 1 to 3 on WebGL 2. Enabled by default on desktop. On this site, turn on Enable Stage3D before playing a SWF that needs it.",
     href: source("docs/architecture/services.md"),
   },
   {
     name: "Video and streaming media",
     status: "missing",
-    note: `A Video shows a camera; NetStream, StageVideo, RTMFP and DRM: ${natives("media")} natives not supported yet.`,
+    note: `A Video can show a live camera. Embedded video, NetStream playback, StageVideo, RTMFP and DRM remain unavailable. This area has ${natives("media")} unimplemented natives.`,
     href: source("docs/roadmap.md"),
   },
   {
@@ -169,8 +169,8 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "AIR's API",
     status: "partial",
-    note: "AIR's WebSocket client and capture permissions; the rest of AIR's API is outside a browser.",
-    href: source("docs/architecture/services.md"),
+    note: "AIR packages can run in a browser with virtual files, browser-backed storage, WebSockets and one application window. Desktop apps can also use the host file system and control their application window.",
+    href: url("docs/play-an-air-application-in-a-page/"),
   },
 ];
 ---
