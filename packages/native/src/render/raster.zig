@@ -1453,11 +1453,18 @@ const Flat = struct {
 /// The polygon's span of each sample row of the band from `from` to before
 /// `to`, into the band's left and right: the first sample its left edges
 /// leave it, and the one past the last its right edges do.
-inline fn spans(v: *const Viewport, scene: *const Scene, band: *Band, poly: *const Poly, from: i32, to: i32) void {
+noinline fn spans(v: *const Viewport, scene: *const Scene, band: *Band, poly: *const Poly, from: i32, to: i32) void {
+    // Every row in [from, to) separates the lowest and highest vertices.
+    // Walking the closed polygon crosses it in both directions. The same
+    // half-open edge rule at shared vertices leaves neither side unwritten.
     const first: usize = @intCast(from - band.top);
     const rows: usize = @intCast(to - from);
-    @memset(band.left[first..][0..rows], 0);
-    @memset(band.right[first..][0..rows], 0);
+    const unset = std.math.minInt(i32);
+    if (builtin.is_test) {
+        @memset(band.left[first..][0..rows], unset);
+        @memset(band.right[first..][0..rows], unset);
+    }
+
     const points = scene.vertices(poly);
     const n = points.len;
     for (0..n) |i| {
@@ -1465,6 +1472,12 @@ inline fn spans(v: *const Viewport, scene: *const Scene, band: *Band, poly: *con
         const a = if (poly.forward) points[i] else points[next];
         const b = if (poly.forward) points[next] else points[i];
         edge(v, band, from, to, a, b);
+    }
+
+    if (builtin.is_test) {
+        for (first..first + rows) |row| {
+            std.debug.assert(band.left[row] != unset and band.right[row] != unset);
+        }
     }
 }
 

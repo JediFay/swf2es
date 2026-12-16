@@ -435,6 +435,14 @@ buffer. On the caller alone its target size is 262,144 samples
 byte per sample. A band has whole pixel rows and whole blocks of the
 coarsest layer, so a single row of blocks can exceed that target.
 
+The edge walk writes both ends of each span without first clearing
+the band's scratch rows. A row in the polygon's range has vertices
+on both sides when vertices on the row count with those above it.
+A closed polygon crosses between those sets in both directions, even
+after clipping. Each crossing writes the left or right end according
+to its direction. The Zig tests mark both ends before each walk and
+check that every row in range got both writes.
+
 After `rasterDraw` sets up a snapshot, `rasterBand` draws a band
 without allocating. The caller copies out the resolved pixels before
 drawing the next band. This leaves room for a 4096 × 4096 texture
