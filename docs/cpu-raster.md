@@ -154,6 +154,13 @@ So does a checked automatic draw, which compares the separate source to WebGL be
 composition. `drawObject` calls `drawn` whichever way the draw went, so
 `DisplayBitmaps` can follow CPU draws as it follows GPU ones.
 
+When `CpuDrawer.drawInto` needs a snapshot, for example to collect
+bands from workers, the drawer can reuse its storage. The same size
+limit bounds that buffer at 4 MiB. Only one draw can use it at a time,
+through the end of composition. The drawer drops it with the idle
+kernel or on destruction. A caller of `snapshot` or `render` still
+owns the returned pixels.
+
 In node the CPU backend owns the registries. `Geometries` keeps the
 arrays until the geometry expires, and the backend takes a texture's
 pending pixels just as the GPU would upload them.

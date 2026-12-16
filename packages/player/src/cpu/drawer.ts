@@ -20,6 +20,7 @@ type Affine = { a: number; b: number; c: number; d: number; tx: number; ty: numb
  * frames each at times: the same number, not the same rule.
  */
 const IDLE_FRAMES = 120;
+const EMPTY = new Uint32Array(0);
 
 export interface CpuDrawerOptions {
   /**
@@ -104,6 +105,7 @@ export class CpuDrawer implements Drawer {
   private busy = false;
   private rendered = false;
   private idleFrames = 0;
+  private scratch: Uint32Array = EMPTY;
 
   constructor(options: CpuDrawerOptions = {}) {
     this.backend = new CpuBackend({
@@ -283,9 +285,18 @@ export class CpuDrawer implements Drawer {
     const view = this.openView();
     const texts = view.undrawnTexts;
     this.busy = true;
+    // Threaded draws composite a snapshot. Lend up to 4 MiB until
+    // composition ends, even if the destination asks for another draw.
+    output.scratch = this.scratch;
+    this.scratch = EMPTY;
+
     // As with snapshot, a refused or unsupported draw is transparent.
     // Count it once, without asking drawObject to retry the same plan.
     view.drawOver(backend, o, m, width, height, samples, output);
+    if (this.view === view) {
+      this.scratch = output.scratch;
+    }
+
     if (backend.unsupported !== unsupported || view.undrawnTexts !== texts) {
       this.undrawn++;
     }
@@ -305,6 +316,7 @@ export class CpuDrawer implements Drawer {
 
     this.rendered = false;
     if (!this.backend.held) {
+      this.scratch = EMPTY;
       this.idleFrames = 0;
       this.busy = false;
       return;
@@ -314,6 +326,7 @@ export class CpuDrawer implements Drawer {
     this.busy = false;
     if (this.idleFrames > IDLE_FRAMES) {
       this.backend.release();
+      this.scratch = EMPTY;
       this.idleFrames = 0;
     }
   }
@@ -325,6 +338,7 @@ export class CpuDrawer implements Drawer {
   destroy(): void {
     const view = this.view;
     this.view = null;
+    this.scratch = EMPTY;
     this.rendered = false;
     view?.destroy();
   }

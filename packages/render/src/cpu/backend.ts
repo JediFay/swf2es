@@ -128,6 +128,8 @@ const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
  * `written` stays undefined where a regular snapshot comes back. */
 interface Destination extends RasterDestination {
   written: boolean | undefined;
+  /** Supply private scratch (empty to start) to reuse the snapshot buffer. */
+  scratch?: Uint32Array;
 }
 
 /** A ramp built from its record (rampOf): its 256 texels, RGBA bytes, as of the texture's version. */
@@ -983,7 +985,17 @@ export class CpuBackend implements Backend {
     }
     let drawn = true;
     if (!pixels) {
-      pixels = new Uint32Array(width * height);
+      const size = width * height;
+      if (over?.scratch) {
+        if (over.scratch.length < size) {
+          over.scratch = new Uint32Array(size);
+        }
+
+        pixels = over.scratch.length === size ? over.scratch : over.scratch.subarray(0, size);
+      } else {
+        pixels = new Uint32Array(size);
+      }
+
       drawn = kernel.finish(pixels);
     }
     this.filteredPixels += this.coveredPixels(width, height);
