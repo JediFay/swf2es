@@ -1,6 +1,6 @@
 ---
 // Starlight's hero, which only the home page has: the release the site ships, the title, the
-// tagline, the way to the player and the install command, over streaks of dithered dots in
+// tagline, the player and guide links and install commands, over streaks of dithered dots in
 // the accent that drift across it, and under them the repository's figures as the site builds.
 import { benchmarks, compatibility, facts, guide, percent, REPOSITORY } from "../../site.ts";
 
@@ -20,7 +20,7 @@ const stats = [
   { figure: `${ahead} of ${benchmarks.avm2.length}`, text: "AS3 benchmarks ahead of Flash" },
   { figure: "Apache-2.0", text: "licensed" },
 ];
-const install = "npm install @swf2es/web";
+const commands = ["npm install @swf2es/web", "npx @swf2es/desktop", "npm install -g @swf2es/cli"];
 ---
 
 <section class="hero">
@@ -47,8 +47,16 @@ const install = "npm install @swf2es/web";
         )
       }
       <a class="button quiet" href={guide}>Read the guide</a>
-      <button type="button" class="install" data-copy={install} aria-label={`Copy ${install}`}>
-        <span class="prompt" aria-hidden="true">$</span>{install}
+      <button type="button" class="install">
+        <span class="prompt" aria-hidden="true">$</span>
+        <span class="sr-only">Copy</span>
+        <span class="commands">
+          {
+            commands.map((command, i) => (
+              <span class="command" aria-hidden={i !== 0}>{command}</span>
+            ))
+          }
+        </span>
         <span class="copied" aria-live="polite"></span>
       </button>
     </div>
@@ -65,12 +73,52 @@ const install = "npm install @swf2es/web";
 </section>
 
 <script>
-  // The install command, copied on a click, with a word to say so.
-  for (const button of document.querySelectorAll<HTMLButtonElement>(".hero [data-copy]")) {
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const button = document.querySelector<HTMLButtonElement>(".hero .install");
+  if (button) {
+    const commands = button.querySelectorAll<HTMLElement>(".command");
+    const said = button.querySelector<HTMLElement>(".copied");
+    let current = 0;
+    let stopped = false;
+    let timer: number | undefined;
+
+    // Give each command a full turn after the reader leaves the button.
+    const schedule = (): void => {
+      clearTimeout(timer);
+      if (stopped || reducedMotion.matches || document.hidden || button.matches(":hover, :focus")) {
+        return;
+      }
+
+      timer = window.setTimeout(() => {
+        const outgoing = commands[current];
+        current = (current + 1) % commands.length;
+        const incoming = commands[current];
+        outgoing.ariaHidden = "true";
+        incoming.ariaHidden = "false";
+
+        const timing = { duration: 320, easing: "ease-in-out" };
+        outgoing.animate(
+          { transform: ["translateY(0)", "translateY(100%)"], visibility: ["visible", "visible"] },
+          timing,
+        );
+        incoming.animate({ transform: ["translateY(-100%)", "translateY(0)"] }, timing);
+        schedule();
+      }, 6000);
+    };
+
+    for (const event of ["pointerenter", "pointerleave", "focus", "blur"]) {
+      button.addEventListener(event, schedule);
+    }
+    reducedMotion.addEventListener("change", schedule);
+    document.addEventListener("visibilitychange", schedule);
+    schedule();
+
     button.addEventListener("click", async () => {
-      const said = button.querySelector(".copied");
+      // Keep the command stable even if clipboard access fails and the user needs to select it.
+      stopped = true;
+      clearTimeout(timer);
       try {
-        await navigator.clipboard.writeText(button.dataset.copy ?? "");
+        await navigator.clipboard.writeText(commands[current].textContent ?? "");
         if (said) {
           said.textContent = "Copied";
         }
@@ -189,7 +237,7 @@ const install = "npm install @swf2es/web";
       attributeFilter: ["data-theme"],
     });
     draw();
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!reducedMotion.matches) {
       requestAnimationFrame(tick);
     }
   }
@@ -300,6 +348,24 @@ const install = "npm install @swf2es/web";
     font: 0.875rem var(--__sl-font-mono);
     cursor: copy;
     transition: border-color 0.15s ease;
+  }
+
+  /* Sharing a grid cell reserves the width of the longest command. */
+  .commands {
+    display: grid;
+    overflow: clip;
+    line-height: 1.75;
+  }
+
+  .command {
+    grid-area: 1 / 1;
+    justify-self: start;
+    white-space: nowrap;
+    user-select: text;
+  }
+
+  .command[aria-hidden="true"] {
+    visibility: hidden;
   }
 
   .install:hover {
