@@ -299,9 +299,10 @@ await check("an AS3 and an AVM1 SWF play from the bundle's file on another origi
         const { scripting } = await import("${origin}/${VERSION}/dist/swf2es.js?second");
         const element = document.querySelector("swf2es-player");
         await element.ready;
-        const { root } = scripting(element);
-        root.x = 17;
-        return root.x;
+        const movie = scripting(element);
+        const point = movie.create("flash.geom.Point", 8, 9);
+        movie.root.x = point.x + point.y;
+        return movie.root.x;
       })()`);
       assert.equal(controls.value, 17, controls.exception ?? "scripting from the CDN");
       // codegen.wasm and the renderer's chunk beside it, by relative URL.

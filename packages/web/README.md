@@ -28,7 +28,9 @@ npm install @swf2es/web
 ```
 
 After `await movie.ready`, use [`scripting(movie)`](https://swf2es.dev/docs/scripting-a-movie/)
-to move named clips and control their timelines in an ActionScript 3 SWF.
+to control named clips, construct classes and call public ActionScript 3
+methods. For example, `const clip = scripting(movie).create("flash.display.Sprite")`
+creates a Sprite you can add with `scripting(movie).root.addChild(clip)`.
 For an AS3 animation with no code, add `preloadas3="true"` to the element
 before loading. The SWF needs no access to the page.
 
