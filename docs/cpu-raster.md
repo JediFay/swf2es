@@ -1076,8 +1076,14 @@ one outside the safe integer range starts no threads.
   checks it after copying the textures, before reserving the input.
   If the draw has changed, it discards those new copies so a later
   draw cannot find the wrong pixels under an old version. Previously
-  cached textures keep their place. Dropping an id or releasing the
-  pool still lets go of its shared buffers.
+  cached textures keep their place.
+- **Short-lived textures.** A filtered layer can get a new id on every
+  draw. The pool saves up to four buffers from dropped or resized
+  textures, at most 256 KiB altogether within the 32 MiB shared texture
+  budget. Live copies have priority. A new upload can take a buffer of
+  exactly its byte count after the caller advances the sequence number.
+  It overwrites every byte. The worker's check above also covers reuse
+  across ids. Releasing the pool drops the spare buffers too.
 - **What textures cost.** A texture a shared draw names is held up to
   3 + N times with N threads: the registry's pixels, the caller's
   instance's copy, the shared copy, and one in each thread's instance; and
