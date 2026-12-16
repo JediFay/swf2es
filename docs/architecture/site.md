@@ -19,7 +19,7 @@ it needs. Its pages, under the base path:
   in `app/stage3d.js`, loaded when Stage3D is enabled. The adjacent Sharp Bitmaps
   switch selects display resolution for vector art drawn into bitmaps. Both
   switches start off, and changing either restarts the current SWF.
-  Smooth Movement (2×) also starts off and can be toggled during playback.
+  Smooth Animation (2×) also starts off and can be toggled during playback.
   A first visit loads
   some 17 files, two levels deep, where the packages' own modules under an
   import map were over 900, ten levels deep, in waves of round trips that

@@ -342,9 +342,9 @@ For all players, use `configure({ apiVersion: "root" })`. The setting is
 read at load time. Precompiled modules must use the same API version
 ([AOT options](#compile-ahead-of-time)).
 
-### Smooth movement (experimental)
+### Smooth animation (experimental)
 
-In the [web player](https://swf2es.dev/play/), switch **Smooth Movement (2×)**
+In the [web player](https://swf2es.dev/play/), switch **Smooth Animation (2×)**
 on or off below the stage without restarting the movie. In an embed, use
 `configure` to change the same setting.
 
@@ -475,7 +475,7 @@ affect that player without updating storage.
 
 The meter shows played fps, displayed fps, frame time, draw calls and
 memory. Displayed fps can fall below played fps when rendering falls
-behind or exceed it with [smooth movement](#smooth-movement-experimental).
+behind or exceed it with [smooth animation](#smooth-animation-experimental).
 It does no ongoing work while hidden.
 
 `performancemeter="false"` hides the menu controls and ignores stored
@@ -1236,12 +1236,12 @@ Black bars fill any extra space. The setting is off by default and can
 be changed during playback. A movie with no stage area uses the window size.
 AIR apps opened by descriptor use their own window size.
 
-### Smooth Movement
+### Smooth Animation
 
-View › Smooth Movement (2×) can add an in-between frame for small 2D
+View › Smooth Animation (2×) can add an in-between frame for small 2D
 moves, turns and changes in scale at up to 30 fps. It takes effect during
 playback and lasts for the current run. Start with `--interpolate` to
-enable it at launch. See [how it works and its limits](#smooth-movement-experimental).
+enable it at launch. See [how it works and its limits](#smooth-animation-experimental).
 
 ### Stage3D playback
 
@@ -1304,7 +1304,7 @@ without extra options.
 | `--no-http-cache` | Neither reads nor keeps the HTTP cache, for this run. |
 | `--api-version=root` | Plays the SWF and what it loads at its own SWF version's API version (its workers at the latest), as Flash did, which hides the classes and members of later players; an AIR application stays at the latest. `latest`, the default, shows them all; a number plays them at a root of that SWF version's. |
 | `--theme=dark` | The app's look for this run: `system`, `light` or `dark`, over View › Theme's, which stays as it was unless one is chosen from that menu during the run. |
-| `--interpolate` | Starts with [Smooth Movement](#smooth-movement-experimental) on for this run. Toggle it in View › Smooth Movement (2×) during playback. |
+| `--interpolate` | Starts with [Smooth Animation](#smooth-animation-experimental) on for this run. Toggle it in View › Smooth Animation (2×) during playback. |
 | `--bitmap-resolution=display` | Keeps vector art the SWF draws into a bitmap at the screen's resolution for this run, over View › Sharp Bitmaps', as `configure({ bitmapResolution })` does; `stage`, Flash's, turns it off. |
 | `--software-gl` | Draws with SwiftShader, on the CPU: where Chromium takes no GPU (a server, Xvfb), or one that gives WebGL but not WebGL 2. Only for SWFs you trust. |
 | `--proxy=socks5://host:1080` | Sends the SWF's requests, sockets and WebSockets through a SOCKS5 proxy, for this run (`socks5h://` is the same). |

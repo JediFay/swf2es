@@ -481,7 +481,7 @@ async function check(): Promise<void> {
         ],
         ...loadingChecks({ value, send, until, navigate, site }),
         [
-          "Smooth Movement changes during playback without restarting the movie",
+          "Smooth Animation changes during playback without restarting the movie",
           async () => {
             await navigate("play/?swf=demos%2Fbounce.swf");
             await until(playing("bounce.swf"));
@@ -497,7 +497,7 @@ async function check(): Promise<void> {
                 return {
                   enabled: configuration().interpolate,
                   sameMovie: !!movie && player.player === movie,
-                  reported: body.match(/Smooth Movement: ([a-z]+)/)?.[1],
+                  reported: body.match(/Smooth Animation: ([a-z]+)/)?.[1],
                 };
               }
               const states = [state()];
