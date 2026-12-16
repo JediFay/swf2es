@@ -1,18 +1,16 @@
 # A CPU rasterizer for display objects
 
-The CPU drawer now covers phases 0 to 5, including automatic drawer selection
-and parallel bands. The first draft was against c97e4296 (#1012) in
-November and the first implementation plan against 3ab080e4 (#1313) on
-2026-12-05. The open questions of the first draft were
-decided on 2026-12-05 (section 7). Where this says "assumed", it is the
-GPU's behaviour, which no code of ours states, and the slice named beside
-it measures it on SwiftShader.
+The CPU drawer supports automatic selection for bitmap draws, parallel
+rasterization, stage capture in Node, and drawing triangle meshes and
+projected display objects. See the [Node guide](guide.md#run-a-swf-headless-in-node)
+for examples. The implementation plan and measurements below record how
+the rasterizer was built.
 
 ## Why
 
 `BitmapData.draw` of a display object goes through the host's renderer
-(`packages/player/src/bitmap/draw.ts`, `drawObject`), which in the browser
-defaults to WebGL. `RenderView.drawInto` then leaves the result in the store's texture
+(`packages/player/src/bitmap/draw.ts`, `drawObject`), which can use WebGL or the CPU in a browser. On the WebGL path,
+`RenderView.drawInto` leaves the result in the store's texture
 (`StoreCopy`, `packages/player/src/scene/paints.ts`), and the first CPU
 read pays `BitmapStore.readable` → `StoreCopy.read` →
 `WebGLBackend.readTexture`'s synchronous `gl.readPixels`

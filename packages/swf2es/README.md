@@ -43,11 +43,11 @@ database for it, while the page's other players keep theirs.
 `watchFlash` also lists Flash Player's plug-in in `navigator.plugins`,
 for the page's scripts that look for Flash before they write its tags
 (`watchFlash(document, { plugin: false })` leaves it out; the
-[guide](https://swf2es.dev/docs/#replace-the-flash-tags-on-an-existing-page)
+[guide](https://swf2es.dev/docs/replace-the-flash-tags-on-an-existing-page/)
 says when to). A module runs only once the page has been read, after
 such a script that looks as it loads, as swfobject does; for that one,
-load `dist/plugin.js`, a classic script that lists the plug-in alone
-(1.8 KB), before it, in each frame that looks:
+load `dist/plugin.js`, a classic script that lists the plug-in,
+before it in each frame that checks for Flash:
 
 ```html
 <script src="https://unpkg.com/swf2es@0.1.59/dist/plugin.js" crossorigin></script>
@@ -77,11 +77,10 @@ whatever version the range names by then.
 
 ## What it loads
 
-`swf2es.js` defines the element (1.8 MB, 0.7 MB compressed). The rest
-lies beside it and loads as a page needs it: `codegen.wasm`, the
-compiler, the renderer's chunk and the Flash Workers' host, a small one,
-with the first player; `worker.js` only for a SWF that uses workers;
-Stage3D's chunk only on a page that configures it.
+`swf2es.js` defines the element. The first player loads the compiler
+(`codegen.wasm`), rendering modules and the worker host. A SWF that
+starts a worker loads `worker.js`. An opt-in Stage3D backend loads as
+configured by the page.
 
 ## Content-Security-Policy
 
@@ -92,7 +91,7 @@ A page with a CSP needs, in `script-src`:
   code that draws and decodes;
 - `'unsafe-eval'`, for the JavaScript the SWF's ActionScript is compiled
   to. Without it, only modules compiled ahead of time play: see
-  [Compile ahead of time](https://swf2es.dev/docs/#compile-ahead-of-time).
+  [Compile ahead of time](https://swf2es.dev/docs/compile-ahead-of-time/).
 
 and, for Flash Workers, `worker-src` with the CDN's origin and `blob:`: a
 browser starts a worker only on a script of the page's origin, so swf2es

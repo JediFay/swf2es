@@ -47,7 +47,8 @@ fetch-electron` does so ahead, for the tests.
   player before the next starts.
 - **Camera and microphone.** A dialog names the top-level movie's source and
   requested kind (camera or microphone) before capture starts. Child movies use
-  the same attribution; physical device names may be blank until consent. Consent lasts for that movie; macOS also
+  the same attribution. Placeholder names such as `Camera 2` are used
+  until real labels are available. Consent lasts for that movie. macOS also
   requires system permission. The title marks live capture, and View › Stop
   Camera and Microphone stops both until the movie reloads. If a frozen movie
   cannot stop its tracks, the app terminates its renderer and offers a reload.

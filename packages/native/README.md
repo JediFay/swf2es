@@ -97,15 +97,13 @@ the caller can draw the entire rectangle itself. Neither a refusal nor
 
 `BitmapKernel` is BitmapData's CPU filters: `convolve()` a convolution
 (`src/render/convolve.zig`), `blur()` a blur, and `layer()` a glow, a
-drop shadow, a bevel or a gradient glow or bevel (`src/render/blur.zig`).
-The player filters through it alone: AS3's and AVM1's
-`BitmapData.applyFilter` call the one `BitmapKernel` of their realm
-(`packages/player/src/bitmap/kernel.ts`), made at the first filter or
-operation that needs it, which compiles the module; where it traps, the
-call is made again in a new instance, and where that fails too, nothing
-is written. A displacement map and GPU filters are unchanged. These three
-return owned premultiplied ARGB `Uint32Array` pixels, or `null` where they
-would not fit or the instance trapped. No source pixels are changed.
+drop shadow, a bevel or a gradient glow or bevel (`src/render/blur.zig`),
+and `displace()` a displacement map (`src/render/displace.zig`).
+AS3 and AVM1 use their realm's `BitmapKernel` for these operations
+(`packages/player/src/bitmap/kernel.ts`). The kernel is created on first
+use. After a trap, the wrapper retries with a fresh instance. These
+operations return owned premultiplied ARGB `Uint32Array` pixels or
+`null` on refusal or failed retry. They leave the source pixels intact.
 Results survive later calls, memory growth, rejection and disposal.
 
 `BitmapKernel` also runs BitmapData's pixel operations in `pixels.zig`.
