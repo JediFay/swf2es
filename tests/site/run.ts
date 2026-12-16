@@ -193,24 +193,25 @@ async function check(): Promise<void> {
           await new Promise((done) => setTimeout(done, 100));
         }
       };
-      /**
-       * Until the page that `path`'s navigation sends on to is at
-       * `pathname` and loaded: asked while a page moves on, the document
-       * may answer nothing, or the target navigate away mid-question.
-       */
-      const redirected = async (path: string, pathname: string) => {
-        await send("Page.navigate", { url: `${base}${path}` });
+      // During navigation the document can disappear mid-question, and the URL can
+      // change before the new page has parsed its controls.
+      const waitForPage = async (pathname: string) => {
         for (let tries = 0; ; tries++) {
           const at = await evaluate<string>("location.pathname").catch(() => null);
           if (at?.value === pathname) {
             break;
           }
 
-          assert.ok(tries < 100, `${path} stayed at ${at?.value}`);
+          assert.ok(tries < 100, `expected ${pathname}, stayed at ${at?.value}`);
           await new Promise((done) => setTimeout(done, 100));
         }
 
         await until("document.readyState === 'complete'");
+      };
+
+      const redirected = async (path: string, pathname: string) => {
+        await send("Page.navigate", { url: `${base}${path}` });
+        await waitForPage(pathname);
       };
 
       const base = (await value<string>("location.origin")).concat(BASE);
@@ -1441,9 +1442,7 @@ async function check(): Promise<void> {
                   new DragEvent("drop", { dataTransfer: dropped, bubbles: true, cancelable: true }));
               })()`,
             );
-            await until(
-              `location.pathname === ${JSON.stringify(new URL(`${base}play/`).pathname)}`,
-            );
+            await waitForPage(`${BASE}play/`);
             await until(playing("bounce.swf"));
             // The query it came by is gone, and so is the file, taken as it played.
             assert.equal(await value<string>("location.search"), "");
