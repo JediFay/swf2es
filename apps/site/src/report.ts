@@ -80,7 +80,7 @@ function body(facts: ReportFacts, errors: string[]): string {
     `- Renderer: ${facts.renderer}`,
     `- Quality: ${facts.quality}, scale: ${facts.scale}`,
     `- Sharp Bitmaps: ${facts.sharpBitmaps ? "enabled" : "disabled"}`,
-    `- Smooth Movement: ${facts.interpolate ? "enabled" : "disabled"}`,
+    `- Smooth Animation: ${facts.interpolate ? "enabled" : "disabled"}`,
     `- Stage3D: ${facts.stage3D ? "enabled" : "disabled"}`,
   );
   if (errors.length > 0) {

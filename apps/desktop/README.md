@@ -73,7 +73,7 @@ fetch-electron` does so ahead, for the tests.
   stays small when you enlarge the window. The app scales the movie and its
   controls together, with black bars where needed. The choice takes effect
   during playback and is remembered for the next run.
-- **Smooth movement (experimental).** View › Smooth Movement (2×) can
+- **Smooth animation (experimental).** View › Smooth Animation (2×) can
   smooth small 2D moves, turns and changes in scale in SWFs running
   at up to 30 fps. A 24 fps movie can show 48 positions per second.
   Logic and hit tests keep their normal timing, so the picture may trail

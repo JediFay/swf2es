@@ -147,7 +147,9 @@ export function buildMenu(): void {
         },
         {
           id: "interpolate",
-          label: "Smooth Movement (2×)",
+          label: "Smooth Animation (2×)",
+          toolTip:
+            "Generates intermediate frames for smoother motion without changing the original playback speed. Frame-by-frame artwork remains unchanged.",
           type: "checkbox",
           checked: interpolate,
           click: (item) => {
