@@ -1625,7 +1625,7 @@ test("masks hold through the bands of a target, each band's samples counted on t
   }
 });
 
-// Render's blend modes, as raster.zig numbers them.
+// The mode numbers come from raster-blend.zig.
 const DIFFERENCE = 6;
 const ERASE = 11;
 

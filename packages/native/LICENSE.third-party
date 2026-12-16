@@ -725,8 +725,8 @@ https://www.w3.org/Consortium/Legal/2015/copyright-software-and-document
 @swf2es/native/render: SwiftShader's clipper and setup (the raster kernel)
 ==========================================================================
 
-src/render/raster.zig's clipping of a triangle to the target, its setup
-and reading of a triangle's planes, and its reading of a texture are
+The triangle clipping and plane equations in src/render/raster.zig
+and the texture sampling in src/render/raster-sampler.zig are
 translated from SwiftShader's src/Device/Clipper.cpp,
 src/Pipeline/SetupRoutine.cpp, src/Device/QuadRasterizer.cpp and
 src/Pipeline/SamplerCore.cpp, https://swiftshader.googlesource.com/SwiftShader,
