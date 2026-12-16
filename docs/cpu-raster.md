@@ -757,6 +757,32 @@ tolerance against the triangles.
   their lists. The 16 × 16 controls stayed within 0.1 µs. The same
   pixels in every run. The render binary grew 125 bytes, 118
   gzipped and 136 with Brotli.
+- **Repeated large draws.** A character can move by whole pixels while
+  its drawing stays the same. The caller can keep one resolved source
+  before composition, then copy it out or composite it over the current
+  destination. A hit skips band setup, rasterization and worker posts.
+  The source and a copy of the input together take at most 4 MiB of
+  JS storage per kernel, released with the instance.
+
+  Look for repeats at 64 KiB of input and 1,048,576 samples or more.
+  Count geometry even when it stays in the instance. Sample a few
+  words to decide whether to save a result, waiting longer when a
+  previous save went unused. Reuse requires an exact match of the
+  commands, target, geometry and textures after the caller has fetched
+  and packed them. This includes the instance's retained copies, even
+  idle ones. Ignore only the allocator's gap between them and the
+  input. A failed draw never supplies pixels to another.
+
+  `bench.ts --avatar 24 --filtered 4 --node --digest` moves the drawing
+  by whole pixels. Add `--pose-frames 8` for a quarter-pixel change
+  every eight frames, `--pose-frames 1` for one on each frame, or
+  `--changing` to change the pixels of a texture each frame. In six
+  alternating pairs on a Ryzen 9 9950X3D, Node 24, 42 measured frames,
+  whole-pixel moves took 30.23 → 4.05 ms a draw on the caller alone
+  and 12.24 → 3.68 ms with three workers. With a pose change every
+  eight frames, CPU time across the four threads fell from 49.29 to
+  20.39 ms a frame. Changing the texture every frame took 16.80 →
+  16.97 ms a draw with three workers. Every digest matched.
 - **Texture reuse in a shared view** (5d). The instance already keeps
   a texture by id, generation, version and dimensions. Rebuilding the
   upload bytes still cost a pass over the whole bitmap on every small

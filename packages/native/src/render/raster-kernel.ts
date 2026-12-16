@@ -52,6 +52,7 @@ import {
   type SharedDraw,
   sharesMemory,
 } from "./raster-pool.js";
+import { RasterResult } from "./raster-result.js";
 
 interface RasterExports {
   memory: WebAssembly.Memory;
@@ -284,8 +285,13 @@ const KEEP_BYTES = 16 << 20;
 const SHARED_SAMPLES = 1 << 18;
 /** FillParams' words that hold an address in the input, 0 for none: a shared draw's are counted from its start. */
 const ADDRESSES = [0, 1, 2, 3, 7, 18];
+// Limit the extra copies to draws with both substantial geometry and
+// enough samples to make skipping the rasterization worthwhile.
+const RESULT_BYTES = 64 << 10;
+const RESULT_SAMPLES = 1 << 20;
 /** One small untextured fill rasterized before it meets the destination. */
 const STAMP_PIXELS = 256;
+
 class RasterStamp {
   pixels: Uint32Array | null = null;
   ready = false;
@@ -335,6 +341,7 @@ export class RasterKernel {
   private written = false;
   private stampKey: object | null = null;
   private stamp: RasterStamp | null = null;
+  private result: RasterResult | null = null;
   private readonly view = new Float32Array(4);
   private unit = 1;
   private clear = 0;
@@ -963,14 +970,24 @@ export class RasterKernel {
       }
     }
 
-    const { width, height } = stamp;
+    return this.pixelsOver(stamp.pixels, dst, length, first, stride);
+  }
+
+  private pixelsOver(
+    source: Uint32Array,
+    dst: RasterDestination,
+    length: number,
+    first: number,
+    stride: number,
+  ): boolean | null {
+    const { width, height } = this;
     const opaque = dst.opaque ? 0xff000000 : 0;
     let pixels: Uint32Array | undefined;
     let i = 0;
     for (let y = 0; y < height; y++) {
       let to = first + y * stride;
       for (let x = 0; x < width; x++, i++, to++) {
-        const pixel = stamp.pixels[i] as number;
+        const pixel = source[i] as number;
         if (pixel >>> 24 === 0) {
           continue;
         }
@@ -1013,6 +1030,7 @@ export class RasterKernel {
 
   /** The caller's instance alone let go of. */
   private letGo(): void {
+    this.result = null;
     measureInstance(this.wasm);
     this.wasm = null;
     this.buffer = null;
@@ -1111,6 +1129,60 @@ export class RasterKernel {
     }
 
     const end = this.write(input, tall);
+    const pixels = this.width * this.height;
+    const result =
+      !alone && bytes >= RESULT_BYTES && pixels * this.samples * this.samples >= RESULT_SAMPLES
+        ? this.repeatedDraw(input, end, pixels)
+        : null;
+    const dst = this.destination;
+    if (!result) {
+      return this.rasterize(into, input, end, extra, pool, dst);
+    }
+
+    // Only a completed draw can be reused. Save the source alone, so
+    // the next draw can land elsewhere or on different pixels.
+    if (!result.ready) {
+      const status = this.rasterize(result.pixels, input, end, extra, pool, null);
+      if (status !== READY) {
+        return status;
+      }
+
+      result.ready = true;
+    }
+
+    if (dst) {
+      const written = this.pixelsOver(result.pixels, dst, into.length, dst.offset, dst.stride);
+      if (written === null) {
+        return REFUSED;
+      }
+
+      this.written = written;
+    } else {
+      into.set(result.pixels);
+    }
+
+    return READY;
+  }
+
+  private repeatedDraw(input: number, end: number, pixels: number): RasterResult | null {
+    const kept = this.kept + (this.geometry?.size ?? 0);
+    const first = kept ? this.keptAt : input;
+    this.result ??= new RasterResult();
+    const result = this.result;
+
+    return result.prepare(this.words, first >> 2, kept >> 2, input >> 2, end >> 2, pixels)
+      ? result
+      : null;
+  }
+
+  private rasterize(
+    into: Uint32Array,
+    input: number,
+    end: number,
+    extra: number,
+    pool: RasterPool | null,
+    destination: RasterDestination | null,
+  ): number {
     const wasm = this.wasm as RasterExports;
     // A retry can fit the caller's layout after the textures more
     // tightly than a self-contained worker input. Draw it here then.
@@ -1133,8 +1205,8 @@ export class RasterKernel {
       return answer === OUT_OF_MEMORY ? OUT_OF_MEMORY : REFUSED;
     }
 
-    if (this.destination) {
-      return this.over(into, wasm, this.destination);
+    if (destination) {
+      return this.over(into, wasm, destination);
     }
 
     // Setting the draw up may have grown the memory; its bands allocate nothing, and each
