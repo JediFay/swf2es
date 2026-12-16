@@ -943,6 +943,46 @@ test("a held texture needs its owner only after eviction and a failed reload sta
   assert.equal(loads, 4);
 });
 
+test("a failed load after packing leaves the moved texture readable without another upload", () => {
+  const kernel = new RasterKernel();
+  const image = target(3, 1);
+  const first = textureOf(1, 1, [0, 0, 255, 255]);
+  const kept = textureOf(2, 2, RED_BLUE);
+  const left = textured(kept, 0, 0, 2, 1);
+  const right = textured(first, 2, 0, 3, 1);
+  assert.deepEqual(draw(kernel, image, [right, left]), [RED, BLUE, BLUE]);
+  kernel.dropTexture(first.id);
+
+  // The two retained texels move down by one, overlapping their old bytes.
+  // The new copy would occupy the last word of the original allocation.
+  const next = { ...first, id: 3, pixels: null, load: () => null };
+  kernel.begin(image);
+  kernel.fill(
+    right.positions,
+    new Uint32Array(4).fill(WHITE),
+    right.indices,
+    row(),
+    0,
+    0,
+    right.texels,
+    next,
+  );
+  assert.ok(!kernel.finish(new Uint32Array(3)));
+  assert.equal(kernel.textureBytes, 8);
+  assert.ok(!kernel.holdsTexture(next.id, 1, 1));
+
+  kept.pixels = null;
+  kept.load = () => assert.fail("lost a retained copy");
+  const green = textureOf(3, 1, [0, 255, 0, 255]);
+  assert.deepEqual(draw(kernel, image, [left, textured(green, 2, 0, 3, 1)]), [
+    RED,
+    BLUE,
+    0xff00ff00,
+  ]);
+  assert.equal(kernel.textureBytes, 12);
+  assert.equal(kernel.textureCopies, 3);
+});
+
 test("the next draw reuses the space set aside for a texture that failed to load", () => {
   const kernel = new RasterKernel();
   const out = new Uint32Array(512 * 512);
