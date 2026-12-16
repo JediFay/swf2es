@@ -707,8 +707,13 @@ export class RenderView implements Drawer {
     return to;
   }
 
+  /** Draw the stage. Hosts can override this method without handling interpolation. */
+  render(root: DisplayObject): void {
+    this.renderPositions(root);
+  }
+
   /** Draw the stage, returning true if a halfway position needs a later exact draw. */
-  render(root: DisplayObject, positions?: "sample" | "midpoint"): boolean {
+  renderPositions(root: DisplayObject, positions?: "sample" | "midpoint"): boolean {
     if (positions) {
       if (!this.positions) {
         // Take an initial sample even from objects a saved span would skip.

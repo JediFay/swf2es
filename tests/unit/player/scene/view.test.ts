@@ -10,6 +10,7 @@ import { drawDisplayObject } from "../../../../packages/player/dist/bitmap/draw.
 import {
   BitmapObject,
   Container,
+  type DisplayObject,
   ShapeObject,
 } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
@@ -305,6 +306,20 @@ test("a Shape drawn into a BitmapData is walked and planned, its commands handed
   assert.equal(inside, 12 * 12);
   assert.equal(outside, 20 * 20 - 12 * 12);
   v.destroy();
+});
+
+test("a host can override the ordinary stage draw with a void method", (t) => {
+  class HostView extends RenderView {
+    override render(root: DisplayObject): void {
+      assert.equal(super.render(root), undefined);
+    }
+  }
+
+  const backend = new RecordingBackend();
+  const host = new HostView({ width: 80, height: 60, backend });
+  t.after(() => host.destroy());
+  host.render(square());
+  assert.equal(backend.draws.length, 1);
 });
 
 test("a stage's frame goes to the backend's execute, at the target's size", () => {

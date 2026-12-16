@@ -29,7 +29,7 @@ function scene() {
   const marker = new BitmapObject(new BitmapStore(4, 4, true, red));
   sprite.addChildAt(marker, 0);
   const draw = (mode?: "midpoint" | "sample") => {
-    const moved = view.render(stage, mode);
+    const moved = view.renderPositions(stage, mode);
     const pixels = backend.takeFrame();
     assert.ok(pixels);
 
@@ -38,6 +38,29 @@ function scene() {
 
   return { backend, view, stage, sprite, marker, draw };
 }
+
+test("the stage and its midpoint read a host subclass's own matrix field", (t) => {
+  class Marker extends BitmapObject {
+    override matrix = at(12);
+  }
+
+  const backend = new CpuBackend();
+  const view = new RenderView({ width, height, backend, checked: true });
+  t.after(() => view.destroy());
+  const stage = new Container();
+  const mark = new Marker(new BitmapStore(4, 4, true, red));
+  stage.addChildAt(mark, 0);
+  mark.matrix.tx += 2;
+  view.renderPositions(stage, "sample");
+  assert.equal(backend.takeFrame()?.indexOf(red), 14);
+
+  mark.setMatrix(at(22));
+  assert.equal(mark.matrix.tx, 22);
+  assert.ok(view.renderPositions(stage, "midpoint"));
+  assert.equal(backend.takeFrame()?.indexOf(red), 18);
+  view.render(stage);
+  assert.equal(backend.takeFrame()?.indexOf(red), 22);
+});
 
 test("a halfway presentation changes only the stage pixels, then lands even when movement stops", (t) => {
   const { view, stage, sprite, draw } = scene();
@@ -81,7 +104,7 @@ test("filtered bitmaps land with their effects at the midpoint and the end", (t)
       for (const mode of ["midpoint", "sample"] as const) {
         reference.marker.setMatrix(at(mode === "midpoint" ? x - 8 : x, 8));
         reference.view.render(reference.stage);
-        assert.equal(actual.view.render(actual.stage, mode), mode === "midpoint");
+        assert.equal(actual.view.renderPositions(actual.stage, mode), mode === "midpoint");
         const expected = reference.backend.takeFrame();
         assert.ok(expected?.some((pixel) => pixel !== expected[0]));
         assert.deepEqual(actual.backend.takeFrame(), expected, kind);
@@ -128,12 +151,12 @@ test("a turn across 180 degrees takes the short arc and averages the two scales"
   const end = { ...sprite.matrix };
   reference.sprite.setMatrix({ ...at(56, 16), a: -1.2, d: -0.9 });
   reference.view.render(reference.stage);
-  assert.equal(actual.view.render(actual.stage, "midpoint"), true);
+  assert.equal(actual.view.renderPositions(actual.stage, "midpoint"), true);
   assert.deepEqual(actual.backend.takeFrame(), reference.backend.takeFrame());
   assert.deepEqual(sprite.matrix, end);
   reference.sprite.setMatrix(end);
   reference.view.render(reference.stage);
-  assert.equal(actual.view.render(actual.stage, "sample"), false);
+  assert.equal(actual.view.renderPositions(actual.stage, "sample"), false);
   assert.deepEqual(actual.backend.takeFrame(), reference.backend.takeFrame());
 });
 
@@ -163,7 +186,7 @@ test("a mask in a later sibling follows nested turns and scales", (t) => {
   actual.draw("sample");
   move(24, 1.4);
   place(12, 1.2);
-  assert.equal(actual.view.render(actual.stage, "midpoint"), true);
+  assert.equal(actual.view.renderPositions(actual.stage, "midpoint"), true);
   reference.view.render(reference.stage);
   const expected = reference.backend.takeFrame();
   assert.ok(expected?.includes(red));

@@ -346,27 +346,51 @@ export class DisplayObject {
   name = "";
   /** Whether its name is one the timeline gave it, which its parent has a property of; not a default instanceN. */
   timelineNamed = false;
-  [LOCAL_MATRIX]: Readonly<Matrix> = { ...IDENTITY };
-  private sharedMatrix = false;
 
   /**
    * Its transform in its parent, translation in pixels: made from the
    * scales, rotation and skew below, which are the object's own, as Flash
    * keeps them apart from the matrix; set whole, it is taken apart into them.
    */
-  get matrix(): Matrix {
-    // Hosts can write through matrix, placed and flatPlaced. Give this
-    // object its own copy the first time one of those exposes it.
-    if (this.sharedMatrix) {
-      this.matrix = { ...this[LOCAL_MATRIX] };
-    }
+  declare matrix: Matrix;
+  #matrixValue: Matrix = { ...IDENTITY };
+  #sharedMatrix = false;
 
-    return this[LOCAL_MATRIX];
+  // Keep the host's enumerable field. A subclass can replace this own
+  // property with its field initializer, even under native class fields.
+  constructor() {
+    Object.defineProperty(this, "matrix", DisplayObject.matrixField);
   }
 
-  set matrix(m: Matrix) {
-    this[LOCAL_MATRIX] = m;
-    this.sharedMatrix = false;
+  private static readonly matrixField = {
+    configurable: true,
+    enumerable: true,
+    get(this: DisplayObject): Matrix {
+      if (this.#sharedMatrix) {
+        this.matrix = { ...this.#matrixValue };
+      }
+
+      return this.#matrixValue;
+    },
+    set(this: DisplayObject, m: Matrix) {
+      this.#matrixValue = m;
+      this.#sharedMatrix = false;
+    },
+  };
+
+  get [LOCAL_MATRIX](): Readonly<Matrix> {
+    // Read through the actual field even if a subclass initialized it
+    // after its parent placed the object. Only public reads need a copy.
+    if (!this.#sharedMatrix) {
+      return this.matrix;
+    }
+
+    this.#sharedMatrix = false;
+    try {
+      return this.matrix;
+    } finally {
+      this.#sharedMatrix = true;
+    }
   }
 
   private _scaleX = 1;
@@ -773,8 +797,19 @@ export class DisplayObject {
     const move = flat && sameLinear(this[LOCAL_MATRIX], m);
     this.space = null;
     this.unmade = false;
-    this[LOCAL_MATRIX] = m;
-    this.sharedMatrix = shared;
+    this.#sharedMatrix = false;
+    if (shared) {
+      // Only our accessor can detach a borrowed matrix on host access.
+      // An overriding field has its own value and needs its own copy.
+      this.#matrixValue = m;
+      this.#sharedMatrix = this.matrix === m;
+      if (!this.#sharedMatrix) {
+        this.matrix = { ...m };
+      }
+    } else {
+      this.matrix = m;
+    }
+
     this.decomposed = false;
     this.invalidate(flat ? TRANSFORM | MATRIX : TRANSFORM, move);
   }
