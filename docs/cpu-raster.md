@@ -451,6 +451,40 @@ after clipping. Each crossing writes the left or right end according
 to its direction. The Zig tests mark both ends before each walk and
 check that every row in range got both writes.
 
+Each edge gives the first sample at or past its crossing on a row.
+Let `f` be the number of subpixel units per sample, `p` the endpoint
+with the lower y coordinate, `(dx, dy)` the step to the other endpoint
+and `y` the first row in the band that the edge crosses. Write
+
+```
+num = floor((p.x * dy + dx * (y * f - p.y) + dy * f - 1) / f)
+column(i) = floor((num + i * dx) / dy)
+```
+
+Adding `dy * f - 1` turns the original ceiling into a floor. A signed
+shift removes the factor `f` from both the numerator and denominator
+because each subsequent row adds a multiple of `f`. This still gives
+the same floor when the crossing is negative.
+
+For up to 2,048 rows with both endpoint x magnitudes below 2²³
+and `dy` below 2²⁴, the kernel walks in fixed point with 38 fractional
+bits. It starts at `(num + 0.5) / dy` and advances by `dx / dy`.
+The half unit puts every row at least half a numerator unit from
+either rounding boundary. The following errors fit inside that margin.
+
+- The first crossing lies between the endpoints and `f` is at least 16.
+  Both `|num + 0.5|` and `i * |dx|` are below 2⁴⁴, the latter because
+  `i * f < dy`. The inputs are exact in f64. Rounding the reciprocal
+  and each product costs less than `3 × 2⁻⁵³ × 2⁴⁵ < 1/64` numerator
+  units in total.
+- Truncating both fixed-point values costs less than
+  `(1 + i) * dy / 2³⁸ ≤ 1/8` numerator units. The integer additions are
+  exact. Positions before a step have magnitude below 2⁵⁸, the step
+  below 2⁶², so even the unused last addition fits in i64.
+
+Each shift therefore gives the exact column. Outside these bounds
+the walker carries the quotient and remainder of the step instead.
+
 After `rasterDraw` sets up a snapshot, `rasterBand` draws a band
 without allocating. The caller copies out the resolved pixels before
 drawing the next band. This leaves room for a 4096 × 4096 texture
