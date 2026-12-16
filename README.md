@@ -10,7 +10,7 @@ filters are computed in WebAssembly: Zig, with libtess2 for the fills.
 **Try it** at https://swf2es.dev/play/: open or drop a SWF (it
 is read in your browser, never uploaded), or play a demo. The site has the
 [guide](https://swf2es.dev/docs/) too. For Stage3D SWFs,
-select **Stage3D** in the player controls.
+select **Enable Stage3D** in the player controls.
 
 **On your desktop**, the app plays a local SWF or one by its URL, and AIR
 applications from their descriptor, with Stage3D on:
@@ -26,8 +26,9 @@ It needs Node 22.18 or later; the first run downloads Electron, about
 [README](apps/desktop/README.md) has the rest.
 
 **Status:**
-- **ActionScript 3** runs as avmshell runs it: 97.9% of Tamarin's
-  acceptance tests match it ([coverage](docs/coverage.md)).
+- **ActionScript 3** is tested against avmshell with the Tamarin
+  acceptance suite. The [compatibility page](https://swf2es.dev/compatibility/)
+  shows the current score.
 - **ActionScript 1 and 2** run compiled to JavaScript the same way, with
   AVM1's timelines, clips, buttons, text fields and loads, checked against
   Flash Player on Ruffle's AVM1 tests ([AVM1](docs/avm1.md)).

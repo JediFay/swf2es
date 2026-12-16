@@ -1903,9 +1903,9 @@ AVM1, so nothing is expected from it.
 ## Known gaps
 
 - **AS3 and AVM1 together.** `AVM1Movie.call` and `addCallback` throw
-  #2014 (the corpus's `avm2/avm1movie_addcallback_call`; the
-  `avm1-movie` case is to be recorded again with adl once they work).
-  An AS3 SWF that AS2 loads runs none of its code.
+  #2014, as they do in Flash Player 32. See
+  [loading AVM1 into AS3](architecture/loading.md). An AS3 SWF
+  that AS2 loads runs none of its code.
 - **Modules.** The player compiles AVM1 itself: the IndexedDB module
   cache and precompiled modules do not take AVM1 modules, though
   `swf2es compile` writes them.
@@ -1933,12 +1933,12 @@ AVM1, so nothing is expected from it.
   `useHandCursor`, `getDepth` and, from SWF 8, `filters`, `blendMode`
   and `cacheAsBitmap`.
 - **Display.** `duplicateMovieClip` copies no drawing a script made and
-  no text field's properties; Stage's scale mode, alignment, full screen
-  and resize events are not there.
+  no text field's properties. AVM1 does not expose `Stage.displayState`.
+  Scale mode, alignment and resize events are shared with the host for
+  AVM1 movies loaded by AS3.
 - **Input and text.** Touches reach only an AS3 movie's pointer.
-  `onScroller` from the user, `asfunction:` links, the HTML of SWF 6 and
-  7 fields as Flash reads it, and layout metrics (`textWidth`,
-  `maxscroll`) where AS3's fields part from Flash's too.
+  `asfunction:` links, HTML parsing for SWF 6 and 7 fields, and some
+  layout metrics (`textWidth`, `maxscroll`) still differ from Flash.
 - **The corpus.** `mixed_avm/` (12 tests, AS3 loading AS2 and the
   reverse) and `from_gnash/` (404, Gnash's test suite for each class at
   SWF 5 to 8, many of them Ruffle's known failures) are not run, and the

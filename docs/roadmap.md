@@ -13,33 +13,25 @@ links; how much of AS3 and Flash's behaviour it matches, in
   the browser as ahead of time. It compiles AVM1 action blocks to
   modules too. Each method compiled alone is its entry in its module,
   which `pnpm determinism` checks.
-- **The runtime** runs AS3 as avmshell does on 98.6% of the Tamarin
-  acceptance tests it compares, E4X included, and AVM1 by SWF version.
-- **The player** plays AS3 and AVM1 SWFs: the display list and
-  timelines, its own playerglobal, text, bitmaps and filters, sound,
-  loading and security, input, workers, Stage3D in every profile,
-  and AIR's WebSocket client. It passes 1,380 of the 1,984
-  tests of Ruffle's corpus it runs.
-- **The renderer** is its own ([renderer.md](renderer.md)), with
-  fills, lines and BitmapData's CPU kernels in one Zig module.
+- **The runtime** runs AS3, including E4X, and AVM1 by SWF version.
+  The [compatibility page](https://swf2es.dev/compatibility/) reports
+  matches against avmshell and the results from Ruffle's corpus.
+- **The player** plays AS3 and AVM1 SWFs, with timelines, the display
+  list, text and the Flash Text Engine, bitmaps and filters, sound,
+  loading, input, workers and every Stage3D profile.
+- **The renderer** draws browser and desktop stages with WebGL 2.
+  The [CPU rasterizer](cpu-raster.md) draws display objects into bitmaps
+  and can capture stages in Node.
 - **The embeddings:** the `<swf2es-player>` element and
   `replaceFlash` (`@swf2es/web`), the desktop app (Electron), and the
   demo site on GitHub Pages.
 
 ## Next
 
-1. **The site in Astro and Starlight.** The demo site becomes an Astro
-   site with Starlight's documentation, daisyUI where it needs
-   components and no React, the user documentation taken from
-   [guide.md](guide.md), and the player as it is today on a page of its own.
-2. **`architecture.md` split by topic,** move-only.
-3. **Pixel Bender on the GPU.** `Shader`, `ShaderData` and `ShaderJob`
-   run kernels on the CPU ([bitmaps](architecture/bitmaps.md#pixel-bender)),
-   and `ShaderFilter`, `blendShader` and `beginShaderFill` on the GPU
-   through a compiler from PBJ to GLSL; next shader lines
-   (`lineShaderStyle`).
-4. **The compiler's large files split,** move-only, as the renderer's
-   backend, the scene view and the AVM2 runtime were.
+- **Pixel Bender shader lines** (`lineShaderStyle`). Shader filters,
+  blends and fills already run on the GPU.
+- **Split the compiler's large files**, following the renderer backend,
+  the scene view and the AVM2 runtime.
 
 ## Parked
 
@@ -62,8 +54,8 @@ Each waits for a profile, a case or a user that asks for it:
   initializerLargeVector's; copy forwarding over only the registers
   that hold copies; and the rest of AMF3 decoding (457 ms on as3pb
   against avmshell's 317), mostly as3pb's own constructors.
-- **Domain memory against PepperFlash:** 148 ms on as3pb against its 83
-  ([benchmarks.md](benchmarks.md#generated-code-as3pb)).
+- **Domain memory performance.** See the
+  [as3pb measurements](benchmarks.md#generated-code-as3pb).
 - **A second Tamarin run with ASC 1.0** from the Flex SDK.
 
 ## Done
@@ -101,3 +93,7 @@ order:
 - CI's tests in parallel jobs (#652).
 - A short README with the details in [guide.md](guide.md) (#669), and the
   internal docs brought up to date (#671).
+- The site in [Astro and Starlight](architecture/site.md) and the
+  [architecture docs](architecture.md) split by topic.
+- [Pixel Bender](architecture/bitmaps.md#pixel-bender) filters, blends
+  and fills on the GPU, with `ShaderJob` on the CPU.

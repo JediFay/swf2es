@@ -299,7 +299,8 @@ described below and in [Worker settings](#workers).
 
 The browser asks for permission when a SWF uses a device. Capture needs
 HTTPS or localhost; an iframe must allow `camera` and/or `microphone`.
-Device names may be blank before consent.
+Before consent, devices appear with labels such as `Camera`, `Camera 2`
+and `Microphone`. The real labels appear when the browser provides them.
 
 ```html
 <swf2es-player src="movie.swf" allowcapture="false"></swf2es-player>
@@ -1405,11 +1406,12 @@ refuses plain http and sockets on other ports.
 
 The desktop app asks before a movie uses your camera or microphone. The dialog
 names the top-level movie's source and the requested kind, camera or microphone.
-A loaded child movie uses that same attribution. Device names may remain blank
-until consent. The window title shows capture while active; View → Stop Camera and Microphone stops both until the movie is
-reloaded. Consent is cleared when the movie or page closes. If a movie freezes
-while stopping capture, the app terminates its renderer to release the devices
-and offers to reload it. A responsive page awaiting a slow device is allowed to
+A loaded child movie uses that same attribution. Devices have numbered
+placeholder names until their real labels are available. The window title
+shows active capture. View › Stop Camera and Microphone stops both until
+the movie is reloaded. Consent is cleared when the movie or page closes.
+If a movie freezes while stopping capture, the app terminates its renderer
+to release the devices and offers to reload it. A responsive page awaiting a slow device is allowed to
 finish opening, then stops the late stream; the title stays marked until closure
 is confirmed. On macOS, system permission is required as well.
 
