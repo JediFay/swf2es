@@ -1425,6 +1425,91 @@ test("colour bounds mask the stored pixel alone, as in adl", () => {
   assert.deepEqual(colorBounds(opaque, 0x00ff0000, 0x00e00000, true), full);
 });
 
+test("colour bounds on a full fill leave its pixels deferred", () => {
+  for (const [width, height] of [
+    [1, 1],
+    [1, 6],
+    [7, 1],
+    [9, 5],
+  ] as const) {
+    for (const transparent of [true, false]) {
+      const store = new BitmapStore(width, height, transparent, 0);
+      const full = { x: 0, y: 0, width, height };
+      for (const color of [0, 0x80e04020, 0xff336699]) {
+        store.fillRect(full, color);
+        const pixel = store.premultiplied(color);
+        const reference = store.clone();
+        const version = store.version;
+        for (const mask of [0, 0x00ffffff, 0xff000000, 0xffffffff]) {
+          for (const find of [true, false]) {
+            assert.deepEqual(
+              colorBounds(store, mask, color, find),
+              referenceBounds(reference, mask, color, find),
+            );
+            assert.equal(store.lastRead, version);
+            assert.equal(store.solidPixel, pixel);
+            assert.equal(store.version, version);
+          }
+        }
+      }
+    }
+  }
+});
+
+test("colour bounds on a newer GPU copy ignore the deferred fill", () => {
+  const store = new BitmapStore(3, 2, true, 0xffffffff);
+  const copy = {
+    version: -1,
+    read: () => Uint32Array.of(0, 0, 0, 0, 0, 0xff000000),
+    copy: () => false,
+    fill: () => false,
+    destroy: () => {},
+  };
+  store.copies.add(copy);
+  store.drawnOnGpu(copy);
+  assert.deepEqual(colorBounds(store, 0xff000000, 0, false), { x: 2, y: 1, width: 1, height: 1 });
+  assert.equal(store.lastRead, store.version);
+});
+
+test("colour bounds include sparse hits in the margins of long rows", () => {
+  for (const width of [15, 16, 17, 31, 32, 33, 65, 257]) {
+    const store = new BitmapStore(width, 8, true, 0);
+    const middle = width >> 1;
+    for (const [x, y] of [
+      [0, 0],
+      [middle, 1],
+      [middle + 1, 6],
+      [width - 2, 4],
+      [2, 3],
+      [0, 4],
+      [width - 1, 7],
+    ] as const) {
+      store.setPixel32(x, y, 0xff00ff00);
+      for (const mask of [0xff000000, 0x00ff0000, 0x0000ff00, 0xffffffff]) {
+        assert.deepEqual(
+          colorBounds(store, mask, 0, false),
+          referenceBounds(store, mask, 0, false),
+        );
+      }
+
+      for (const [mask, color] of [
+        [0xff000000, 0xff000000],
+        [0xffffffff, 0xff00ff00],
+        [0xffffffff, 0xff000000],
+      ] as const) {
+        assert.deepEqual(
+          colorBounds(store, mask, color, true),
+          referenceBounds(store, mask, color, true),
+        );
+      }
+
+      if (x === 0 && y === 0) {
+        store.setPixel32(0, 0, 0);
+      }
+    }
+  }
+});
+
 test("colour bounds by any mask find the same extents as a full scan", () => {
   const next = lcg(21);
   for (let round = 0; round < 40; round++) {

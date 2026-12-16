@@ -452,17 +452,26 @@ export function colorBounds(
 
   // Compare signed words on both sides of the bitwise AND.
   const target = store.premultiplied(color) | 0;
+  const { width, height } = store;
+  const end = width * height;
+  const pixel = store.solidPixel;
+  if (pixel !== null) {
+    store.lastRead = store.version;
+
+    // As in the scan below, a lone hit at the origin gives an empty rectangle.
+    return end > 1 && ((pixel & mask) === target) === find
+      ? { x: 0, y: 0, width, height }
+      : { x: 0, y: 0, width: 0, height: 0 };
+  }
+
   const pixels = store.readable;
-  const width = store.width;
-  const end = width * store.height;
+  // If a masked zero cannot be a hit, skip whole groups of them.
+  const skipClear = find === (target !== 0);
   let first = 0;
-  if (!find && target === 0) {
-    // Finding the ink in a transparent bitmap can skip entire clear runs.
-    while (
-      first + 4 <= end &&
-      ((pixels[first] | pixels[first + 1] | pixels[first + 2] | pixels[first + 3]) & mask) === 0
-    ) {
-      first += 4;
+  if (skipClear) {
+    // A group has a masked bit set exactly when at least one of its pixels does.
+    while (first + 8 <= end && (bitsOfEight(pixels, first) & mask) === 0) {
+      first += 8;
     }
   }
 
@@ -471,6 +480,12 @@ export function colorBounds(
   }
 
   let last = end - 1;
+  if (skipClear) {
+    while (last - 8 >= first && (bitsOfEight(pixels, last - 7) & mask) === 0) {
+      last -= 8;
+    }
+  }
+
   while (last > first && ((pixels[last] & mask) === target) !== find) {
     last--;
   }
@@ -488,13 +503,25 @@ export function colorBounds(
   let x1 = Math.max(first % width, last % width);
   for (let y = y0; y <= y1 && (x0 > 0 || x1 < width - 1); y++) {
     const row = y * width;
-    for (let x = 0; x < x0; x++) {
+    let lo = 0;
+    let hi = width - 1;
+    if (skipClear) {
+      while (lo + 8 <= x0 && (bitsOfEight(pixels, row + lo) & mask) === 0) {
+        lo += 8;
+      }
+
+      while (hi - 8 >= x1 && (bitsOfEight(pixels, row + hi - 7) & mask) === 0) {
+        hi -= 8;
+      }
+    }
+
+    for (let x = lo; x < x0; x++) {
       if (((pixels[row + x] & mask) === target) === find) {
         x0 = x;
       }
     }
 
-    for (let x = width - 1; x > x1; x--) {
+    for (let x = hi; x > x1; x--) {
       if (((pixels[row + x] & mask) === target) === find) {
         x1 = x;
       }
@@ -502,6 +529,13 @@ export function colorBounds(
   }
 
   return { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+}
+
+function bitsOfEight(pixels: Uint32Array, i: number): number {
+  const a = pixels[i] | pixels[i + 1] | pixels[i + 2] | pixels[i + 3];
+  const b = pixels[i + 4] | pixels[i + 5] | pixels[i + 6] | pixels[i + 7];
+
+  return a | b;
 }
 
 /** Fill the 4-connected region of the start pixel. AVM1 asks whether anything changed. */
