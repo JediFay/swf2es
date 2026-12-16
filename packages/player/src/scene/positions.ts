@@ -61,6 +61,8 @@ export class Positions {
   private frame = 0;
   private halfway = false;
   moved = false;
+  /** Mask placements during the halfway draw, for enclosing filtered layers. */
+  masks = 0;
 
   constructor(private readonly allowed: (o: DisplayObject) => boolean) {}
 
@@ -68,6 +70,7 @@ export class Positions {
     this.frame++;
     this.halfway = halfway;
     this.moved = false;
+    this.masks = 0;
   }
 
   /** A 2D placement replaces the matrix. Keep the true one even on a halfway draw. */
@@ -150,7 +153,12 @@ export class Positions {
   /** Follow the same parent scales as the walk for the jump limit, even
    * when a script's mask is requested before the walk reaches its parents. */
   maskPlace(mask: DisplayObject): Matrix | null {
-    if (!this.halfway || !mask.parent) {
+    if (!this.halfway) {
+      return null;
+    }
+
+    this.masks++;
+    if (!mask.parent) {
       return null;
     }
 
