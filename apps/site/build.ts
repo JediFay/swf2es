@@ -204,10 +204,14 @@ if (process.argv.includes("--dev")) {
   await new Promise(() => {});
 }
 
+// When the output lives outside the working directory, Astro stages its prerender
+// files in the caller's .astro. From tests/site they cannot resolve the site's Shiki themes.
+const outputPath = relative(process.cwd(), out) || ".";
+process.chdir(here);
 await astro({ root: here, logLevel: "warn" });
 
 const kb = (n: number) => `${(n / 1024).toFixed(0)} KB`;
-console.log(`site: ${relative(process.cwd(), out) || "."}, ${kb(sizeOf(out))} at ${build}`);
+console.log(`site: ${outputPath}, ${kb(sizeOf(out))} at ${build}`);
 for (const part of ["player", "app", "demos", "licenses", "docs", "_astro", "pagefind"]) {
   if (existsSync(join(out, part))) {
     console.log(`  ${part}/ ${kb(sizeOf(join(out, part)))}`);
