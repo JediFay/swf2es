@@ -1,16 +1,13 @@
 ---
-// The ways in, as tabs down the left: each opens its code in a window, at the release the site
-// ships, as the guide gives it, with a line on it and its page in the guide.
+import { Code } from "astro:components";
 import githubDark from "@shikijs/themes/github-dark";
 import githubLight from "@shikijs/themes/github-light";
-import { Code } from "astro:components";
 import { base, facts } from "../../site.ts";
 
 const cdn = `https://unpkg.com/swf2es@${facts.version}`;
 const snippets = [
   {
     title: "One tag",
-    short: "A script tag and an element",
     text: "Load the browser build from a CDN and give the element a SWF.",
     file: "index.html",
     lang: "html",
@@ -21,7 +18,6 @@ const snippets = [
   },
   {
     title: "Old Flash tags",
-    short: "object, embed and SWFObject",
     text: "Play the object and embed tags a page already has, SWFObject's included.",
     file: "index.html",
     lang: "html",
@@ -37,7 +33,6 @@ const snippets = [
   },
   {
     title: "Ahead of time",
-    short: "Compile before you ship",
     text: "Compile a SWF's ActionScript before you ship it, and serve the modules beside it.",
     file: "terminal",
     lang: "shellscript",
@@ -47,7 +42,6 @@ swf2es movie.swf -o movie.swf2es --emit-libraries`,
   },
   {
     title: "On the desktop",
-    short: "A window of its own",
     text: "Play a SWF from a file or a URL, or an AIR application, in a window of its own, with sockets and files.",
     file: "terminal",
     lang: "shellscript",
@@ -65,112 +59,48 @@ npx @swf2es/desktop app.xml`,
 ---
 
 <section id="usage" class="home-section">
-  <div class="layout">
-    <div class="side">
+  <div class="head-row">
+    <div>
       <span class="eyebrow">On your page</span>
       <h2 class="title">Put a SWF on your page.</h2>
-      <p class="lead">ES modules, with no dependencies outside @swf2es/*.</p>
-      <div class="tabs" role="tablist" aria-label="Ways to use swf2es" aria-orientation="vertical">
-        {
-          snippets.map((snippet, i) => (
-            <button
-              type="button"
-              role="tab"
-              id={`usage-tab-${i}`}
-              aria-controls={`usage-panel-${i}`}
-              aria-selected={i === 0 ? "true" : "false"}
-              tabindex={i === 0 ? 0 : -1}
-            >
-              <span class="label">{snippet.title}</span>
-              <span class="short">{snippet.short}</span>
-            </button>
-          ))
-        }
-      </div>
     </div>
-
-    <div class="panels">
-      {
-        snippets.map((snippet, i) => (
-          <div
-            id={`usage-panel-${i}`}
-            role="tabpanel"
-            aria-labelledby={`usage-tab-${i}`}
-            hidden={i !== 0}
-          >
-            <div class="window">
-              <div class="window-bar">
-                <span class="dot" />
-                <span class="dot" />
-                <span class="dot" />
-                <span class="name">{snippet.file}</span>
-                <span class="aside">
-                  <button type="button" class="copy" data-code={snippet.code}>
-                    Copy
-                  </button>
-                </span>
-              </div>
-              <Code
-                code={snippet.code}
-                lang={snippet.lang}
-                themes={{ light: githubLight, dark: githubDark }}
-                defaultColor={false}
-                wrap
-              />
-            </div>
-            <p class="note">
-              {snippet.text} <a class="more" href={`${base}${snippet.guide}`}>In the guide →</a>
-            </p>
-          </div>
-        ))
-      }
-    </div>
+    <p>The browser packages are ES modules with no dependencies outside <code>@swf2es/*</code>.</p>
   </div>
+
+  {
+    snippets.map(({ title, text, file, guide, lang, code }) => (
+      <div class="example">
+        <div>
+          <h3>{title}</h3>
+          <p>{text}</p>
+          <a class="more" href={`${base}${guide}`} aria-label={`In the guide — ${title}`}>
+            In the guide →
+          </a>
+        </div>
+        <div class="window">
+          <div class="window-bar">
+            <span class="dot" />
+            <span class="dot" />
+            <span class="dot" />
+            <span class="name">{file}</span>
+            <button type="button" class="aside copy" data-code={code} aria-live="polite">
+              Copy
+            </button>
+          </div>
+          <Code
+            code={code}
+            lang={lang}
+            themes={{ light: githubLight, dark: githubDark }}
+            defaultColor={false}
+            wrap
+          />
+        </div>
+      </div>
+    ))
+  }
 </section>
 
 <script>
-  const tabs = [...document.querySelectorAll<HTMLButtonElement>("#usage [role=tab]")];
-
-  const select = (chosen: HTMLButtonElement): void => {
-    for (const tab of tabs) {
-      const selected = tab === chosen;
-      tab.setAttribute("aria-selected", String(selected));
-      tab.tabIndex = selected ? 0 : -1;
-      const panel = document.getElementById(tab.getAttribute("aria-controls") ?? "");
-      if (panel) {
-        panel.hidden = !selected;
-      }
-    }
-  };
-
-  for (const [i, tab] of tabs.entries()) {
-    tab.addEventListener("click", () => select(tab));
-    // Up and down move between the tabs, Home and End to the first and last, as a vertical
-    // tab list's keyboard pattern has it.
-    tab.addEventListener("keydown", (e) => {
-      let next: HTMLButtonElement | undefined;
-      switch (e.key) {
-        case "ArrowDown":
-          next = tabs[(i + 1) % tabs.length];
-          break;
-        case "ArrowUp":
-          next = tabs[(i - 1 + tabs.length) % tabs.length];
-          break;
-        case "Home":
-          next = tabs[0];
-          break;
-        case "End":
-          next = tabs[tabs.length - 1];
-          break;
-      }
-      if (next) {
-        e.preventDefault();
-        select(next);
-        next.focus();
-      }
-    });
-  }
-
   for (const button of document.querySelectorAll<HTMLButtonElement>("#usage .copy")) {
     button.addEventListener("click", async () => {
       try {
@@ -188,77 +118,42 @@ npx @swf2es/desktop app.xml`,
 </script>
 
 <style>
-  .layout {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 3rem 4.5rem;
+  .head-row {
+    margin-bottom: 3rem;
   }
 
-  .side {
-    flex: 1 1 22rem;
-    min-width: 0;
+  .example {
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    align-items: start;
+    gap: 1.25rem clamp(2rem, 5vw, 4rem);
+    padding-top: clamp(2rem, 4vw, 3rem);
+    border-top: 1px solid var(--swf2es-line);
   }
 
-  .lead {
-    margin-top: 1.25rem;
+  .example + .example {
+    margin-top: clamp(2rem, 4vw, 3rem);
   }
 
-  .tabs {
-    display: flex;
-    flex-direction: column;
-    margin-top: 2.25rem;
-    border-inline-start: 1px solid var(--swf2es-line);
+  h3 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
   }
 
-  [role="tab"] {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    width: 100%;
-    margin-inline-start: -1px;
-    padding: 0.875rem 0 0.875rem 1.375rem;
-    border: 0;
-    border-inline-start: 2px solid transparent;
-    background: transparent;
-    text-align: start;
-    cursor: pointer;
-  }
-
-  [role="tab"][aria-selected="true"] {
-    border-inline-start-color: var(--swf2es-brand);
-  }
-
-  [role="tab"]:focus-visible {
-    outline: 2px solid var(--swf2es-link);
-    outline-offset: -2px;
-    border-radius: 0.375rem;
-  }
-
-  .label {
-    color: var(--swf2es-muted);
-    font: 600 1rem var(--sl-font);
-  }
-
-  [role="tab"][aria-selected="true"] .label,
-  [role="tab"]:hover .label {
-    color: var(--swf2es-text);
-  }
-
-  .short {
-    color: var(--swf2es-muted);
-    font: 0.875rem/1.5 var(--sl-font);
-  }
-
-  .panels {
-    flex: 1.4 1 30rem;
-    min-width: 0;
-    padding-top: 0.75rem;
+  .example p {
+    margin: 0.5rem 0 1rem;
   }
 
   .window :global(pre) {
-    min-height: 11.25rem;
+    padding-inline: clamp(0.875rem, 3vw, 1.5rem);
     overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 52rem) {
+    .example {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   .copy {
@@ -274,14 +169,5 @@ npx @swf2es/desktop app.xml`,
 
   .copy:hover {
     color: var(--swf2es-text);
-  }
-
-  .note {
-    margin-top: 1rem;
-    font-size: 0.9375rem;
-  }
-
-  .note .more {
-    font-size: inherit;
   }
 </style>
