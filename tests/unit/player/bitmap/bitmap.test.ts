@@ -1467,8 +1467,54 @@ test("colour bounds on a newer GPU copy ignore the deferred fill", () => {
   };
   store.copies.add(copy);
   store.drawnOnGpu(copy);
+  // The target has a bit outside the mask. No pixel can match it, even on the GPU.
+  assert.deepEqual(colorBounds(store, 0x00ffffff, 0xff000000, true), {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  });
+  assert.equal(store.lastRead, store.version);
+  assert.equal(store.newerOnGpu, true);
+
   assert.deepEqual(colorBounds(store, 0xff000000, 0, false), { x: 2, y: 1, width: 1, height: 1 });
   assert.equal(store.lastRead, store.version);
+  assert.equal(store.newerOnGpu, false);
+});
+
+test("colour bounds on dense rows distinguish shared bits from a matching pixel", () => {
+  const width = 37;
+  const store = new BitmapStore(width, 7, true, 0);
+  const pixels = store.pixels;
+  const alpha = 0xff000000;
+  const none = { x: 0, y: 0, width: 0, height: 0 };
+
+  // Each alpha bit is set somewhere and clear somewhere, but no alpha is 0 or 255.
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = i % 2 ? 0x55000000 : 0xaa000000;
+  }
+
+  assert.deepEqual(colorBounds(store, alpha, 0, true), none);
+  assert.deepEqual(colorBounds(store, alpha, alpha, true), none);
+
+  const ink = 0xff330011;
+  for (let i = 0; i < 8; i++) {
+    pixels.fill(ink);
+    pixels[width + 12 + i] = 0;
+    pixels[2 * width + i] = 0;
+    pixels[5 * width - 1 - i] = 0;
+    pixels[5 * width + 12 + i] = 0;
+    const bounds = { x: i, y: 1, width: width - 2 * i, height: 5 };
+    assert.deepEqual(colorBounds(store, alpha, 0, true), bounds);
+    assert.deepEqual(colorBounds(store, alpha, alpha, false), bounds);
+    assert.deepEqual(colorBounds(store, 0xffffffff, ink, false), bounds);
+    assert.deepEqual(colorBounds(store, 0x00ffffff, ink, false), {
+      x: 0,
+      y: 0,
+      width,
+      height: 7,
+    });
+  }
 });
 
 test("colour bounds include sparse hits in the margins of long rows", () => {
