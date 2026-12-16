@@ -1425,6 +1425,137 @@ test("colour bounds mask the stored pixel alone, as in adl", () => {
   assert.deepEqual(colorBounds(opaque, 0x00ff0000, 0x00e00000, true), full);
 });
 
+test("colour bounds on a full fill leave its pixels deferred", () => {
+  for (const [width, height] of [
+    [1, 1],
+    [1, 6],
+    [7, 1],
+    [9, 5],
+  ] as const) {
+    for (const transparent of [true, false]) {
+      const store = new BitmapStore(width, height, transparent, 0);
+      const full = { x: 0, y: 0, width, height };
+      for (const color of [0, 0x80e04020, 0xff336699]) {
+        store.fillRect(full, color);
+        const pixel = store.premultiplied(color);
+        const reference = store.clone();
+        const version = store.version;
+        for (const mask of [0, 0x00ffffff, 0xff000000, 0xffffffff]) {
+          for (const find of [true, false]) {
+            assert.deepEqual(
+              colorBounds(store, mask, color, find),
+              referenceBounds(reference, mask, color, find),
+            );
+            assert.equal(store.lastRead, version);
+            assert.equal(store.solidPixel, pixel);
+            assert.equal(store.version, version);
+          }
+        }
+      }
+    }
+  }
+});
+
+test("colour bounds on a newer GPU copy ignore the deferred fill", () => {
+  const store = new BitmapStore(3, 2, true, 0xffffffff);
+  const copy = {
+    version: -1,
+    read: () => Uint32Array.of(0, 0, 0, 0, 0, 0xff000000),
+    copy: () => false,
+    fill: () => false,
+    destroy: () => {},
+  };
+  store.copies.add(copy);
+  store.drawnOnGpu(copy);
+  // The target has a bit outside the mask. No pixel can match it, even on the GPU.
+  assert.deepEqual(colorBounds(store, 0x00ffffff, 0xff000000, true), {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  });
+  assert.equal(store.lastRead, store.version);
+  assert.equal(store.newerOnGpu, true);
+
+  assert.deepEqual(colorBounds(store, 0xff000000, 0, false), { x: 2, y: 1, width: 1, height: 1 });
+  assert.equal(store.lastRead, store.version);
+  assert.equal(store.newerOnGpu, false);
+});
+
+test("colour bounds on dense rows distinguish shared bits from a matching pixel", () => {
+  const width = 37;
+  const store = new BitmapStore(width, 7, true, 0);
+  const pixels = store.pixels;
+  const alpha = 0xff000000;
+  const none = { x: 0, y: 0, width: 0, height: 0 };
+
+  // Each alpha bit is set somewhere and clear somewhere, but no alpha is 0 or 255.
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = i % 2 ? 0x55000000 : 0xaa000000;
+  }
+
+  assert.deepEqual(colorBounds(store, alpha, 0, true), none);
+  assert.deepEqual(colorBounds(store, alpha, alpha, true), none);
+
+  const ink = 0xff330011;
+  for (let i = 0; i < 8; i++) {
+    pixels.fill(ink);
+    pixels[width + 12 + i] = 0;
+    pixels[2 * width + i] = 0;
+    pixels[5 * width - 1 - i] = 0;
+    pixels[5 * width + 12 + i] = 0;
+    const bounds = { x: i, y: 1, width: width - 2 * i, height: 5 };
+    assert.deepEqual(colorBounds(store, alpha, 0, true), bounds);
+    assert.deepEqual(colorBounds(store, alpha, alpha, false), bounds);
+    assert.deepEqual(colorBounds(store, 0xffffffff, ink, false), bounds);
+    assert.deepEqual(colorBounds(store, 0x00ffffff, ink, false), {
+      x: 0,
+      y: 0,
+      width,
+      height: 7,
+    });
+  }
+});
+
+test("colour bounds include sparse hits in the margins of long rows", () => {
+  for (const width of [15, 16, 17, 31, 32, 33, 65, 257]) {
+    const store = new BitmapStore(width, 8, true, 0);
+    const middle = width >> 1;
+    for (const [x, y] of [
+      [0, 0],
+      [middle, 1],
+      [middle + 1, 6],
+      [width - 2, 4],
+      [2, 3],
+      [0, 4],
+      [width - 1, 7],
+    ] as const) {
+      store.setPixel32(x, y, 0xff00ff00);
+      for (const mask of [0xff000000, 0x00ff0000, 0x0000ff00, 0xffffffff]) {
+        assert.deepEqual(
+          colorBounds(store, mask, 0, false),
+          referenceBounds(store, mask, 0, false),
+        );
+      }
+
+      for (const [mask, color] of [
+        [0xff000000, 0xff000000],
+        [0xffffffff, 0xff00ff00],
+        [0xffffffff, 0xff000000],
+      ] as const) {
+        assert.deepEqual(
+          colorBounds(store, mask, color, true),
+          referenceBounds(store, mask, color, true),
+        );
+      }
+
+      if (x === 0 && y === 0) {
+        store.setPixel32(0, 0, 0);
+      }
+    }
+  }
+});
+
 test("colour bounds by any mask find the same extents as a full scan", () => {
   const next = lcg(21);
   for (let round = 0; round < 40; round++) {
