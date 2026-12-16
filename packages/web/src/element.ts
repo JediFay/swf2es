@@ -187,7 +187,7 @@ export function scripting(element: Swf2esPlayerElement): ScriptedMovie {
     throw new Error("swf2es: scripting needs a loaded ActionScript 3 movie");
   }
 
-  session.controls ??= movieControls(player.scripting, player.root, session.abort.signal);
+  session.controls ??= movieControls(player.scripting, player.root);
   return session.controls;
 }
 

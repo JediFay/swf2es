@@ -275,12 +275,15 @@ export class Playback {
       this.report(error);
     }
 
-    // A movie-frame listener may have unloaded the player and its view.
-    if (this.destroyed) {
+    this.busy = performance.now() - start;
+
+    // A frame listener may have unloaded the element or stopped its
+    // Player directly. In the latter case the view is still running.
+    if (this.destroyed || this.player.destroyed) {
+      this.destroy();
       return;
     }
 
-    this.busy = performance.now() - start;
     // The frame's clicks, Tabs and scripts may have moved the SWF's focus into or out of a field.
     this.textInput.sync();
 

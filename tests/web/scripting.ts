@@ -95,6 +95,14 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     step(6);
     check(p.player.stage.children.length === 0 && draws === 4, "stage edit between ticks");
     p.frameListener = null;
+    const direct = scripting(p);
+    let afterDestroy = false;
+    direct.onFrame(() => p.player.destroy());
+    direct.onFrame(() => { afterDestroy = true; });
+    step(50);
+    check(p.player.destroyed && !afterDestroy, "listener after player.destroy");
+    check(p.gl === null, "view after player.destroy");
+    fails(() => original.y, "stale after player.destroy");
     await p.load(bytes);
     check(!p.player.scripting, "timeline-only default should skip AS3");
     fails(() => scripting(p), "timeline without a VM");

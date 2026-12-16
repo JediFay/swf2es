@@ -344,6 +344,12 @@ export class Scripting {
   private readonly connections = new Set<{ close(): void }>();
   /** Aborts the fetches of the `fetch` option still under way, once destroyed. */
   private readonly stopped = new AbortController();
+
+  /** Aborted when this VM shuts down, including a direct Player.destroy(). */
+  get lifetime(): AbortSignal {
+    return this.stopped.signal;
+  }
+
   /** Whether destroy has been called: the player plays, loads and connects no more. */
   destroyed = false;
   readonly localConnections: LocalConnections;
@@ -801,6 +807,8 @@ export class Scripting {
     }
 
     this.destroyed = true;
+    // Unbind page listeners before any host's close() can throw.
+    this.stopped.abort();
     this.gameInputs?.destroy();
     this.captureSession.destroy();
     this.loads.destroyAvm1();
@@ -814,7 +822,6 @@ export class Scripting {
       connection.close();
     }
 
-    this.stopped.abort();
     avm2.clearPropertyCaches();
   }
 

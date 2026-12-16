@@ -63,11 +63,7 @@ const named: ProxyHandler<Handle> = {
   },
 };
 
-export function movieControls(
-  s: Scripting,
-  root: DisplayObject,
-  signal: AbortSignal,
-): ScriptedMovie {
+export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie {
   // A page may keep a handle or unsubscribe function indefinitely. Detach
   // both directions together so neither can keep an unloaded VM alive.
   let live: ReturnType<typeof bindings> | null = bindings(s);
@@ -228,7 +224,8 @@ export function movieControls(
     }
   }
 
-  signal.addEventListener(
+  // The host can also destroy the underlying Player directly.
+  s.lifetime.addEventListener(
     "abort",
     () => {
       if (live) {
