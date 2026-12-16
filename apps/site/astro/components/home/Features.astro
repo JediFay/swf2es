@@ -3,6 +3,8 @@
 // code of it that draws each ball, then what the player draws and does, a part to a cell on
 // hairlines. The SWF plays from the browser build the player page plays with
 // (player/swf2es.js), which loads only once its button is pressed.
+import githubDark from "@shikijs/themes/github-dark";
+import githubLight from "@shikijs/themes/github-light";
 import { Code } from "astro:components";
 import bounceSource from "../../../demos/Bounce.as?raw";
 import { base } from "../../site.ts";
@@ -125,7 +127,7 @@ const parts = [
       <Code
         code={excerpt}
         lang="actionscript-3"
-        themes={{ light: "github-light", dark: "github-dark" }}
+        themes={{ light: githubLight, dark: githubDark }}
         defaultColor={false}
       />
       <figcaption>

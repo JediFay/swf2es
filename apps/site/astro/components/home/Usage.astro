@@ -1,6 +1,8 @@
 ---
 // The ways in, as tabs down the left: each opens its code in a window, at the release the site
 // ships, as the guide gives it, with a line on it and its page in the guide.
+import githubDark from "@shikijs/themes/github-dark";
+import githubLight from "@shikijs/themes/github-light";
 import { Code } from "astro:components";
 import { base, facts } from "../../site.ts";
 
@@ -111,7 +113,7 @@ npx @swf2es/desktop app.xml`,
               <Code
                 code={snippet.code}
                 lang={snippet.lang}
-                themes={{ light: "github-light", dark: "github-dark" }}
+                themes={{ light: githubLight, dark: githubDark }}
                 defaultColor={false}
                 wrap
               />
