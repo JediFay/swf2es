@@ -186,8 +186,8 @@ export class MovieClip extends Container {
   /** Its frames: its character's, or, once an AVM1 load has filled it, the SWF's root's. */
   timeline: Timeline;
 
-  constructor(timeline: Timeline, library: Library) {
-    super();
+  constructor(timeline: Timeline, library: Library, source: "timeline" | "script" = "timeline") {
+    super(source);
     this.kind = CLIP;
     this.timeline = timeline;
     this.library = library;
