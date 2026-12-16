@@ -256,6 +256,32 @@ test("a moved filter keeps its pixels beside new filters until removal, failure 
   backend.destroy();
 });
 
+test("a snapshot cannot use a filtered layer kept by another view under the same id", () => {
+  const f = frame();
+  const { backend, keeps, scene } = f;
+  const first = keeps.add();
+  const layer = scene.layerBegin(0, first.id);
+  scene.layerRect(layer, 0, 0, 1, 1);
+  fill(f, rectangle(0, 0, 1, 1, 0xff0000ff));
+  f.filters.add(BLUR, [0, 0, 1, 1]);
+  scene.layerEnd(NORMAL, -1, f.filters.close());
+  execute(f, drawTarget(1, 1));
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(RED));
+  assert.ok(keeps.alive(first));
+
+  // Change only the registry of kept outputs, leaving the textures alone.
+  f.keeps = new Keeps();
+  const next = f.keeps.add();
+  assert.equal(next.id, first.id);
+  scene.reset();
+  scene.keptLayer(next.id, NORMAL, -1, 0, 0, 1, 1);
+  assert.deepEqual(draw(f, 1, 1), [0]);
+  assert.equal(backend.unsupported, 1);
+  assert.equal(keeps.alive(first), false);
+  assert.ok(f.keeps.alive(next));
+  backend.destroy();
+});
+
 /** Draw the current scene into a plane and start the scene that will show it. */
 function planeContent(f: Frame, keep: number, width = 2, height = 1, n = 4) {
   const { backend, scene, commands, rows, geometries, textures, filters, keeps } = f;
@@ -939,12 +965,12 @@ test("the output of a filter is let go even on refusal or exception", () => {
       assert.equal(f.backend.refused, result === "refusal" ? 1 : 0);
       assert.equal(f.backend.textureBytes, 0);
       const backend = f.backend as unknown as {
-        heldOutputs: unknown[];
-        layerOutputs: Map<number, unknown>;
+        outputs: { held: unknown[]; layers: Map<number, unknown>; filterAt: Map<number, number> };
         kernel: { named: Map<number, unknown>; textures: unknown[] };
       };
-      assert.equal(backend.heldOutputs.length, 0);
-      assert.equal(backend.layerOutputs.size, 0);
+      assert.equal(backend.outputs.held.length, 0);
+      assert.equal(backend.outputs.layers.size, 0);
+      assert.equal(backend.outputs.filterAt.size, 0);
       assert.equal(backend.kernel.named.size, 0);
       assert.ok(backend.kernel.textures.every((texture) => !texture));
       f.backend.destroy();
@@ -955,9 +981,8 @@ test("the output of a filter is let go even on refusal or exception", () => {
 test("filter inputs are reused without lending a kept texture's pixels to the next layer", () => {
   const f = frame();
   const { backend, scene, keeps } = f;
-  const state = backend as unknown as {
-    filterInput: Uint32Array | null;
-    kept: Map<number, { pixels: Uint8Array }>;
+  const { outputs } = backend as unknown as {
+    outputs: { filterInput: Uint32Array | null; kept: Map<number, { pixels: Uint8Array }> };
   };
   const layer = (w: number, colour: number, keep = -1) => {
     const at = scene.layerBegin(0, keep);
@@ -976,13 +1001,13 @@ test("filter inputs are reused without lending a kept texture's pixels to the ne
   const target = drawTarget(2, 1);
   layer(2, WHITE);
   execute(f, target);
-  const input = state.filterInput;
+  const input = outputs.filterInput;
   assert.ok(input);
   assert.deepEqual(backend.takeFrame(), Uint32Array.of(WHITE, WHITE));
   scene.reset();
   layer(2, WHITE);
   execute(f, target);
-  assert.equal(state.filterInput, input);
+  assert.equal(outputs.filterInput, input);
   assert.deepEqual(backend.takeFrame(), Uint32Array.of(WHITE, WHITE));
 
   for (const w of [1, 2]) {
@@ -991,10 +1016,10 @@ test("filter inputs are reused without lending a kept texture's pixels to the ne
     layer(w, 0xff0000ff, red.id);
     execute(f, target);
     assert.deepEqual(backend.takeFrame(), Uint32Array.of(RED, w === 2 ? RED : 0));
-    const pixels = state.kept.get(red.id)?.pixels;
+    const pixels = outputs.kept.get(red.id)?.pixels;
     assert.ok(pixels);
     assert.equal(pixels.buffer.byteLength, w * 4);
-    assert.notEqual(pixels.buffer, state.filterInput?.buffer);
+    assert.notEqual(pixels.buffer, outputs.filterInput?.buffer);
 
     scene.reset();
     layer(2, 0xffff0000);
@@ -1004,13 +1029,13 @@ test("filter inputs are reused without lending a kept texture's pixels to the ne
   }
 
   backend.release();
-  assert.equal(state.filterInput, null);
+  assert.equal(outputs.filterInput, null);
   backend.destroy();
 });
 
 test("oversized filter inputs leave small scratch storage alone", () => {
   const f = frame();
-  const state = f.backend as unknown as { filterInput: Uint32Array | null };
+  const { outputs } = f.backend as unknown as { outputs: { filterInput: Uint32Array | null } };
   const layer = (side: number) => {
     f.scene.reset();
     const at = f.scene.layerBegin(0);
@@ -1023,14 +1048,14 @@ test("oversized filter inputs leave small scratch storage alone", () => {
   };
 
   layer(8);
-  const input = state.filterInput;
+  const input = outputs.filterInput;
   assert.ok(input);
   layer(4);
-  assert.equal(state.filterInput, input);
+  assert.equal(outputs.filterInput, input);
   layer(513);
-  assert.equal(state.filterInput, input);
+  assert.equal(outputs.filterInput, input);
   f.backend.destroy();
-  assert.equal(state.filterInput, null);
+  assert.equal(outputs.filterInput, null);
 });
 
 test("the filter instance can still be released as idle after losing the raster instance", () => {
@@ -1041,8 +1066,11 @@ test("the filter instance can still be released as idle after losing the raster 
   f.filters.add(BLUR, [2, 2, 1, 1]);
   f.scene.layerEnd(NORMAL, -1, f.filters.close());
   assert.equal(draw(f, 6, 6)[21], WHITE);
-  const state = f.backend as unknown as { kernel: RasterKernel; bitmaps: BitmapKernel };
-  const filter = state.bitmaps;
+  const state = f.backend as unknown as {
+    kernel: RasterKernel;
+    outputs: { bitmaps: BitmapKernel };
+  };
+  const filter = state.outputs.bitmaps;
   // The raster instance can be lost separately on a failed allocation.
   state.kernel.release();
   assert.ok(filter.capacity > 0);
