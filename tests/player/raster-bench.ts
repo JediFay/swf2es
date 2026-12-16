@@ -45,6 +45,8 @@ const names = [
   "intoInset",
   "intoStrip",
   "intoLarge",
+  "intoOpaque",
+  "intoSparse",
   "small",
   "small2",
 ];
@@ -272,9 +274,16 @@ async function measure(dir: string | null): Promise<Result[]> {
           const cpu = cpuDrawer();
           const o = new ShapeObject(null);
           const ink = o.drawing = new Drawing();
-          ink.beginFill({ type: "solid", color: over ? 0x80208090 : 0xff602099 });
+          const opaque = name === "intoOpaque" || name === "intoSparse";
+          ink.beginFill({ type: "solid", color: over && !opaque ? 0x80208090 : 0xff602099 });
           const side = name === "clear" ? 32 : size;
-          ink.drawRect(0, 0, side, side);
+          if (name === "intoSparse") {
+            // Opaque corners keep the full bounds with long clear stretches in between.
+            ink.drawRect(0, 0, 128, 128);
+            ink.drawRect(size - 128, size - 128, 128, 128);
+          } else {
+            ink.drawRect(0, 0, side, side);
+          }
           ink.endFill();
           o.invalidate(CONTENT);
           if (name === "filtered" || name === "filtered4" || name === "map") {
