@@ -2420,6 +2420,34 @@ fn clearLayer(samples: []u32, counts: []u8, width: usize, top: i32, bottom: i32,
     }
 }
 
+inline fn heldPixel(texels: []const u8, at: usize) u32 {
+    return (@as(u32, texels[at + 3]) << 24) | (@as(u32, texels[at]) << 16) | (@as(u32, texels[at + 1]) << 8) | texels[at + 2];
+}
+
+/// One clipped row of a filtered layer. The texture begins at the
+/// layer's corner, even when the target cuts through a block.
+inline fn heldRow(row: []u32, texels: []const u8, left: usize, block: usize) void {
+    var x: usize = 0;
+    if (block == 1) {
+        // RGBA bytes to the band's ARGB words, four at a time.
+        const order = [_]i32{ 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15 };
+        while (x + 4 <= row.len) : (x += 4) {
+            const v: @Vector(16, u8) = texels[(left + x) * 4 ..][0..16].*;
+            const pixels: U4 = @bitCast(@shuffle(u8, v, undefined, order));
+            row[x..][0..4].* = pixels;
+        }
+        while (x < row.len) : (x += 1) row[x] = heldPixel(texels, (left + x) * 4);
+        return;
+    }
+
+    var col = left / block;
+    while (x < row.len) : (col += 1) {
+        const end = @min(row.len, (col + 1) * block - left);
+        @memset(row[x..end], heldPixel(texels, col * 4));
+        x = end;
+    }
+}
+
 /// A layer begun holding `held`: its samples within `on`, of the target, and the band, its
 /// texels', each texel's from the layer's corner at `rect` a block of them, and their counts of
 /// masks none.
@@ -2427,15 +2455,21 @@ fn fillLayer(samples: []u32, counts: []u8, width: usize, top: i32, bottom: i32, 
     const rows = bandRows(on, top, bottom);
     const x0: usize = @intCast(on.x);
     const x1: usize = @intCast(on.x + on.width);
-    const texels = held.texture.texels;
-    const tw: usize = held.texture.width;
+    if (x0 >= x1) return;
+
+    const left: usize = @intCast(on.x - rect.x);
+    const stride = @as(usize, held.texture.width) * 4;
     var y = rows[0];
     while (y < rows[1]) : (y += 1) {
         const at = @as(usize, @intCast(y - top)) * width;
-        const line = @as(usize, @intCast(y - rect.y)) / held.block * tw;
-        for (samples[at + x0 .. at + x1], x0..) |*sample, x| {
-            const t = (line + @as(usize, @intCast(@as(i32, @intCast(x)) - rect.x)) / held.block) * 4;
-            sample.* = (@as(u32, texels[t + 3]) << 24) | (@as(u32, texels[t]) << 16) | (@as(u32, texels[t + 1]) << 8) | texels[t + 2];
+        const row = samples[at + x0 .. at + x1];
+        const local: usize = @intCast(y - rect.y);
+        // No earlier row belongs to this layer at the top of a band.
+        if (y > rows[0] and local % held.block != 0) {
+            @memcpy(row, samples[at - width + x0 .. at - width + x1]);
+        } else {
+            const start = local / held.block * stride;
+            heldRow(row, held.texture.texels[start..], left, held.block);
         }
 
         if (counts.len != 0) @memset(counts[at + x0 .. at + x1], 0);
@@ -2490,6 +2524,11 @@ fn compositeLayer(lower: []u32, counts: []const u8, upper: []const u32, width: u
     // GL's blending of nothing onto a pixel gives it back, but an alpha mask's, which clears it.
     const keeps = blend.gl != .off and blend.gl != .alpha_mask;
     const layer_transform = blend.transform();
+    // Adjacent samples often hold the same pair of pixels. The blend
+    // and colour transform stay fixed for this composite alone.
+    var previous: u64 = 0;
+    var have_previous = false;
+    var result: u32 = undefined;
     const r: i32 = rect.x + rect.width;
     var y = rows[0];
     while (y < rows[1]) : (y += 1) {
@@ -2508,10 +2547,17 @@ fn compositeLayer(lower: []u32, counts: []const u8, upper: []const u32, width: u
                 const f = upper[at + i];
                 if (f == 0 and keeps) continue;
 
-                var front = fetch(f);
-                // A pixel of no alpha is none, whatever else it holds (compositeFragment).
-                if (front[3] == 0.0) front = @splat(0.0);
-                lower[at + i] = Blending.apply(blend, layer_transform, front, lower[at + i]);
+                const d = lower[at + i];
+                const key = (@as(u64, f) << 32) | d;
+                if (!have_previous or key != previous) {
+                    var front = fetch(f);
+                    // A pixel of no alpha is none, whatever else it holds (compositeFragment).
+                    if (front[3] == 0.0) front = @splat(0.0);
+                    result = Blending.apply(blend, layer_transform, front, d);
+                    previous = key;
+                    have_previous = true;
+                }
+                lower[at + i] = result;
             }
 
             if (depth == 0) break;
@@ -4949,6 +4995,61 @@ test "a layer begun with a texture holds a texel a block, in bands of any height
                     try testing.expectEqual(want, out[y * 4 + x]);
                 }
             }
+        }
+    }
+}
+
+test "held rows start inside clipped blocks and never borrow from outside the band" {
+    const stride = 11;
+    const h = 5;
+    var texels: [stride * h * 4]u8 = undefined;
+    for (&texels, 0..) |*v, i| v.* = @intCast(i + 1);
+    const texture: Texture = .{ .width = stride, .height = h, .texels = &texels };
+    const width = 12;
+    const whole: Rect = .{ .width = width, .height = 8 };
+    for ([_]usize{ 1, 2, 4 }) |n| {
+        const block: i32 = @intCast(n);
+        const rect: Rect = .{ .x = -1, .y = -1, .width = stride * block, .height = h * block };
+        const on = rect.cut(whole);
+        const held: Held = .{ .texture = texture, .block = n };
+        for (0..8) |top| {
+            var samples: [width * 3]u32 = @splat(0xffffffff);
+            var counts: [samples.len]u8 = @splat(7);
+            fillLayer(&samples, &counts, width, @intCast(top), @intCast(top + 3), on, rect, held);
+            for (samples, counts, 0..) |pixel, depth, i| {
+                const x = i % width;
+                const y = top + i / width;
+                if (x >= on.width or y >= on.height) {
+                    try testing.expectEqual(@as(u32, 0xffffffff), pixel);
+                    try testing.expectEqual(7, depth);
+                    continue;
+                }
+
+                const k: u32 = @intCast(((y + 1) / n * stride + (x + 1) / n) * 4);
+                const expected = ((k + 4) << 24) | ((k + 1) << 16) | ((k + 2) << 8) | (k + 3);
+                try testing.expectEqual(expected, pixel);
+                try testing.expectEqual(0, depth);
+            }
+        }
+    }
+}
+
+test "layer composites reuse only equal pairs within the same blend and transform" {
+    const p = 0x80302010;
+    const d = 0xff404040;
+    const upper = [_]u32{ 0, p, p, p, p, 0x00ffffff, p, p, p, 0 };
+    const below = [_]u32{ 0, d, d, 0, 0, d, 0, 0, 0, d };
+    const counts = [_]u8{ 1, 1, 1, 1, 1, 1, 1, 0, 1, 1 };
+    const rect: Rect = .{ .width = 5, .height = 2 };
+    var halved = identity;
+    halved[11] = 0.5;
+    for ([_]Blend{ .{}, .{ .row = &halved }, .{ .gl = .alpha_mask }, .{ .gl = .off, .mode = DIFFERENCE } }) |blend| {
+        var lower = below;
+        compositeLayer(&lower, &counts, &upper, 5, 0, 2, rect, &blend, 1);
+        for (lower, upper, below, counts) |pixel, f, b, count| {
+            const front: F4 = if (f >> 24 == 0) @splat(0.0) else fetch(f);
+            const want = if (count == 0) b else Blending.apply(&blend, blend.transform(), front, b);
+            try testing.expectEqual(want, pixel);
         }
     }
 }
