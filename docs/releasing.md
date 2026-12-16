@@ -44,6 +44,14 @@ commit the package was built. The job runs in the `npm` environment, so
 required reviewers set on that environment (Settings › Environments) hold
 each release until someone approves it.
 
+## Deploy the site between releases
+
+A merge to `main` starts the [Pages workflow](../.github/workflows/pages.yml),
+which builds the site from that commit and deploys it to swf2es.dev.
+For a site-only update, sync the approved changes to `main` at the
+existing package version. Publishing to npm requires a separate
+`v<version>` tag push.
+
 ## The first release, by hand
 
 npm only lets a package trust a workflow once the package exists, so 0.1.0
