@@ -425,7 +425,7 @@ export class Player {
    * A count that moves whenever what the player shows may have changed: a
    * frame played, a key, a pointer event that changes a button, focus or a
    * selection, a script's updateAfterEvent, a call from the page into
-   * one of the SWF's ExternalInterface callbacks, or the player activated
+   * the SWF through scripting or ExternalInterface, or the player activated
    * or deactivated. A plain pointer move does not: what its listeners
    * change shows at the next frame, as Flash and Ruffle draw it, so a fast
    * mouse does not draw faster than the SWF. Loads and socket data arrive
@@ -619,6 +619,12 @@ export class Player {
         timers?.frameAt((n - 1 - i) * frame, rest);
         ran = true;
         this.tick(!deferRender);
+        // A host listener can unload the movie in the middle of a batch.
+        if (this.stopped) {
+          n = i + 1;
+          return n;
+        }
+
         // The frame spun to wait: the next waits for the real clock.
         if (i + 1 < n && clock && clock.ahead() > early) {
           n = i + 1;

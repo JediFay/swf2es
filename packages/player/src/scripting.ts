@@ -220,7 +220,9 @@ export class Scripting {
   readonly workers: Workers;
   readonly screenCapabilities: Readonly<ScreenCapabilities>;
   readonly externalInterface: ExternalInterfaceHost | null;
-  /** How many calls the page has made into the SWF's ExternalInterface callbacks, which run outside a frame. */
+  /** A host listener for each movie tick, including ticks batched into one draw. */
+  afterFrame: (() => void) | null = null;
+  /** Calls and edits from the page that can change what shows between frames. */
   hostCalls = 0;
   /** Calls to an event's updateAfterEvent, and Stage.color set: a redraw asked for before the next frame. */
   updates = 0;
@@ -791,6 +793,7 @@ export class Scripting {
    */
   destroy(): void {
     this.onStageLayout = null;
+    this.afterFrame = null;
     this.contentsScaleListeners.clear();
     this.fileLifetime.abort();
     if (this.destroyed) {
@@ -2067,7 +2070,13 @@ export class Scripting {
     this.loads.releaseUnloadedAvm1();
     // What is under a mouse that stands still, as the frame left the list.
     this.pointer?.frameEnded();
-    if (render) {
+
+    // A host edit belongs to this draw, including when a batch defers RENDER.
+    if (entered) {
+      this.afterFrame?.();
+    }
+
+    if (render && !this.destroyed) {
       this.render();
     }
   }

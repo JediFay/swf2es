@@ -23,7 +23,8 @@ project. To update a page that already embeds Flash, use
 
 [Player options](#the-element-and-its-options) control playback and how
 the SWF interacts with your page. The integration guides cover
-[JavaScript communication](#externalinterface), [sockets and files](#sockets-and-files),
+[controlling clips from JavaScript](#scripting-a-movie),
+[ExternalInterface](#externalinterface), [sockets and files](#sockets-and-files),
 [workers](#workers), and [Content-Security-Policy](#webassembly-and-csp).
 
 ### Use the developer tools
@@ -287,7 +288,8 @@ See the [full interface](#configuration-reference) and
 | `bgcolor` | Override the stage's background colour. |
 | `wmode` | `transparent` lets the page show through the stage. |
 | `flashvars` | URL-encoded name/value pairs passed to the SWF. |
-| `allowscriptaccess` | `sameDomain`, `always` or `never` for JavaScript communication. |
+| `allowscriptaccess` | `sameDomain`, `always` or `never` for calls from the SWF to the page. |
+| `preloadas3` | `true` prepares [scripting](#scripting-a-movie) for an AS3 timeline with no code of its own. |
 | `allownetworking` | `all`, `internal` or `none` for networking and page access. |
 | `base`, `relativeurls` | Where the SWF's relative asset URLs resolve. |
 | `cache` | `false` disables the module cache for this element. |
@@ -764,6 +766,70 @@ Flash:
   SWFs, but less well than the browser does what they stand in for;
 - a script that checks whether `navigator` was tampered with can tell
   the plug-in is not the browser's own, and may take the page for a bot's.
+
+## Scripting a movie
+
+Use `scripting(element)` to control named display objects in an ActionScript 3
+movie from JavaScript. The SWF needs no callbacks. The page can leave
+`allowscriptaccess="never"` in place. That setting controls the SWF's access
+to the page through [ExternalInterface](#externalinterface) and fscommand.
+
+### Move a named clip
+
+This example expects a MovieClip named `hero` on the main timeline and a
+frame labelled `walk` inside it.
+
+```js
+import { scripting } from "@swf2es/web";
+
+const element = document.querySelector("swf2es-player");
+await element.ready;
+const movie = scripting(element);
+const hero = movie.root.hero;
+if (hero) {
+  hero.gotoAndPlay("walk");
+  hero.x = 200;
+
+  const off = movie.onFrame(() => {
+    hero.x += 2;
+    if (hero.x >= 400) {
+      off();
+      hero.stop();
+    }
+  });
+}
+```
+
+For an AS3 animation with no code, the player can skip loading the
+ActionScript runtime. Set `preloadas3="true"` before loading to make its
+clips available too.
+
+```html
+<swf2es-player src="animation.swf" preloadas3="true"></swf2es-player>
+```
+
+### Find children and control playback
+
+- `movie.root.hero` looks up a direct child by instance name each time.
+  A missing child gives `undefined`. Use `getChildByName("x")` for a name
+  that conflicts with a property or method. It returns `null` for a miss.
+- Read or set `x` and `y` in the parent's coordinates. On a MovieClip,
+  read `currentFrame` and `totalFrames`, call `play()` or `stop()`, or pass
+  a frame number (starting at 1) or label to `gotoAndPlay` or `gotoAndStop`.
+- A saved reference follows the same object. Look up its name again if
+  the timeline replaces it.
+
+### Follow movie frames
+
+`movie.onFrame(fn)` calls `fn` once per movie tick after frame scripts
+and before drawing. Several ticks can share a draw. Extra frames from
+[Smooth Animation](#smooth-animation-experimental) add no calls.
+Call the returned function to unsubscribe.
+
+Loading another SWF or calling `destroy()` removes the listeners and
+invalidates the old references. Call `scripting(element)` again after the
+next load. It throws before the movie is ready or without an AS3 runtime.
+ActionScript 1 and 2 movies are currently unsupported by this API.
 
 ## ExternalInterface
 

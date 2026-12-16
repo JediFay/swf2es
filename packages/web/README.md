@@ -27,6 +27,11 @@ npm install @swf2es/web
 </script>
 ```
 
+After `await movie.ready`, use [`scripting(movie)`](https://swf2es.dev/docs/scripting-a-movie/)
+to move named clips and control their timelines in an ActionScript 3 SWF.
+For an AS3 animation with no code, add `preloadas3="true"` to the element
+before loading. The SWF needs no access to the page.
+
 Or turn a page's Flash `<object>` and `<embed>` tags into players:
 
 ```js
