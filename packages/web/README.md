@@ -31,6 +31,8 @@ After `await movie.ready`, use [`scripting(movie)`](https://swf2es.dev/docs/scri
 to control named clips, construct classes and call public ActionScript 3
 methods. For example, `const clip = scripting(movie).create("flash.display.Sprite")`
 creates a Sprite you can add with `scripting(movie).root.addChild(clip)`.
+Use `scripting(movie).getDefinitionNames()` to list the movie's definitions
+and `scripting(movie).describe(clip)` to inspect its public properties and methods.
 For an AS3 animation with no code, add `preloadas3="true"` to the element
 before loading. The SWF needs no access to the page.
 

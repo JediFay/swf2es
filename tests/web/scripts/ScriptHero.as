@@ -31,6 +31,16 @@ package demo
 			score = value / 2;
 		}
 
+		public function get unread():String
+		{
+			throw new Error("inspection ran a getter");
+		}
+
+		public function set targets(value:Vector.<ScriptHero>):void
+		{
+			throw new Error("inspection ran a setter");
+		}
+
 		public function move(dx:Number, dy:Number = 0):ScriptHero
 		{
 			x += dx;
@@ -57,6 +67,16 @@ package demo
 		{
 			throw new Error("script failed");
 		}
+	}
+}
+
+package demo
+{
+	import flash.events.IEventDispatcher;
+
+	public interface ScriptEvents extends IEventDispatcher
+	{
+		function reset():void;
 	}
 }
 

@@ -25,8 +25,15 @@ export type MovieObject = {
   gotoAndStop(frame: number | string): void;
 };
 
+/** A detached snapshot of a movie object's public declarations. */
+export type MovieType = ReturnType<Scripting["rt"]["describeType"]>;
+
 export interface ScriptedMovie {
   readonly root: MovieObject;
+  /** The main application domain's own definition names, without initializing them. */
+  getDefinitionNames(): string[];
+  /** Inspect a handle from this movie without running its getters. */
+  describe(value: object): MovieType;
   /** Construct a class from the main movie's application domain. */
   create<T = MovieObject>(name: string, ...args: unknown[]): T;
   /** Read and call the public static members of a class. */
@@ -350,6 +357,13 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
 
   return Object.freeze({
     root: wrap(root.object) as MovieObject,
+    getDefinitionNames() {
+      const { s } = active();
+      return s.rt.definitionNames(s.mainDomain);
+    },
+    describe(value: object) {
+      return active().s.rt.describeType(target(value));
+    },
     getClass<T extends object>(name: string): T {
       return wrap(lookup(name)) as T;
     },

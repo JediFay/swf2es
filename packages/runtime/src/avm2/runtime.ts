@@ -68,6 +68,7 @@ import {
 } from "./errors.js";
 import { FloatValue, floatValue } from "./float.js";
 import { type ClassHook, hookedBinding, type NativesProvider, type PropertyHook } from "./hooks.js";
+import { inspectType, type TypeDescription } from "./inspect.js";
 import {
   type CountedMethod,
   installMethod,
@@ -3029,6 +3030,11 @@ export class Runtime {
    */
   definitionNames(domain: Domain): string[] {
     return definitionNames(domain);
+  }
+
+  /** The public declarations visible to user code, without reading any values. */
+  describeType(o: AsObject): TypeDescription {
+    return inspectType(this.traitsOf(o), this.apiVersion, o.$it);
   }
 
   /** See definitionNamed in definitions.ts. */
