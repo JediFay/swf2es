@@ -435,7 +435,11 @@ export class Playback {
     // A frame played that changed nothing drawn is left as it shows: no frame for the browser to
     // composite, as Flash repaints nothing of a still stage. What the host changed draws anew.
     if (forced || !this.view.unchanged(this.player.stage)) {
-      return this.view.render(this.player.stage, positions);
+      if (positions) {
+        return this.view.renderPositions(this.player.stage, positions);
+      }
+
+      this.view.render(this.player.stage);
     }
 
     return false;
