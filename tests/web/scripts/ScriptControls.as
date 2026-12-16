@@ -19,6 +19,12 @@ package
 			super.stop();
 		}
 
+		override public function get totalFrames():int
+		{
+			stage.removeChild(this);
+			return super.totalFrames;
+		}
+
 		override public function get x():Number
 		{
 			y = 8;

@@ -91,6 +91,9 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     check(original.x === 0, "x override");
     step(4);
     check(original.y === 8 && draws === 3, "getter override between ticks");
+    check(original.totalFrames === 1, "frame getter");
+    step(6);
+    check(p.player.stage.children.length === 0 && draws === 4, "stage edit between ticks");
     p.frameListener = null;
     await p.load(bytes);
     check(!p.player.scripting, "timeline-only default should skip AS3");

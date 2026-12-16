@@ -120,7 +120,7 @@ export function movieControls(
     } finally {
       // An overridden getter can move an object. Polling a native getter
       // on a settled stage should not request a draw.
-      if (b.s.stage?.descendantsDirty) {
+      if (b.s.stage?.dirty || b.s.stage?.descendantsDirty) {
         b.s.hostCalls++;
       }
     }
