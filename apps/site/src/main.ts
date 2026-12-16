@@ -11,6 +11,7 @@ import {
   openAirApp,
   type Swf2esPlayerElement,
 } from "@swf2es/web";
+import { HANDOFF_QUERY, takeFile } from "./handoff.js";
 import { isolate } from "./isolation.js";
 import { bindFullscreen } from "./presentation.js";
 import { reportUrl, type SwfFacts } from "./report.js";
@@ -735,8 +736,23 @@ void listDemos();
 hideLoading();
 empty.hidden = false;
 showStatus("");
-const asked = new URLSearchParams(location.search).get("swf");
-if (asked) {
+const query = new URLSearchParams(location.search);
+const asked = query.get("swf");
+// A file the home page took, by its drop zone or its picker: its own choice, so it plays at once.
+if (`open=${query.get("open")}` === HANDOFF_QUERY) {
+  history.replaceState(null, "", location.pathname + location.hash);
+  void takeFile()
+    .then((file) => {
+      if (file) {
+        return playFile(file);
+      }
+
+      showStatus("The file you chose on the home page is gone: open it again here.", true);
+    })
+    .catch((error: unknown) => {
+      showStatus(`Could not open the file you chose: ${String(error)}`, true);
+    });
+} else if (asked) {
   const demo = /^demos\/[\w-]+\.swf$/.test(asked);
   if (!demo) {
     urlInput.value = asked;

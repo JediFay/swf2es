@@ -1,145 +1,174 @@
 ---
-// The page's close, across the window: a last word and the ways on, in white on the hero's
-// blue and its ribbons, with the install command in a chip that copies it.
+// The page's close: a last word and the ways on, beside a place to drop a SWF or choose one,
+// which the player page then plays (src/handoff.ts). Nothing is uploaded: the file goes from
+// this page to the player's through the browser's own storage.
 import { base, guide } from "../../site.ts";
-import Ribbons from "./Ribbons.astro";
-
-const command = "npm install @swf2es/web";
 ---
 
-<section id="start" class="closing">
-  <Ribbons />
-  <div class="copy">
-    <h2>Play your first SWF</h2>
-    <p>Open or drop one on the player. It stays in your browser.</p>
-    <div class="actions">
-      <a class="button" href={`${base}play/`}>Open the player</a>
-      <a class="button quiet" href={guide}>Read the guide</a>
+<section id="start" class="home-section">
+  <div class="layout">
+    <div class="words">
+      <h2>Play your first SWF.</h2>
+      <p class="lead">Open or drop one on the player. It stays in your browser.</p>
+      <div class="actions">
+        <a class="button" href={`${base}play/`}>
+          Open the player
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"></path>
+          </svg>
+        </a>
+        <a class="button quiet" href={guide}>Read the guide</a>
+      </div>
     </div>
-    <div class="install">
-      <code><span aria-hidden="true">$ </span>{command}</code>
-      <button type="button" aria-label="Copy the command" data-command={command}>
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          <rect x="5" y="5" width="9" height="9" rx="2" fill="none" stroke="currentColor"></rect>
-          <path
-            d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"
-            fill="none"
-            stroke="currentColor"></path>
-        </svg>
-      </button>
-      <span class="sr-only" role="status" aria-live="polite"></span>
-    </div>
+
+    <label class="drop" data-play={`${base}play/`}>
+      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+        <path d="M12 15V3M7 8l5-5 5 5M4 15v5h16v-5"></path>
+      </svg>
+      <span class="what">Drop a .swf here</span>
+      <span class="how">or click to choose a file · nothing is uploaded</span>
+      <span class="status" aria-live="polite"></span>
+      <input type="file" accept=".swf,.air,.zip,application/x-shockwave-flash" />
+    </label>
   </div>
 </section>
 
 <script>
-  for (const button of document.querySelectorAll<HTMLButtonElement>(".install button")) {
-    button.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(button.dataset.command ?? "");
-      } catch {
-        // Refused, as without a secure context: the command is there to select.
-        return;
-      }
+  import { HANDOFF_QUERY, keepFile } from "../../../src/handoff.ts";
 
-      // Said by the polite live region beside it, which a changed label is not.
-      const status = button.parentElement?.querySelector("[role=status]");
-      button.classList.add("copied");
-      if (status) {
-        status.textContent = "Copied";
-      }
-      setTimeout(() => {
-        button.classList.remove("copied");
-        if (status) {
-          status.textContent = "";
-        }
-      }, 1500);
-    });
-  }
+  const zone = document.querySelector<HTMLLabelElement>("#start .drop");
+  const input = zone?.querySelector("input");
+  const status = zone?.querySelector(".status");
+
+  const open = async (file: File): Promise<void> => {
+    if (!zone || !status) {
+      return;
+    }
+
+    status.textContent = `Opening ${file.name}…`;
+    try {
+      await keepFile(file);
+      location.assign(`${zone.dataset.play}?${HANDOFF_QUERY}`);
+    } catch {
+      status.textContent = "This browser kept no file: open it on the player instead.";
+    }
+  };
+
+  input?.addEventListener("change", () => {
+    const file = input.files?.[0];
+    if (file) {
+      void open(file);
+    }
+  });
+
+  zone?.addEventListener("dragover", (e) => {
+    if (e.dataTransfer?.types.includes("Files")) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      zone.classList.add("over");
+    }
+  });
+  zone?.addEventListener("dragleave", () => zone.classList.remove("over"));
+  zone?.addEventListener("drop", (e) => {
+    zone.classList.remove("over");
+    const file = e.dataTransfer?.files[0];
+    if (file) {
+      e.preventDefault();
+      void open(file);
+    }
+  });
 </script>
 
 <style>
-  .closing {
-    position: relative;
+  .layout {
     display: flex;
-    justify-content: center;
-    overflow: hidden;
-    padding: clamp(5rem, 10vw, 8rem) 1rem;
-    background: var(--swf2es-ink);
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3rem 4.5rem;
+    padding-top: 4.5rem;
+    border-top: 1px solid var(--swf2es-line);
   }
 
-  .copy {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
+  .words {
+    flex: 1 1 26rem;
   }
 
   h2 {
-    color: #fff;
-    font-size: clamp(2rem, 4.5vw, 3.25rem);
+    font-size: clamp(2.5rem, 5vw, 3.75rem);
     font-weight: 600;
     letter-spacing: -0.04em;
-    line-height: 1.05;
+    line-height: 1;
   }
 
-  p {
-    margin-top: 1rem;
-    color: rgb(255 255 255 / 0.88);
-    font-size: 1.0625rem;
+  .lead {
+    max-width: 26rem;
+    margin-top: 1.25rem;
   }
 
   .actions {
     display: flex;
     flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.625rem;
-    margin: 2rem 0 1.5rem;
+    gap: 0.75rem;
+    margin-top: 2rem;
   }
 
-  .install {
-    display: inline-flex;
-    max-width: 100%;
-    height: 2.375rem;
+  .drop {
+    position: relative;
+    display: flex;
+    min-height: 16.25rem;
+    flex: 1 1 26rem;
+    flex-direction: column;
     align-items: center;
-    gap: 0.25rem;
-    padding: 0 0.25rem 0 1rem;
-    border: 1px solid rgb(255 255 255 / 0.35);
-    border-radius: 6px;
-    /* The command stays legible over a ribbon. */
-    background: var(--swf2es-ink);
-  }
-
-  code {
-    overflow-x: auto;
-    color: #fff;
-    font-size: 0.8125rem;
-    white-space: nowrap;
-  }
-
-  code span {
-    color: rgb(255 255 255 / 0.75);
-  }
-
-  button {
-    display: grid;
-    flex-shrink: 0;
-    place-items: center;
-    width: 1.875rem;
-    height: 1.875rem;
-    border: 1px solid transparent;
-    border-radius: 0.375rem;
-    background: none;
-    color: rgb(255 255 255 / 0.85);
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 1.5rem;
+    border: 1.5px dashed var(--swf2es-line);
+    border-radius: 1rem;
+    text-align: center;
     cursor: pointer;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease;
   }
 
-  button:hover,
-  button.copied {
-    border-color: rgb(255 255 255 / 0.5);
-    color: #fff;
+  .drop:hover,
+  .drop.over {
+    border-color: var(--swf2es-brand);
+    background: var(--swf2es-tint);
+  }
+
+  .drop svg {
+    fill: none;
+    stroke: var(--swf2es-brand);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+  }
+
+  .what {
+    color: var(--swf2es-text);
+    font-size: 1.125rem;
+    font-weight: 600;
+  }
+
+  .how {
+    font-size: 0.875rem;
+  }
+
+  .status:empty {
+    display: none;
+  }
+
+  /* Out of sight, still reached by Tab and by the label's click. */
+  input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .drop {
+      transition: none;
+    }
   }
 </style>

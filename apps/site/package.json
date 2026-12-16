@@ -6,7 +6,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "build": "node build.ts"
+    "build": "node build.ts",
+    "dev": "node build.ts --dev"
   },
   "dependencies": {
     "@swf2es/context3d": "workspace:*",

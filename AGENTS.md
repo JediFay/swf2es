@@ -242,6 +242,8 @@ pnpm --filter @swf2es/site build   # the site (apps/site: Astro + Starlight; hom
                               # play/, the guide from docs/guide.md at docs/, licences) into
                               # apps/site/dist/site/, as GitHub Pages serves it (after pnpm
                               # build; ASC in the oracle's image)
+pnpm dev                      # the same site from Astro's dev server, reloading as its pages
+                              # change (after pnpm build; PORT names another port than 4321)
 node tests/site/run.ts [--serve]   # the built site in Chrome under SITE_BASE (/ by default;
                               # SITE_BASE=/swf2es/ for a site under a path): the player's
                               # checks, and every page and link of the guide; or served to look
