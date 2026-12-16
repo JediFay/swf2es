@@ -455,8 +455,13 @@ exceed that limit. A texture of one colour takes only one texel.
 **Shading.** A triangle with three equal colours and no texture
 can often use a single transformed and premultiplied value for a span.
 Near rounding ties the kernel evaluates the colour plane per sample.
-Otherwise colour and texel are interpolated along the span. With a
-texture the straight colour is `t.rgb / t.a * vColor.rgb` and
+When interpolation cannot change any rounded channel, an opaque
+unmasked fill writes the spans directly. Each row still uses its
+clipped ends and the layer's horizontal offset. Masked fills check
+the stencil before writing each stretch.
+
+For varying colours and textures the kernel interpolates along the span.
+With a texture the straight colour is `t.rgb / t.a * vColor.rgb` and
 `t.a * vColor.a`, a clear texel staying clear; then
 `clamp(straight * mul + add, 0, 1)`, premultiplied, written as
 `round(c · 255)`, all in f32 as the shader works. Textures read nearest

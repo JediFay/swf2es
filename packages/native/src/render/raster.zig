@@ -1528,11 +1528,23 @@ inline fn nextRun(counts: []const u8, depth: u8, x: *i32, r: i32) ?[2]i32 {
     return .{ @intCast(a), @intCast(b) };
 }
 
+// Flat.constant accounts for the colour transform and interpolation
+// drift. Without a mask every span can overwrite its destination.
+noinline fn solidRows(band: *const Band, from: i32, to: i32, pixel: u32) void {
+    const first: usize = @intCast(from - band.top);
+    const end: usize = @intCast(to - band.top);
+    for (band.left[first..end], band.right[first..end], first..) |left, right, i| {
+        if (left >= right) continue;
+
+        const row = band.samples[i * band.width ..][0..band.width];
+        @memset(row[@intCast(left + band.x)..@intCast(right + band.x)], pixel);
+    }
+}
+
 /// The polygon's part within the band filled, source over what is there:
 /// all of it, or for a fill within masks the samples that hold their count
-/// (Stencil), a stretch of them at a time. One loop draws both, so that
-/// each kind of sample is shaded from one place alone, which the compiler
-/// then keeps in that loop.
+/// (Stencil), a stretch of them at a time. Except for solidRows, one
+/// loop draws both so the compiler keeps the shading in that loop.
 fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly, exact_only: bool) void {
     const from = @max(poly.y_min, band.top);
     const to = @min(poly.y_max, band.bottom);
@@ -1582,6 +1594,10 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
     }
 
     const flat: ?Flat = if (poly.flat and !exact_only) Flat.of(&transform, colors[0], poly.drift) else null;
+    if (flat) |f| {
+        if (f.constant and !masked) return solidRows(band, from, to, f.pixel);
+    }
+
     var exact: ?Exact = null;
     var y = from;
     while (y < to) : (y += 1) {
@@ -4691,6 +4707,34 @@ test "a layer is drawn within its rectangle, through its own view, and composite
     const right = rectangle(1.5, 0, 2, 4);
     try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&right, &white4, 0), popOf(.{ .gl = .over }, 0, 1) }, &out, band_samples);
     try testing.expectEqualSlices(u32, &.{ 0, 0, 0, 0, 0, o, 0, 0, 0, o, 0, 0, 0, 0, 0, 0 }, &out);
+}
+
+test "solid spans are clipped to an offset layer across bands and respect masks" {
+    const rect: Rect = .{ .x = -3, .y = 3, .width = 14, .height = 13 };
+    const row = layerRow(2, rect);
+    // The thin end leaves empty spans, the wide end extends past the layer.
+    const wedge = [_]f32{ 2.5, 1, -6, 9, 8, 8 };
+    const red: [3]u32 = @splat(0xff0000ff);
+    const mask = rectangle(2, 4, 4, 7);
+    const whole = rectangle(-8, -8, 10, 10);
+    const fills = [_]Fill{
+        pushOf(&row, rect),
+        .{ .positions = &wedge, .colors = &red, .indices = &.{ 0, 1, 2 }, .row = &identity },
+        maskOf(&mask, 0, .push),
+        fillOf(&whole, &white4, 1),
+        maskOf(&mask, 1, .pop),
+        popOf(.{ .gl = .over }, 0, 1),
+    };
+    var t = target(7, 9, 2);
+    var banded: [7 * 9]u32 = undefined;
+    var exact: [7 * 9]u32 = undefined;
+    try draw(testing.allocator, &t, &fills, &banded, 7 * 2 * 2 * 2);
+    t.flags = EXACT;
+    try draw(testing.allocator, &t, &fills, &exact, band_samples);
+    try testing.expectEqualSlices(u32, &exact, &banded);
+    try testing.expectEqual(white, banded[5 * 7 + 3]);
+    try testing.expectEqual(0xffff0000, banded[5 * 7 + 1]);
+    try testing.expectEqual(0, banded[5 * 7 + 6]);
 }
 
 test "a composite reads what is below as its blend mode does" {
