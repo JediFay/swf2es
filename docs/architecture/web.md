@@ -249,7 +249,9 @@ between are never seen; so a 60 fps SWF on a display or GPU that
 manages 30 a second shows "60.0 / 60 fps" and "30.0 fps" shown. Where
 the host lags further still, the player plays one frame a display frame
 and drops the time it cannot catch up, as Flash does, and "fps" falls
-below the rate. Choosing the item is the viewer's
+below the rate. With `configure({ interpolate: true })`, a second draw
+of a move between SWF frames counts toward "shown" only. A 24 fps movie
+can then show 48 fps while still playing 24. Choosing the item is the viewer's
 choice and is kept in localStorage for every element of the origin; each
 element applies it as its SWF starts, and the meter is off by default.
 `performancemeter="false"` on an element leaves the item out and ignores
@@ -301,7 +303,9 @@ sound); `drew`, whether it drew the stage; `draw`, the ms drawing took on
 the CPU, with the little work just before it (keeping the text input's
 focus, choosing samples again after a quality change), and 0 where it did
 not draw; and `shown`, false for the frames a timer plays while the page
-gets no animation frames, which draw nothing. Tell a drawn frame by
+gets no animation frames, which draw nothing. `extraFrame` is true on
+the second draw of a smoothed move between SWF frames, with `frames`
+equal to zero. Tell a drawn frame by
 `drew`, not by `draw`: a browser with a coarse clock (Safari's, or
 Firefox's on a page that is not cross-origin isolated) may time a short
 drawing as 0 ms. The same object comes each time, overwritten by the next

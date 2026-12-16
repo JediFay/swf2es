@@ -113,6 +113,13 @@ The components fit together as follows.
    measures. `RasterKernel` makes an instance of the module of its own, as
    every user of the module does, so it has its own memory and arena
    ceiling (section 7, decision 7).
+
+   In `raster.zig` the band loops walk the triangles, masks and layers.
+   For a wrong texel or gradient entry, start in `raster-sampler.zig`.
+   For a colour transform or composite, see `raster-blend.zig`.
+   `raster-resolve.zig` reduces samples to pixels, rounding at each
+   halving for a bitmap draw and once for a stage frame. The scalar
+   and SIMD paths share channel and rounding helpers in `raster-math.zig`.
 5. `@swf2es/player/cpu`, a subpath of its own, exports `cpuDrawer()`: a
    canvas-less `RenderView` over a `CpuBackend`. A node or Deno embedder
    sets `scripting.drawer` and `player.avm1.drawer` to it, as
@@ -141,8 +148,14 @@ a copy of the destination in the raster instance. `rasterDestination`
 reserves up to 4 MiB after setup, enough for a 1024 × 1024 draw.
 `rasterOver` calls the same `overRow` as `drawBitmap`, using Flash's
 `s + ((d * (256 − sa)) >> 8)` per channel. All sources, even the store
-itself, are taken before writing the result. A clear pixel leaves the
-destination alone. Only a completed draw with ink asks for writable
+itself, are taken before writing the result. The loop checks eight
+pixels at a time, then four. It skips clear groups, copies opaque groups
+and uses the SIMD blend from `copyPixels` for mixed groups. On a plain
+composite a clear source leaves every destination byte alone, including
+an alpha byte held by an opaque store. The transformed path applies the
+store's alpha rule to every covered pixel, even a clear one.
+
+Only a completed plain draw with ink asks for writable
 pixels, copies the rectangle back and calls `changed()` once. This
 keeps an untouched library bitmap shared and eligible for release. The limit keeps the extra buffer within
 a quarter of the size an idle instance retains.
@@ -153,6 +166,13 @@ drawer or a destination newer on the GPU takes the snapshot path too.
 So does a checked automatic draw, which compares the separate source to WebGL before
 composition. `drawObject` calls `drawn` whichever way the draw went, so
 `DisplayBitmaps` can follow CPU draws as it follows GPU ones.
+
+When `CpuDrawer.drawInto` needs a snapshot, for example to collect
+bands from workers, the drawer can reuse its storage. The same size
+limit bounds that buffer at 4 MiB. Only one draw can use it at a time,
+through the end of composition. The drawer drops it with the idle
+kernel or on destruction. A caller of `snapshot` or `render` still
+owns the returned pixels.
 
 In node the CPU backend owns the registries. `Geometries` keeps the
 arrays until the geometry expires, and the backend takes a texture's
@@ -364,7 +384,7 @@ comparison with Flash's references may, at an edge sample.
   `webgl/programs.ts`, the row's focus and least entry in `vRadial`) and
   rounds it to the nearest entry, as Flash does (`radialIndex`). The CPU
   ports `radialPlace` in f32, as the shader computes it (`Radial.place`
-  in `raster.zig`; a fill is the radial program's by `RASTER_RADIAL`, the
+  in `raster-sampler.zig`, selected by `RASTER_RADIAL`, the
   scene's `RADIAL_FILL`). Measured on SwiftShader (slice 2b), the port is
   not within a float's error of the shader but the shader's float for
   float, given three things:
@@ -435,6 +455,48 @@ buffer. On the caller alone its target size is 262,144 samples
 byte per sample. A band has whole pixel rows and whole blocks of the
 coarsest layer, so a single row of blocks can exceed that target.
 
+The edge walk writes both ends of each span without first clearing
+the band's scratch rows. A row in the polygon's range has vertices
+on both sides when vertices on the row count with those above it.
+A closed polygon crosses between those sets in both directions, even
+after clipping. Each crossing writes the left or right end according
+to its direction. The Zig tests mark both ends before each walk and
+check that every row in range got both writes.
+
+Each edge gives the first sample at or past its crossing on a row.
+Let `f` be the number of subpixel units per sample, `p` the endpoint
+with the lower y coordinate, `(dx, dy)` the step to the other endpoint
+and `y` the first row in the band that the edge crosses. Write
+
+```
+num = floor((p.x * dy + dx * (y * f - p.y) + dy * f - 1) / f)
+column(i) = floor((num + i * dx) / dy)
+```
+
+Adding `dy * f - 1` turns the original ceiling into a floor. A signed
+shift removes the factor `f` from both the numerator and denominator
+because each subsequent row adds a multiple of `f`. This still gives
+the same floor when the crossing is negative.
+
+For up to 2,048 rows with both endpoint x magnitudes below 2²³
+and `dy` below 2²⁴, the kernel walks in fixed point with 38 fractional
+bits. It starts at `(num + 0.5) / dy` and advances by `dx / dy`.
+The half unit puts every row at least half a numerator unit from
+either rounding boundary. The following errors fit inside that margin.
+
+- The first crossing lies between the endpoints and `f` is at least 16.
+  Both `|num + 0.5|` and `i * |dx|` are below 2⁴⁴, the latter because
+  `i * f < dy`. The inputs are exact in f64. Rounding the reciprocal
+  and each product costs less than `3 × 2⁻⁵³ × 2⁴⁵ < 1/64` numerator
+  units in total.
+- Truncating both fixed-point values costs less than
+  `(1 + i) * dy / 2³⁸ ≤ 1/8` numerator units. The integer additions are
+  exact. Positions before a step have magnitude below 2⁵⁸, the step
+  below 2⁶², so even the unused last addition fits in i64.
+
+Each shift therefore gives the exact column. Outside these bounds
+the walker carries the quotient and remainder of the step instead.
+
 After `rasterDraw` sets up a snapshot, `rasterBand` draws a band
 without allocating. The caller copies out the resolved pixels before
 drawing the next band. This leaves room for a 4096 × 4096 texture
@@ -447,14 +509,28 @@ exceed that limit. A texture of one colour takes only one texel.
 **Shading.** A triangle with three equal colours and no texture
 can often use a single transformed and premultiplied value for a span.
 Near rounding ties the kernel evaluates the colour plane per sample.
-Otherwise colour and texel are interpolated along the span. With a
-texture the straight colour is `t.rgb / t.a * vColor.rgb` and
+When interpolation cannot change any rounded channel, an opaque
+unmasked fill writes the spans directly. Each row still uses its
+clipped ends and the layer's horizontal offset. Masked fills check
+the stencil before writing each stretch.
+
+Opaque spans of at least four samples end with one four-sample store.
+It can overlap the previous store because both write the same colour.
+For a translucent triangle the renderer remembers the last destination
+and blend that were clear of a rounding tie. The error bound applies
+to the whole triangle, so the pair is still valid on the next row.
+Long spans check groups of 16 matching destinations before resuming
+one sample at a time at the first differing group. Samples near a tie
+still use their own coordinates and never supply a saved blend.
+
+For varying colours and textures the kernel interpolates along the span.
+With a texture the straight colour is `t.rgb / t.a * vColor.rgb` and
 `t.a * vColor.a`, a clear texel staying clear; then
 `clamp(straight * mul + add, 0, 1)`, premultiplied, written as
 `round(c · 255)`, all in f32 as the shader works. Textures read nearest
 or bilinear under clamp, repeat or mirror, as SwiftShader's sampler reads
 an RGBA8 texture through `textureLod` (slice 2a measured; `Sampler` in
-`raster.zig` is translated from its `SamplerCore.cpp`):
+`raster-sampler.zig` is translated from its `SamplerCore.cpp`):
 
 - Bilinear weights are f32, not the 8-bit fractions the first draft
   assumed: ANGLE asks SwiftShader for precise filtering. The coordinate is
@@ -613,6 +689,19 @@ JS, which `render` cannot import, to the bit. The output is then sampled a
 texel a pixel by the band pass (`HELD` or `LAYER_POP`), so its
 resolve gives it back exactly.
 
+A held texture starts at its layer's corner. At one sample per pixel,
+`fillLayer` swaps red and blue in groups of four texels to form ARGB
+words. At two or four samples per side, it expands each texel once
+across a row and copies that row within the block. The first row in a
+band always reads the texture, even when it begins partway through a
+block. A clipped first or last column can cover only part of a block.
+
+During a single `compositeLayer` call the blend mode and colour
+transform are fixed. When both input pixels repeat, the previous
+rounded result is exact for the pair. Both words are compared in
+full, including alpha. Mask tests still decide which samples to write.
+The pair and its result live only for that call.
+
 Flash filters a draw's layers at whole pixels. Before D1 the GPU
 ran `FilterPlan` at n units a pixel and averaged the results.
 `filters-draw-quality` measured differences from adl up to 128 a
@@ -633,8 +722,15 @@ checks both sets of pixels on the same random inputs. It uses JS references
 for those differences and compares the shared convolution and displacement
 paths directly inside the object's box.
 
-The CPU backend retains its own filtered pixels and projected bitmaps
-by `Keeps` id, removing expired ids before reusing any.
+In `render/src/cpu/`, `backend.ts` walks the commands, `filters.ts`
+runs the chain and `layer-outputs.ts` owns the buffers. The kernel
+can drop its texture copies after each pass. The draw keeps the
+intermediate pixels until it ends, even if a later pass fails. A
+chain that returns its input gives that buffer to the output unless
+a smaller copy lets the backend reuse the scratch buffer.
+
+`LayerOutputs` retains filtered pixels and projected bitmaps across
+frames by `Keeps` id, removing expired ids before reusing any.
 A `COMPOSITE` can place those pixels beside new filter outputs. Each
 output has its own texture id, separate from the registry's ids. The
 backend forgets them on failure or release, invalidating the handles
@@ -730,6 +826,11 @@ tolerance against the triangles.
 
 - One wasm call sets up a draw. A snapshot takes a call per band. The arena keeps
   textures by version and large immutable geometry between calls.
+- In `packages/native/src/render/`, `texture-copies.ts` tracks texture
+  versions and packs the surviving copies before a draw. A dropped
+  texture or a failed load can leave a gap even if the next draw names
+  no textures. `RasterKernel` reserves the space in wasm and resets
+  `GeometryCopies` when the end of the texture region moves.
 - **Geometry reuse** (5d). A geometry's handle, unique on every
   addition even when its id or its arrays come back, keys a weak map
   of copies in the instance. Positions, colours, indices and texels
@@ -757,6 +858,32 @@ tolerance against the triangles.
   their lists. The 16 × 16 controls stayed within 0.1 µs. The same
   pixels in every run. The render binary grew 125 bytes, 118
   gzipped and 136 with Brotli.
+- **Repeated large draws.** A character can move by whole pixels while
+  its drawing stays the same. The caller can keep one resolved source
+  before composition, then copy it out or composite it over the current
+  destination. A hit skips band setup, rasterization and worker posts.
+  The source and a copy of the input together take at most 4 MiB of
+  JS storage per kernel, released with the instance.
+
+  Look for repeats at 64 KiB of input and 1,048,576 samples or more.
+  Count geometry even when it stays in the instance. Sample a few
+  words to decide whether to save a result, waiting longer when a
+  previous save went unused. Reuse requires an exact match of the
+  commands, target, geometry and textures after the caller has fetched
+  and packed them. This includes the instance's retained copies, even
+  idle ones. Ignore only the allocator's gap between them and the
+  input. A failed draw never supplies pixels to another.
+
+  `bench.ts --avatar 24 --filtered 4 --node --digest` moves the drawing
+  by whole pixels. Add `--pose-frames 8` for a quarter-pixel change
+  every eight frames, `--pose-frames 1` for one on each frame, or
+  `--changing` to change the pixels of a texture each frame. In six
+  alternating pairs on a Ryzen 9 9950X3D, Node 24, 42 measured frames,
+  whole-pixel moves took 30.23 → 4.05 ms a draw on the caller alone
+  and 12.24 → 3.68 ms with three workers. With a pose change every
+  eight frames, CPU time across the four threads fell from 49.29 to
+  20.39 ms a frame. Changing the texture every frame took 16.80 →
+  16.97 ms a draw with three workers. Every digest matched.
 - **Texture reuse in a shared view** (5d). The instance already keeps
   a texture by id, generation, version and dimensions. Rebuilding the
   upload bytes still cost a pass over the whole bitmap on every small
@@ -825,6 +952,14 @@ tolerance against the triangles.
   millions of pixels. Only the intersection of the map with the output
   is converted to ARGB. A 6 × 5 layer reading a solid 1,024 × 1,024 map
   converts at most 120 bytes, down from 4 MiB.
+
+  The input to a filter chain is scratch space once the last filter
+  returns a different buffer. Keep at most one input per backend,
+  up to 1 MiB, and use a shorter view for a smaller layer. A missing
+  displacement map can leave the input as the output. In that case
+  transfer the whole input to the texture or copy a shorter view
+  so a kept texture owns only the bytes counted against its limit.
+  The backend drops this scratch buffer on idle release.
 
   Multiple filtered layers can cover the same pixel. To count it once,
   visit rectangles by left edge and keep the furthest right edge seen
@@ -1001,8 +1136,14 @@ one outside the safe integer range starts no threads.
   checks it after copying the textures, before reserving the input.
   If the draw has changed, it discards those new copies so a later
   draw cannot find the wrong pixels under an old version. Previously
-  cached textures keep their place. Dropping an id or releasing the
-  pool still lets go of its shared buffers.
+  cached textures keep their place.
+- **Short-lived textures.** A filtered layer can get a new id on every
+  draw. The pool saves up to four buffers from dropped or resized
+  textures, at most 256 KiB altogether within the 32 MiB shared texture
+  budget. Live copies have priority. A new upload can take a buffer of
+  exactly its byte count after the caller advances the sequence number.
+  It overwrites every byte. The worker's check above also covers reuse
+  across ids. Releasing the pool drops the spare buffers too.
 - **What textures cost.** A texture a shared draw names is held up to
   3 + N times with N threads: the registry's pixels, the caller's
   instance's copy, the shared copy, and one in each thread's instance; and
@@ -1319,7 +1460,7 @@ clamped bias cases on both sides of the target.
 
 **Test coverage**
 
-1. **Kernel tests:** Zig tests in `raster.zig` (run by
+1. **Kernel tests:** Zig tests in `raster.zig` and its modules (run by
    `pnpm --filter @swf2es/native build:wasm`) and
    `tests/unit/render/cpu-*.test.ts`: the top-left rule, sample positions,
    quarter-pixel snapping, the halving's rounding, the colour transform's

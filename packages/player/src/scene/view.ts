@@ -43,7 +43,7 @@ import type { BitmapOutput } from "../bitmap/output.js";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { concatColorInto, IDENTITY_COLOR, sameColor } from "../display/color.js";
 import { Container } from "../display/container.js";
-import { blendsBelow, CLEAN, type DisplayObject } from "../display/displayobject.js";
+import { blendsBelow, CLEAN, type DisplayObject, LOCAL_MATRIX } from "../display/displayobject.js";
 import { concat, invert, shifted } from "../display/geometry.js";
 import { leastEntry, transformsStops } from "../display/gradients.js";
 import { bitmapScale, drawnRect, outsideMaskMap, placeQuad } from "../display/plane.js";
@@ -77,6 +77,7 @@ import { Paints, paintSampler } from "./paints.js";
 import { Parts } from "./parts.js";
 import { Planes, planeUnchanged } from "./planes.js";
 import { bindCanvasPointer } from "./pointer.js";
+import { Positions } from "./positions.js";
 import { type PartPaint, unsupported } from "./shapes.js";
 import { type Context, clean, type ObjectSpan, Spans } from "./spans.js";
 import { StaleShapes } from "./stale-shapes.js";
@@ -385,6 +386,7 @@ export class RenderView implements Drawer {
    * other inputs, with room to read them again.
    */
   private drawnRoot: DisplayObject | null = null;
+  private positions: Positions | null = null;
   private drawnQuality = "";
   private readonly drawnInputs = new Float64Array(INPUTS);
   private readonly nowInputs = new Float64Array(INPUTS);
@@ -705,12 +707,36 @@ export class RenderView implements Drawer {
     return to;
   }
 
-  /** Draw `root`'s display list. */
+  /** Draw the stage. Hosts can override this method without handling interpolation. */
   render(root: DisplayObject): void {
+    this.renderPositions(root);
+  }
+
+  /** Draw the stage, returning true if a halfway position needs a later exact draw. */
+  renderPositions(root: DisplayObject, positions?: "sample" | "midpoint"): boolean {
+    if (positions) {
+      if (!this.positions) {
+        // Take an initial sample even from objects a saved span would skip.
+        this.spans.drop();
+        this.positions = new Positions(plainParents);
+      }
+
+      this.positions.begin(positions === "midpoint");
+    } else {
+      this.positions = null;
+    }
+
     // What it reads of the Bitmaps' marks, the stores' changes after it mark again (noticesRead).
     noticesRead();
     try {
       this.renderList(root);
+      if (this.positions?.moved) {
+        // A stopped object must still reach its destination on the next draw.
+        this.drawnRoot = null;
+        return true;
+      }
+
+      return false;
     } finally {
       noticesRead();
     }
@@ -946,13 +972,31 @@ export class RenderView implements Drawer {
     const root = o === this.drawRoot;
     // An alpha mask drawn for what it masks is placed by its parent's slot alone (drawAlphaMask).
     const placing = o === this.placedAlphaMask;
-    const m = root ? this.drawMatrix : placing ? IDENTITY : o.flatPlaced;
+    let m = root ? this.drawMatrix : placing ? IDENTITY : o.scroll ? o.flatPlaced : o[LOCAL_MATRIX];
+    // Only the stage walk's stack changes. Picking, scripts and draws into
+    // BitmapData always see the real matrices. A layer that spanBegun ruled
+    // out for reuse can still move as a unit if it has no children.
+    if (
+      this.positions &&
+      o.visible &&
+      this.spanContext() &&
+      (this.unkept === unkept || movableLayer(o, isShape))
+    ) {
+      const midpoint = this.positions.sample(o, pa, pb, pc, pd);
+      if (midpoint) {
+        m = midpoint;
+        // Neither this draw nor an ancestor's span can replay a halfway placement.
+        this.unkept++;
+      }
+    }
+
     const a = pa * m.a + pc * m.b;
     const b = pb * m.a + pd * m.b;
     const c = pa * m.c + pc * m.d;
     const d = pb * m.c + pd * m.d;
     const tx = pa * m.tx + pc * m.ty + ptx;
     const ty = pb * m.tx + pd * m.ty + pty;
+
     // Its own after its parent's, where its rows and its children read it.
     if (at + 12 > places.length) {
       const grown = new Float64Array(places.length * 2);
@@ -1093,6 +1137,7 @@ export class RenderView implements Drawer {
     const grouped = !hidden && blendsDirect(mode) && cachedChain(o) && severalFills(o);
     let drawnFrom = 0;
     let output: KeptOutput | null = null;
+    let scriptMasks = 0;
     let undrawnBefore = 0;
     // Its mask clips what its filters run on, inside their layer, as adl masks a filtered object
     // before it filters it, by its shape or by its alpha alike: their bitmap is the masked object,
@@ -1170,6 +1215,7 @@ export class RenderView implements Drawer {
         // once its filters are fitted to that.
         drawnFrom = this.scene.length;
         undrawnBefore = this.undrawnTexts;
+        scriptMasks = this.positions?.masks ?? 0;
         const keep = output?.keeping ? (output.handle as KeepHandle).id : -1;
         // Flash draws a blend layer's pixels that nothing in it covers as an object blended onto
         // them is, but not a filter's, an alpha mask's or a cached bitmap's (SceneList.fresh).
@@ -1773,7 +1819,12 @@ export class RenderView implements Drawer {
       this.scene.layerEnd(mode, layerRow, this.filterLayers.chainOf(fitted, this.filters));
       if (output) {
         output.undrawnTexts = this.undrawnTexts - undrawnBefore;
-        if (this.textItems.retryMissing(output.undrawnTexts)) {
+        // keptOutput checks this object's own mask only. A child's mask
+        // could otherwise stay at its halfway placement on the next draw.
+        if (
+          this.textItems.retryMissing(output.undrawnTexts) ||
+          (this.positions?.moved && this.positions.masks !== scriptMasks)
+        ) {
           output.keeping = false;
         }
 
@@ -2850,7 +2901,7 @@ export class RenderView implements Drawer {
       return this.planeMask(root, mask);
     }
 
-    const onStage = toStageFlat(mask);
+    const onStage = (!root && this.positions?.maskPlace(mask)) || toStageFlat(mask);
     if (!root) {
       // Moved by the viewport, as the stage's walk is (walkFrom).
       return this.viewX === 0 && this.viewY === 0
@@ -2976,15 +3027,53 @@ function plain(o: DisplayObject, isContainer: boolean, isShape: boolean): boolea
     (isShape ? (o as ShapeObject).stale === null : isContainer || o instanceof BitmapObject) &&
     o.filters.length === 0 &&
     o.blendMode === "normal" &&
+    plainPlacement(o) &&
+    !(o instanceof TextLineObject)
+  );
+}
+
+/** A glow or an additive blend travels with its shape or bitmap. Its
+ * layer uses the stage walk's placement, including when kept and reused.
+ * Keep masks, cached parents and effects with other inputs out of this. */
+function movableLayer(o: DisplayObject, isShape: boolean): boolean {
+  if (isShape ? (o as ShapeObject).stale !== null : !(o instanceof BitmapObject)) {
+    return false;
+  }
+
+  if ((o.blendMode !== "normal" && o.blendMode !== "add") || !plainPlacement(o)) {
+    return false;
+  }
+
+  for (const filter of o.filters) {
+    if (filter.kind !== "glow" && filter.kind !== "blur" && filter.kind !== "dropShadow") {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function plainPlacement(o: DisplayObject): boolean {
+  return (
     o.mask === null &&
     o.maskOf === null &&
     o.scroll === null &&
     o.scale9Grid === null &&
     o.space === null &&
     o.clipDepth === 0 &&
-    !o.cachedAsBitmap &&
-    !(o instanceof TextLineObject)
+    !o.cachedAsBitmap
   );
+}
+
+/** Cached layers, masks and projections need the exact placements of their contents. */
+function plainParents(o: DisplayObject): boolean {
+  for (let p = o.parent; p; p = p.parent) {
+    if (!plain(p, true, false)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /** `o` as an error names it: the names, or else the indices, of it and its ancestors. */

@@ -22,6 +22,10 @@ import {
 } from "./layout.js";
 import type { Stage3DSession } from "./stage3d.js";
 
+// A display timestamp may fall just short of the half-frame boundary.
+// Allow for rounding in presentation only, never in the movie's clock.
+const PRESENTATION_SLOP = 0.5;
+
 /** How the element shows its player, read again as the page changes them. */
 export interface Look {
   scale: ScaleMode;
@@ -56,6 +60,8 @@ export interface FrameStats {
   drew: boolean;
   /** Whether it was an animation frame, which draws, rather than the timer, which never does. */
   shown: boolean;
+  /** An extra presentation of a move that began on the previous movie tick. */
+  extraFrame?: boolean;
 }
 
 /** Hears what the player did in each call of its loop, given the same object each time. */
@@ -89,6 +95,8 @@ export class Playback {
   private drawn = -1;
   /** Something the host changed, a size or a look, which the next frame draws though the player has not. */
   private dirty = true;
+  /** Time to present the exact positions, even if the movie has stopped moving. */
+  private smoothing: { finishAt: number } | null = null;
   private dpr = 0;
   private readonly resize: ResizeObserver;
   private readonly unbind: (() => void)[] = [];
@@ -275,12 +283,35 @@ export class Playback {
       this.requality();
     }
 
+    const enabled =
+      configuration().interpolate === true &&
+      show &&
+      this.player.frameRate > 0 &&
+      this.player.frameRate <= 30 &&
+      !this.stage3D?.active &&
+      document.visibilityState === "visible";
+    if (enabled !== !!this.smoothing) {
+      this.smoothing = enabled ? { finishAt: Infinity } : null;
+      this.dirty = true;
+    }
+
     let drew = false;
-    if (show && (this.player.changes !== this.drawn || this.dirty)) {
+    this.stats.extraFrame = false;
+    const smooth = this.smoothing;
+    if (
+      show &&
+      (this.player.changes !== this.drawn ||
+        this.dirty ||
+        (smooth && now + PRESENTATION_SLOP >= smooth.finishAt))
+    ) {
       // Reported as a frame's error is: a bitmap whose pixels cannot be made again for want of
       // memory throws from the draw that uploads it.
       try {
-        this.draw();
+        if (smooth) {
+          this.drawMotion(smooth, now, dt, played);
+        } else {
+          this.draw();
+        }
       } catch (error) {
         this.report(error);
       }
@@ -362,7 +393,28 @@ export class Playback {
     );
   }
 
-  private draw(): void {
+  private drawMotion(smooth: { finishAt: number }, now: number, dt: number, played: number): void {
+    const pending = smooth.finishAt !== Infinity;
+    const half = 500 / this.player.frameRate;
+    // Use the movie's time grid so the rounding to display frames doesn't
+    // accumulate. A late tick or a batch of ticks goes straight to the end.
+    const halfway =
+      !this.dirty &&
+      !pending &&
+      played === 1 &&
+      dt > 0 &&
+      dt <= half + PRESENTATION_SLOP &&
+      this.busy < half &&
+      this.player.frameElapsed < half - PRESENTATION_SLOP;
+    smooth.finishAt = Infinity;
+    if (this.draw(halfway ? "midpoint" : "sample")) {
+      smooth.finishAt = now + half - this.player.frameElapsed;
+    }
+
+    this.stats.extraFrame = pending && played === 0;
+  }
+
+  private draw(positions?: "sample" | "midpoint"): boolean {
     const look = this.look();
     // A script may set Stage.color, which moves `changes`: read it as it draws.
     const color = look.bgcolor ?? this.player.background;
@@ -383,8 +435,14 @@ export class Playback {
     // A frame played that changed nothing drawn is left as it shows: no frame for the browser to
     // composite, as Flash repaints nothing of a still stage. What the host changed draws anew.
     if (forced || !this.view.unchanged(this.player.stage)) {
+      if (positions) {
+        return this.view.renderPositions(this.player.stage, positions);
+      }
+
       this.view.render(this.player.stage);
     }
+
+    return false;
   }
 
   /**

@@ -4,7 +4,13 @@ import { capturing, stopCapture } from "./capture.ts";
 import { chooseLibrary, refuse, resetLibrary, showOpenDialog, showUrlDialog } from "./dialogs.ts";
 import { closeMovie, current, openEntry, reloadMovie } from "./open.ts";
 import { httpCache, settings, window } from "./state.ts";
-import { bitmapResolutionChosen, bitmapResolutionOverride, network } from "./switches.ts";
+import {
+  bitmapResolutionChosen,
+  bitmapResolutionOverride,
+  interpolate,
+  network,
+  setInterpolation,
+} from "./switches.ts";
 import { type Theme, themeMenu } from "./theme.ts";
 
 /** View › Theme's choice: the look from now on, over --theme's, and kept for the next run. */
@@ -137,6 +143,18 @@ export function buildMenu(): void {
             }
 
             window?.webContents.reload();
+          },
+        },
+        {
+          id: "interpolate",
+          label: "Smooth Animation (2×)",
+          toolTip:
+            "Generates intermediate frames for smoother motion without changing the original playback speed. Frame-by-frame artwork remains unchanged.",
+          type: "checkbox",
+          checked: interpolate,
+          click: (item) => {
+            setInterpolation(item.checked);
+            window?.webContents.send("desktop:interpolate", item.checked);
           },
         },
         {

@@ -5,6 +5,8 @@ import { drawBitmap } from "./composite.js";
  * composition. The rasterizer can also do it while it owns the bands. */
 export class BitmapOutput {
   written: boolean | undefined;
+  /** A snapshot consumed by complete before the drawer can use its storage again. */
+  scratch?: Uint32Array;
   private readonly store: BitmapStore;
   private readonly x: number;
   private readonly y: number;

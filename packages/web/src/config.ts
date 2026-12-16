@@ -178,6 +178,8 @@ export interface Configuration {
    * itself. The page may show the meter through `performanceMeter` either way.
    */
   performanceMeter?: boolean;
+  /** Experimental. Smooth small 2D movements at up to 30 fps with a second presentation. */
+  interpolate?: boolean;
   /**
    * The resolution BitmapData.draw of vector art keeps a bitmap at: "stage",
    * Flash's, a texel a pixel (the default), or "display", the canvas'

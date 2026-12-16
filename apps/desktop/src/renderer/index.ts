@@ -57,6 +57,7 @@ desktop.onFitMovie((enabled) => {
   fitMovie = enabled;
   updateFit();
 });
+desktop.onInterpolate((interpolate) => configure({ interpolate }));
 
 let captureEpoch = -1;
 const captureHosts = new Map<number, CaptureHost | null>();
@@ -192,6 +193,7 @@ const state = await desktop.start();
 configure({
   build: state.build ?? undefined,
   apiVersion: state.apiVersion,
+  interpolate: state.interpolate,
   bitmapResolution: state.bitmapResolution,
 });
 if (state.stage3D) {

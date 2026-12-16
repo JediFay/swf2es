@@ -15,6 +15,7 @@
 //   sockets without asking (host:* for every port of a host); a remote one still needs a policy.
 // --no-http-cache neither reads nor keeps the HTTP cache.
 // --software-gl draws with SwiftShader, on the CPU: where Chromium takes no GPU, or even where it does.
+// --interpolate starts with View › Smooth Animation (2×) enabled for this run.
 // --api-version=root|latest|<SWF version> plays the SWFs at that API version (api-version.ts).
 // --theme=system|light|dark is the app's look for this run, over View › Theme's (theme.ts).
 // --bitmap-resolution=display|stage keeps vector art drawn into bitmaps at the screen's
@@ -95,6 +96,7 @@ import {
   embedding,
   httpCacheOff,
   ignorePolicy,
+  interpolate,
   logSockets,
   netLog,
   network,
@@ -362,6 +364,7 @@ function listen(): void {
     return {
       stage3D: settings.stage3D,
       fitMovie: settings.fitMovie,
+      interpolate,
       apiVersion,
       bitmapResolution: bitmapResolutionOverride ?? settings.bitmapResolution,
       libraries: settings.libraries(),

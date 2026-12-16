@@ -193,24 +193,25 @@ async function check(): Promise<void> {
           await new Promise((done) => setTimeout(done, 100));
         }
       };
-      /**
-       * Until the page that `path`'s navigation sends on to is at
-       * `pathname` and loaded: asked while a page moves on, the document
-       * may answer nothing, or the target navigate away mid-question.
-       */
-      const redirected = async (path: string, pathname: string) => {
-        await send("Page.navigate", { url: `${base}${path}` });
+      // During navigation the document can disappear mid-question, and the URL can
+      // change before the new page has parsed its controls.
+      const waitForPage = async (pathname: string) => {
         for (let tries = 0; ; tries++) {
           const at = await evaluate<string>("location.pathname").catch(() => null);
           if (at?.value === pathname) {
             break;
           }
 
-          assert.ok(tries < 100, `${path} stayed at ${at?.value}`);
+          assert.ok(tries < 100, `expected ${pathname}, stayed at ${at?.value}`);
           await new Promise((done) => setTimeout(done, 100));
         }
 
         await until("document.readyState === 'complete'");
+      };
+
+      const redirected = async (path: string, pathname: string) => {
+        await send("Page.navigate", { url: `${base}${path}` });
+        await waitForPage(pathname);
       };
 
       const base = (await value<string>("location.origin")).concat(BASE);
@@ -481,6 +482,42 @@ async function check(): Promise<void> {
         ],
         ...loadingChecks({ value, send, until, navigate, site }),
         [
+          "Smooth Animation changes during playback without restarting the movie",
+          async () => {
+            await navigate("play/?swf=demos%2Fbounce.swf");
+            await until(playing("bounce.swf"));
+            const states = await value(`(async () => {
+              const { configuration } = await import(new URL('../player/swf2es.js', location.href).href);
+              const player = document.getElementById('player');
+              const movie = player.player;
+              const toggle = document.getElementById('interpolate');
+              const report = document.getElementById('report');
+              function state() {
+                report.dispatchEvent(new Event('focus'));
+                const body = new URL(report.href).searchParams.get('body');
+                return {
+                  enabled: configuration().interpolate,
+                  sameMovie: !!movie && player.player === movie,
+                  reported: body.match(/Smooth Animation: ([a-z]+)/)?.[1],
+                };
+              }
+              const states = [state()];
+              toggle.click();
+              await new Promise(requestAnimationFrame);
+              states.push(state());
+              toggle.click();
+              await new Promise(requestAnimationFrame);
+              states.push(state());
+              return states;
+            })()`);
+            assert.deepEqual(states, [
+              { enabled: false, sameMovie: true, reported: "disabled" },
+              { enabled: true, sameMovie: true, reported: "enabled" },
+              { enabled: false, sameMovie: true, reported: "disabled" },
+            ]);
+          },
+        ],
+        [
           "?swf= plays a demo, which traces and draws",
           async () => {
             await navigate("play/?swf=demos%2Fbounce.swf");
@@ -556,7 +593,7 @@ async function check(): Promise<void> {
             // Every control says what it does when hovered, on itself or its label.
             assert.deepEqual(
               await value<string[]>(
-                "['quality', 'scale', 'stage3d', 'sharp-bitmaps', 'reload', 'close', 'fullscreen', 'meter-toggle', 'trace-logging', 'copy-log', 'clear-log', 'report'].filter((id) => { const e = document.getElementById(id); return !(e.title || e.closest('label')?.title || '').trim(); })",
+                "['quality', 'scale', 'stage3d', 'sharp-bitmaps', 'interpolate', 'reload', 'close', 'fullscreen', 'meter-toggle', 'trace-logging', 'copy-log', 'clear-log', 'report'].filter((id) => { const e = document.getElementById(id); return !(e.title || e.closest('label')?.title || '').trim(); })",
               ),
               [],
             );
@@ -1300,7 +1337,7 @@ async function check(): Promise<void> {
           },
         ],
         [
-          "the home page shows the release and the repository's figures, and plays its demo",
+          "the home page shows the release and the repository's figures, plays its demo, and hands a dropped SWF to the player",
           async () => {
             await send("Page.navigate", { url: base });
             await until(
@@ -1352,14 +1389,14 @@ async function check(): Promise<void> {
             // The compatibility page's own figures, worked out from the same baselines.
             assert.equal(page.figures.length, 3);
             assert.deepEqual(page.figures, page.compatibility);
-            // Every AS3 benchmark's total and AVM1's sections, each a ratio, from docs/benchmarks.md.
+            // Every AS3 benchmark's total and AVM1's sections, each a ratio, from docs/benchmarks.md,
+            // each set fastest first.
             const published = benchmarks(root);
             assert.deepEqual(page.races, [published.avm2.length, published.avm1.length]);
             assert.ok(page.races[1] > 0, "no AVM1 sections");
-            assert.deepEqual(
-              page.ratios,
-              [...published.avm2, ...published.avm1].map((race) => `${race.ratio}×`),
-            );
+            const fastest = (races: { ratio: number }[]) =>
+              [...races].sort((a, b) => b.ratio - a.ratio).map((race) => `${race.ratio}×`);
+            assert.deepEqual(page.ratios, [...fastest(published.avm2), ...fastest(published.avm1)]);
             for (const ratio of page.ratios) {
               assert.match(ratio, /^\d+(\.\d+)?×$/);
             }
@@ -1389,11 +1426,26 @@ async function check(): Promise<void> {
             }
             assert.deepEqual([keys.end, keys.home], ["tab-avm1", "tab-avm2"]);
 
-            // Its demo plays through the browser build the player page uses.
-            await value("document.querySelector('#demo .start')?.click()");
+            // Its Bounce window plays the demo through the browser build the player page uses.
+            await value("document.querySelector('#plays .start')?.click()");
             await until(
-              "!!customElements.get('swf2es-player') && !!document.querySelector('#demo swf2es-player') && document.querySelector('#demo .status').textContent === 'playing'",
+              "!!customElements.get('swf2es-player') && !!document.querySelector('#plays swf2es-player') && document.querySelector('#plays .status').textContent === 'playing'",
             );
+
+            // A SWF dropped on its close goes to the player page, which plays it.
+            await value(
+              `(async () => {
+                const bytes = await (await fetch(${JSON.stringify(`${base}demos/bounce.swf`)})).arrayBuffer();
+                const dropped = new DataTransfer();
+                dropped.items.add(new File([bytes], "bounce.swf"));
+                document.querySelector("#start .drop").dispatchEvent(
+                  new DragEvent("drop", { dataTransfer: dropped, bubbles: true, cancelable: true }));
+              })()`,
+            );
+            await waitForPage(`${BASE}play/`);
+            await until(playing("bounce.swf"));
+            // The query it came by is gone, and so is the file, taken as it played.
+            assert.equal(await value<string>("location.search"), "");
           },
         ],
         [

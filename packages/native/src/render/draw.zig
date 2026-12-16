@@ -111,19 +111,6 @@ fn minf(a: f64, b: f64) f64 {
     return if (a < b) a else b;
 }
 
-/// Source over destination, both premultiplied: s + ((d * (256 - sa)) >> 8) a channel.
-fn over(s: u32, d: u32) u32 {
-    const sa = s >> 24;
-    if (sa == 255) return s;
-    if (sa == 0) return d;
-    const k = 256 - sa;
-    const a: u32 = @min(255, sa + (((d >> 24) * k) >> 8));
-    const r: u32 = @min(255, ((s >> 16) & 0xff) + ((((d >> 16) & 0xff) * k) >> 8));
-    const g: u32 = @min(255, ((s >> 8) & 0xff) + ((((d >> 8) & 0xff) * k) >> 8));
-    const b: u32 = @min(255, (s & 0xff) + (((d & 0xff) * k) >> 8));
-    return (a << 24) | (r << 16) | (g << 8) | b;
-}
-
 /// Partial coverage truncates each stored channel.
 fn scaleBy(p: u32, hits: u32) u32 {
     const rb = (p & 0x00ff00ff) * hits;
@@ -133,7 +120,7 @@ fn scaleBy(p: u32, hits: u32) u32 {
 
 /// A pixel put in normal mode, as composite.ts's blendRow: opaque where the store is, unless already.
 fn put(p: u32, d: u32, opaque_bits: u32) u32 {
-    return if (p >> 24 == 255) p else over(p, d) | opaque_bits;
+    return pixels.overOne(p, d) | opaque_bits;
 }
 
 fn nearest(q: *const DrawParams, from: []const u32, x: f64, y: f64) u32 {
@@ -542,7 +529,7 @@ const Scan = struct {
             const n = @min(if (at == 0) first else chunk, dst.len - at);
             s.interior(buffer[0..n], start + @as(f64, @floatFromInt(at)));
             if (s.q.flags & TRANSFORM != 0) transform(s.q, buffer[0..n]);
-            putRow(dst[at..][0..n], buffer[0..n], null, s.opaque_bits);
+            _ = blendRow(dst[at..][0..n], buffer[0..n], s.opaque_bits, true);
             at += n;
         }
     }
@@ -656,7 +643,7 @@ pub fn composite(q: *const DrawParams) usize {
             const n = @min(chunk, q.w - at);
             @memcpy(buffer[0..n], src[at..][0..n]);
             transform(q, buffer[0..n]);
-            putRow(dst[at..][0..n], buffer[0..n], null, opaque_bits);
+            _ = blendRow(dst[at..][0..n], buffer[0..n], opaque_bits, true);
         }
 
         wrote = true;
@@ -666,78 +653,61 @@ pub fn composite(q: *const DrawParams) usize {
 }
 
 const lanes = 4;
-const P = @Vector(lanes, u32);
+const Four = @Vector(lanes, u32);
 
-/// put of four pixels at once, a channel a vector: the source where it is
-/// opaque, else source over destination, opaque where the store is.
-fn put4(s: P, d: P, opaque_bits: u32) P {
-    const mask: P = @splat(0xff);
-    const limit: P = @splat(255);
-    const sa = s >> @splat(24);
-    const k = @as(P, @splat(256)) - sa;
-    const a: P = @min(limit, sa + (((d >> @splat(24)) * k) >> @splat(8)));
-    const r: P = @min(limit, ((s >> @splat(16)) & mask) + ((((d >> @splat(16)) & mask) * k) >> @splat(8)));
-    const g: P = @min(limit, ((s >> @splat(8)) & mask) + ((((d >> @splat(8)) & mask) * k) >> @splat(8)));
-    const b: P = @min(limit, (s & mask) + (((d & mask) * k) >> @splat(8)));
-    const op: P = @splat(opaque_bits);
-    const blended = (a << @splat(24)) | (r << @splat(16)) | (g << @splat(8)) | b | op;
-    // over leaves the destination for a clear source, which put then makes opaque.
-    const under = @select(u32, sa == @as(P, @splat(0)), d | op, blended);
-    return @select(u32, sa == @as(P, @splat(255)), s, under);
-}
-
-/// Source over the row, a clear source pixel leaving its destination be: whether one was put.
-pub fn overRow(dst: []u32, src: []const u32, opaque_bits: u32) bool {
-    var any: u32 = 0;
+/// Plain composites leave a clear source pixel's destination alone,
+/// even on an opaque store. A transformed row puts every covered pixel,
+/// forcing the store's alpha on a clear pixel too.
+noinline fn blendRow(dst: []u32, src: []const u32, opaque_bits: u32, comptime put_clear: bool) bool {
+    const solid: Four = @splat(opaque_bits);
+    var wrote = false;
     var i: usize = 0;
-    while (i + lanes <= dst.len) : (i += lanes) {
-        const s: P = src[i..][0..lanes].*;
-        const d: P = dst[i..][0..lanes].*;
-        const clear = (s >> @splat(24)) == @as(P, @splat(0));
-        dst[i..][0..lanes].* = @select(u32, clear, d, put4(s, d, opaque_bits));
-        any |= @reduce(.Or, s >> @splat(24));
+    // Classify longer runs together, then four at a time.
+    inline for (.{ 8, lanes }) |count| {
+        const Group = @Vector(count, u32);
+        while (i + count <= dst.len) : (i += count) {
+            const source: Group = src[i..][0..count].*;
+            // The high byte of the OR is zero only when all are clear.
+            // That of the AND is 255 only when all are opaque.
+            if (@reduce(.Or, source) >> 24 == 0) {
+                if (put_clear) {
+                    const d: Group = dst[i..][0..count].*;
+                    dst[i..][0..count].* = d | @as(Group, @splat(opaque_bits));
+                    wrote = true;
+                }
+                continue;
+            }
+
+            wrote = true;
+            if (@reduce(.And, source) >> 24 == 255) {
+                dst[i..][0..count].* = source;
+                continue;
+            }
+
+            inline for (0..count / lanes) |j| {
+                const at = i + j * lanes;
+                const s: Four = src[at..][0..lanes].*;
+                const d: Four = dst[at..][0..lanes].*;
+                const clear = (s >> @splat(24)) == @as(Four, @splat(0));
+                const bits = if (put_clear) solid else @select(u32, clear, @as(Four, @splat(0)), solid);
+                dst[at..][0..lanes].* = pixels.overFour(s, d) | bits;
+            }
+        }
     }
 
     while (i < dst.len) : (i += 1) {
         const s = src[i];
-        if (s >> 24 == 0) continue;
+        if (!put_clear and s >> 24 == 0) continue;
         dst[i] = put(s, dst[i], opaque_bits);
-        any = 1;
+        wrote = true;
     }
 
-    return any != 0;
+    return wrote;
 }
 
-/// Every pixel of `src` put into the row, a clear one too, and none where `skip` is set.
-fn putRow(dst: []u32, src: []const u32, skip: ?[]const u32, opaque_bits: u32) void {
-    var i: usize = 0;
-    while (i + lanes <= dst.len) : (i += lanes) {
-        const s: P = src[i..][0..lanes].*;
-        const d: P = dst[i..][0..lanes].*;
-        // Four opaque, or four clear, as a sprite's inside and its margins
-        // mostly are: put4's answer without its blend.
-        const sa = s >> @splat(24);
-        const out = if (@reduce(.And, sa == @as(P, @splat(255))))
-            s
-        else if (@reduce(.And, sa == @as(P, @splat(0))))
-            d | @as(P, @splat(opaque_bits))
-        else
-            put4(s, d, opaque_bits);
-        if (skip) |kept| {
-            const keep: P = kept[i..][0..lanes].*;
-            dst[i..][0..lanes].* = @select(u32, keep != @as(P, @splat(0)), d, out);
-        } else {
-            dst[i..][0..lanes].* = out;
-        }
-    }
-
-    while (i < dst.len) : (i += 1) {
-        if (skip) |kept| {
-            if (kept[i] != 0) continue;
-        }
-
-        dst[i] = put(src[i], dst[i], opaque_bits);
-    }
+/// Shared by bitmap composites and the rasterizer's resolved rows.
+pub fn overRow(dst: []u32, src: []const u32, opaque_bits: u32) bool {
+    return blendRow(dst, src, opaque_bits, false);
 }
 
 /// How many pixels a row's pass takes at a time, through a buffer on the stack.
@@ -756,14 +726,51 @@ export fn compositePixels(address: usize) usize {
 }
 
 test "over and its rows composite as the store does" {
-    try std.testing.expectEqual(@as(u32, 0xff112233), over(0xff112233, 0x80402010));
-    try std.testing.expectEqual(@as(u32, 0x80402010), over(0x00000000, 0x80402010));
+    try std.testing.expectEqual(@as(u32, 0xff112233), put(0xff112233, 0x80402010, 0));
+    try std.testing.expectEqual(@as(u32, 0x80402010), put(0x00000000, 0x80402010, 0));
     // 0x40 + ((0x80 * 0xc0) >> 8) = 0xa0, and so on a channel.
-    try std.testing.expectEqual(@as(u32, 0xa0502814), over(0x40201008, 0x80402010));
+    try std.testing.expectEqual(@as(u32, 0xa0502814), put(0x40201008, 0x80402010, 0));
     var dst = [_]u32{ 0x80402010, 0x80402010, 0x80402010, 0x80402010, 0x80402010 };
     const src = [_]u32{ 0x40201008, 0, 0xff010203, 0x40201008, 0x40201008 };
     try std.testing.expect(overRow(&dst, &src, 0));
     try std.testing.expectEqualSlices(u32, &.{ 0xa0502814, 0x80402010, 0xff010203, 0xa0502814, 0xa0502814 }, &dst);
+}
+
+test "row blends preserve clear lanes, opaque runs and short tails" {
+    // An opaque store can itself hold alpha. A clear source must leave
+    // it alone on the plain path and force it opaque on the other one.
+    var dest: [64]u32 = undefined;
+    for (&dest, 0..) |*d, i| d.* = @as(u32, @intCast(i)) *% 0x10203040;
+    var src: [63]u32 = undefined;
+    @memset(src[0..16], 0x00abcdef);
+    @memset(src[16..32], 0xff012345);
+    for (0..256) |a| {
+        const p = (@as(u32, @intCast(a)) << 24) | 0x00fe7f20;
+        for (src[32..], 0..) |*value, i| {
+            value.* = switch (i % 4) {
+                0 => p,
+                1 => 0x00ffffff,
+                2 => 0xff987654,
+                else => 0x40ffffff,
+            };
+        }
+
+        for ([_]u32{ 0, 0xff000000 }) |bits| {
+            for (0..src.len + 1) |n| {
+                var plain = dest;
+                var all = dest;
+                try std.testing.expectEqual(n > 16, overRow(plain[0..n], src[0..n], bits));
+                try std.testing.expectEqual(n != 0, blendRow(all[0..n], src[0..n], bits, true));
+                for (src[0..n], 0..) |s, i| {
+                    const out = pixels.overOne(s, dest[i]) | bits;
+                    try std.testing.expectEqual(if (s >> 24 == 0) dest[i] else out, plain[i]);
+                    try std.testing.expectEqual(out, all[i]);
+                }
+                try std.testing.expectEqualSlices(u32, dest[n..], plain[n..]);
+                try std.testing.expectEqualSlices(u32, dest[n..], all[n..]);
+            }
+        }
+    }
 }
 
 test "bilinear samples clamp at both ends of a partial strip of source rows" {

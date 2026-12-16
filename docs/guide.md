@@ -61,7 +61,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.59"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.60"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -79,7 +79,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.59";
+import { configure } from "https://unpkg.com/swf2es@0.1.60";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -108,7 +108,7 @@ For a page with Flash `<object>` or `<embed>` tags, use this in
 `player.js` instead of creating a player yourself:
 
 ```js title="player.js"
-import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.59";
+import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.60";
 
 configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
 
@@ -126,7 +126,7 @@ plug-in detection and other options.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.59`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.60`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -342,6 +342,39 @@ For all players, use `configure({ apiVersion: "root" })`. The setting is
 read at load time. Precompiled modules must use the same API version
 ([AOT options](#compile-ahead-of-time)).
 
+### Smooth animation (experimental)
+
+In the [web player](https://swf2es.dev/play/), switch **Smooth Animation (2×)**
+on or off below the stage without restarting the movie. In an embed, use
+`configure` to change the same setting.
+
+```js
+configure({ interpolate: true });
+```
+
+By default the player draws each move at the position the SWF gives it.
+With smoothing on, the player can draw a small 2D move twice, halfway
+and then at its destination. A 24 fps SWF can show 48 positions a second
+and a 30 fps SWF can show 60. The SWF's scripts, timeline and hit tests
+keep their usual timing. The picture can trail a hit test by half a frame
+(about 21 ms at 24 fps), and the extra draws cost rendering time.
+
+The player follows changes to `stage.frameRate`. It suspends smoothing
+above 30 fps and resumes it at 30 fps or below. It skips extra draws
+when the display is too slow or Stage3D is active. It does not create
+new artwork. It can smooth small turns and changes in scale as well as
+movement across the stage. A jump over 64 stage pixels, a turn over 30°,
+a scale change by a factor greater than 1.5, a flip or a change in skew
+goes straight to its destination.
+
+Try **Orbit** for rotation, **Crowd** for moving parts that turn and
+resize, or **Bounce** for glowing shapes with additive blending. With
+**Show stats** on, watch **shown**. On a fast enough display, it can
+reach 60 fps in Orbit and Bounce or 48 fps in Crowd.
+
+Call `configure({ interpolate: false })` to turn it off. Either setting
+takes effect during playback for all players on the page.
+
 ### Sharp bitmaps
 
 ```js
@@ -441,7 +474,8 @@ The meter starts hidden. Menu choices persist for the origin; code changes
 affect that player without updating storage.
 
 The meter shows played fps, displayed fps, frame time, draw calls and
-memory. Played and displayed fps can differ when rendering falls behind.
+memory. Displayed fps can fall below played fps when rendering falls
+behind or exceed it with [smooth animation](#smooth-animation-experimental).
 It does no ongoing work while hidden.
 
 `performancemeter="false"` hides the menu controls and ignores stored
@@ -465,6 +499,7 @@ stop. Use `drew` to detect drawing; a coarse clock can report zero time.
 | `play`, `draw` | CPU time in milliseconds. |
 | `drew` | Whether the stage was drawn. |
 | `shown` | False for background timer frames. |
+| `extraFrame` | True when a smoothed move reaches its destination between SWF frames. |
 
 For an existing player and `<output id="frame-time">`, update once a second:
 
@@ -533,7 +568,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.59/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.60/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -622,6 +657,7 @@ interface Configuration {
   workerUrl?: string | URL;
   unmutePrompt?: boolean;
   performanceMeter?: boolean;
+  interpolate?: boolean;
   bitmapResolution?: "stage" | "display";
   drawer?: "gpu" | "auto";
   build?: string;
@@ -704,10 +740,10 @@ the page's scripts (`crossorigin` lets it load on a cross-origin isolated
 page whose policy is `require-corp`, too):
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.59/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.60/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.59";
+  import { watchFlash } from "https://unpkg.com/swf2es@0.1.60";
 
   watchFlash();
 </script>
@@ -1200,6 +1236,13 @@ Black bars fill any extra space. The setting is off by default and can
 be changed during playback. A movie with no stage area uses the window size.
 AIR apps opened by descriptor use their own window size.
 
+### Smooth Animation
+
+View › Smooth Animation (2×) can add an in-between frame for small 2D
+moves, turns and changes in scale at up to 30 fps. It takes effect during
+playback and lasts for the current run. Start with `--interpolate` to
+enable it at launch. See [how it works and its limits](#smooth-animation-experimental).
+
 ### Stage3D playback
 
 A SWF gets a Context3D, as in Flash Player and AIR on a desktop: Stage3D
@@ -1261,6 +1304,7 @@ without extra options.
 | `--no-http-cache` | Neither reads nor keeps the HTTP cache, for this run. |
 | `--api-version=root` | Plays the SWF and what it loads at its own SWF version's API version (its workers at the latest), as Flash did, which hides the classes and members of later players; an AIR application stays at the latest. `latest`, the default, shows them all; a number plays them at a root of that SWF version's. |
 | `--theme=dark` | The app's look for this run: `system`, `light` or `dark`, over View › Theme's, which stays as it was unless one is chosen from that menu during the run. |
+| `--interpolate` | Starts with [Smooth Animation](#smooth-animation-experimental) on for this run. Toggle it in View › Smooth Animation (2×) during playback. |
 | `--bitmap-resolution=display` | Keeps vector art the SWF draws into a bitmap at the screen's resolution for this run, over View › Sharp Bitmaps', as `configure({ bitmapResolution })` does; `stage`, Flash's, turns it off. |
 | `--software-gl` | Draws with SwiftShader, on the CPU: where Chromium takes no GPU (a server, Xvfb), or one that gives WebGL but not WebGL 2. Only for SWFs you trust. |
 | `--proxy=socks5://host:1080` | Sends the SWF's requests, sockets and WebSockets through a SOCKS5 proxy, for this run (`socks5h://` is the same). |

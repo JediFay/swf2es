@@ -3,7 +3,7 @@
 // --ignore-policy-files and --proxy, the network judged through them and
 // what opens an AIR application's WebSockets, and --allow-socket, each said
 // on stderr as the app starts; --no-http-cache;
-// --flashvars and --param, the SWF's embedding (embedding.ts); --software-gl;
+// --flashvars and --param, the SWF's embedding (embedding.ts); --software-gl and --interpolate;
 // --api-version (api-version.ts); --bitmap-resolution (bitmap-resolution.ts); and --theme
 // (theme.ts).
 import { allowedSocketsArgument, describeAllowedSockets } from "./allowed-sockets.ts";
@@ -72,6 +72,14 @@ export const themeOverride = themed.theme;
 
 /** --software-gl: SwiftShader draws, on the CPU, where Chromium takes no GPU or even where it does (gpu.ts). */
 export const softwareGl = own.includes("--software-gl");
+
+/** View's live override is for this run alone. */
+export let interpolate = own.includes("--interpolate");
+
+export function setInterpolation(enabled: boolean): void {
+  interpolate = enabled;
+}
+
 /** --trace: what the page logs, a SWF's trace() among it, goes to the terminal. */
 export const trace = process.argv.includes("--trace");
 // Each request and socket of the SWF's said on stderr: the page's DevTools show none of them.

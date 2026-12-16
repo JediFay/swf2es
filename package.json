@@ -7,6 +7,7 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "dev": "pnpm --filter @swf2es/site dev",
     "build": "node packages/native/build.ts --check && pnpm --filter @swf2es/codegen build:wasm && tsc -b packages/*/tsconfig.json apps/*/tsconfig.json && node packages/player-hosts/build-thread.ts && node packages/swf2es/build.ts",
     "clean": "tsc -b --clean packages/*/tsconfig.json apps/*/tsconfig.json",
     "test": "pnpm -r --filter './tests/*' test",

@@ -129,6 +129,7 @@ export type BitmapResolution = "stage" | "display";
 /** What the page starts from: the libraries, and the SWF to play, if one is open. */
 export interface StartState {
   fitMovie: boolean;
+  interpolate: boolean;
   /** The user's opt-in; changing it restarts the page. */
   stage3D: boolean;
   /** --api-version's, for this run. */
@@ -290,6 +291,7 @@ export interface DesktopApi {
   /** The shell closed the SWF playing. */
   onClose(listener: () => void): void;
   onFitMovie(listener: (enabled: boolean) => void): void;
+  onInterpolate(listener: (enabled: boolean) => void): void;
   /** Ask for the open dialog. */
   openDialog(): void;
   /** Ask for the dialog that opens a SWF by its URL, which only the user answers. */

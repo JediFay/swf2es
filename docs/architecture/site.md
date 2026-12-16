@@ -7,8 +7,15 @@ people open, the guide, and how compatible swf2es is. Astro builds it, Starlight
 it needs. Its pages, under the base path:
 
 - `/` — the home page: what swf2es is, the way to the player and the
-  guide. A link with `?swf=`, which the player took when it was the home
-  page, goes on to `play/` with its query.
+  guide, how it works, and its compatibility and benchmark figures, worked
+  out from the repository as the site builds. Its first section plays the
+  Bounce demo when asked, by the browser build the player uses, over the function of
+  `demos/Bounce.as` that draws each ball, read from the file as it builds. A link with `?swf=`, which
+  the player took when it was the home page, goes on to `play/` with its
+  query. A SWF dropped or chosen on its close is kept in the browser's
+  IndexedDB and opened by the player page at `play/?open=dropped`
+  (`src/handoff.ts`), which takes it from there: a `File` cannot travel in
+  a URL, and it never leaves the browser.
 - `/play/` — the player: one `<swf2es-player>`, the panels a person trying
   a SWF wants around it, and the demos. It plays from the browser build,
   `packages/swf2es/dist/` as a CDN serves it, copied to `player/`: the page
@@ -18,7 +25,9 @@ it needs. Its pages, under the base path:
   `app/main.js`, `@swf2es/web` left out for that URL, with Stage3D's backend
   in `app/stage3d.js`, loaded when Stage3D is enabled. The adjacent Sharp Bitmaps
   switch selects display resolution for vector art drawn into bitmaps. Both
-  switches start off, and changing either restarts the current SWF. A first visit loads
+  switches start off, and changing either restarts the current SWF.
+  Smooth Animation (2×) also starts off and can be toggled during playback.
+  A first visit loads
   some 17 files, two levels deep, where the packages' own modules under an
   import map were over 900, ten levels deep, in waves of round trips that
   Pages' CDN also answered with 429 when they came too fast. The page

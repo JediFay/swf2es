@@ -11,6 +11,7 @@ import {
   openAirApp,
   type Swf2esPlayerElement,
 } from "@swf2es/web";
+import { HANDOFF_QUERY, takeFile } from "./handoff.js";
 import { isolate } from "./isolation.js";
 import { bindFullscreen } from "./presentation.js";
 import { reportUrl, type SwfFacts } from "./report.js";
@@ -55,6 +56,7 @@ const quality = byId<HTMLSelectElement>("quality");
 const scale = byId<HTMLSelectElement>("scale");
 const stage3D = byId<HTMLInputElement>("stage3d");
 const sharpBitmaps = byId<HTMLInputElement>("sharp-bitmaps");
+const interpolate = byId<HTMLInputElement>("interpolate");
 const reload = byId<HTMLButtonElement>("reload");
 const close = byId<HTMLButtonElement>("close");
 const fullscreen = byId<HTMLButtonElement>("fullscreen");
@@ -76,6 +78,7 @@ configure({
   build: build === "unknown" ? undefined : build,
   // A SWF from elsewhere, not this page's: its relative URLs against its own.
   relativeUrls: "movie",
+  interpolate: interpolate.checked,
 });
 
 // --- The console panel --------------------------------------------------
@@ -626,6 +629,7 @@ function restart(): void {
 
 stage3D.addEventListener("change", restart);
 sharpBitmaps.addEventListener("change", restart);
+interpolate.addEventListener("change", () => configure({ interpolate: interpolate.checked }));
 reload.addEventListener("click", restart);
 
 close.addEventListener("click", () => {
@@ -681,6 +685,7 @@ function updateReport(): void {
     scale: scale.value,
     stage3D: current?.stage3D ?? stage3D.checked,
     sharpBitmaps: current?.sharpBitmaps ?? sharpBitmaps.checked,
+    interpolate: interpolate.checked,
     swf: current?.facts ?? null,
     errors: errors.map(scrub),
   });
@@ -731,8 +736,23 @@ void listDemos();
 hideLoading();
 empty.hidden = false;
 showStatus("");
-const asked = new URLSearchParams(location.search).get("swf");
-if (asked) {
+const query = new URLSearchParams(location.search);
+const asked = query.get("swf");
+// A file the home page took, by its drop zone or its picker: its own choice, so it plays at once.
+if (`open=${query.get("open")}` === HANDOFF_QUERY) {
+  history.replaceState(null, "", location.pathname + location.hash);
+  void takeFile()
+    .then((file) => {
+      if (file) {
+        return playFile(file);
+      }
+
+      showStatus("The file you chose on the home page is gone: open it again here.", true);
+    })
+    .catch((error: unknown) => {
+      showStatus(`Could not open the file you chose: ${String(error)}`, true);
+    });
+} else if (asked) {
   const demo = /^demos\/[\w-]+\.swf$/.test(asked);
   if (!demo) {
     urlInput.value = asked;

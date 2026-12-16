@@ -446,33 +446,65 @@ export function colorBounds(
   color: number,
   find: boolean,
 ): PixelRect {
-  if (!store.transparent) {
-    mask |= 0xff000000;
+  // Use signed words on both sides of the bitwise comparisons.
+  mask = store.transparent ? mask | 0 : mask | 0xff000000;
+  const target = store.premultiplied(color) | 0;
+  const { width, height } = store;
+  const end = width * height;
+  const pixel = store.solidPixel;
+  if (pixel !== null || (target & mask) !== target) {
+    // A bit the mask clears on every pixel cannot match a set bit of the target.
+    const match = pixel !== null && (pixel & mask) === target;
+    store.lastRead = store.version;
+
+    // As in the scan below, a lone hit at the origin gives an empty rectangle.
+    return end > 1 && match === find
+      ? { x: 0, y: 0, width, height }
+      : { x: 0, y: 0, width: 0, height: 0 };
   }
 
-  // Compare signed words on both sides of the bitwise AND.
-  const target = store.premultiplied(color) | 0;
   const pixels = store.readable;
-  const width = store.width;
-  const end = width * store.height;
+  if (
+    end > 1 &&
+    ((pixels[0] & mask) === target) === find &&
+    ((pixels[end - 1] & mask) === target) === find
+  ) {
+    return { x: 0, y: 0, width, height };
+  }
+
+  // XOR with the inverted target marks bits that match. With the target
+  // itself it marks bits that differ.
+  const key = find ? ~target : target;
   let first = 0;
-  if (!find && target === 0) {
-    // Finding the ink in a transparent bitmap can skip entire clear runs.
-    while (
-      first + 4 <= end &&
-      ((pixels[first] | pixels[first + 1] | pixels[first + 2] | pixels[first + 3]) & mask) === 0
-    ) {
-      first += 4;
+  while (first + 8 <= end && missesEight(pixels, first, mask, key, find)) {
+    first += 8;
+  }
+
+  // Mixed colours can leave an entire bitmap to scan one pixel at a time.
+  // Choose the comparison outside the two long loops.
+  if (find) {
+    while (first < end && (pixels[first] & mask) !== target) {
+      first++;
+    }
+  } else {
+    while (first < end && (pixels[first] & mask) === target) {
+      first++;
     }
   }
 
-  while (first < end && ((pixels[first] & mask) === target) !== find) {
-    first++;
+  let last = end - 1;
+  while (last - 8 >= first && missesEight(pixels, last - 7, mask, key, find)) {
+    last -= 8;
   }
 
-  let last = end - 1;
-  while (last > first && ((pixels[last] & mask) === target) !== find) {
-    last--;
+  if (find) {
+    while (last > first && (pixels[last] & mask) !== target) {
+      last--;
+    }
+  } else {
+    while (last > first && (pixels[last] & mask) === target) {
+      last--;
+    }
   }
 
   // adl gives an empty rect for a lone hit at the origin too.
@@ -488,13 +520,23 @@ export function colorBounds(
   let x1 = Math.max(first % width, last % width);
   for (let y = y0; y <= y1 && (x0 > 0 || x1 < width - 1); y++) {
     const row = y * width;
-    for (let x = 0; x < x0; x++) {
+    let lo = 0;
+    let hi = width - 1;
+    while (lo + 8 <= x0 && missesEight(pixels, row + lo, mask, key, find)) {
+      lo += 8;
+    }
+
+    while (hi - 8 >= x1 && missesEight(pixels, row + hi - 7, mask, key, find)) {
+      hi -= 8;
+    }
+
+    for (let x = lo; x < x0; x++) {
       if (((pixels[row + x] & mask) === target) === find) {
         x0 = x;
       }
     }
 
-    for (let x = width - 1; x > x1; x--) {
+    for (let x = hi; x > x1; x--) {
       if (((pixels[row + x] & mask) === target) === find) {
         x1 = x;
       }
@@ -502,6 +544,26 @@ export function colorBounds(
   }
 
   return { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+}
+
+// To find a colour, each masked bit must match somewhere in the group.
+// Different pixels can supply those bits, so a possible hit still needs
+// the scalar scan. To exclude a colour, any differing bit suffices.
+function missesEight(
+  pixels: Uint32Array,
+  i: number,
+  mask: number,
+  key: number,
+  find: boolean,
+): boolean {
+  const a =
+    (pixels[i] ^ key) | (pixels[i + 1] ^ key) | (pixels[i + 2] ^ key) | (pixels[i + 3] ^ key);
+  const b =
+    (pixels[i + 4] ^ key) | (pixels[i + 5] ^ key) | (pixels[i + 6] ^ key) | (pixels[i + 7] ^ key);
+
+  const bits = (a | b) & mask;
+
+  return find ? bits !== mask : bits === 0;
 }
 
 /** Fill the 4-connected region of the start pixel. AVM1 asks whether anything changed. */

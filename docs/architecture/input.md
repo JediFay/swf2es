@@ -163,7 +163,11 @@ but catches missed ticks up, ten at most a call, clamps delays to 10 ms
 and fires long timers between frames too. With `realTime: null` timers
 fire by the frame clock: a frame moves it on and every due time in it
 fires, at the same point after ENTER_FRAME, the same on every run, which
-the cases and the corpus's `timer*` tests rely on.
+the cases and the corpus's `timer*` tests rely on. The AS3 frame clock
+carries the rounding error of each step into the next and allows the
+same nanosecond of slack as real-time passes. At 60 fps, for example,
+a 100 ms timer fires every six frames even when adding six frame
+durations gives a time a fraction of a nanosecond short.
 
 `flash.utils.Timer` is playerglobal's own in all but three natives: the
 counting, `delay`'s range (RangeError #2066), `reset` and the events are

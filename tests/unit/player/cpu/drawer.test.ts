@@ -537,6 +537,89 @@ test("its snapshot and plain source over use premultiplied ARGB", () => {
   drawer.destroy();
 });
 
+// A drawer with threads composites a snapshot even below the size at
+// which the workers start. Keep its scheduling out of these tests.
+function snapshotDrawer(): CpuDrawer {
+  return cpuDrawer({
+    threads: {
+      threads: 1,
+      minSamples: Number.POSITIVE_INFINITY,
+      start: () => assert.fail("unexpected worker"),
+    },
+  });
+}
+
+test("source over reuses its snapshot without lending out the previous draw's pixels", () => {
+  const drawer = snapshotDrawer();
+  const state = drawer as unknown as { scratch: Uint32Array };
+  const store = new BitmapStore(160, 96, true, 0);
+  const red = square(undefined, 0, 0);
+  const blue = square({ type: "solid", color: 0xff0000ff }, 0, 0);
+  assert.ok(drawer.drawInto(store, red, identity, 0, 0, 100, 64, 1));
+  const first = state.scratch;
+  assert.equal(first.length, 6400);
+  assert.notEqual(first.buffer, store.readable.buffer);
+  const snapshot = drawer.snapshot(red, identity, 100, 64, 1);
+  assert.notEqual(snapshot.buffer, first.buffer);
+
+  // An equal size, then a smaller draw at an offset. An empty draw
+  // must not composite anything left over in either part of the buffer.
+  assert.ok(drawer.drawInto(store, blue, identity, 10, 4, 100, 64, 2));
+  assert.equal(state.scratch, first);
+  assert.equal(store.readable[0], RED);
+  assert.equal(store.readable[4 * 160 + 10], 0xff0000ff);
+  assert.equal(snapshot[0], RED);
+  const shared = new Uint32Array(64 * 64).fill(RED);
+  const copy = new BitmapStore(64, 64, true, 0, shared);
+  assert.ok(drawer.drawInto(copy, square(undefined, 80, 80), identity, 1, 1, 40, 35, 4));
+  assert.equal(copy.version, 0);
+  assert.equal(copy.readable, shared);
+  assert.equal(state.scratch, first);
+  assert.ok(drawer.drawInto(copy, blue, identity, 1, 1, 40, 35, 4));
+  assert.equal(copy.readable[65], 0xff0000ff);
+  assert.equal(copy.readable[64], RED);
+  assert.equal(shared[65], RED);
+  assert.equal(state.scratch, first);
+
+  assert.ok(drawer.drawInto(store, red, identity, 0, 0, 160, 96, 1));
+  assert.ok(state.scratch.length >= 160 * 96);
+  for (let i = 0; i < 130; i++) {
+    drawer.frame();
+  }
+  assert.equal(state.scratch.length, 0);
+  assert.ok(drawer.drawInto(store, blue, identity, 0, 0, 100, 64, 1));
+  assert.ok(state.scratch.length >= 6400);
+  drawer.destroy();
+  assert.equal(state.scratch.length, 0);
+  assert.equal(drawer.refused + drawer.unsupported, 0);
+});
+
+test("another draw during composition cannot overwrite the source being read", () => {
+  const drawer = snapshotDrawer();
+  const inner = new BitmapStore(100, 64, true, 0);
+  const blue = square({ type: "solid", color: 0xff0000ff }, 0, 0);
+  class Nested extends BitmapStore {
+    override get readable(): Uint32Array {
+      if (!inner.version) {
+        assert.ok(drawer.drawInto(inner, blue, identity, 0, 0, 100, 64, 1));
+        drawer.destroy();
+      }
+
+      return super.readable;
+    }
+  }
+
+  const outer = new Nested(100, 64, true, 0);
+  const red = square(undefined, 0, 0);
+  const warm = new BitmapStore(100, 64, true, 0);
+  assert.ok(drawer.drawInto(warm, red, identity, 0, 0, 100, 64, 1));
+  assert.ok(drawer.drawInto(outer, red, identity, 0, 0, 100, 64, 1));
+  assert.equal(inner.readable[0], 0xff0000ff);
+  assert.equal(outer.readable[0], RED);
+  const state = drawer as unknown as { scratch: Uint32Array };
+  assert.equal(state.scratch.length, 0);
+});
+
 test("a shared destination stays shared until a draw puts a pixel", () => {
   const drawer = cpuDrawer();
   const shared = new Uint32Array(400).fill(0xff001122);
@@ -954,7 +1037,7 @@ test("successive bitmap draws release their planes without waiting for a stage f
   const drawer = cpuDrawer();
   const state = drawer as unknown as {
     view: { keeps: { count: number } };
-    backend: { textureBytes: number; keptBytes: number };
+    backend: { textureBytes: number; outputs: { keptBytes: number } };
   };
   for (let i = 0; i < 10; i++) {
     const source = new Container();
@@ -964,12 +1047,12 @@ test("successive bitmap draws release their planes without waiting for a stage f
     assert.equal(drawer.snapshot(source, identity, 20, 20, 1)[8 * 20 + 7], RED);
     assert.equal(state.view.keeps.count, 0);
     // The next draw takes the removals, even if its own plane reuses an id.
-    assert.equal(state.backend.keptBytes, 12 * 12 * 4);
-    assert.equal(state.backend.textureBytes, state.backend.keptBytes);
+    assert.equal(state.backend.outputs.keptBytes, 12 * 12 * 4);
+    assert.equal(state.backend.textureBytes, state.backend.outputs.keptBytes);
   }
 
   drawer.snapshot(square(), identity, 20, 20, 1);
-  assert.equal(state.backend.keptBytes, 0);
+  assert.equal(state.backend.outputs.keptBytes, 0);
   assert.equal(state.backend.textureBytes, 0);
   assert.equal(drawer.unsupported + drawer.refused, 0);
   drawer.destroy();

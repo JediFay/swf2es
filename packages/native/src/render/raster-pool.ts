@@ -110,6 +110,10 @@ const CONTROL_WORDS = 4;
  * caller's instance's copies.
  */
 const SHARED_TEXTURE_BYTES = 32 << 20;
+// A few short-lived layers can turn over every draw. Keep their buffers
+// within the shared texture budget, behind all live textures.
+const SPARE_BYTES = 256 << 10;
+const SPARE_COUNT = 4;
 /** Four competing requests between uses when five large textures alternate. */
 const KEEP_ATTEMPTS = 4;
 /** A partial upload needs about three reuses to pay for itself on a narrow strip. */
@@ -177,6 +181,8 @@ export class RasterPool {
   output = new Uint32Array(new SharedArrayBuffer(0));
   states = new Int32Array(new SharedArrayBuffer(0));
   private readonly shared = new Map<number, PostedTexture>();
+  private readonly spares: SharedArrayBuffer[] = [];
+  private spareBytes = 0;
   /** How many threads the upload budget allows for the next draw. */
   private posting = 0;
   /** Count requests for a larger upload, including those waiting for room. */
@@ -271,7 +277,8 @@ export class RasterPool {
 
   /** The bytes of shared memory held: the input, output and states, and the textures' copies. */
   get bytes(): number {
-    let bytes = this.input.byteLength + this.output.byteLength + this.states.byteLength;
+    let bytes =
+      this.input.byteLength + this.output.byteLength + this.states.byteLength + this.spareBytes;
     for (const texture of this.shared.values()) {
       bytes += texture.pixels ? texture.pixels.byteLength : 0;
     }
@@ -397,7 +404,13 @@ export class RasterPool {
 
   /** Texture `id`'s shared copy let go of, and the threads' copies with the next draw. */
   drop(id: number): void {
-    if (this.shared.delete(id)) {
+    const texture = this.shared.get(id);
+    if (texture) {
+      this.shared.delete(id);
+      if (texture.pixels) {
+        this.recycle(texture.pixels);
+      }
+
       this.drops.push(id);
     }
   }
@@ -405,6 +418,8 @@ export class RasterPool {
   /** The threads' instances let go of, as the caller's was, and the shared copies of textures. */
   release(): void {
     this.shared.clear();
+    this.spares.length = 0;
+    this.spareBytes = 0;
     this.drops = [];
     this.input = new SharedArrayBuffer(0);
     this.output = new Uint32Array(new SharedArrayBuffer(0));
@@ -579,11 +594,46 @@ export class RasterPool {
           bytes -= texture.pixels.byteLength;
           this.drop(texture.id);
           if (bytes <= SHARED_TEXTURE_BYTES) {
-            return;
+            break;
           }
         }
       }
     }
+
+    if (bytes + this.spareBytes > SHARED_TEXTURE_BYTES) {
+      this.trimSpares(Math.max(0, SHARED_TEXTURE_BYTES - bytes));
+    }
+  }
+
+  private trimSpares(limit: number): void {
+    while (this.spares.length > SPARE_COUNT || this.spareBytes > limit) {
+      this.spareBytes -= (this.spares.shift() as SharedArrayBuffer).byteLength;
+    }
+  }
+
+  private recycle(buffer: SharedArrayBuffer): void {
+    if (buffer.byteLength <= SPARE_BYTES) {
+      this.spares.push(buffer);
+      this.spareBytes += buffer.byteLength;
+      this.trimSpares(SPARE_BYTES);
+    }
+  }
+
+  /** Only during post, after advancing SEQ. A worker still copying the
+   * previous draw's pixels will discard that copy before using it. */
+  private takePixels(bytes: number): SharedArrayBuffer {
+    const spares = this.spares;
+    for (let i = spares.length - 1; i >= 0; i--) {
+      const buffer = spares[i] as SharedArrayBuffer;
+      if (buffer.byteLength === bytes) {
+        spares[i] = spares[spares.length - 1] as SharedArrayBuffer;
+        spares.pop();
+        this.spareBytes -= bytes;
+        return buffer;
+      }
+    }
+
+    return new SharedArrayBuffer(bytes);
   }
 
   /** Refresh a changed texture in place if its shared copy is the same size. */
@@ -604,8 +654,12 @@ export class RasterPool {
     let pixels: SharedArrayBuffer | null = null;
     if (source) {
       const bytes = width * height * 4;
-      pixels = held?.pixels?.byteLength === bytes ? held.pixels : new SharedArrayBuffer(bytes);
+      pixels = held?.pixels?.byteLength === bytes ? held.pixels : this.takePixels(bytes);
       new Uint8Array(pixels).set(source.subarray(0, bytes));
+    }
+
+    if (held?.pixels && held.pixels !== pixels) {
+      this.recycle(held.pixels);
     }
 
     // Back off if we keep replacing a large upload before it earns

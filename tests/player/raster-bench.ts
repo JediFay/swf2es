@@ -5,6 +5,7 @@
 //   node tests/player/raster-bench.ts [--before DIR] [--runs N] [case...]
 //   geometry moves a drawing of 16,384 quads. geometry4096, geometry1024
 //   and geometry256 move smaller drawings over the same bitmap.
+//   narrow and narrow4 move 4,096 triangles at one and four samples per side.
 import assert from "node:assert/strict";
 import { resolve, sep } from "node:path";
 import { withPage } from "./chrome.ts";
@@ -30,6 +31,8 @@ const names = [
   "clear",
   "solid",
   "solid2",
+  "narrow",
+  "narrow4",
   "nearest",
   "nearestAlpha",
   "nearestSliver",
@@ -39,12 +42,15 @@ const names = [
   "filtered4",
   "map",
   "overlap",
+  "overlap4",
   "into",
   "into4",
   "intoSmall",
   "intoInset",
   "intoStrip",
   "intoLarge",
+  "intoOpaque",
+  "intoSparse",
   "small",
   "small2",
 ];
@@ -129,6 +135,43 @@ async function measure(dir: string | null): Promise<Result[]> {
           }
           m.tx = 0;
           view.destroy();
+        } else if (name === "narrow" || name === "narrow4") {
+          // Move a grid of narrow triangles so repeated draws still rasterize.
+          const { RasterKernel } = await import("@swf2es/native/render");
+          const kernel = new RasterKernel();
+          const count = 64 * 64;
+          const positions = new Float32Array(count * 6);
+          const colors = new Uint32Array(count * 3);
+          const indices = new Uint32Array(count * 3);
+
+          for (let i = 0; i < count; i++) {
+            const x = (i % 64) * 8;
+            const y = Math.floor(i / 64) * 8;
+            const w = 1 + i % 9;
+            positions.set([x, y, x + w, y + 1, x, y + 12], i * 6);
+            colors.fill(0xff000000 | Math.imul(i, 0x369daf), i * 3, i * 3 + 3);
+            indices.set([i * 3, i * 3 + 1, i * 3 + 2], i * 3);
+          }
+
+          const row = new Float32Array([1,0,0,1,0,0,0,0,1,1,1,1,0,0,0,0]);
+          const samples = name === "narrow4" ? 4 : 1;
+          const target = { width: 512, height: 512, samples, view: [2/512,2/512,-1,-1], unit: 1, clear: 0 };
+          const result = new Uint32Array(512 * 512);
+          let offset = 0;
+          measure(name, samples === 4 ? 1 : 4, () => {
+            row[4] = (offset++ % 8) / 8;
+            kernel.begin(target);
+            kernel.fill(positions, colors, indices, row, 0, 0);
+            if (!kernel.finish(result)) {
+              throw new Error("narrow triangle draw refused");
+            }
+            return result;
+          });
+          if (!result.some(Boolean)) {
+            throw new Error("empty triangle grid");
+          }
+
+          kernel.dispose();
         } else if (name === "nearestSliver") {
           // Each diagonal triangle covers four samples thousands of columns
           // apart. Building a full column table here dwarfs the draw.
@@ -206,7 +249,7 @@ async function measure(dir: string | null): Promise<Result[]> {
             throw new Error("bitmap draw refused");
           }
           cpu.destroy();
-        } else if (name === "overlap") {
+        } else if (name === "overlap" || name === "overlap4") {
           // A stack of six filtered layers with intersecting bounds.
           const { Container } = await import("/player/display/container.js");
           const { filterDefaults } = await import("/player/display/filters.js");
@@ -222,7 +265,8 @@ async function measure(dir: string | null): Promise<Result[]> {
             shape.filters = [{ ...filterDefaults("blur"), blurX: 2, blurY: 2 }];
             source.addChildAt(shape, 0);
           }
-          measure(name, 4, () => cpu.snapshot(source, m, 512, 512, 1));
+          const n = name === "overlap4" ? 4 : 1;
+          measure(name, n === 4 ? 1 : 4, () => cpu.snapshot(source, m, 512, 512, n));
           if (cpu.refused || cpu.unsupported || cpu.filteredRects.length !== 24) {
             throw new Error("expected six filtered layers");
           }
@@ -272,9 +316,16 @@ async function measure(dir: string | null): Promise<Result[]> {
           const cpu = cpuDrawer();
           const o = new ShapeObject(null);
           const ink = o.drawing = new Drawing();
-          ink.beginFill({ type: "solid", color: over ? 0x80208090 : 0xff602099 });
+          const opaque = name === "intoOpaque" || name === "intoSparse";
+          ink.beginFill({ type: "solid", color: over && !opaque ? 0x80208090 : 0xff602099 });
           const side = name === "clear" ? 32 : size;
-          ink.drawRect(0, 0, side, side);
+          if (name === "intoSparse") {
+            // Opaque corners keep the full bounds with long clear stretches in between.
+            ink.drawRect(0, 0, 128, 128);
+            ink.drawRect(size - 128, size - 128, 128, 128);
+          } else {
+            ink.drawRect(0, 0, side, side);
+          }
           ink.endFill();
           o.invalidate(CONTENT);
           if (name === "filtered" || name === "filtered4" || name === "map") {
