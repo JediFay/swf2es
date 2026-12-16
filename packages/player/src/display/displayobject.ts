@@ -27,6 +27,8 @@ const VISIBILITY = 16;
 // A 2D matrix write can turn or scale without changing the artwork.
 const MATRIX = 32;
 
+const INITIAL_MATRIX = Object.freeze({ ...IDENTITY });
+
 /** The stage reads the placement without exposing a mutable matrix to the host. */
 export const LOCAL_MATRIX = Symbol();
 
@@ -353,13 +355,22 @@ export class DisplayObject {
    * keeps them apart from the matrix; set whole, it is taken apart into them.
    */
   declare matrix: Matrix;
-  #matrixValue: Matrix = { ...IDENTITY };
-  #sharedMatrix = false;
+  #matrixValue: Matrix = INITIAL_MATRIX;
+  #sharedMatrix = true;
 
-  // Keep the host's enumerable field. A subclass can replace this own
-  // property with its field initializer, even under native class fields.
-  constructor() {
-    Object.defineProperty(this, "matrix", DisplayObject.matrixField);
+  // Script-created objects normally never borrow a placement. A plain field
+  // avoids installing an accessor and takes the host-override copy path if
+  // a timeline later places the object. Choose once, before the first placement.
+  constructor(source: "timeline" | "script" = "timeline") {
+    // An inherited setter or read-only property must not intercept construction.
+    if (source === "script" && !Reflect.has(this, "matrix")) {
+      this.#sharedMatrix = false;
+      this.matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+    } else {
+      // Share even the initial identity until the host reads it. A subclass
+      // can replace this enumerable own property with its field initializer.
+      Object.defineProperty(this, "matrix", DisplayObject.matrixField);
+    }
   }
 
   private static readonly matrixField = {

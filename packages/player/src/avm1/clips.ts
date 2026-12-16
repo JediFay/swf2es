@@ -87,13 +87,13 @@ export class ScriptClips {
       return null;
     }
 
-    const child = displayFor(character, parent.library);
+    const child = displayFor(character, parent.library, false, "script");
     return this.scriptPlace(parent, child, character, instance, timelineDepth, init);
   }
 
   /** createEmptyMovieClip: an empty clip in `parent` at AVM1 depth `depth` as `instance`. */
   createEmptyMovieClip(parent: MovieClip, instance: string, depth: number): DisplayObject {
-    const child = new MovieClip(EMPTY_TIMELINE, parent.library);
+    const child = new MovieClip(EMPTY_TIMELINE, parent.library, "script");
     return this.scriptPlace(parent, child, null, instance, (depth + DEPTH_BIAS) | 0, null);
   }
 
@@ -131,9 +131,9 @@ export class ScriptClips {
     const character = d.character as DisplayCharacter | null;
     let child: DisplayObject;
     if (isDisplayCharacter(character)) {
-      child = displayFor(character, parent.library);
+      child = displayFor(character, parent.library, false, "script");
     } else if (d instanceof MovieClip) {
-      child = new MovieClip(EMPTY_TIMELINE, parent.library);
+      child = new MovieClip(EMPTY_TIMELINE, parent.library, "script");
     } else {
       return null;
     }
