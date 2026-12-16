@@ -117,7 +117,9 @@ package
 			// A new bitmap each frame, the avatar drawn into it at four samples a side, a pixel read.
 			const data:BitmapData = new BitmapData(WIDTH, HEIGHT, true, 0);
 			matrix.identity();
-			matrix.translate(frame % 4, 0);
+			const hold:int = POSE_FRAMES;
+			const pose:int = hold ? int((frame - 1) / hold) % 4 : 0;
+			matrix.translate(frame % 4, pose / 4);
 			data.drawWithQuality(avatar, matrix, null, null, null, true, StageQuality.BEST);
 			sum += data.getPixel32(WIDTH / 2, HEIGHT / 2);
 			data.dispose();

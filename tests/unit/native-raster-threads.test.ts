@@ -737,6 +737,94 @@ test("a shared draw carries immutable triangles even when the caller can keep a 
   shared.dispose();
 });
 
+test("a repeated large draw skips the workers only while all its input is unchanged", () => {
+  const target: RasterTarget = {
+    ...onePixel,
+    width: 256,
+    height: 256,
+    samples: 4,
+    view: [1 / 128, 1 / 128, -1, -1],
+  };
+  const threads = inline(1, (message, worker) =>
+    worker.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]),
+  );
+  const kernel = new RasterKernel({ threads: threads.host });
+  const positions = new Float32Array(16384);
+  positions.set([1, 0, 200, 0, 200, 256, 1, 256]);
+  const colors = new Uint32Array(8192).fill(~0);
+  const indices = Uint32Array.of(0, 1, 2, 0, 2, 3);
+  const rows = new Float32Array(32);
+  rows.set(identityRow(), 16);
+  const texture: RasterTexture = {
+    id: 1,
+    generation: 1,
+    version: 1,
+    width: 1,
+    height: 1,
+    pixels: Uint8Array.of(255, 0, 0, 255),
+    fill: 0,
+  };
+  const fill: Step = (k) => k.fill(positions, colors, indices, rows, 1, 0, null, texture);
+  function repeated(): Uint32Array {
+    const expected = drawScene(new RasterKernel(), target, [fill]);
+    const before = kernel.threadBands;
+    assert.deepEqual(drawScene(kernel, target, [fill]), expected);
+    assert.ok(kernel.threadBands > before);
+    const out = drawScene(kernel, target, [fill]);
+    assert.deepEqual(out, expected);
+    const drawn = kernel.threadBands;
+    out.fill(0);
+    assert.deepEqual(drawScene(kernel, target, [fill]), expected);
+    assert.equal(kernel.threadBands, drawn);
+
+    return expected;
+  }
+
+  assert.equal(repeated()[1], 0xffff0000);
+  // Only a retained texel changes. The address in the commands stays the same.
+  texture.version++;
+  texture.pixels = Uint8Array.of(0, 0, 255, 255);
+  assert.equal(repeated()[1], 0xff0000ff);
+  rows[20] = 4;
+  assert.equal(repeated()[1], target.clear);
+  target.clear = 0xff336600;
+  assert.equal(repeated()[1], target.clear);
+  positions[0] = 19;
+  assert.equal(repeated()[5], target.clear);
+
+  // The result cannot stand in for a lost texture or keep the worker's old copy alive.
+  kernel.dropTexture(texture.id);
+  texture.pixels = null;
+  texture.load = () => null;
+  kernel.begin(target);
+  fill(kernel);
+  assert.equal(kernel.finish(new Uint32Array(256 * 256)), false);
+  const green = Uint8Array.of(0, 255, 0, 255);
+  texture.load = () => green;
+  assert.equal(drawScene(kernel, target, [fill])[25], 0xff00ff00);
+  texture.pixels = green;
+  delete texture.load;
+  assert.equal(repeated()[25], 0xff00ff00);
+  kernel.release();
+  assert.equal(repeated()[25], 0xff00ff00);
+
+  // The drawing plus its result cross 4 MiB even though each fits separately.
+  target.stageFrame = true;
+  target.width = target.height = 512;
+  target.view = [1 / 256, 1 / 256, -1, -1];
+  texture.width = 1024;
+  texture.height = 768;
+  texture.version++;
+  texture.pixels = new Uint8Array(texture.width * texture.height * 4).fill(255);
+  for (let i = 0; i < 4; i++) {
+    const before = kernel.threadBands;
+    assert.equal(drawScene(kernel, target, [fill])[25], 0xffffffff);
+    assert.ok(kernel.threadBands > before);
+  }
+
+  kernel.dispose();
+});
+
 test("a worker draws both outlines of a glyph run, packed across the bands", () => {
   const target: RasterTarget = {
     width: 256,

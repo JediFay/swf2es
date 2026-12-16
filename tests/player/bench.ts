@@ -157,7 +157,9 @@
 // drawWithQuality at BEST, four samples a side, and reads a pixel, as a game
 // draws its characters' portraits: --filtered K gives K parts a glow or a
 // shadow, --changing adds a part filled with a bitmap the script changes
-// every frame.
+// every frame. The avatar moves by whole pixels, so the same drawing
+// lands in different places. --pose-frames N moves it a quarter pixel
+// vertically every N frames, changing the drawing itself.
 //
 // --node plays the scene in node instead of Chrome, BitmapData's draws on
 // the CPU (@swf2es/player/cpu), at each count of threads besides node's own
@@ -298,7 +300,7 @@
 //     | --scripted N [--still] | --town N | --still-crowd N | --timelines N [--loop K] [--apart]
 //     | --scroll N | --stamps N | --pen N
 //     | --readback N [--opaque] [--readback-width W] [--readback-cycle RU...] [--readback-fresh]
-//     | --avatar N [--filtered K] [--changing] [--node [--threads 0,1,3,7] [--runs R] [--digest]]
+//     | --avatar N [--filtered K] [--pose-frames N] [--changing] [--node [--threads 0,1,3,7] [--runs R] [--digest]]
 //     | --triangles N [--culled] | --redraw N | --burst N [--every K] | --vectors N | --text N [--normal | --device [--still]]
 //     | --deck N [--paint solid|gradient|bitmap] [--ratio-change] [--deck-turn T]
 //     | --bitmaps N [--drawn K] [--respawn]
@@ -423,6 +425,11 @@ if (!readbackCycle || !/^[RU]+$/.test(readbackCycle)) {
 }
 
 const avatar = option("avatar", 0);
+const poseFrames = option("pose-frames", 0);
+if ((poseFrames | 0) !== poseFrames || poseFrames < 0) {
+  throw new Error("--pose-frames takes a nonnegative integer");
+}
+
 const pen = option("pen", 0);
 const redraws = option("redraw", 0);
 const bursts = option("burst", 0);
@@ -1248,10 +1255,16 @@ const AVATAR_SOURCE = readFileSync(
  * shadow, and with `changing` one more filled with a bitmap whose pixels change every frame, drawn
  * into a new 620 by 860 bitmap at four samples a side each frame.
  */
-function avatarSwf(parts: number, filtered: number, changing: boolean): Uint8Array {
-  const name = `BenchAvatar${parts}F${filtered}${changing ? "Changing" : ""}`;
+function avatarSwf(
+  parts: number,
+  filtered: number,
+  changing: boolean,
+  poseFrames: number,
+): Uint8Array {
+  const name = `BenchAvatar${parts}F${filtered}P${poseFrames}${changing ? "Changing" : ""}`;
   const source = AVATAR_SOURCE.replaceAll("PARTS", String(parts))
     .replaceAll("FILTERED", String(filtered))
+    .replaceAll("POSE_FRAMES", String(poseFrames))
     .replaceAll("CHANGING", String(changing));
   const abc = compiler()(name, source);
   libraryAbcs();
@@ -2836,7 +2849,7 @@ function within(profile: SampledProfile, from: number, ms: number): string[] {
 
 const swf =
   avatar > 0
-    ? avatarSwf(avatar, filtered, args.includes("--changing"))
+    ? avatarSwf(avatar, filtered, args.includes("--changing"), poseFrames)
     : bitmaps > 0
       ? bitmapsSwf(bitmaps, drawnBitmaps, args.includes("--respawn"))
       : deck > 0

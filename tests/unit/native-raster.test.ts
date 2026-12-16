@@ -452,6 +452,116 @@ test("a small immutable fill composites its current raster over each new destina
   compare(original, 0, false);
 });
 
+test("one large raster can be read back or composited over changing destinations", () => {
+  const kernel = new RasterKernel();
+  const reference = new RasterKernel();
+  const t = target(256, 256, 4);
+  const shape = rectangle(1.25, 0, 224.75, 255.5);
+  const positions = new Float32Array(16384);
+  positions.set(shape.positions);
+  const colors = new Uint32Array(8192).fill(0x800000ff);
+  const matrix = row();
+  function begin(k: RasterKernel): void {
+    // The reference has just the four vertices the triangles use.
+    k.begin(t);
+    if (k === reference) {
+      k.fill(shape.positions, colors.subarray(0, 4), shape.indices, matrix, 0, 0);
+    } else {
+      k.fill(positions, colors, shape.indices, matrix, 0, 0, null, null, 0, null, null, positions);
+    }
+  }
+
+  function snapshot(k: RasterKernel): Uint32Array {
+    const out = new Uint32Array(t.width * t.height + 1).fill(42);
+    begin(k);
+    assert.ok(k.finish(out));
+    return out;
+  }
+
+  const expected = snapshot(reference);
+  assert.deepEqual(snapshot(kernel), expected);
+
+  // The second draw tries to save the source. Stop it partway through.
+  const instance = kernel as unknown as { wasm: { rasterBand(): number } };
+  const wasm = instance.wasm;
+  let bands = 0;
+  instance.wasm = {
+    ...wasm,
+    rasterBand: () => (++bands === 2 ? 0 : wasm.rasterBand()),
+  };
+  begin(kernel);
+  assert.equal(kernel.finish(new Uint32Array(t.width * t.height)), false);
+  assert.equal(bands, 2);
+  assert.deepEqual(snapshot(kernel), expected);
+  const completed = bands;
+  assert.ok(completed > 2);
+  assert.deepEqual(snapshot(kernel), expected);
+  assert.equal(bands, completed);
+  instance.wasm = wasm;
+
+  for (const opaque of [true, false]) {
+    const stride = t.width + (opaque ? 4 : 2);
+    const offset = opaque ? stride + 1 : 2;
+    const readable = new Uint32Array(stride * (t.height + 2)).fill(
+      opaque ? 0xff223344 : 0x40102001,
+    );
+    const outputs = [reference, kernel].map((k) => {
+      begin(k);
+      let writable: Uint32Array | undefined;
+      const written = k.tryOver({
+        readable,
+        offset,
+        stride,
+        opaque,
+        get pixels() {
+          assert.equal(writable, undefined);
+          writable = readable.slice();
+          return writable;
+        },
+      });
+      assert.equal(written, true);
+      return writable;
+    });
+    assert.deepEqual(outputs[1], outputs[0]);
+  }
+
+  const readable = new Uint32Array(t.width * t.height);
+  begin(kernel);
+  assert.equal(
+    kernel.tryOver({
+      readable,
+      pixels: new Uint32Array(0),
+      offset: 0,
+      stride: t.width,
+      opaque: false,
+    }),
+    null,
+  );
+  const out = new Uint32Array(expected.length).fill(42);
+  assert.ok(kernel.finish(out));
+  assert.deepEqual(out, expected);
+
+  // An all-clear source never asks the destination to detach its copy.
+  matrix[4] = t.width;
+  for (let i = 0; i < 3; i++) {
+    begin(kernel);
+    assert.equal(
+      kernel.tryOver({
+        readable,
+        offset: 0,
+        stride: t.width,
+        opaque: true,
+        get pixels(): Uint32Array {
+          throw new Error("writing transparent pixels");
+        },
+      }),
+      false,
+    );
+  }
+  kernel.dispose();
+  reference.dispose();
+});
+
 test("declining source over leaves the destination intact and the snapshot available", () => {
   const kernel = new RasterKernel();
   const into = new Uint32Array(1025 * 1024).fill(17);
