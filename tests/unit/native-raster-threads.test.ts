@@ -450,7 +450,7 @@ function texturedPixel(
     );
 }
 
-test("a worker overtaken while copying a reused texture cannot keep the wrong version", () => {
+function overtaken(recycle: boolean): void {
   type Draw = Parameters<RasterKernel["drawShared"]>[0];
   const draws: Draw[] = [];
   const worker = new RasterKernel();
@@ -464,7 +464,7 @@ test("a worker overtaken while copying a reused texture cannot keep the wrong ve
   });
   const kernel = new RasterKernel({ threads: { ...late.host, minSamples: 0 } });
   const red = [texturedPixel(0, 1, 1, Uint8Array.of(255, 0, 0, 255))];
-  const blue = [texturedPixel(0, 2, 1, Uint8Array.of(0, 0, 255, 255))];
+  const blue = [texturedPixel(0, 2, recycle ? 3 : 1, Uint8Array.of(0, 0, 255, 255))];
   const steady = texturedPixel(0, 1, 2, Uint8Array.of(0, 255, 0, 255));
   try {
     drawScene(worker, onePixel, [steady]);
@@ -484,6 +484,10 @@ test("a worker overtaken while copying a reused texture cannot keep the wrong ve
           get pixels() {
             if (!replaced) {
               replaced = true;
+              if (recycle) {
+                kernel.dropTexture(1);
+              }
+
               assert.equal(drawScene(kernel, onePixel, blue)[0], 0xff0000ff);
             }
 
@@ -494,8 +498,15 @@ test("a worker overtaken while copying a reused texture cannot keep the wrong ve
       ],
     });
 
-    assert.equal(draws[1]?.textures[0].pixels, texture.pixels);
+    // Check before the second message can drop the stale copy itself.
+    assert.equal(worker.holdsTexture(1, 1, 1), false);
     assert.ok(worker.holdsTexture(2, 1, 1));
+    assert.equal(draws[1]?.textures[0].pixels, texture.pixels);
+
+    if (recycle) {
+      assert.deepEqual(draws[1]?.drops, [1]);
+      kernel.dropTexture(3);
+    }
 
     // The second draw is stale by the time the worker gets to it.
     // Revisit the first version. Only the worker draws this pixel.
@@ -505,6 +516,103 @@ test("a worker overtaken while copying a reused texture cannot keep the wrong ve
   } finally {
     kernel.dispose();
     worker.dispose();
+  }
+}
+
+test("a worker overtaken while copying a reused texture cannot keep the wrong version", () => {
+  overtaken(false);
+});
+
+test("a worker overtaken while copying a dropped texture cannot keep another id's pixels", () => {
+  overtaken(true);
+});
+
+function recordedDraws() {
+  type Draw = Parameters<RasterKernel["drawShared"]>[0];
+  const draws: Draw[] = [];
+  const threads = inline(1, (message, worker) => {
+    draws.push(message as Draw);
+    worker.drawShared(message as Draw);
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 0 } });
+
+  return { draws, kernel };
+}
+
+test("spare uploads are bounded, counted, released and reused only at the same size", () => {
+  const { draws, kernel } = recordedDraws();
+  const part = (id: number, side: number) =>
+    texturedPixel(0, 1, id, new Uint8Array(side * side * 4).fill(255), side);
+  try {
+    drawScene(kernel, onePixel, [texturedPixel(0xff0000ff, 1, 0)]);
+    const base = kernel.sharedBytes;
+    const ids = [1, 2, 3, 4, 5];
+    drawScene(
+      kernel,
+      onePixel,
+      ids.map((id) => part(id, 1)),
+    );
+    assert.equal(kernel.sharedBytes, base + 5 * 4);
+    for (const id of ids) {
+      kernel.dropTexture(id);
+    }
+
+    assert.equal(kernel.sharedBytes, base + 4 * 4);
+    drawScene(kernel, onePixel, [part(6, 200), part(7, 200)]);
+    assert.equal(kernel.sharedBytes, base + 4 * 4 + 2 * 160000);
+    kernel.dropTexture(6);
+    kernel.dropTexture(7);
+    assert.equal(kernel.sharedBytes, base + 160000);
+    drawScene(kernel, onePixel, [part(8, 200)]);
+    assert.equal(draws[3]?.textures[0].pixels, draws[2]?.textures[1].pixels);
+    kernel.dropTexture(8);
+    kernel.release();
+    assert.equal(kernel.sharedBytes, 0);
+    drawScene(kernel, onePixel, [part(9, 200)]);
+    assert.notEqual(draws[4]?.textures[0].pixels, draws[3]?.textures[0].pixels);
+  } finally {
+    kernel.dispose();
+  }
+});
+
+test("resizing an upload leaves its old buffer available to another texture", () => {
+  const { draws, kernel } = recordedDraws();
+  try {
+    const red = texturedPixel(0, 1, 1, Uint8Array.of(255, 0, 0, 255));
+    const large = texturedPixel(0, 2, 1, new Uint8Array(16).fill(255), 2);
+    const blue = texturedPixel(0, 1, 2, Uint8Array.of(0, 0, 255, 255));
+    assert.equal(drawScene(kernel, onePixel, [red])[0], 0xffff0000);
+    assert.equal(drawScene(kernel, onePixel, [large, blue])[0], 0xff0000ff);
+    assert.equal(draws[1]?.textures[1].pixels, draws[0]?.textures[0].pixels);
+    assert.equal(drawScene(kernel, onePixel, [large])[0], 0xffffffff);
+  } finally {
+    kernel.dispose();
+  }
+});
+
+test("spare uploads give way to live textures within the shared budget", () => {
+  type Draw = Parameters<RasterKernel["drawShared"]>[0];
+  const threads = inline(1, (message, worker) => {
+    const draw = message as Draw;
+    worker.drawShared(draw);
+    const large = draw.textures.find((texture) => texture.id === 2);
+    if (large?.pixels) {
+      Object.defineProperty(large.pixels, "byteLength", { value: 32 << 20 });
+    }
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 0 } });
+  const red = texturedPixel(0, 1, 1, Uint8Array.of(255, 0, 0, 255));
+  const blue = texturedPixel(0, 1, 2, Uint8Array.of(0, 0, 255, 255));
+  try {
+    drawScene(kernel, onePixel, [red, blue]);
+    const full = kernel.sharedBytes - 4;
+    kernel.dropTexture(1);
+    assert.equal(drawScene(kernel, onePixel, [blue])[0], 0xff0000ff);
+    assert.equal(kernel.sharedBytes, full);
+    kernel.dropTexture(2);
+    assert.equal(kernel.sharedBytes, full - (32 << 20));
+  } finally {
+    kernel.dispose();
   }
 });
 
