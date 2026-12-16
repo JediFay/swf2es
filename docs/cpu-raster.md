@@ -634,6 +634,19 @@ JS, which `render` cannot import, to the bit. The output is then sampled a
 texel a pixel by the band pass (`HELD` or `LAYER_POP`), so its
 resolve gives it back exactly.
 
+A held texture starts at its layer's corner. At one sample per pixel,
+`fillLayer` swaps red and blue in groups of four texels to form ARGB
+words. At two or four samples per side, it expands each texel once
+across a row and copies that row within the block. The first row in a
+band always reads the texture, even when it begins partway through a
+block. A clipped first or last column can cover only part of a block.
+
+During a single `compositeLayer` call the blend mode and colour
+transform are fixed. When both input pixels repeat, the previous
+rounded result is exact for the pair. Both words are compared in
+full, including alpha. Mask tests still decide which samples to write.
+The pair and its result live only for that call.
+
 Flash filters a draw's layers at whole pixels. Before D1 the GPU
 ran `FilterPlan` at n units a pixel and averaged the results.
 `filters-draw-quality` measured differences from adl up to 128 a
