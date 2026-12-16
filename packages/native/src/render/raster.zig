@@ -68,12 +68,11 @@
 //!   rounded to nearest, a half up, as the GPU path's does. A stage frame
 //!   rounds the mean of all its samples once, as the test page does.
 //!
-//! The clipping (Clip), the planes' setup and reading (Setup, Exact) and
-//! the texture's reading (Sampler) are translated from SwiftShader's
-//! src/Device/Clipper.cpp, src/Pipeline/SetupRoutine.cpp,
-//! src/Device/QuadRasterizer.cpp and src/Pipeline/SamplerCore.cpp,
-//! operation for operation, as rounding as it does requires. Each of the
-//! four carries this notice:
+//! The clipping (Clip) and the planes' setup and reading (Setup, Exact)
+//! are translated from SwiftShader's src/Device/Clipper.cpp,
+//! src/Pipeline/SetupRoutine.cpp and src/Device/QuadRasterizer.cpp.
+//! See raster-sampler.zig for the texture sampler. Each source carries
+//! this notice:
 //!
 //! Copyright 2016 The SwiftShader Authors. All Rights Reserved.
 //!
@@ -92,6 +91,16 @@ const std = @import("std");
 const composition = @import("draw.zig");
 const builtin = @import("builtin");
 const glyph = @import("glyph.zig");
+const blending = @import("raster-blend.zig");
+const sampling = @import("raster-sampler.zig");
+const resolve = @import("raster-resolve.zig");
+const math = @import("raster-math.zig");
+const F4 = math.F4;
+const I4 = math.I4;
+const U4 = math.U4;
+const Transform = blending.Transform;
+const Sampler = sampling.Sampler;
+const Radial = sampling.Radial;
 
 /// The input the params and blocks must lie in, and the arena a draw allocates from; the
 /// host's tests, which take none from memory, have neither.
@@ -110,12 +119,9 @@ const arena = if (builtin.target.cpu.arch.isWasm()) @import("arena.zig") else st
 
 /// A fill's flag: its vertices placed on quarters of a pixel (scene.ts, SNAP).
 pub const SNAP: u32 = 1;
-/// A textured fill's flags, how its texture is read (scene.ts, SMOOTH, REPEAT and MIRROR):
-/// the four texels about a place mixed, and past its edges repeated or mirrored, else its
-/// edge's texels. Repeated where both are set, as the GPU path's sampler is.
-pub const SMOOTH: u32 = 2;
-pub const REPEAT: u32 = 4;
-pub const MIRROR: u32 = 8;
+pub const SMOOTH = sampling.SMOOTH;
+pub const REPEAT = sampling.REPEAT;
+pub const MIRROR = sampling.MIRROR;
 /// A fill the radial fill program draws (scene.ts, RADIAL_FILL): where its row holds a focal
 /// point (rows.ts, Rows.radial), its texels are a gradient square's places, and each sample
 /// reads its texture's first row at the entry its own place comes to (Radial).
@@ -152,20 +158,6 @@ const band_samples = 65536;
 /// on four threads.
 const band_samples_alone = 262144;
 
-const F4 = @Vector(4, f32);
-const I4 = @Vector(4, i32);
-const B4 = @Vector(4, u8);
-
-/// Half a unit in the last place of 1: the most one f32 operation on values up to 1 rounds by.
-const unit_round: f32 = 1.0 / 16777216.0;
-/// The floats SwiftShader takes a normalized byte and a 16-bit channel by.
-const inv_255: f32 = 1.0 / 255.0;
-const inv_65535: f32 = 1.0 / 65535.0;
-/// And a texel's byte, which it holds as a 16-bit channel's high byte.
-const inv_ff00: f32 = 1.0 / 65280.0;
-/// The float below 1, which SwiftShader keeps a texture's coordinate under.
-const below_one: f32 = @bitCast(@as(u32, 0x3f7fffff));
-
 const CLIP_RIGHT: u8 = 1;
 const CLIP_TOP: u8 = 2;
 const CLIP_LEFT: u8 = 4;
@@ -196,12 +188,7 @@ pub const Target = struct {
     pixel: f32 = 1,
 };
 
-/// A texture: premultiplied RGBA bytes, red first, a row at a time from the top.
-pub const Texture = struct {
-    texels: []const u8,
-    width: u32,
-    height: u32,
-};
+pub const Texture = sampling.Texture;
 
 /// What a fill is to the band's stencil, each sample's count of the masks
 /// that cover it. A mask's fill draws no colour: pushed, it raises to
@@ -300,50 +287,8 @@ pub const Rect = struct {
     }
 };
 
-/// How a layer's pixel, or a fill's drawn straight in a blend mode, comes onto
-/// what is below it, as the WebGL backend's composite program and blending do
-/// it (render's webgl/composite.ts and programs.ts' BLEND_FRONT): through GL's
-/// blending where it computes the mode, the pixel then alone; else the
-/// program's formula of the pixel and what is below, read from a copy of it,
-/// whose result replaces it. A layer's pixel is a byte's: its layer is a
-/// texture of bytes, read as SwiftShader reads one (`fetch`).
-pub const Blend = struct {
-    gl: Gl = .over,
-    /// BLEND_FRONT's uMode taken apart: the mode, where `gl` is off, and its flags.
-    mode: u8 = 0,
-    fresh: bool = false,
-    solid: bool = false,
-    below: u8 = 0,
-    /// The row of the layer's colour transform (LAYER_COLOR), or none: a row, not the
-    /// transform itself, whose vectors would make every Fill twice as large.
-    row: ?*const [16]f32 = null,
+pub const Blend = blending.Blend;
 
-    fn transform(b: *const Blend) ?Transform {
-        return if (b.row) |row| Transform.of(row) else null;
-    }
-
-    /// WebGL's composite paths: the program's formula, fixed blending
-    /// (normal, add, screen or multiply), or the separate alpha mask program.
-    pub const Gl = enum(u3) { off, over, add, screen, multiply, alpha_mask };
-};
-
-/// The blend modes as BLEND_FRONT takes them apart (render's scene.ts).
-const MULTIPLY = 2;
-const SCREEN = 3;
-const LIGHTEN = 4;
-const DARKEN = 5;
-const DIFFERENCE = 6;
-const ADD = 7;
-const SUBTRACT = 8;
-const INVERT = 9;
-const ALPHA = 10;
-const ERASE = 11;
-const OVERLAY = 12;
-const HARDLIGHT = 13;
-/// How a pixel in a layer drawn for its blend mode alone reads what is below (scene.ts).
-const BELOW_INVERTED = 1;
-const BELOW_SUBTRACTED = 2;
-const BELOW_CLEARED = 3;
 /// The deepest layers nest, within the target: what a draw nests deeper is refused.
 const max_layers = 4096;
 /// How far a layer's corner may lie from the target's, in samples.
@@ -394,247 +339,13 @@ const Viewport = struct {
     }
 };
 
-/// To the nearest whole number, a half to the even one, as GLSL's roundEven and SSE's conversion.
-fn roundEven(x: f32) f32 {
-    const whole: f32 = 8388608.0;
-    const a = @abs(x);
-    // Whole already, or not a number.
-    if (!(a < whole)) return x;
-
-    return std.math.copysign((a + whole) - whole, x);
-}
-
 /// roundEven as an int, the floats past an int's range kept within it as SwiftShader keeps them.
 fn roundClamped(x: f32) i32 {
     if (!(x > -2147483648.0)) return std.math.minInt(i32);
     if (x >= 2147483520.0) return 2147483520;
 
-    return @intFromFloat(roundEven(x));
+    return @intFromFloat(math.roundEven(x));
 }
-
-/// Within 0 to 1, as the shader's clamp and the blend's: not a number is 0.
-inline fn clamp01(v: F4) F4 {
-    const zero: F4 = @splat(0.0);
-    const one: F4 = @splat(1.0);
-    const low = @select(f32, v > zero, v, zero);
-    return @select(f32, low < one, low, one);
-}
-
-/// A premultiplied ARGB pixel's bytes as the floats the blend reads a destination by.
-inline fn destination(d: u32) F4 {
-    const bytes: B4 = @bitCast(d);
-    const wide: I4 = bytes;
-    return @as(F4, @floatFromInt(wide * @as(I4, @splat(257)))) * @as(F4, @splat(inv_65535));
-}
-
-/// A premultiplied source over a destination, as 255ths not yet rounded: `k` is one less the source's alpha.
-inline fn over(s: F4, k: F4, d: u32) F4 {
-    return clamp01(s + destination(d) * k) * @as(F4, @splat(255.0));
-}
-
-/// 255ths within 0 to 255 rounded, a half to even, into a pixel's bytes.
-inline fn pack(t: F4) u32 {
-    const whole: F4 = @splat(8388608.0);
-    const rounded: @Vector(4, u32) = @intFromFloat((t + whole) - whole);
-    const bytes: B4 = @intCast(rounded);
-    return @bitCast(bytes);
-}
-
-/// Whether any of the 255ths lies within `window` of where its rounding turns.
-inline fn nearTie(t: F4, window: f32) bool {
-    const part = t - @floor(t);
-    return @reduce(.Or, @abs(part - @as(F4, @splat(0.5))) <= @as(F4, @splat(window)));
-}
-
-/// A straight RGBA colour, red lowest, as floats in a pixel's byte order: blue, green, red, alpha.
-inline fn straight(color: u32) F4 {
-    const c = F4{
-        @floatFromInt((color >> 16) & 0xff),
-        @floatFromInt((color >> 8) & 0xff),
-        @floatFromInt(color & 0xff),
-        @floatFromInt(color >> 24),
-    };
-    return c * @as(F4, @splat(inv_255));
-}
-
-/// A row's colour transform in a pixel's byte order.
-const Transform = struct {
-    mul: F4,
-    add: F4,
-
-    fn of(row: *const [16]f32) Transform {
-        return .{
-            .mul = .{ row[10], row[9], row[8], row[11] },
-            .add = .{ row[14], row[13], row[12], row[15] },
-        };
-    }
-
-    fn plain(t: *const Transform) bool {
-        return @reduce(.And, t.mul == @as(F4, @splat(1))) and
-            @reduce(.And, t.add == @as(F4, @splat(0)));
-    }
-
-    /// The fragment shader on a straight colour: transformed, clamped, premultiplied.
-    inline fn shade(t: *const Transform, color: F4) F4 {
-        const c = clamp01(color * t.mul + t.add);
-        const alpha = c[3];
-        return c * F4{ alpha, alpha, alpha, 1.0 };
-    }
-
-    /// How far a blended channel's 255ths may lie from those of colours no
-    /// further than `drift` from the ones shaded, each operation rounding by
-    /// 2^-24 of a value that is 1 at most. Through the transform a channel
-    /// is off by the drift scaled and three roundings; premultiplied and
-    /// blended, by its own error, alpha's twice (in the product, and in what
-    /// is left of the destination) and twelve roundings.
-    fn window(t: *const Transform, drift: f32) f32 {
-        const mul = @reduce(.Max, @abs(t.mul));
-        const add = @reduce(.Max, @abs(t.add));
-        const channel = mul * drift + 2.0 * unit_round * (2.0 * mul + add);
-        return 255.0 * (3.0 * channel + 12.0 * unit_round);
-    }
-};
-
-/// A pixel's bytes as SwiftShader reads an RGBA8 texture's by texelFetch, a
-/// layer's or the copy of what is below it: each byte the high one of 16
-/// bits, times the float nearest 1/65280, as its sampler normalizes them.
-inline fn fetch(p: u32) F4 {
-    const bytes: B4 = @bitCast(p);
-    const wide: I4 = bytes;
-    return @as(F4, @floatFromInt(wide * @as(I4, @splat(256)))) * @as(F4, @splat(inv_ff00));
-}
-
-/// GLSL's max and min as SwiftShader's: the second operand where the comparison fails.
-inline fn maxOf(x: F4, y: F4) F4 {
-    return @select(f32, x > y, x, y);
-}
-
-inline fn minOf(x: F4, y: F4) F4 {
-    return @select(f32, x < y, x, y);
-}
-
-/// BLEND_FRONT's straight colour: divided by its alpha, or nothing where that is none.
-inline fn unmultiplied(c: F4) F4 {
-    return if (c[3] > 0.0) c / @as(F4, @splat(c[3])) else @splat(0.0);
-}
-
-/// BLEND_FRONT's hardlight: a multiply below a half of `cf`, a screen from it, chosen by
-/// GLSL's mix of the two by step, which SwiftShader computes as `a * (y - x) + x`.
-inline fn hardlight(cb: F4, cf: F4) F4 {
-    const one: F4 = @splat(1.0);
-    const two: F4 = @splat(2.0);
-    const multiply = two * cb * cf;
-    const screen = one - two * (one - cb) * (one - cf);
-    const a = @select(f32, cf < @as(F4, @splat(0.5)), @as(F4, @splat(0.0)), one);
-    return a * (screen - multiply) + multiply;
-}
-
-/// A pixel left clear by an erase or an alpha blend in a layer drawn for its blend mode alone:
-/// clear but for a red no premultiplied colour has (BLEND_FRONT's DRAWN_CLEAR).
-const drawn_clear = F4{ 0, 0, inv_255, 0 };
-const drawn_below: f32 = 0.5 / 255.0;
-
-/// BLEND_FRONT's `drawn`: a pixel so cleared marked as one, where the layer is fresh.
-inline fn markDrawn(c: F4, fresh: bool) F4 {
-    return if (fresh and c[3] < drawn_below) drawn_clear else c;
-}
-
-/// Blend's arithmetic, each operation an f32's in the shader's order, as
-/// SwiftShader computes it, with no fused multiply-add.
-const Blending = struct {
-    /// `front`, a premultiplied pixel, onto `d`, the pixel below: the pixel written. Its
-    /// layer's colour transform first, on its straight colour where it covers anything
-    /// (LAYER_COLOR); then GL's blending of it and the bytes below, read as the blend reads a
-    /// destination, or the program's formula of it and those bytes read as a texture's; the
-    /// result rounded once to bytes, a half to even.
-    inline fn apply(b: *const Blend, transform: ?Transform, front_in: F4, d: u32) u32 {
-        var front = front_in;
-        if (transform) |*t| {
-            if (front[3] > 0.0) {
-                var s = front / @as(F4, @splat(front[3]));
-                s[3] = front[3];
-                front = t.shade(s);
-            }
-        }
-
-        const one: F4 = @splat(1.0);
-        const scale: F4 = @splat(255.0);
-        const k: F4 = @splat(1.0 - front[3]);
-        return pack(scale * clamp01(switch (b.gl) {
-            .over => front + destination(d) * k,
-            .add => front + destination(d),
-            .screen => front + destination(d) * (one - front),
-            .multiply => blk: {
-                // DST_COLOR for the colour, ONE for the alpha; ONE_MINUS_SRC_ALPHA below both.
-                const dst = destination(d);
-                var src = front * dst;
-                src[3] = front[3];
-                break :blk src + dst * k;
-            },
-            .alpha_mask => {
-                // maskedCompositeFragment keeps d at full alpha and floors d * m / 256 otherwise.
-                const m = pack(scale * clamp01(front)) >> 24;
-                if (m == 255) return d;
-                const bytes: B4 = @bitCast(d);
-                const wide: U4 = bytes;
-                const masked: B4 = @intCast((wide * @as(U4, @splat(m))) >> @splat(8));
-                return @bitCast(masked);
-            },
-            .off => formula(b, front, fetch(d)),
-        }));
-    }
-
-    /// BLEND_FRONT's formula of `front` and `back`, what is below as a texture's bytes read.
-    fn formula(b: *const Blend, front: F4, below: F4) F4 {
-        const zero: F4 = @splat(0.0);
-        const one: F4 = @splat(1.0);
-        // Normal's, layer's, screen's and add's pixel is the layer's alone: GL's blending computes those.
-        if (b.below == 0 and (b.mode == 0 or b.mode == 1 or b.mode == SCREEN or b.mode == ADD)) return front;
-        if (b.fresh and @reduce(.And, below == zero)) return front;
-        if (b.below != 0 and front[3] == 0.0 and !b.solid) return below;
-
-        var back = below;
-        if (back[3] == 0.0 or b.below == BELOW_CLEARED) {
-            back = zero;
-        } else if (b.below == BELOW_INVERTED) {
-            back = @splat(back[3]);
-        } else if (b.below == BELOW_SUBTRACTED) {
-            back = .{ 0, 0, 0, back[3] };
-        }
-
-        const fa: F4 = @splat(front[3]);
-        const ba: F4 = @splat(back[3]);
-        const cb = unmultiplied(back);
-        const cf = unmultiplied(front);
-        const mixed = switch (b.mode) {
-            MULTIPLY => cb * cf,
-            LIGHTEN => maxOf(cb, cf),
-            DARKEN => minOf(cb, cf),
-            DIFFERENCE => @abs(cb - cf),
-            OVERLAY => hardlight(cf, cb),
-            HARDLIGHT => hardlight(cb, cf),
-            ADD => return minOf(front + back, one),
-            SCREEN => return front + back * (one - front),
-            SUBTRACT => {
-                var c = maxOf(back - front, zero);
-                c[3] = minOf(fa + ba, one)[3];
-                return c;
-            },
-            INVERT => {
-                var c = (one - back) * fa + back * (one - fa);
-                c[3] = front[3] + back[3] * (1.0 - front[3]);
-                return c;
-            },
-            ALPHA => return markDrawn(if (front[3] > 0.0 or b.solid) back * fa else back, b.fresh),
-            ERASE => return markDrawn(back * (one - fa), b.fresh),
-            else => return front + back * (one - fa),
-        };
-
-        var c = (front * (one - ba) + back * (one - fa)) + @as(F4, @splat(front[3] * back[3])) * mixed;
-        c[3] = front[3] + back[3] * (1.0 - front[3]);
-        return c;
-    }
-};
 
 /// A triangle's setup as SwiftShader's: its vertices from the first, a
 /// sample apart, and the matrix its plane equations are made with.
@@ -676,7 +387,7 @@ const Setup = struct {
     fn drift(s: *const Setup, ex: f32, ey: f32) f32 {
         const mx = @max(@abs(s.m[0][0]), @max(@abs(s.m[1][0]), @abs(s.m[2][0])));
         const my = @max(@abs(s.m[0][1]), @max(@abs(s.m[1][1]), @abs(s.m[2][1])));
-        return unit_round * (16.0 * (ex * mx + ey * my) + 8.0);
+        return math.unit_round * (16.0 * (ex * mx + ey * my) + 8.0);
     }
 };
 
@@ -699,9 +410,9 @@ const Exact = struct {
     }
 
     fn from(s: *const Setup, first: u8, colors: [3]u32, transform: Transform) Exact {
-        const c0 = straight(colors[first]);
-        const c1 = straight(colors[(first + 1) % 3]);
-        const c2 = straight(colors[(first + 2) % 3]);
+        const c0 = blending.straight(colors[first]);
+        const c1 = blending.straight(colors[(first + 1) % 3]);
+        const c2 = blending.straight(colors[(first + 2) % 3]);
         return varying(s, c0, c1, c2, transform);
     }
 
@@ -727,7 +438,7 @@ const Exact = struct {
     /// Sample x of the row over `d`: the colour interpolated in perspective, w a plane of its own.
     inline fn sample(e: *const Exact, x: i32, d: u32) u32 {
         const s = e.source(x);
-        return pack(over(s, @splat(1.0 - s[3]), d));
+        return blending.pack(blending.over(s, @splat(1.0 - s[3]), d));
     }
 
     /// Sample x of the row's premultiplied colour, not yet blended.
@@ -743,186 +454,14 @@ const Exact = struct {
     }
 };
 
-/// A float as an int, towards zero, as SSE converts one: the least int for what is none or past an int.
-fn truncated(x: f32) i32 {
-    if (!(x >= -2147483648.0 and x < 2147483648.0)) return std.math.minInt(i32);
+/// Decode a focal point only when both the fill flag and its row select a radial gradient.
+fn radialOf(fill: *const Fill) ?Radial {
+    const w = fill.row[7];
+    if (fill.flags & RADIAL == 0 or !(w > 0.0)) return null;
 
-    return @intFromFloat(x);
+    const entry = @floor((w - 1.0) / 4.0);
+    return .{ .focal = (w - 2.0) - entry * 4.0, .least = entry + 0.5 };
 }
-
-const Wrap = enum { clamp, repeat, mirror };
-
-/// A texture read as SwiftShader reads an RGBA8 one through textureLod, at
-/// a coordinate of 0 to 1 across it.
-///
-/// Unsmoothed, by its 16-bit path: the coordinate times 65536 cut to a
-/// whole number, its low 16 bits a place across the texture (flipped on
-/// every other turn where it mirrors, held within one turn where it
-/// clamps), and the texel that place times the size, over 65536, cut again.
-/// A coordinate below nothing by less than a 65536th is so the first
-/// texel's, not the last's, and a texture wider than 65536 texels' worth of
-/// places, as none is, would skip texels.
-///
-/// Smoothed, in floats (ANGLE asks SwiftShader for its precise filtering):
-/// the coordinate taken into one turn, times the size, less a half, its
-/// whole part the first texel and what is left the second's weight, each
-/// pair of texels mixed as `a + f * (b - a)`, across and then down.
-///
-/// A texel's byte is a 16-bit channel's high byte, so a channel is
-/// `byte * 256` times the float nearest 1 / 65280.
-const Sampler = struct {
-    texels: [*]const u8,
-    width: i32,
-    height: i32,
-    fw: f32,
-    fh: f32,
-    wrap: Wrap,
-    smooth: bool,
-
-    fn of(texture: *const Texture, flags: u32) Sampler {
-        return .{
-            .texels = texture.texels.ptr,
-            .width = @intCast(texture.width),
-            .height = @intCast(texture.height),
-            .fw = @floatFromInt(texture.width),
-            .fh = @floatFromInt(texture.height),
-            .wrap = if (flags & REPEAT != 0) .repeat else if (flags & MIRROR != 0) .mirror else .clamp,
-            .smooth = flags & SMOOTH != 0,
-        };
-    }
-
-    /// Coordinate `u`'s place across the texture, 0 to 65535.
-    fn turn(u: f32, wrap: Wrap) u32 {
-        switch (wrap) {
-            .clamp => {
-                // Not a number is 0: SSE's maximum gives its second operand.
-                const low: f32 = if (u > 0.0) u else 0.0;
-                const within: f32 = if (low < 65535.0 / 65536.0) low else 65535.0 / 65536.0;
-                return @as(u32, @bitCast(truncated(within * 65536.0))) & 0xffff;
-            },
-            .mirror => {
-                const whole: u32 = @bitCast(truncated(u * 65536.0));
-                // The bit that counts turns, spread over the word: an odd turn runs back.
-                const flip: u32 = @bitCast(@as(i32, @bitCast(whole << 15)) >> 31);
-                return (whole ^ flip) & 0xffff;
-            },
-            .repeat => return @as(u32, @bitCast(truncated(u * 65536.0))) & 0xffff,
-        }
-    }
-
-    inline fn nearest(u: f32, size: i32, wrap: Wrap) u32 {
-        return (turn(u, wrap) * @as(u32, @intCast(size))) >> 16;
-    }
-
-    /// The two texels about coordinate `u` of `size`, and the second's weight.
-    fn about(u: f32, size: i32, wrap: Wrap) struct { i32, i32, f32 } {
-        var c = u;
-        switch (wrap) {
-            .clamp => {
-                c = if (c > 0.0) c else 0.0;
-                c = if (c < below_one) c else below_one;
-            },
-            .mirror => {
-                c = c * 0.5;
-                c = 2.0 * @abs(c - roundEven(c));
-                c = if (c < below_one) c else below_one;
-            },
-            .repeat => {
-                c = c - @floor(c);
-                c = if (c < below_one) c else below_one;
-            },
-        }
-
-        c = c * @as(f32, @floatFromInt(size));
-        c -= 0.5;
-        const whole = @floor(c);
-        var first = truncated(whole);
-        var second = first +% 1;
-        if (wrap == .repeat) {
-            if (first < 0) first = size - 1;
-            if (second >= size) second = 0;
-        } else {
-            first = @max(first, 0);
-            second = @min(second, size - 1);
-        }
-
-        // Within the texture whatever the coordinate was, as SwiftShader's are for any that is a number.
-        return .{ std.math.clamp(first, 0, size - 1), std.math.clamp(second, 0, size - 1), c - whole };
-    }
-
-    /// Texel (x, y)'s bytes as the 16-bit channels SwiftShader widens them to, in a pixel's byte order.
-    inline fn texel(s: *const Sampler, x: i32, y: i32) F4 {
-        const at = (@as(usize, @intCast(y)) * @as(usize, @intCast(s.width)) + @as(usize, @intCast(x))) * 4;
-        const wide = I4{ s.texels[at + 2], s.texels[at + 1], s.texels[at], s.texels[at + 3] } * @as(I4, @splat(256));
-        return @floatFromInt(wide);
-    }
-
-    /// The texture at (tx, ty) in its texels, which the shader divides by its size: its
-    /// premultiplied colour, 0 to 1 a channel, in a pixel's byte order.
-    fn read(s: *const Sampler, tx: f32, ty: f32) F4 {
-        const u = tx / s.fw;
-        const v = ty / s.fh;
-        if (!s.smooth) {
-            const x = nearest(u, s.width, s.wrap);
-            const y = nearest(v, s.height, s.wrap);
-            return s.texel(@intCast(x), @intCast(y)) * @as(F4, @splat(inv_ff00));
-        }
-
-        const x0, const x1, const fu = about(u, s.width, s.wrap);
-        const y0, const y1, const fv = about(v, s.height, s.wrap);
-        const c00 = s.texel(x0, y0);
-        const c10 = s.texel(x1, y0);
-        const c01 = s.texel(x0, y1);
-        const c11 = s.texel(x1, y1);
-        const upper = c00 + @as(F4, @splat(fu)) * (c10 - c00);
-        const lower = c01 + @as(F4, @splat(fu)) * (c11 - c01);
-        return (upper + @as(F4, @splat(fv)) * (lower - upper)) * @as(F4, @splat(inv_ff00));
-    }
-};
-
-/// A radial gradient's row as the radial fill program's vertex shader reads
-/// it (fillVertex's vRadial): the focal point, and the least place its ramp
-/// is read at, the middle of the row's least entry.
-const Radial = struct {
-    focal: f32,
-    least: f32,
-
-    /// The row's, where the fill is the radial program's and the row holds a focal point.
-    fn of(fill: *const Fill) ?Radial {
-        const w = fill.row[7];
-        if (fill.flags & RADIAL == 0 or !(w > 0.0)) return null;
-
-        const entry = @floor((w - 1.0) / 4.0);
-        return .{ .focal = (w - 2.0) - entry * 4.0, .least = entry + 0.5 };
-    }
-
-    /// Where p, in the gradient square's place (a unit its radius), lies out
-    /// from the focal point (f, 0) to the circle along the ray through it:
-    /// radialPlace of render's webgl/programs.ts, each operation an f32's in
-    /// the shader's order, a maximum its second operand where either is no
-    /// number, as SwiftShader's is.
-    fn place(px: f32, py: f32, f: f32) f32 {
-        const dx = px - f;
-        const ax = @abs(dx);
-        const ay = @abs(py);
-        const across = if (ax > ay) ax else ay;
-        if (across > 1e18) return across;
-
-        const dd = dx * dx + py * py;
-        if (dd < 1e-12) return if (f != 0.0) 1.0 else 0.0;
-
-        const fd = f * dx;
-        const k = 1.0 - f * f;
-        const inner = fd * fd + dd * k;
-        const root = @sqrt(if (inner > 0.0) inner else 0.0);
-        if (fd <= 0.0) {
-            const den = root - fd;
-            return if (den > 0.0) dd / den else 1.0;
-        }
-
-        return if (k > 0.0) (root + fd) / k else 1.0;
-    }
-};
 
 /// A fill's vertex's texel as the vertex shader passes it on: its own; on
 /// its row's line (rows.ts, Rows.line) where the row names one, unless the
@@ -944,8 +483,8 @@ fn texelOf(t: *const Target, fill: *const Fill, vertex: u32) [2]f32 {
     var py = (m[1] * ax + m[3] * ay) + m[5];
     if (fill.flags & SNAP != 0) {
         const quarter = t.unit * 4.0;
-        px = roundEven(px * t.unit * 4.0) / quarter;
-        py = roundEven(py * t.unit * 4.0) / quarter;
+        px = math.roundEven(px * t.unit * 4.0) / quarter;
+        py = math.roundEven(py * t.unit * 4.0) / quarter;
     }
 
     return .{ px, py };
@@ -989,7 +528,7 @@ const Textured = struct {
         const t2 = texelOf(t, fill, corners[(poly.first + 2) % 3]);
         // The fragment shader takes a place to the ramp where the least it reads is above 0
         // (radialAt), on the row's line or, with none, the middle of a texture of its own.
-        const radial = Radial.of(fill);
+        const radial = radialOf(fill);
         const line = fill.row[6];
         return .{
             .planes = Exact.from(&s, poly.first, colors, transform),
@@ -1027,7 +566,7 @@ const Textured = struct {
     /// Sample x of the row over `d`.
     inline fn sample(e: *const Textured, x: i32, d: u32) u32 {
         const s = e.source(x, true) orelse return d;
-        return pack(over(s, @splat(1.0 - s[3]), d));
+        return blending.pack(blending.over(s, @splat(1.0 - s[3]), d));
     }
 
     /// Sample x of the row's premultiplied colour, not yet blended; none where its texel is clear.
@@ -1158,8 +697,8 @@ fn place(v: *const Viewport, t: *const Target, fill: *const Fill, out: *const Ve
         var px = (m[0] * ax + m[2] * ay) + m[4];
         var py = (m[1] * ax + m[3] * ay) + m[5];
         if (snap) {
-            px = roundEven(px * t.unit * 4.0) / quarter;
-            py = roundEven(py * t.unit * 4.0) / quarter;
+            px = math.roundEven(px * t.unit * 4.0) / quarter;
+            py = math.roundEven(py * t.unit * 4.0) / quarter;
         }
 
         const x = px * t.view[0] + t.view[2];
@@ -1454,7 +993,7 @@ const Flat = struct {
     constant: bool,
 
     fn of(transform: *const Transform, color: u32, drift: f32) Flat {
-        const s = transform.shade(straight(color));
+        const s = transform.shade(blending.straight(color));
         const window = transform.window(drift);
         const solid = s[3] == 1.0;
         const t = s * @as(F4, @splat(255.0));
@@ -1463,9 +1002,9 @@ const Flat = struct {
             .k = @splat(1.0 - s[3]),
             .window = window,
             .solid = solid,
-            .pixel = pack(t),
+            .pixel = blending.pack(t),
             // A window not below a quarter is no window: also where it is not a number.
-            .constant = solid and window < 0.25 and !nearTie(t, window),
+            .constant = solid and window < 0.25 and !blending.nearTie(t, window),
         };
     }
 };
@@ -1694,8 +1233,8 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
                                 continue;
                             }
 
-                            const t = over(f.s, f.k, d.*);
-                            if (nearTie(t, f.window)) {
+                            const t = blending.over(f.s, f.k, d.*);
+                            if (blending.nearTie(t, f.window)) {
                                 if (exact == null) exact = Exact.of(v, &poly.p0, poly.first, colors, transform);
                                 if (!rowed) {
                                     exact.?.row(y);
@@ -1707,7 +1246,7 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
                             }
 
                             last = d.*;
-                            last_out = pack(t);
+                            last_out = blending.pack(t);
                             have = true;
                             d.* = last_out;
                         }
@@ -1735,195 +1274,7 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
 // with no fused multiply-add, so each sample comes out as that path's to the bit. A lane past
 // its span reads and writes a word of scratch, not the band.
 
-const U4 = @Vector(4, u32);
 const L4 = @Vector(4, bool);
-
-/// truncated, lane for lane.
-inline fn truncated4(x: F4) I4 {
-    const inside = (x >= @as(F4, @splat(-2147483648.0))) & (x < @as(F4, @splat(2147483648.0)));
-    // Converted only where it lies within an int, as the conversion of any other is undefined.
-    const whole: I4 = @intFromFloat(@select(f32, inside, x, @as(F4, @splat(0.0))));
-    return @select(i32, inside, whole, @as(I4, @splat(std.math.minInt(i32))));
-}
-
-/// roundEven, lane for lane.
-inline fn roundEven4(x: F4) F4 {
-    const whole: F4 = @splat(8388608.0);
-    const a = @abs(x);
-    const rounded: U4 = @bitCast((a + whole) - whole);
-    const sign = @as(U4, @bitCast(x)) & @as(U4, @splat(0x80000000));
-    return @select(f32, a < whole, @as(F4, @bitCast(rounded | sign)), x);
-}
-
-/// Each lane's channel `c` of four pixels or texels, a byte of each word, as a float.
-inline fn channel4(words: U4, comptime c: u5) F4 {
-    return @floatFromInt((words >> @splat(c * 8)) & @as(U4, @splat(0xff)));
-}
-
-/// Sampler.turn, lane for lane.
-inline fn turn4(u: F4, wrap: Wrap) U4 {
-    const turn: F4 = @splat(65536.0);
-    const low: U4 = @splat(0xffff);
-    switch (wrap) {
-        .clamp => {
-            const zero: F4 = @splat(0.0);
-            const top: F4 = @splat(65535.0 / 65536.0);
-            const above = @select(f32, u > zero, u, zero);
-            const within = @select(f32, above < top, above, top);
-            return @as(U4, @bitCast(truncated4(within * turn))) & low;
-        },
-        .mirror => {
-            const whole: U4 = @bitCast(truncated4(u * turn));
-            const flip: U4 = @bitCast(@as(I4, @bitCast(whole << @splat(15))) >> @splat(31));
-            return (whole ^ flip) & low;
-        },
-        .repeat => return @as(U4, @bitCast(truncated4(u * turn))) & low,
-    }
-}
-
-/// Sampler.about, lane for lane: the two texels about each coordinate, and the second's weight.
-const About4 = struct {
-    first: U4,
-    second: U4,
-    weight: F4,
-
-    inline fn of(u: F4, size: i32, wrap: Wrap) About4 {
-        const zero: F4 = @splat(0.0);
-        const below: F4 = @splat(below_one);
-        var c = u;
-        switch (wrap) {
-            .clamp => {
-                c = @select(f32, c > zero, c, zero);
-                c = @select(f32, c < below, c, below);
-            },
-            .mirror => {
-                c = c * @as(F4, @splat(0.5));
-                c = @as(F4, @splat(2.0)) * @abs(c - roundEven4(c));
-                c = @select(f32, c < below, c, below);
-            },
-            .repeat => {
-                c = c - @floor(c);
-                c = @select(f32, c < below, c, below);
-            },
-        }
-
-        c = c * @as(F4, @splat(@floatFromInt(size)));
-        c -= @as(F4, @splat(0.5));
-        const whole = @floor(c);
-        var first = truncated4(whole);
-        var second = first +% @as(I4, @splat(1));
-        const none: I4 = @splat(0);
-        const last: I4 = @splat(size - 1);
-        if (wrap == .repeat) {
-            first = @select(i32, first < none, last, first);
-            second = @select(i32, second >= @as(I4, @splat(size)), none, second);
-        } else {
-            first = @max(first, none);
-            second = @min(second, last);
-        }
-
-        // Within the texture whatever the coordinate was, as Sampler.about's.
-        const first_in: I4 = @max(none, @min(first, last));
-        const second_in: I4 = @max(none, @min(second, last));
-        return .{ .first = @bitCast(first_in), .second = @bitCast(second_in), .weight = c - whole };
-    }
-};
-
-/// Four texels' words, each lane's at its index among the texture's texels: all within the
-/// texture, as turn4 and About4 find them.
-inline fn texels4(texels: []const u8, index: U4) U4 {
-    var words: U4 = undefined;
-    inline for (0..4) |k| {
-        const at = @as(usize, index[k]) * 4;
-        words[k] = std.mem.readInt(u32, texels[at..][0..4], .little);
-    }
-
-    return words;
-}
-
-/// Sampler.read, lane for lane, with the texture's bytes: B, G, R and A, each four lanes.
-inline fn read4(s: *const Sampler, texels: []const u8, comptime smooth: bool, tx: F4, ty: F4) [4]F4 {
-    const u = tx / @as(F4, @splat(s.fw));
-    const v = ty / @as(F4, @splat(s.fh));
-    const width: U4 = @splat(@intCast(s.width));
-    const scale: F4 = @splat(256.0);
-    const norm: F4 = @splat(inv_ff00);
-    // A texel's bytes are R, G, B and A; a pixel's B, G, R and A.
-    const order = [4]u5{ 2, 1, 0, 3 };
-    var out: [4]F4 = undefined;
-    if (!smooth) {
-        const height: U4 = @splat(@intCast(s.height));
-        const x = (turn4(u, s.wrap) * width) >> @splat(16);
-        const y = (turn4(v, s.wrap) * height) >> @splat(16);
-        const words = texels4(texels, y * width + x);
-        inline for (0..4) |c| out[c] = channel4(words, order[c]) * scale * norm;
-        return out;
-    }
-
-    const across = About4.of(u, s.width, s.wrap);
-    const down = About4.of(v, s.height, s.wrap);
-    const w00 = texels4(texels, down.first * width + across.first);
-    const w10 = texels4(texels, down.first * width + across.second);
-    const w01 = texels4(texels, down.second * width + across.first);
-    const w11 = texels4(texels, down.second * width + across.second);
-    inline for (0..4) |c| {
-        const c00 = channel4(w00, order[c]) * scale;
-        const c10 = channel4(w10, order[c]) * scale;
-        const c01 = channel4(w01, order[c]) * scale;
-        const c11 = channel4(w11, order[c]) * scale;
-        const upper = c00 + across.weight * (c10 - c00);
-        const lower = c01 + across.weight * (c11 - c01);
-        out[c] = (upper + down.weight * (lower - upper)) * norm;
-    }
-
-    return out;
-}
-
-/// Radial.place, lane for lane: each of its answers found, and the one its branches take kept.
-inline fn place4(px: F4, py: F4, f: f32) F4 {
-    const zero: F4 = @splat(0.0);
-    const one: F4 = @splat(1.0);
-    const focal: F4 = @splat(f);
-    const dx = px - focal;
-    const ax = @abs(dx);
-    const ay = @abs(py);
-    const across = @select(f32, ax > ay, ax, ay);
-    const dd = dx * dx + py * py;
-    const fd = focal * dx;
-    const k = 1.0 - f * f;
-    const inner = fd * fd + dd * @as(F4, @splat(k));
-    const root = @sqrt(@select(f32, inner > zero, inner, zero));
-    const den = root - fd;
-    const inside = @select(f32, den > zero, dd / den, one);
-    const outside = if (k > 0.0) (root + fd) / @as(F4, @splat(k)) else one;
-    const far = @select(f32, fd <= zero, inside, outside);
-    const near = @select(f32, dd < @as(F4, @splat(1e-12)), @as(F4, @splat(if (f != 0.0) 1.0 else 0.0)), far);
-    return @select(f32, across > @as(F4, @splat(1e18)), across, near);
-}
-
-/// `over` of four premultiplied sources, a channel a vector, onto four pixels: 255ths not yet rounded.
-inline fn over4(s: [4]F4, d: U4) [4]F4 {
-    const k = @as(F4, @splat(1.0)) - s[3];
-    var t: [4]F4 = undefined;
-    inline for (0..4) |c| {
-        const below = channel4(d, c) * @as(F4, @splat(257.0)) * @as(F4, @splat(inv_65535));
-        t[c] = clamp01(s[c] + below * k) * @as(F4, @splat(255.0));
-    }
-
-    return t;
-}
-
-/// pack, lane for lane.
-inline fn pack4(t: [4]F4) U4 {
-    const whole: F4 = @splat(8388608.0);
-    var pixel: U4 = @splat(0);
-    inline for (0..4) |c| {
-        const rounded: U4 = @intFromFloat((t[c] + whole) - whole);
-        pixel |= rounded << @splat(c * 8);
-    }
-
-    return pixel;
-}
 
 /// Four sample rows of a band from `y`, those before `to`: where each lane's span starts and
 /// ends, in the band's columns, and the longest. A lane past `to` has an empty span.
@@ -1989,28 +1340,28 @@ fn texturedRows(comptime smooth: bool, comptime radial: bool, e: *const Textured
             var tx = (xf * @as(F4, @splat(e.ta[0])) + td0) * rhw;
             var ty = (xf * @as(F4, @splat(e.ta[1])) + td1) * rhw;
             if (radial) {
-                const entry = place4(tx, ty, e.focal) * @as(F4, @splat(256.0)) + @as(F4, @splat(0.5));
+                const entry = sampling.place4(tx, ty, e.focal) * @as(F4, @splat(256.0)) + @as(F4, @splat(0.5));
                 const least: F4 = @splat(e.least);
                 tx = @select(f32, entry > least, entry, least);
                 ty = @splat(e.line);
             }
 
-            const texel = read4(&e.sampler, texels, smooth, tx, ty);
+            const texel = sampling.read4(&e.sampler, texels, smooth, tx, ty);
             const alpha = texel[3];
             // A clear texel draws nothing.
             const drawn = live & (alpha != @as(F4, @splat(0.0)));
             if (!@reduce(.Or, drawn)) continue;
 
             var shaded: [4]F4 = undefined;
-            inline for (0..3) |c| shaded[c] = clamp01(texel[c] / alpha * color[c] * @as(F4, @splat(t.mul[c])) + @as(F4, @splat(t.add[c])));
-            shaded[3] = clamp01(alpha * color[3] * @as(F4, @splat(t.mul[3])) + @as(F4, @splat(t.add[3])));
+            inline for (0..3) |c| shaded[c] = blending.clamp01(texel[c] / alpha * color[c] * @as(F4, @splat(t.mul[c])) + @as(F4, @splat(t.add[c])));
+            shaded[3] = blending.clamp01(alpha * color[3] * @as(F4, @splat(t.mul[3])) + @as(F4, @splat(t.add[3])));
             inline for (0..3) |c| shaded[c] = shaded[c] * shaded[3];
 
             var scratch: [4]u32 = @splat(0);
             const at = Quad.words(band, y, x, drawn, &scratch);
             var d: U4 = undefined;
             inline for (0..4) |k| d[k] = at[k].*;
-            const out = pack4(over4(shaded, d));
+            const out = blending.pack4(blending.over4(shaded, d));
             inline for (0..4) |k| at[k].* = out[k];
         }
     }
@@ -2189,7 +1540,7 @@ fn fillRows(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
 /// zero at ties and whole turns. Even smoothed, the four texels mixed
 /// are those within this turn.
 const Mesh = struct {
-    fn coordinate(uv: f32, size: f32, wrap: Wrap, comptime plane: bool) f32 {
+    fn coordinate(uv: f32, size: f32, wrap: sampling.Wrap, comptime plane: bool) f32 {
         // A projected bitmap's coordinates are already in texels, with
         // the first texel centred at 0.5. Clamp even a non-finite quotient.
         if (plane) return if (uv > 0.5) @min(uv - 0.5, size - 1) else 0;
@@ -2199,14 +1550,14 @@ const Mesh = struct {
         // varying thus reads the last texel repeated, the first clamped.
         if (wrap == .repeat) {
             const part = biased - @floor(biased);
-            return (if (part < below_one) part else below_one) * (size - 1);
+            return (if (part < math.below_one) part else math.below_one) * (size - 1);
         }
 
         return (if (biased > 0) @min(biased, 1.0) else 0) * (size - 1);
     }
 
     fn texel(s: *const Sampler, x: i32, y: i32) F4 {
-        return s.texel(x, y) * @as(F4, @splat(inv_ff00));
+        return s.texel(x, y) * @as(F4, @splat(math.inv_ff00));
     }
 
     fn mix(a: F4, b: F4, f: f32) F4 {
@@ -2217,7 +1568,7 @@ const Mesh = struct {
         // With no colour transform an opaque texel replaces the destination
         // outright. It needs neither division by alpha nor a destination read.
         if (plain and shown[3] == 1) {
-            dest.* = pack(shown * @as(F4, @splat(255.0)));
+            dest.* = blending.pack(shown * @as(F4, @splat(255.0)));
             return;
         }
 
@@ -2226,7 +1577,7 @@ const Mesh = struct {
         var color = shown / @as(F4, @splat(shown[3]));
         color[3] = shown[3];
         const src = transform.shade(color);
-        dest.* = pack(over(src, @splat(1 - src[3]), dest.*));
+        dest.* = blending.pack(blending.over(src, @splat(1 - src[3]), dest.*));
     }
 
     fn read(s: *const Sampler, uvt: F4, comptime plane: bool) F4 {
@@ -2370,7 +1721,7 @@ fn glyphPoly(v: *const Viewport, scene: *const Scene, band: *Band, poly: *const 
                 counts[i] = next;
             } else {
                 const color = g.color * @as(F4, @splat(coverage));
-                row[i] = pack(over(color, @splat(1 - color[3]), row[i]));
+                row[i] = blending.pack(blending.over(color, @splat(1 - color[3]), row[i]));
             }
         }
     }
@@ -2449,7 +1800,7 @@ fn blendPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills
             for (band.row(y)[@intCast(a)..@intCast(b)], 0..) |*d, k| {
                 const at_x = sx + @as(i32, @intCast(k));
                 const front: F4 = if (textured) |*t| t.source(at_x, false) orelse @splat(0.0) else exact.source(at_x);
-                d.* = Blending.apply(blend, layer_transform, front, d.*);
+                d.* = blending.apply(blend, layer_transform, front, d.*);
             }
 
             if (!masked) break;
@@ -2533,17 +1884,6 @@ fn fillLayer(samples: []u32, counts: []u8, width: usize, top: i32, bottom: i32, 
     }
 }
 
-/// Four pixels' mean, a channel at a time, a half up: a halving's (HALVE_PASS, `halve`).
-inline fn mean4(a: u32, b: u32, c: u32, d: u32) u32 {
-    var pixel: u32 = 0;
-    inline for (.{ 0, 8, 16, 24 }) |shift| {
-        const sum = ((a >> shift) & 0xff) + ((b >> shift) & 0xff) + ((c >> shift) & 0xff) + ((d >> shift) & 0xff);
-        pixel |= ((sum + 2) >> 2) << shift;
-    }
-
-    return pixel;
-}
-
 /// A layer's samples within `rect`, of the target, and the band, halved to blocks of
 /// `coarse` a side and drawn back over them, each sample its block's mean: a halving at 2,
 /// two at 4, each rounding, as a filtered layer of no filters is halved to a bitmap's pixels
@@ -2559,11 +1899,11 @@ fn coarsen(samples: []u32, width: usize, top: i32, bottom: i32, rect: Rect, coar
         var x = x0;
         while (x < x1) : (x += c) {
             const p = samples[at + x ..];
-            const mean = if (c == 2) mean4(p[0], p[1], p[width], p[width + 1]) else mean4(
-                mean4(p[0], p[1], p[width], p[width + 1]),
-                mean4(p[2], p[3], p[width + 2], p[width + 3]),
-                mean4(p[2 * width], p[2 * width + 1], p[3 * width], p[3 * width + 1]),
-                mean4(p[2 * width + 2], p[2 * width + 3], p[3 * width + 2], p[3 * width + 3]),
+            const mean = if (c == 2) resolve.mean4(p[0], p[1], p[width], p[width + 1]) else resolve.mean4(
+                resolve.mean4(p[0], p[1], p[width], p[width + 1]),
+                resolve.mean4(p[2], p[3], p[width + 2], p[width + 3]),
+                resolve.mean4(p[2 * width], p[2 * width + 1], p[3 * width], p[3 * width + 1]),
+                resolve.mean4(p[2 * width + 2], p[2 * width + 3], p[3 * width + 2], p[3 * width + 3]),
             );
             for (0..c) |dy| @memset(samples[at + dy * width + x ..][0..c], mean);
         }
@@ -2607,10 +1947,10 @@ fn compositeLayer(lower: []u32, counts: []const u8, upper: []const u32, width: u
                 const d = lower[at + i];
                 const key = (@as(u64, f) << 32) | d;
                 if (!have_previous or key != previous) {
-                    var front = fetch(f);
+                    var front = blending.fetch(f);
                     // A pixel of no alpha is none, whatever else it holds (compositeFragment).
                     if (front[3] == 0.0) front = @splat(0.0);
-                    result = Blending.apply(blend, layer_transform, front, d);
+                    result = blending.apply(blend, layer_transform, front, d);
                     previous = key;
                     have_previous = true;
                 }
@@ -2618,80 +1958,6 @@ fn compositeLayer(lower: []u32, counts: []const u8, upper: []const u32, width: u
             }
 
             if (depth == 0) break;
-        }
-    }
-}
-
-const W8 = @Vector(8, u16);
-
-/// Two 2 by 2 blocks' channel sums, side by side.
-inline fn sumPair(upper: U4, lower: U4) W8 {
-    const a: @Vector(16, u8) = @bitCast(upper);
-    const b: @Vector(16, u8) = @bitCast(lower);
-    const sums = @as(@Vector(16, u16), a) + @as(@Vector(16, u16), b);
-    const even: W8 = @shuffle(u16, sums, undefined, [8]i32{ 0, 1, 2, 3, 8, 9, 10, 11 });
-    const odd: W8 = @shuffle(u16, sums, undefined, [8]i32{ 4, 5, 6, 7, 12, 13, 14, 15 });
-    return even + odd;
-}
-
-/// Four samples of each of two rows, halved to two pixels, a half up.
-inline fn halvePair(upper: U4, lower: U4) W8 {
-    return (sumPair(upper, lower) + @as(W8, @splat(2))) >> @as(@Vector(8, u4), @splat(2));
-}
-
-/// Resolve 4 by 4 samples straight into each output pixel. A uniform
-/// pixel needs no arithmetic. Each write lies behind the next block of
-/// samples, even on the first row.
-fn resolve4(comptime average: bool, samples: []u32, stride: usize, width: usize, rows: usize) void {
-    for (0..rows) |y| {
-        const first = 4 * y * stride;
-        const out = samples[y * width ..][0..width];
-        for (0..width) |x| {
-            const p = first + 4 * x;
-            const a: U4 = samples[p..][0..4].*;
-            const b: U4 = samples[p + stride ..][0..4].*;
-            const c: U4 = samples[p + 2 * stride ..][0..4].*;
-            const d: U4 = samples[p + 3 * stride ..][0..4].*;
-            const different = (a ^ @as(U4, @splat(a[0]))) | (a ^ b) | (c ^ d) | (a ^ c);
-            if (@reduce(.And, different == @as(U4, @splat(0)))) {
-                out[x] = a[0];
-            } else {
-                const sums = if (average) sumPair(a, b) + sumPair(c, d) else halvePair(a, b) + halvePair(c, d);
-                const left: @Vector(4, u16) = @shuffle(u16, sums, undefined, [4]i32{ 0, 1, 2, 3 });
-                const right: @Vector(4, u16) = @shuffle(u16, sums, undefined, [4]i32{ 4, 5, 6, 7 });
-                const bias: @Vector(4, u16) = @splat(if (average) 8 else 2);
-                const shift: @Vector(4, u4) = @splat(if (average) 4 else 2);
-                const mean: B4 = @intCast((left + right + bias) >> shift);
-                out[x] = @bitCast(mean);
-            }
-        }
-    }
-}
-
-/// `rows` rows of `width` samples halved in place: each 2 by 2 the mean of
-/// its four, a channel at a time, a half up; the rows keep their stride.
-fn halve(samples: []u32, stride: usize, width: usize, rows: usize) void {
-    const half = width / 2;
-    for (0..rows / 2) |y| {
-        const upper = samples[2 * y * stride ..][0..width];
-        const lower = samples[(2 * y + 1) * stride ..][0..width];
-        const out = samples[y * stride ..][0..half];
-        var x: usize = 0;
-        // Four samples of each row, two pixels, at a time.
-        while (x + 2 <= half) : (x += 2) {
-            const mean: @Vector(8, u8) = @intCast(halvePair(upper[2 * x ..][0..4].*, lower[2 * x ..][0..4].*));
-            out[x..][0..2].* = @bitCast(mean);
-        }
-
-        while (x < half) : (x += 1) {
-            var pixel: u32 = 0;
-            inline for (.{ 0, 8, 16, 24 }) |shift| {
-                const sum = ((upper[2 * x] >> shift) & 0xff) + ((upper[2 * x + 1] >> shift) & 0xff) +
-                    ((lower[2 * x] >> shift) & 0xff) + ((lower[2 * x + 1] >> shift) & 0xff);
-                pixel |= ((sum + 2) >> 2) << shift;
-            }
-
-            out[x] = pixel;
         }
     }
 }
@@ -3106,12 +2372,12 @@ const Drawing = struct {
         // The exact path keeps both passes as a check on the packed resolve.
         // On that path bring the rows together after all the halvings.
         if (n == 4 and t.flags & AVERAGE != 0) {
-            @call(.never_inline, resolve4, .{ true, samples, width, t.width, count });
+            @call(.never_inline, resolve.resolve4, .{ true, samples, width, t.width, count });
         } else if (n == 4 and !exact_only) {
-            @call(.never_inline, resolve4, .{ false, samples, width, t.width, count });
+            @call(.never_inline, resolve.resolve4, .{ false, samples, width, t.width, count });
         } else {
             var side = n;
-            while (side > 1) : (side /= 2) halve(samples, width, width * side / n, count * side);
+            while (side > 1) : (side /= 2) resolve.halve(samples, width, width * side / n, count * side);
             if (width != t.width) {
                 for (1..count) |y| @memcpy(samples[y * t.width ..][0..t.width], samples[y * width ..][0..t.width]);
             }
@@ -3279,7 +2545,7 @@ fn rasterDraw(address: usize) callconv(.c) usize {
             const quads = @as([*]const glyph.Quad, @ptrFromInt(r.positions))[0..n];
             const glyphs = arena.allocator.alloc(glyph.Glyph, n) catch return answer_no_memory;
             for (glyphs, quads) |*g, *vertices| {
-                g.* = glyph.Glyph.init(vertices, @ptrFromInt(r.colors), segments, row, p.unit, roundEven) orelse return answer_refused;
+                g.* = glyph.Glyph.init(vertices, @ptrFromInt(r.colors), segments, row, p.unit, math.roundEven) orelse return answer_refused;
             }
             fill.* = .{
                 .positions = &.{},
@@ -3478,6 +2744,135 @@ const quad = [6]u32{ 0, 1, 2, 0, 2, 3 };
 fn drawOne(t: *const Target, positions: []const f32, colors: []const u32, indices: []const u32, row: *const [16]f32, flags: u32, out: []u32) !void {
     const fill: Fill = .{ .positions = positions, .colors = colors, .indices = indices, .row = row, .flags = flags };
     try draw(testing.allocator, t, &.{fill}, out, band_samples);
+}
+
+/// Random fills over a target: triangles inside and across it, slivers, on and off the
+/// sub-pixel grid; opaque, translucent and of three colours; plain rows and coloured ones.
+fn randomFills(random: std.Random, w: f32, h: f32, positions: []f32, colors: []u32, row: *[16]f32) void {
+    const sliver = random.uintLessThan(u32, 4) == 0;
+    const spread: f32 = if (random.boolean()) 1.0 else 3.0;
+    for (0..positions.len / 2) |i| {
+        positions[i * 2] = (random.float(f32) * spread - (spread - 1) / 2) * w;
+        positions[i * 2 + 1] = (random.float(f32) * spread - (spread - 1) / 2) * h;
+        if (random.uintLessThan(u32, 4) == 0) {
+            positions[i * 2] = @round(positions[i * 2] * 4) / 4;
+            positions[i * 2 + 1] = @round(positions[i * 2 + 1] * 4) / 4;
+        }
+
+        if (sliver and i % 3 == 2) {
+            const k = random.float(f32);
+            positions[i * 2] = positions[i * 2 - 4] + (positions[i * 2 - 2] - positions[i * 2 - 4]) * k + random.float(f32) * 0.2;
+            positions[i * 2 + 1] = positions[i * 2 - 3] + (positions[i * 2 - 1] - positions[i * 2 - 3]) * k + random.float(f32) * 0.2;
+        }
+    }
+
+    const kind = random.uintLessThan(u32, 4);
+    var i: usize = 0;
+    while (i < colors.len) : (i += 3) {
+        const alpha: u32 = switch (kind) {
+            0 => 255,
+            1 => 128,
+            else => random.uintLessThan(u32, 256),
+        };
+        const color = (alpha << 24) | random.uintLessThan(u32, 0x1000000);
+        colors[i] = color;
+        colors[i + 1] = if (kind == 3) random.int(u32) else color;
+        colors[i + 2] = if (kind == 3) random.int(u32) else color;
+    }
+
+    row.* = identity;
+    switch (random.uintLessThan(u32, 4)) {
+        0 => {},
+        // Half alpha, where a blend's 255ths lie on a rounding's turn again and again.
+        1 => row[11] = 0.5,
+        else => {
+            for (8..12) |k| row[k] = random.float(f32) * 2;
+            for (12..16) |k| row[k] = (random.float(f32) - 0.5) * 0.6;
+        },
+    }
+}
+
+/// One textured fill drawn, as drawOne draws an untextured one.
+fn drawTextured(t: *const Target, positions: []const f32, colors: []const u32, texels: []const f32, row: *const [16]f32, flags: u32, texture: Texture, out: []u32) !void {
+    const fill: Fill = .{ .positions = positions, .colors = colors, .indices = &quad, .row = row, .flags = flags, .texels = texels, .texture = texture };
+    try draw(testing.allocator, t, &.{fill}, out, band_samples);
+}
+
+const white4: [4]u32 = @splat(white);
+/// Two texels, red then blue, and what they are drawn as.
+const red_blue = [8]u8{ 255, 0, 0, 255, 0, 0, 255, 255 };
+const opaque_red: u32 = 0xffff0000;
+const opaque_blue: u32 = 0xff0000ff;
+
+/// A ramp whose texels name their entries: entry i opaque, its red i.
+const entries: [1024]u8 = blk: {
+    var bytes: [1024]u8 = undefined;
+    for (0..256) |i| bytes[i * 4 ..][0..4].* = .{ i, 0, 0, 255 };
+    break :blk bytes;
+};
+const entries_ramp: Texture = .{ .texels = &entries, .width = 256, .height = 1 };
+
+/// A row that is a radial gradient's (rows.ts, Rows.radial): the identity, a focal point and a least entry.
+fn radialRow(focal: f32, least: f32) [16]f32 {
+    var row = identity;
+    row[7] = focal + 2.0 + least * 4.0;
+    return row;
+}
+
+/// The entries the pixels `out` read of `entries_ramp`, drawn opaque over nothing.
+fn entriesOf(comptime n: usize, out: *const [n]u32) [n]u32 {
+    var read: [n]u32 = undefined;
+    for (out, &read) |pixel, *entry| entry.* = if (pixel >> 24 == 0xff) (pixel >> 16) & 0xff else 999;
+    return read;
+}
+
+/// A mask's fill of `positions`, a rectangle's, pushed or popped at `depth`: no colours.
+fn maskOf(positions: *const [8]f32, depth: u8, op: Stencil.Op) Fill {
+    return .{ .positions = positions, .colors = &.{}, .indices = &quad, .row = &identity, .stencil = .{ .depth = depth, .op = op } };
+}
+
+/// A rectangle's fill of one colour within `depth` masks.
+fn fillOf(positions: *const [8]f32, colors: *const [4]u32, depth: u8) Fill {
+    return .{ .positions = positions, .colors = colors, .indices = &quad, .row = &identity, .stencil = .{ .depth = depth } };
+}
+
+/// A layer pushed over `rect`, of samples, on a target of `samples` a pixel, its view and stage
+/// as the WebGL backend's drawInto sets them for it.
+fn layerRow(samples: u32, rect: Rect) [16]f32 {
+    const n: f32 = @floatFromInt(samples);
+    const x: f32 = @floatFromInt(rect.x);
+    const y: f32 = @floatFromInt(rect.y);
+    const w: f32 = @floatFromInt(rect.width);
+    const h: f32 = @floatFromInt(rect.height);
+    return .{ 2 * n / w, 2 * n / h, -1 + 2 * (0 - x) / w, -(1 - 2 * (0 - y) / h), x, y, 1, 1 / n, 0, 0, 0, 0, 0, 0, 0, 0 };
+}
+
+fn pushOf(row: *const [16]f32, rect: Rect) Fill {
+    return .{ .positions = &.{}, .colors = &.{}, .indices = &.{}, .row = row, .op = .push, .rect = rect };
+}
+
+fn popOf(blend: Blend, depth: u8, coarse: u8) Fill {
+    return .{ .positions = &.{}, .colors = &.{}, .indices = &.{}, .row = &identity, .op = .pop, .blend = blend, .stencil = .{ .depth = depth }, .coarse = coarse };
+}
+
+fn drawLayered(gpa: std.mem.Allocator, t: *const Target, fills: []const Fill, out: []u32) !void {
+    try draw(gpa, t, fills, out, 64);
+}
+
+/// The fills drawn into `out` as `draw` draws them, but their bands in a random order, as
+/// instances on several threads that share them out draw them (rasterBandAt).
+fn drawOutOfOrder(gpa: std.mem.Allocator, random: std.Random, t: *const Target, fills: []const Fill, out: []u32, budget: usize) Error!void {
+    var drawing = try Drawing.begin(gpa, t, fills, budget);
+    defer drawing.end();
+    const order = try gpa.alloc(usize, drawing.bands);
+    defer gpa.free(order);
+    for (order, 0..) |*b, k| b.* = k;
+    random.shuffle(usize, order);
+    for (order) |b| {
+        drawing.next = b;
+        const rows = drawing.step() orelse return error.InvalidParams;
+        @memcpy(out[rows.first * t.width ..][0..rows.pixels.len], rows.pixels);
+    }
 }
 
 test "an edge walks the exact ceilings in either direction and in clipped bands" {
@@ -3684,52 +3079,6 @@ test "colours interpolate between a triangle's vertices" {
     }
 }
 
-/// Random fills over a target: triangles inside and across it, slivers, on and off the
-/// sub-pixel grid; opaque, translucent and of three colours; plain rows and coloured ones.
-fn randomFills(random: std.Random, w: f32, h: f32, positions: []f32, colors: []u32, row: *[16]f32) void {
-    const sliver = random.uintLessThan(u32, 4) == 0;
-    const spread: f32 = if (random.boolean()) 1.0 else 3.0;
-    for (0..positions.len / 2) |i| {
-        positions[i * 2] = (random.float(f32) * spread - (spread - 1) / 2) * w;
-        positions[i * 2 + 1] = (random.float(f32) * spread - (spread - 1) / 2) * h;
-        if (random.uintLessThan(u32, 4) == 0) {
-            positions[i * 2] = @round(positions[i * 2] * 4) / 4;
-            positions[i * 2 + 1] = @round(positions[i * 2 + 1] * 4) / 4;
-        }
-
-        if (sliver and i % 3 == 2) {
-            const k = random.float(f32);
-            positions[i * 2] = positions[i * 2 - 4] + (positions[i * 2 - 2] - positions[i * 2 - 4]) * k + random.float(f32) * 0.2;
-            positions[i * 2 + 1] = positions[i * 2 - 3] + (positions[i * 2 - 1] - positions[i * 2 - 3]) * k + random.float(f32) * 0.2;
-        }
-    }
-
-    const kind = random.uintLessThan(u32, 4);
-    var i: usize = 0;
-    while (i < colors.len) : (i += 3) {
-        const alpha: u32 = switch (kind) {
-            0 => 255,
-            1 => 128,
-            else => random.uintLessThan(u32, 256),
-        };
-        const color = (alpha << 24) | random.uintLessThan(u32, 0x1000000);
-        colors[i] = color;
-        colors[i + 1] = if (kind == 3) random.int(u32) else color;
-        colors[i + 2] = if (kind == 3) random.int(u32) else color;
-    }
-
-    row.* = identity;
-    switch (random.uintLessThan(u32, 4)) {
-        0 => {},
-        // Half alpha, where a blend's 255ths lie on a rounding's turn again and again.
-        1 => row[11] = 0.5,
-        else => {
-            for (8..12) |k| row[k] = random.float(f32) * 2;
-            for (12..16) |k| row[k] = (random.float(f32) - 0.5) * 0.6;
-        },
-    }
-}
-
 test "a fill of one colour is drawn as its samples would be one by one" {
     var prng: std.Random.DefaultPrng = .init(41);
     const random = prng.random();
@@ -3857,66 +3206,6 @@ test "a draw of more places in its bands than a u32 counts is refused" {
     try testing.expectEqual(@as(u32, 0xffffffff), out[0]);
 }
 
-test "the halving rounds each channel's mean to nearest, a half up" {
-    var samples = [_]u32{
-        0x01020304, 0x01020304, 0xff000001, 0x00000000,
-        0x01020304, 0x01020305, 0x00000001, 0x00000001,
-    };
-    halve(&samples, 4, 4, 2);
-    // 4, 4, 4, 5 is 4.25: 4. 255 of four is 63.75: 64. 1, 0, 1, 1 is 0.75: 1.
-    try testing.expectEqual(@as(u32, 0x01020304), samples[0]);
-    try testing.expectEqual(@as(u32, 0x40000001), samples[1]);
-    var two = [_]u32{ 0x00000003, 0x00000004, 0x00000003, 0x00000004 };
-    halve(&two, 2, 2, 2);
-    // 3.5: 4.
-    try testing.expectEqual(@as(u32, 4), two[0]);
-}
-
-test "the packed 4 by 4 resolve rounds twice and only skips uniform pixels" {
-    // All possible positions of a lone different sample, a uniform
-    // pixel and two half-way means that round up twice. Odd row width.
-    const width = 19;
-    const stride = 4 * width;
-    var samples: [stride * 12]u32 = @splat(0x10203040);
-    for (0..16) |i| samples[(i / 4) * stride + i * 4 + i % 4] = 0xffffffff;
-    samples[17 * 4] += 2;
-    samples[17 * 4 + 2] += 2;
-    var prng: std.Random.DefaultPrng = .init(752);
-    prng.random().bytes(std.mem.sliceAsBytes(samples[4 * stride ..]));
-    var halves = samples;
-    halve(&halves, stride, stride, 12);
-    halve(&halves, stride, stride / 2, 6);
-    resolve4(false, &samples, stride, width, 3);
-    try testing.expectEqual(@as(u32, 0x10203041), samples[17]);
-    for (0..3) |y| try testing.expectEqualSlices(u32, halves[y * stride ..][0..width], samples[y * width ..][0..width]);
-}
-
-test "a stage pixel rounds the sum of all sixteen samples only once" {
-    const width = 17;
-    const stride = 4 * width;
-    var samples: [stride * 12]u32 = undefined;
-    var prng: std.Random.DefaultPrng = .init(755);
-    prng.random().bytes(std.mem.sliceAsBytes(&samples));
-    @memset(samples[0 .. 4 * stride], 0);
-    for (0..width) |n| {
-        for (0..n) |i| samples[(i / 4) * stride + n * 4 + i % 4] = 0xff804001;
-    }
-
-    const original = samples;
-    resolve4(true, &samples, stride, width, 3);
-    for (samples[0 .. 3 * width], 0..) |pixel, index| {
-        const first = (index / width) * 4 * stride + index % width * 4;
-        var sums: [4]u16 = @splat(8);
-        for (0..16) |i| {
-            const bytes: [4]u8 = @bitCast(original[first + i / 4 * stride + i % 4]);
-            for (&sums, bytes) |*sum, value| sum.* += value;
-        }
-
-        const bytes: [4]u8 = @bitCast(pixel);
-        for (sums, bytes) |sum, value| try testing.expectEqual(sum / 16, value);
-    }
-}
-
 test "empty bands before and after a fill keep the target's clear colour" {
     const positions = rectangle(0, 3, 5, 6);
     const colors: [4]u32 = @splat(0xffffffff);
@@ -3929,18 +3218,6 @@ test "empty bands before and after a fill keep the target's clear colour" {
         for (out, 0..) |pixel, i| try testing.expectEqual(if (i / 5 >= 3 and i / 5 < 6) @as(u32, 0xffffffff) else t.clear, pixel);
     }
 }
-
-/// One textured fill drawn, as drawOne draws an untextured one.
-fn drawTextured(t: *const Target, positions: []const f32, colors: []const u32, texels: []const f32, row: *const [16]f32, flags: u32, texture: Texture, out: []u32) !void {
-    const fill: Fill = .{ .positions = positions, .colors = colors, .indices = &quad, .row = row, .flags = flags, .texels = texels, .texture = texture };
-    try draw(testing.allocator, t, &.{fill}, out, band_samples);
-}
-
-const white4: [4]u32 = @splat(white);
-/// Two texels, red then blue, and what they are drawn as.
-const red_blue = [8]u8{ 255, 0, 0, 255, 0, 0, 255, 255 };
-const opaque_red: u32 = 0xffff0000;
-const opaque_blue: u32 = 0xff0000ff;
 
 test "a textured fill is its texture's texels, made straight, times its vertices' colours" {
     // Opaque red, green at half alpha, a clear texel, and an opaque dark one.
@@ -4026,58 +3303,6 @@ test "a smoothed texture mixes the texels about a place, past an edge as it wrap
     try testing.expectEqual(opaque_blue, out[0]);
     try drawTextured(&t, &where, &white4, &after, &identity, SMOOTH | MIRROR, texture, &out);
     try testing.expectEqual(opaque_blue, out[0]);
-}
-
-test "a smoothed texel's weight is a float's, not a fraction of 256" {
-    // A 512th past the first texel's centre of two: the second's weight is that.
-    const first, const second, const weight = Sampler.about((0.5 + 1.0 / 512.0) / 2.0, 2, .clamp);
-    try testing.expectEqual(@as(i32, 0), first);
-    try testing.expectEqual(@as(i32, 1), second);
-    try testing.expectEqual(@as(f32, 1.0 / 512.0), weight);
-
-    // The edges' texels twice where it is clamped or mirrored, the other edge's where it repeats.
-    try testing.expectEqual(.{ @as(i32, 0), @as(i32, 0), @as(f32, 0.5) }, Sampler.about(0, 4, .clamp));
-    try testing.expectEqual(.{ @as(i32, 3), @as(i32, 0), @as(f32, 0.5) }, Sampler.about(0, 4, .repeat));
-    try testing.expectEqual(.{ @as(i32, 0), @as(i32, 0), @as(f32, 0.5) }, Sampler.about(0, 4, .mirror));
-    // The far edge is the float below 1, so its weight is short of a half by the size's rounding.
-    const short = below_one * 4.0 - 0.5 - 3.0;
-    try testing.expectEqual(.{ @as(i32, 3), @as(i32, 3), short }, Sampler.about(2, 4, .clamp));
-    try testing.expectEqual(.{ @as(i32, 3), @as(i32, 3), short }, Sampler.about(1, 4, .mirror));
-    // No number is the first texel's clamped, and within the texture whatever wraps it.
-    const nan = std.math.nan(f32);
-    try testing.expectEqual(@as(i32, 0), Sampler.about(nan, 4, .clamp)[0]);
-    inline for (.{ Wrap.repeat, Wrap.mirror }) |wrap| {
-        const a, const b, _ = Sampler.about(nan, 4, wrap);
-        try testing.expect(a >= 0 and a < 4 and b >= 0 and b < 4);
-    }
-}
-
-test "an unsmoothed texel is found from 16 bits of a turn of the texture, cut towards zero" {
-    // Every texel's centre is its own, at any width.
-    for ([_]u32{ 1, 2, 3, 255, 256, 257, 1000, 4096, 32767 }) |width| {
-        var x: u32 = 0;
-        while (x < width) : (x += @max(1, width / 97)) {
-            const u = (@as(f32, @floatFromInt(x)) + 0.5) / @as(f32, @floatFromInt(width));
-            inline for (.{ Wrap.clamp, Wrap.repeat, Wrap.mirror }) |wrap| {
-                try testing.expectEqual(x, (Sampler.turn(u, wrap) * width) >> 16);
-            }
-        }
-    }
-
-    // A third of a turn is 21845 of 65536 places, which times three is short of the second
-    // texel: a place on a texel's edge may be the texel's before it.
-    try testing.expectEqual(@as(u32, 0), (Sampler.turn(1.0 / 3.0, .repeat) * 3) >> 16);
-    // Less than a place below nothing is the first place, not the last, where it repeats;
-    // and a whole place below it the last.
-    try testing.expectEqual(@as(u32, 0), Sampler.turn(-0.5 / 65536.0, .repeat));
-    try testing.expectEqual(@as(u32, 65535), Sampler.turn(-1.0 / 65536.0, .repeat));
-    // Clamped, the last place is the most; mirrored, an odd turn runs back.
-    try testing.expectEqual(@as(u32, 65535), Sampler.turn(7, .clamp));
-    try testing.expectEqual(@as(u32, 0), Sampler.turn(-7, .clamp));
-    try testing.expectEqual(@as(u32, 0), Sampler.turn(std.math.nan(f32), .clamp));
-    try testing.expectEqual(@as(u32, 65535 - 16384), Sampler.turn(1.25, .mirror));
-    try testing.expectEqual(@as(u32, 16384), Sampler.turn(2.25, .mirror));
-    try testing.expectEqual(@as(u32, 16383), Sampler.turn(-0.25, .mirror));
 }
 
 test "a triangle whose last vertex samples the stage reads the stage's pixel under each sample" {
@@ -4179,28 +3404,6 @@ test "a texture of no size, of bytes that are not its size's or past the limit, 
     try testing.expectError(error.InvalidParams, drawTextured(&t, &where, &white4, where[0..6], &identity, 0, texture, &out));
     try testing.expectError(error.InvalidParams, drawTextured(&t, &where, &white4, &where, &identity, 1 << 31, texture, &out));
     try drawTextured(&t, &where, &white4, &where, &identity, SMOOTH | MIRROR | SNAP | RADIAL, texture, &out);
-}
-
-/// A ramp whose texels name their entries: entry i opaque, its red i.
-const entries: [1024]u8 = blk: {
-    var bytes: [1024]u8 = undefined;
-    for (0..256) |i| bytes[i * 4 ..][0..4].* = .{ i, 0, 0, 255 };
-    break :blk bytes;
-};
-const entries_ramp: Texture = .{ .texels = &entries, .width = 256, .height = 1 };
-
-/// A row that is a radial gradient's (rows.ts, Rows.radial): the identity, a focal point and a least entry.
-fn radialRow(focal: f32, least: f32) [16]f32 {
-    var row = identity;
-    row[7] = focal + 2.0 + least * 4.0;
-    return row;
-}
-
-/// The entries the pixels `out` read of `entries_ramp`, drawn opaque over nothing.
-fn entriesOf(comptime n: usize, out: *const [n]u32) [n]u32 {
-    var read: [n]u32 = undefined;
-    for (out, &read) |pixel, *entry| entry.* = if (pixel >> 24 == 0xff) (pixel >> 16) & 0xff else 999;
-    return read;
 }
 
 test "a pair of channels scales independently to the nearest 255th" {
@@ -4425,36 +3628,6 @@ test "textured fills draw four rows at a time as one sample at a time" {
     try testing.expect(drawn > 60_000 and layered > 150);
 }
 
-test "a radial gradient's place runs from 0 at its focal point to 1 on the circle" {
-    // Centred: the distance out.
-    try testing.expectEqual(@as(f32, 0.5), Radial.place(0.5, 0, 0));
-    try testing.expectEqual(@as(f32, 0.5), Radial.place(0.3, -0.4, 0));
-    try testing.expectEqual(@as(f32, 2), Radial.place(0, 2, 0));
-    // About a focal point a half along: halfway from it to the circle either way, and the
-    // circle's own points 1 whichever of the two forms finds them.
-    try testing.expectEqual(@as(f32, 0.5), Radial.place(0.75, 0, 0.5));
-    try testing.expectEqual(@as(f32, 0.5), Radial.place(-0.25, 0, 0.5));
-    try testing.expectEqual(@as(f32, 1), Radial.place(1, 0, 0.5));
-    try testing.expectEqual(@as(f32, 1), Radial.place(-1, 0, 0.5));
-    // The focal point itself: the first entry of one centred, the last of one off the centre.
-    try testing.expectEqual(@as(f32, 0), Radial.place(0, 0, 0));
-    try testing.expectEqual(@as(f32, 0), Radial.place(5e-7, -5e-7, 0));
-    try testing.expectEqual(@as(f32, 1), Radial.place(0.5, 0, 0.5));
-    // A focal point on the circle: the ray back across it reaches the far side, any other no further.
-    try testing.expectEqual(@as(f32, 0.25), Radial.place(0.5, 0, 1));
-    try testing.expectEqual(@as(f32, 1), Radial.place(1.5, 0, 1));
-    // So far out that its square overflows a float: as far out as it is across.
-    try testing.expectEqual(@as(f32, 4e19), Radial.place(-4e19, 1e19, 0.25));
-    try testing.expectEqual(std.math.inf(f32), Radial.place(1, std.math.inf(f32), 0));
-    // No number across is a place by what is left, as SwiftShader's maximum takes its second
-    // operand: none toward the focal point's own side, the place along the axis on the other.
-    const nan = std.math.nan(f32);
-    try testing.expect(std.math.isNan(Radial.place(nan, 0.5, 0.5)));
-    try testing.expect(std.math.isNan(Radial.place(0.25, nan, 0.5)));
-    try testing.expectEqual(@as(f32, 0.5 * 0.25 / 0.75), Radial.place(0.75, nan, 0.5));
-    try testing.expectEqual(@as(f32, 1), Radial.place(0.75, nan, 0));
-}
-
 test "a radial fill reads its ramp at each sample's place, rounded to the nearest entry" {
     // Places a 32nd to fifteen 32nds along x: entry 256 times each and a half, cut: 8, 24, 40.
     var out: [8]u32 = undefined;
@@ -4563,16 +3736,6 @@ test "a vertex whose texel is no finite number leaves its triangle's texels no n
         try drawTextured(&t, &where, &white4, &texels, &row, RADIAL | MIRROR, entries_ramp, &out);
         try drawTextured(&t, &where, &white4, &texels, &row, SMOOTH, entries_ramp, &out);
     }
-}
-
-/// A mask's fill of `positions`, a rectangle's, pushed or popped at `depth`: no colours.
-fn maskOf(positions: *const [8]f32, depth: u8, op: Stencil.Op) Fill {
-    return .{ .positions = positions, .colors = &.{}, .indices = &quad, .row = &identity, .stencil = .{ .depth = depth, .op = op } };
-}
-
-/// A rectangle's fill of one colour within `depth` masks.
-fn fillOf(positions: *const [8]f32, colors: *const [4]u32, depth: u8) Fill {
-    return .{ .positions = positions, .colors = colors, .indices = &quad, .row = &identity, .stencil = .{ .depth = depth } };
 }
 
 test "a fill within a mask is drawn on the samples the mask covers, by the top-left rule" {
@@ -4815,25 +3978,6 @@ test "counts are raised sixteen at a time as one at a time" {
     }
 }
 
-/// A layer pushed over `rect`, of samples, on a target of `samples` a pixel, its view and stage
-/// as the WebGL backend's drawInto sets them for it.
-fn layerRow(samples: u32, rect: Rect) [16]f32 {
-    const n: f32 = @floatFromInt(samples);
-    const x: f32 = @floatFromInt(rect.x);
-    const y: f32 = @floatFromInt(rect.y);
-    const w: f32 = @floatFromInt(rect.width);
-    const h: f32 = @floatFromInt(rect.height);
-    return .{ 2 * n / w, 2 * n / h, -1 + 2 * (0 - x) / w, -(1 - 2 * (0 - y) / h), x, y, 1, 1 / n, 0, 0, 0, 0, 0, 0, 0, 0 };
-}
-
-fn pushOf(row: *const [16]f32, rect: Rect) Fill {
-    return .{ .positions = &.{}, .colors = &.{}, .indices = &.{}, .row = row, .op = .push, .rect = rect };
-}
-
-fn popOf(blend: Blend, depth: u8, coarse: u8) Fill {
-    return .{ .positions = &.{}, .colors = &.{}, .indices = &.{}, .row = &identity, .op = .pop, .blend = blend, .stencil = .{ .depth = depth }, .coarse = coarse };
-}
-
 test "a layer in the normal blend onto a clear target is its fills" {
     var direct: [16]u32 = undefined;
     var layered: [16]u32 = undefined;
@@ -4978,17 +4122,17 @@ test "a composite reads what is below as its blend mode does" {
     const grey: [4]u32 = @splat(0xff808080);
     const cases = [_]struct { Blend, u32 }{
         // 0x33 × 128 / 255 = 25.6, 0x66 × 128 / 255 = 51.2, 0x99 × 128 / 255 = 76.8.
-        .{ .{ .gl = .off, .mode = MULTIPLY }, 0xff1a334d },
+        .{ .{ .gl = .off, .mode = blending.MULTIPLY }, 0xff1a334d },
         .{ .{ .gl = .multiply }, 0xff1a334d },
-        .{ .{ .gl = .off, .mode = DIFFERENCE }, 0xff4d1a19 },
-        .{ .{ .gl = .off, .mode = LIGHTEN }, 0xff808099 },
-        .{ .{ .gl = .off, .mode = DARKEN }, 0xff336680 },
+        .{ .{ .gl = .off, .mode = blending.DIFFERENCE }, 0xff4d1a19 },
+        .{ .{ .gl = .off, .mode = blending.LIGHTEN }, 0xff808099 },
+        .{ .{ .gl = .off, .mode = blending.DARKEN }, 0xff336680 },
         .{ .{ .gl = .add }, 0xffb3e6ff },
-        .{ .{ .gl = .off, .mode = SUBTRACT }, 0xff000019 },
-        .{ .{ .gl = .off, .mode = INVERT }, 0xffcc9966 },
+        .{ .{ .gl = .off, .mode = blending.SUBTRACT }, 0xff000019 },
+        .{ .{ .gl = .off, .mode = blending.INVERT }, 0xffcc9966 },
         // An alpha mask keeps what is below by the layer's alpha: all of it.
         .{ .{ .gl = .alpha_mask }, 0xff336699 },
-        .{ .{ .gl = .off, .mode = ERASE }, 0 },
+        .{ .{ .gl = .off, .mode = blending.ERASE }, 0 },
     };
     for (cases) |c| {
         try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&whole, &grey, 0), popOf(c[0], 0, 1) }, &out, band_samples);
@@ -5035,10 +4179,10 @@ test "a coarse layer is halved to its blocks' means before it is composited" {
     const row = layerRow(2, rect);
     const half = rectangle(0, 0, 0.5, 1);
     // Sample by sample: two of black, two of white; halved, 127.5 up.
-    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&half, &white4, 0), popOf(.{ .gl = .off, .mode = DIFFERENCE }, 0, 1) }, &out, band_samples);
+    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&half, &white4, 0), popOf(.{ .gl = .off, .mode = blending.DIFFERENCE }, 0, 1) }, &out, band_samples);
     try testing.expectEqual(@as(u32, 0xff808080), out[0]);
     // Halved first, a white of half its alpha: 1 - 128/255 of the white below, 127.
-    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&half, &white4, 0), popOf(.{ .gl = .off, .mode = DIFFERENCE }, 0, 2) }, &out, band_samples);
+    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&half, &white4, 0), popOf(.{ .gl = .off, .mode = blending.DIFFERENCE }, 0, 2) }, &out, band_samples);
     try testing.expectEqual(@as(u32, 0xff7f7f7f), out[0]);
     // A layer off its blocks, or on a target not of whole blocks, is refused.
     const odd: Rect = .{ .x = 1, .width = 2, .height = 2 };
@@ -5057,8 +4201,8 @@ test "a fill drawn straight in a blend mode is cut to its scissor and blended un
     fill.rect = .{ .x = 1, .width = 2, .height = 1 };
     try draw(testing.allocator, &t, &.{fill}, &out, band_samples);
     // 0x60 + 128 × 255 / 255 … each channel the shade's own, not its byte's.
-    const s = Transform.of(&identity).shade(straight(0x80ff8040));
-    const added = pack(clamp01(s + destination(0xff204060)) * @as(F4, @splat(255.0)));
+    const s = Transform.of(&identity).shade(blending.straight(0x80ff8040));
+    const added = blending.pack(blending.clamp01(s + blending.destination(0xff204060)) * @as(F4, @splat(255.0)));
     try testing.expectEqualSlices(u32, &.{ 0xff204060, added, added, 0xff204060 }, &out);
 }
 
@@ -5080,7 +4224,7 @@ test "layers wholly off the target, right of, below and left of it, draw nothing
     for (off) |rect| {
         const row = layerRow(1, rect);
         const inside = rectangle(0, 0, @floatFromInt(rect.width), @floatFromInt(rect.height));
-        for ([_]Blend{ .{ .gl = .over }, .{ .gl = .alpha_mask }, .{ .gl = .off, .mode = DIFFERENCE } }) |blend| {
+        for ([_]Blend{ .{ .gl = .over }, .{ .gl = .alpha_mask }, .{ .gl = .off, .mode = blending.DIFFERENCE } }) |blend| {
             for ([_]u8{ 1, 2 }) |coarse| {
                 try draw(testing.allocator, &t, &.{
                     fillOf(&whole, &white4, 0),
@@ -5228,12 +4372,12 @@ test "layer composites reuse only equal pairs within the same blend and transfor
     const rect: Rect = .{ .width = 5, .height = 2 };
     var halved = identity;
     halved[11] = 0.5;
-    for ([_]Blend{ .{}, .{ .row = &halved }, .{ .gl = .alpha_mask }, .{ .gl = .off, .mode = DIFFERENCE } }) |blend| {
+    for ([_]Blend{ .{}, .{ .row = &halved }, .{ .gl = .alpha_mask }, .{ .gl = .off, .mode = blending.DIFFERENCE } }) |blend| {
         var lower = below;
         compositeLayer(&lower, &counts, &upper, 5, 0, 2, rect, &blend, 1);
         for (lower, upper, below, counts) |pixel, f, b, count| {
-            const front: F4 = if (f >> 24 == 0) @splat(0.0) else fetch(f);
-            const want = if (count == 0) b else Blending.apply(&blend, blend.transform(), front, b);
+            const front: F4 = if (f >> 24 == 0) @splat(0.0) else blending.fetch(f);
+            const want = if (count == 0) b else blending.apply(&blend, blend.transform(), front, b);
             try testing.expectEqual(want, pixel);
         }
     }
@@ -5254,10 +4398,6 @@ test "a layer begun with a texture not its rectangle's size in blocks is refused
     }
 }
 
-fn drawLayered(gpa: std.mem.Allocator, t: *const Target, fills: []const Fill, out: []u32) !void {
-    try draw(gpa, t, fills, out, 64);
-}
-
 test "a layered draw that runs out of memory is refused whole, holding nothing" {
     var out: [16]u32 = undefined;
     const t = target(4, 4, 2);
@@ -5272,26 +4412,10 @@ test "a layered draw that runs out of memory is refused whole, holding nothing" 
         fillOf(&whole, &white4, 0),
         pushOf(&inner_row, inner),
         fillOf(&whole, &white4, 0),
-        popOf(.{ .gl = .off, .mode = DIFFERENCE }, 0, 1),
+        popOf(.{ .gl = .off, .mode = blending.DIFFERENCE }, 0, 1),
         popOf(.{ .gl = .over }, 1, 1),
     };
     try testing.checkAllAllocationFailures(testing.allocator, drawLayered, .{ &t, &fills, &out });
-}
-
-/// The fills drawn into `out` as `draw` draws them, but their bands in a random order, as
-/// instances on several threads that share them out draw them (rasterBandAt).
-fn drawOutOfOrder(gpa: std.mem.Allocator, random: std.Random, t: *const Target, fills: []const Fill, out: []u32, budget: usize) Error!void {
-    var drawing = try Drawing.begin(gpa, t, fills, budget);
-    defer drawing.end();
-    const order = try gpa.alloc(usize, drawing.bands);
-    defer gpa.free(order);
-    for (order, 0..) |*b, k| b.* = k;
-    random.shuffle(usize, order);
-    for (order) |b| {
-        drawing.next = b;
-        const rows = drawing.step() orelse return error.InvalidParams;
-        @memcpy(out[rows.first * t.width ..][0..rows.pixels.len], rows.pixels);
-    }
 }
 
 test "layers draw the same in bands of any height, and sample by sample" {

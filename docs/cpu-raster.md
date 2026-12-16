@@ -113,6 +113,13 @@ The components fit together as follows.
    measures. `RasterKernel` makes an instance of the module of its own, as
    every user of the module does, so it has its own memory and arena
    ceiling (section 7, decision 7).
+
+   In `raster.zig` the band loops walk the triangles, masks and layers.
+   For a wrong texel or gradient entry, start in `raster-sampler.zig`.
+   For a colour transform or composite, see `raster-blend.zig`.
+   `raster-resolve.zig` reduces samples to pixels, rounding at each
+   halving for a bitmap draw and once for a stage frame. The scalar
+   and SIMD paths share channel and rounding helpers in `raster-math.zig`.
 5. `@swf2es/player/cpu`, a subpath of its own, exports `cpuDrawer()`: a
    canvas-less `RenderView` over a `CpuBackend`. A node or Deno embedder
    sets `scripting.drawer` and `player.avm1.drawer` to it, as
@@ -377,7 +384,7 @@ comparison with Flash's references may, at an edge sample.
   `webgl/programs.ts`, the row's focus and least entry in `vRadial`) and
   rounds it to the nearest entry, as Flash does (`radialIndex`). The CPU
   ports `radialPlace` in f32, as the shader computes it (`Radial.place`
-  in `raster.zig`; a fill is the radial program's by `RASTER_RADIAL`, the
+  in `raster-sampler.zig`, selected by `RASTER_RADIAL`, the
   scene's `RADIAL_FILL`). Measured on SwiftShader (slice 2b), the port is
   not within a float's error of the shader but the shader's float for
   float, given three things:
@@ -523,7 +530,7 @@ With a texture the straight colour is `t.rgb / t.a * vColor.rgb` and
 `round(c · 255)`, all in f32 as the shader works. Textures read nearest
 or bilinear under clamp, repeat or mirror, as SwiftShader's sampler reads
 an RGBA8 texture through `textureLod` (slice 2a measured; `Sampler` in
-`raster.zig` is translated from its `SamplerCore.cpp`):
+`raster-sampler.zig` is translated from its `SamplerCore.cpp`):
 
 - Bilinear weights are f32, not the 8-bit fractions the first draft
   assumed: ANGLE asks SwiftShader for precise filtering. The coordinate is
@@ -1441,7 +1448,7 @@ clamped bias cases on both sides of the target.
 
 **Test coverage**
 
-1. **Kernel tests:** Zig tests in `raster.zig` (run by
+1. **Kernel tests:** Zig tests in `raster.zig` and its modules (run by
    `pnpm --filter @swf2es/native build:wasm`) and
    `tests/unit/render/cpu-*.test.ts`: the top-left rule, sample positions,
    quarter-pixel snapping, the halving's rounding, the colour transform's
