@@ -231,6 +231,42 @@ header.header {
   backdrop-filter: saturate(1.4) blur(12px);
 }
 
+starlight-theme-select select {
+  border-radius: 0.5rem;
+}
+
+@supports (appearance: base-select) {
+  starlight-theme-select select,
+  starlight-theme-select select::picker(select) {
+    appearance: base-select;
+  }
+
+  starlight-theme-select select::picker-icon {
+    display: none;
+  }
+
+  starlight-theme-select select::picker(select) {
+    margin-block-start: 4px;
+    padding: 4px;
+    border: 1px solid var(--swf2es-border);
+    border-radius: 0.5rem;
+    background: var(--swf2es-bg);
+    color: var(--swf2es-text);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
+  }
+
+  starlight-theme-select option {
+    padding: 0.375rem 0.625rem;
+    border-radius: 0.25rem;
+    background: transparent;
+    color: var(--swf2es-text);
+  }
+
+  starlight-theme-select option:is(:hover, :focus-visible, :checked) {
+    background: color-mix(in srgb, var(--swf2es-bg) 90%, var(--swf2es-brand));
+  }
+}
+
 /* The main page's frame keeps none of Starlight's padding around the home page's sections. */
 :root[data-has-hero] {
   --sl-main-pad: 0;
