@@ -1528,6 +1528,22 @@ inline fn nextRun(counts: []const u8, depth: u8, x: *i32, r: i32) ?[2]i32 {
     return .{ @intCast(a), @intCast(b) };
 }
 
+/// A nonempty span. The stores overlap for short lengths and at
+/// the end, but never reach a sample outside the polygon.
+inline fn solidSpan(span: []u32, pixel: u32) void {
+    if (span.len < 4) {
+        span[0] = pixel;
+        span[span.len / 2] = pixel;
+        span[span.len - 1] = pixel;
+        return;
+    }
+
+    const four: U4 = @splat(pixel);
+    var i: usize = 0;
+    while (i + 4 < span.len) : (i += 4) span[i..][0..4].* = four;
+    span[span.len - 4 ..][0..4].* = four;
+}
+
 // Flat.constant accounts for the colour transform and interpolation
 // drift. Without a mask every span can overwrite its destination.
 noinline fn solidRows(band: *const Band, from: i32, to: i32, pixel: u32) void {
@@ -1537,8 +1553,24 @@ noinline fn solidRows(band: *const Band, from: i32, to: i32, pixel: u32) void {
         if (left >= right) continue;
 
         const row = band.samples[i * band.width ..][0..band.width];
-        @memset(row[@intCast(left + band.x)..@intCast(right + band.x)], pixel);
+        solidSpan(row[@intCast(left + band.x)..@intCast(right + band.x)], pixel);
     }
+}
+
+/// Reuse a blend only for whole groups with the same destination.
+/// The caller resumes at the first sample of any unmatched group.
+noinline fn paintSame(span: []u32, pixel: u32, result: u32) usize {
+    const V = @Vector(16, u32);
+    const expected: V = @splat(pixel);
+    const write: V = @splat(result);
+    var i: usize = 0;
+    while (i + 16 <= span.len) : (i += 16) {
+        const v: V = span[i..][0..16].*;
+        if (@reduce(.Or, v ^ expected) != 0) return i;
+        span[i..][0..16].* = write;
+    }
+
+    return i;
 }
 
 /// The polygon's part within the band filled, source over what is there:
@@ -1598,6 +1630,11 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
         if (f.constant and !masked) return solidRows(band, from, to, f.pixel);
     }
 
+    // A flat triangle has one transform and one error bound. Any
+    // blend clear of a rounding tie holds across its spans and rows.
+    var last: u32 = 0;
+    var last_out: u32 = 0;
+    var have = false;
     var exact: ?Exact = null;
     var y = from;
     while (y < to) : (y += 1) {
@@ -1626,12 +1663,12 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
                     }
 
                     if (f.window < 0.25 and !f.solid) {
-                        // The destination is often one pixel along a span: its answer is kept.
-                        var last: u32 = 0;
-                        var last_out: u32 = 0;
-                        var have = false;
+                        const offset = if (span.len >= 32 and have and span[0] == last)
+                            paintSame(span, last, last_out)
+                        else
+                            0;
                         var rowed = false;
-                        for (span, 0..) |*d, k| {
+                        for (span[offset..], offset..) |*d, k| {
                             if (have and d.* == last) {
                                 d.* = last_out;
                                 continue;
@@ -4753,6 +4790,80 @@ test "a layer is drawn within its rectangle, through its own view, and composite
     const right = rectangle(1.5, 0, 2, 4);
     try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&right, &white4, 0), popOf(.{ .gl = .over }, 0, 1) }, &out, band_samples);
     try testing.expectEqualSlices(u32, &.{ 0, 0, 0, 0, 0, o, 0, 0, 0, o, 0, 0, 0, 0, 0, 0 }, &out);
+}
+
+test "solid spans fill every length without touching their neighbours" {
+    const pixel = 0xff012345;
+    var row: [279]u32 = undefined;
+    for (1..5) |left| {
+        for (1..274) |len| {
+            @memset(&row, 0xabcdefab);
+            solidSpan(row[left..][0..len], pixel);
+            for (row, 0..) |got, i| {
+                const expected: u32 = if (i >= left and i < left + len) pixel else 0xabcdefab;
+                try testing.expectEqual(expected, got);
+            }
+        }
+    }
+}
+
+test "a repeated blend stops at the first differing group and respects the span" {
+    const before = 0x81234567;
+    const after = 0xcc000022;
+    var row: [136]u32 = undefined;
+    for (32..132) |length| {
+        for (0..length + 1) |changed| {
+            @memset(&row, before);
+            const left = 1 + length % 4;
+            const span = row[left..][0..length];
+            if (changed < length) span[changed] ^= 0x01000000;
+            const done = paintSame(span, before, after);
+            try testing.expectEqual(changed / 16 * 16, done);
+            for (span, 0..) |got, i| {
+                const expected: u32 = if (i < done) after else if (i == changed) before ^ 0x01000000 else before;
+                try testing.expectEqual(expected, got);
+            }
+            try testing.expectEqual(before, row[left - 1]);
+            try testing.expectEqual(before, row[left + length]);
+        }
+    }
+}
+
+test "translucent spans over a stripe keep exact coordinates at rounding ties" {
+    const width = 151;
+    const height = 11;
+    const triangle = [_]f32{ 5.5, 0.875, 150.25, 3.625, 141, 10.75 };
+    const mask = rectangle(1, 1, width - 1, height - 1);
+    const stripe = rectangle(91, 0, 114, height);
+    const black: [3]u32 = @splat(0x80000000);
+    const blue: [4]u32 = @splat(0xffff0000);
+    var row = identity;
+    // Near half opacity over blue, the interpolated alpha can put
+    // blue on either side of 127.5 after a long run over black.
+    row[11] = 127.5 / 128.0;
+    const top: Fill = .{
+        .positions = &triangle,
+        .colors = &black,
+        .indices = &.{ 0, 1, 2 },
+        .row = &row,
+        .stencil = .{ .depth = 1 },
+    };
+    const fills = [_]Fill{
+        fillOf(&stripe, &blue, 0),
+        maskOf(&mask, 0, .push),
+        top,
+        maskOf(&mask, 1, .pop),
+    };
+    for ([_]u32{ 1, 2, 4 }) |n| {
+        var t = target(width, height, n);
+        t.clear = 0xff000000;
+        var banded: [width * height]u32 = undefined;
+        var exact: [width * height]u32 = undefined;
+        try draw(testing.allocator, &t, &fills, &banded, width * n * n * 3);
+        t.flags = EXACT;
+        try draw(testing.allocator, &t, &fills, &exact, band_samples);
+        try testing.expectEqualSlices(u32, &exact, &banded);
+    }
 }
 
 test "solid spans are clipped to an offset layer across bands and respect masks" {

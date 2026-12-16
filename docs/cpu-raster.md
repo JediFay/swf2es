@@ -468,6 +468,15 @@ unmasked fill writes the spans directly. Each row still uses its
 clipped ends and the layer's horizontal offset. Masked fills check
 the stencil before writing each stretch.
 
+Opaque spans of at least four samples end with one four-sample store.
+It can overlap the previous store because both write the same colour.
+For a translucent triangle the renderer remembers the last destination
+and blend that were clear of a rounding tie. The error bound applies
+to the whole triangle, so the pair is still valid on the next row.
+Long spans check groups of 16 matching destinations before resuming
+one sample at a time at the first differing group. Samples near a tie
+still use their own coordinates and never supply a saved blend.
+
 For varying colours and textures the kernel interpolates along the span.
 With a texture the straight colour is `t.rgb / t.a * vColor.rgb` and
 `t.a * vColor.a`, a clear texel staying clear; then
