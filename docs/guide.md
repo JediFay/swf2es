@@ -884,6 +884,27 @@ parameters marked. It skips dynamic fields and unresolved parent interfaces
 and never calls getters.
 Keep the snapshot for repeated use. Editing it leaves the movie unchanged.
 
+### Listen to ActionScript events
+
+Use `movie.on` with a clip or any other AS3 `IEventDispatcher` in the
+same movie. This example starts the walk when you click the hero.
+
+```js
+const off = movie.on(hero, "click", (event) => {
+  hero.gotoAndPlay("walk");
+  console.log(event.target);
+});
+```
+
+The callback runs during AS3 dispatch at the default priority, at the
+target or as the event bubbles. It receives the live AS3 event, so you
+can call `stopPropagation()` or, for a cancelable event, `preventDefault()`.
+The browser reports callback errors and dispatch continues.
+
+Call `off()` later to stop listening. A custom dispatcher can call your
+listener during registration, before `movie.on` returns. If removal
+throws, the callback stays silent and you can retry.
+
 ### Follow movie frames
 
 `movie.onFrame(fn)` calls `fn` once per movie tick after frame scripts

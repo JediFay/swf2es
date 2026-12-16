@@ -32,7 +32,7 @@ export {
   replaceFlash,
   watchFlash,
 } from "./replace.js";
-export type { MovieObject, MovieType, ScriptedMovie } from "./scripting.js";
+export type { MovieEvent, MovieObject, MovieType, ScriptedMovie } from "./scripting.js";
 export type { Stage3DSurfaceFactory, Stage3DSurfaceLoader } from "./stage3d.js";
 
 defineElement();
