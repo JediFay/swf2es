@@ -1392,30 +1392,50 @@ fn edge(v: *const Viewport, band: *Band, from: i32, to: i32, a: [2]i32, b: [2]i3
     const high = @min((q[1] +% v.mask) >> v.bits, to);
     if (low >= high) return;
 
-    // x at row y is p.x + dx (y f - p.y) / dy sub-pixel units: its ceiling in
-    // samples, kept as a quotient and a remainder and stepped a row at a time.
-    // The products wrap only for vertices that numbers past any target left
-    // at the ends of an int's range, whose spans are then whatever they are.
+    // The sample at or past the crossing is ceil((p.x * dy + dx *
+    // (y * f - p.y)) / (dy * f)). Add dy * f - 1 to take the floor.
+    // The numerator grows by dx * f per row, so we can shift both it
+    // and the divisor right by bits once, even for a negative slope.
     const dx: i64 = @as(i64, q[0]) - p[0];
     const dy: i64 = @as(i64, q[1]) - p[1];
-    const den = dy * v.f;
-    const num = (@as(i64, p[0]) *% dy +% dx *% (@as(i64, low) * v.f - p[1])) +% (den - 1);
-    var x = @divFloor(num, den);
-    var rest = num - x * den;
-    const step = @divFloor(dx * v.f, den);
-    const step_rest = dx * v.f - step * den;
+
+    // Keep the wrapping arithmetic for vertices clamped to the ends of an int.
+    const start = (@as(i64, p[0]) *% dy +% dx *% (@as(i64, low) * v.f - p[1])) +% (dy * v.f - 1);
+    const num = start >> v.bits;
     const into = if (down) band.left else band.right;
-    // Read once: the spans written could be the band's own fields, for all the compiler knows.
-    const lo = band.lo;
-    const hi = band.hi;
     const top = band.top;
-    var y = low;
-    while (y < high) : (y += 1) {
-        into[@intCast(y - top)] = @intCast(std.math.clamp(x, lo, hi));
+
+    // The half unit leaves room for converting to fixed point without
+    // changing any floor. See docs/cpu-raster.md for the error bound.
+    if (@abs(p[0]) < 1 << 23 and @abs(q[0]) < 1 << 23 and dy < 1 << 24 and high - low <= 2048) {
+        const scale = 0x1p38 / @as(f64, @floatFromInt(dy));
+        var pos: i64 = @intFromFloat((@as(f64, @floatFromInt(num)) + 0.5) * scale);
+        const delta: i64 = @intFromFloat(@as(f64, @floatFromInt(dx)) * scale);
+        const lo = band.lo;
+        const hi = band.hi;
+
+        var y = low;
+        while (y < high) : (y += 1) {
+            into[@intCast(y - top)] = std.math.clamp(@as(i32, @intCast(pos >> 38)), lo, hi);
+            pos += delta;
+        }
+    } else {
+        rationalEdge(into[@intCast(low - top)..@intCast(high - top)], band.lo, band.hi, num, dx, dy);
+    }
+}
+
+/// Outside the fixed-point bounds, carry the remainder of each step.
+noinline fn rationalEdge(rows: []i32, lo: i32, hi: i32, num: i64, dx: i64, dy: i64) void {
+    var x = @divFloor(num, dy);
+    var rest = num - x * dy;
+    const step = @divFloor(dx, dy);
+    const step_rest = dx - step * dy;
+    for (rows) |*column| {
+        column.* = @intCast(std.math.clamp(x, lo, hi));
         x += step;
         rest += step_rest;
-        if (rest >= den) {
-            rest -= den;
+        if (rest >= dy) {
+            rest -= dy;
             x += 1;
         }
     }
@@ -3458,6 +3478,60 @@ const quad = [6]u32{ 0, 1, 2, 0, 2, 3 };
 fn drawOne(t: *const Target, positions: []const f32, colors: []const u32, indices: []const u32, row: *const [16]f32, flags: u32, out: []u32) !void {
     const fill: Fill = .{ .positions = positions, .colors = colors, .indices = indices, .row = row, .flags = flags };
     try draw(testing.allocator, t, &.{fill}, out, band_samples);
+}
+
+test "an edge walks the exact ceilings in either direction and in clipped bands" {
+    const Case = struct { a: [2]i32, b: [2]i32 };
+    const far = (1 << 23) - 1;
+    const cases = [_]Case{
+        // At 4 bits the first edge passes just to the right of sample
+        // 13 on row 28. Truncating the fixed-point step alone loses it.
+        .{ .a = .{ 0, -1 }, .b = .{ 1601, 3455 } },
+        .{ .a = .{ 768, -1 }, .b = .{ 769, 48 } },
+        .{ .a = .{ 256, 0 }, .b = .{ 256, 500000 } },
+        .{ .a = .{ 3999, 17 }, .b = .{ -1300, 71001 } },
+        .{ .a = .{ -far, 0 }, .b = .{ far, 1 } },
+        .{ .a = .{ far, -8000000 }, .b = .{ -far, 8777215 } },
+        .{ .a = .{ far, -8000000 }, .b = .{ -far, 8777216 } },
+        .{ .a = .{ -far - 1, -8000000 }, .b = .{ far, 8777215 } },
+    };
+    var left: [2049]i32 = undefined;
+    var right: [2049]i32 = undefined;
+    for ([_]u32{ 4, 8 }) |bits| {
+        var t = target(32768, 4096, 1);
+        t.bits = bits;
+        const v = Viewport.of(&t);
+        for ([_]i32{ 0, 17 }) |top| {
+            const bottom = top + 2049;
+            var band: Band = .{ .samples = &.{}, .stencil = &.{}, .left = &left, .right = &right, .top = top, .bottom = bottom, .width = t.width, .lo = 1, .hi = 30000 };
+            for (cases) |c| {
+                const a = c.a;
+                const b = c.b;
+                const dx = @as(i64, b[0]) - a[0];
+                const dy = @as(i64, b[1]) - a[1];
+                for ([_]i32{ bottom - 1, bottom }) |end| {
+                    @memset(&left, -1);
+                    @memset(&right, -1);
+                    edge(&v, &band, top, end, a, b);
+                    edge(&v, &band, top, end, b, a);
+
+                    for (left, right, 0..) |l, r, i| {
+                        const y = top + @as(i32, @intCast(i));
+                        const sy = y * v.f;
+                        var expected: i32 = -1;
+                        if (y < end and sy >= a[1] and sy < b[1]) {
+                            const num = a[0] * dy + dx * (sy - a[1]);
+                            const ceil = -@divFloor(-num, dy * v.f);
+                            expected = @intCast(std.math.clamp(ceil, band.lo, band.hi));
+                        }
+
+                        try testing.expectEqual(expected, l);
+                        try testing.expectEqual(expected, r);
+                    }
+                }
+            }
+        }
+    }
 }
 
 test "a sample on a left or top edge is covered, on a right or bottom edge not" {
