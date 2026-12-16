@@ -22,6 +22,7 @@ import {
   type MovieClip,
   ShapeObject,
 } from "../../../../packages/player/dist/display/display.js";
+import { LOCAL_MATRIX } from "../../../../packages/player/dist/display/displayobject.js";
 import {
   ACTIONS,
   giveScratch,
@@ -592,6 +593,70 @@ class Shape extends ShapeObject {
     super(null);
   }
 }
+
+test("timeline placements share matrices until a script replaces one", () => {
+  const store = new Places();
+  const i = store.add(bare({ matrix: move }));
+  store.seal();
+  const first = new Shape();
+  const second = new Shape();
+  first.applyPlace(store, i);
+  const scratch = takeScratch(store);
+  second.applyPlace(scratch, scratch.copy(store, i));
+  giveScratch(scratch);
+  const shared = first[LOCAL_MATRIX];
+  assert.equal(second[LOCAL_MATRIX], shared);
+  assert.deepEqual(shared, { ...move, tx: move.tx / 20, ty: move.ty / 20 });
+
+  first.setScaleX(3);
+  assert.notEqual(first[LOCAL_MATRIX], shared);
+  assert.equal(second[LOCAL_MATRIX], shared);
+  for (const key of ["matrix", "placed", "flatPlaced"] as const) {
+    first.applyPlace(store, i);
+    const exposed = first[key];
+    exposed.tx = 99;
+    assert.equal(first.matrix, exposed);
+    assert.equal(second[LOCAL_MATRIX], shared);
+    assert.equal(shared.tx, move.tx / 20);
+    first.applyPlace(store, i);
+    assert.equal(first[LOCAL_MATRIX], shared);
+    assert.equal(exposed.tx, 99);
+  }
+
+  const unpacked = store.place(i);
+  assert.deepEqual(unpacked.matrix, move);
+  assert.ok(unpacked.matrix);
+  unpacked.matrix.tx = 0;
+  store.pixelMatrix(store.matrix(i)).ty = 0;
+  assert.deepEqual(second.matrix, { ...move, tx: move.tx / 20, ty: move.ty / 20 });
+});
+
+test("reusing a matrix slot or a goto scratch leaves live placements alone", () => {
+  const store = new Places();
+  for (let i = 1; i <= 1025; i++) {
+    store.add(bare({ matrix: { ...IDENTITY, tx: i * 20 } }));
+  }
+
+  store.seal();
+  const held = new Shape();
+  held.applyPlace(store, 0);
+  const other = new Shape();
+  for (let i = 0; i < store.count; i++) {
+    other.applyPlace(store, i);
+    assert.equal(other.matrix.tx, i + 1);
+  }
+
+  const next = new Places();
+  next.add(bare({ matrix: { ...IDENTITY, tx: -20 } }));
+  next.seal();
+  for (const table of [store, next, store]) {
+    const scratch = takeScratch(table);
+    other.applyPlace(scratch, scratch.copy(table, 0));
+    giveScratch(scratch);
+    assert.equal(other.matrix.tx, table === store ? 1 : -1);
+    assert.equal(held.matrix.tx, 1);
+  }
+});
 
 test("to an object a script transformed a place gives its name, clip depth and cacheAsBitmap alone", () => {
   const places = new Places();
