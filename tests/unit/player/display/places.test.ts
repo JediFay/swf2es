@@ -631,6 +631,45 @@ test("timeline placements share matrices until a script replaces one", () => {
   assert.deepEqual(second.matrix, { ...move, tx: move.tx / 20, ty: move.ty / 20 });
 });
 
+test("a host's matrix field can replace a placement made in the parent constructor", () => {
+  const store = new Places();
+  const i = store.add(bare({ matrix: move }));
+  store.seal();
+
+  class Parent extends Shape {
+    constructor() {
+      super();
+      this.applyPlace(store, i);
+    }
+  }
+
+  class Placed extends Parent {
+    override matrix = { ...IDENTITY, tx: 12 };
+  }
+
+  const host = new Placed();
+  const other = new Shape();
+  const initial = host.matrix;
+  assert.equal(host[LOCAL_MATRIX], initial);
+  assert.ok(Object.keys(other).includes("matrix"));
+
+  host.applyPlace(store, i);
+  other.applyPlace(store, i);
+  assert.equal(host.matrix.tx, move.tx / 20);
+  assert.ok(Object.keys(host).includes("matrix"));
+  host.matrix.tx = 31;
+  assert.equal(host[LOCAL_MATRIX].tx, 31);
+  assert.equal(other.matrix.tx, move.tx / 20);
+  assert.equal(initial.tx, 12);
+
+  const replacement = { ...IDENTITY, tx: -4 };
+  host.matrix = replacement;
+  assert.equal(host[LOCAL_MATRIX], replacement);
+  host.applyPlace(store, i);
+  assert.equal(host.matrix.tx, move.tx / 20);
+  assert.equal(replacement.tx, -4);
+});
+
 test("reusing a matrix slot or a goto scratch leaves live placements alone", () => {
   const store = new Places();
   for (let i = 1; i <= 1025; i++) {

@@ -39,6 +39,29 @@ function scene() {
   return { backend, view, stage, sprite, marker, draw };
 }
 
+test("the stage and its midpoint read a host subclass's own matrix field", (t) => {
+  class Marker extends BitmapObject {
+    override matrix = at(12);
+  }
+
+  const backend = new CpuBackend();
+  const view = new RenderView({ width, height, backend, checked: true });
+  t.after(() => view.destroy());
+  const stage = new Container();
+  const mark = new Marker(new BitmapStore(4, 4, true, red));
+  stage.addChildAt(mark, 0);
+  mark.matrix.tx += 2;
+  view.renderPositions(stage, "sample");
+  assert.equal(backend.takeFrame()?.indexOf(red), 14);
+
+  mark.setMatrix(at(22));
+  assert.equal(mark.matrix.tx, 22);
+  assert.ok(view.renderPositions(stage, "midpoint"));
+  assert.equal(backend.takeFrame()?.indexOf(red), 18);
+  view.render(stage);
+  assert.equal(backend.takeFrame()?.indexOf(red), 22);
+});
+
 test("a halfway presentation changes only the stage pixels, then lands even when movement stops", (t) => {
   const { view, stage, sprite, draw } = scene();
   t.after(() => view.destroy());
