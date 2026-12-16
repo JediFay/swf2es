@@ -41,7 +41,7 @@
   --swf2es-link: #6e9bff;
   --swf2es-brand: #6e9bff;
   --swf2es-tint: rgb(110 155 255 / 0.12);
-  --swf2es-flash: #3a4362;
+  --swf2es-flash: #596584;
   /* The buttons' blue, which white text sits on at 6:1 in both themes. */
   --swf2es-button: #1f5fbf;
 }
@@ -76,7 +76,7 @@
   --swf2es-link: #1f5fbf;
   --swf2es-brand: #1f5fbf;
   --swf2es-tint: rgb(31 95 191 / 0.09);
-  --swf2es-flash: #c3ccdb;
+  --swf2es-flash: #8491a8;
   --swf2es-button: #1f5fbf;
 }
 

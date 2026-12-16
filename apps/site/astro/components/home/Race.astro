@@ -1,6 +1,6 @@
 ---
 // swf2es against Flash Player, from docs/benchmarks.md (benchmarks.ts): two figures and how
-// the runs were made, then each set's rows, fastest first, a bar for each speed-up, with a
+// the runs were made, then each set's rows, fastest first, paired bars for elapsed time, with a
 // switch between AS3's benchmarks and AVM1's sections.
 import type { Race } from "../../../benchmarks.ts";
 import { benchmarks, number, REPOSITORY } from "../../site.ts";
@@ -11,7 +11,7 @@ const ratios = avm1.map((race) => race.ratio);
 // What the totals show and no more: they are against adl, and the projectors are ahead on some.
 const heading =
   ahead === avm2.length
-    ? "Faster than the Flash Player it replaces."
+    ? `Ahead of Flash on all ${ahead} AS3 benchmarks.`
     : ahead > 0
       ? `Ahead of Flash on ${ahead} of ${avm2.length} AS3 benchmarks.`
       : "Timed against Flash.";
@@ -22,18 +22,19 @@ const sets = [
   {
     id: "avm2",
     label: "ActionScript 3",
-    what: "AS3 benchmark",
     races: fastest(avm2),
     run: run.avm2,
   },
   {
     id: "avm1",
     label: "ActionScript 1 and 2",
-    what: "AVM1 section",
     races: fastest(avm1),
     run: run.avm1,
   },
-].map((set) => ({ ...set, most: Math.max(...set.races.map((race) => race.ratio)) * 1.04 }));
+].map((set) => ({
+  ...set,
+  longest: Math.max(...set.races.flatMap((race) => [race.swf2es, race.flash])),
+}));
 const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
 ---
 
@@ -76,23 +77,27 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
         }
       </div>
 
+      <div class="key">
+        <span>Shorter is faster</span>
+        <span class="swf2es">swf2es</span>
+        <span class="flash">Flash</span>
+      </div>
+
       {
         sets.map((set, i) => (
           <div id={`race-${set.id}`} role="tabpanel" aria-labelledby={`tab-${set.id}`} hidden={i !== 0}>
-            <p class="columns" aria-hidden="true">
-              <span>{set.what}</span>
-              <span>speed-up over Flash · swf2es vs Flash time</span>
-            </p>
             <ol>
               {set.races.map((race) => (
                 <li class:list={{ behind: race.ratio < 1 }}>
                   <span class="name">{race.name}</span>
-                  <span class="track">
-                    <span style={`width: ${(100 * race.ratio) / set.most}%`} />
+                  <span class="bars" aria-hidden="true">
+                    <span class="swf2es" style={`width: ${(100 * race.swf2es) / set.longest}%`} />
+                    <span class="flash" style={`width: ${(100 * race.flash) / set.longest}%`} />
                   </span>
                   <span class="ratio">{times(race.ratio)}</span>
                   <span class="ms">
-                    {number(race.swf2es)} vs {number(race.flash)} ms
+                    <span class="sr-only">swf2es </span>{number(race.swf2es)} vs{" "}
+                    <span class="sr-only">Flash </span>{number(race.flash)} ms
                   </span>
                 </li>
               ))}
@@ -155,6 +160,10 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
 </script>
 
 <style>
+  .title {
+    text-wrap: balance;
+  }
+
   .layout {
     display: flex;
     flex-wrap: wrap;
@@ -222,14 +231,35 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
     color: var(--swf2es-text);
   }
 
-  .columns {
+  .key {
     display: flex;
-    justify-content: space-between;
-    gap: 1rem;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
     padding-bottom: 0.75rem;
     border-bottom: 1px solid var(--swf2es-line);
     color: var(--swf2es-muted);
-    font: 0.75rem var(--__sl-font-mono);
+    font-size: 0.8125rem;
+  }
+
+  .key span:first-child {
+    margin-inline-end: auto;
+  }
+
+  .swf2es {
+    --series: var(--swf2es-brand);
+  }
+
+  .flash {
+    --series: var(--swf2es-flash);
+  }
+
+  .key span:not(:first-child)::before {
+    display: inline-block;
+    width: 1rem;
+    margin-inline-end: 0.375rem;
+    vertical-align: middle;
+    content: "";
   }
 
   ol {
@@ -251,17 +281,16 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
     font-size: 0.9375rem;
   }
 
-  .track {
-    height: 6px;
-    border-radius: 3px;
-    background: var(--swf2es-line);
+  .bars {
+    display: grid;
+    gap: 4px;
   }
 
-  .track span {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    background: var(--swf2es-brand);
+  .bars span,
+  .key span::before {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--series);
   }
 
   .ratio {
@@ -283,10 +312,6 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
     color: var(--swf2es-muted);
   }
 
-  .behind .track span {
-    background: var(--swf2es-muted);
-  }
-
   .footnote {
     margin-top: 1.5rem;
     font-size: 0.8125rem;
@@ -302,7 +327,7 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
       grid-template-columns: minmax(0, 1fr) 4rem;
     }
 
-    .track {
+    .bars {
       grid-column: 1 / -1;
       grid-row: 2;
     }
