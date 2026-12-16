@@ -241,3 +241,42 @@ test("a mask in a later sibling samples its moving parent only once", (t) => {
     assert.deepEqual(mask.matrix, at(1));
   }
 });
+
+test("a filtered ancestor cannot keep a child's external mask at its midpoint", (t) => {
+  const { view, stage, sprite, marker, draw } = scene();
+  t.after(() => view.destroy());
+  sprite.filters = [{ ...filterDefaults("glow"), blurX: 4, blurY: 4, color: 0x00ff00 }];
+  marker.setMatrix({ ...at(0), a: 20 });
+  const sibling = new Container();
+  stage.addChildAt(sibling, 1);
+  const mask = new BitmapObject(new BitmapStore(6, 4, true, red));
+  sibling.addChildAt(mask, 0);
+  marker.setMask(mask);
+  draw("sample");
+  draw("sample");
+  sibling.setMatrix(at(20));
+  marker.invalidate(CONTENT);
+  assert.deepEqual(draw("midpoint"), { moved: true, first: 10 });
+  assert.deepEqual(draw("sample"), { moved: false, first: 20 });
+  assert.deepEqual(draw(), { moved: false, first: 20 });
+});
+
+test("a mask's jump limit uses the same parent scale in either sibling order", (t) => {
+  for (const index of [0, 1]) {
+    const { view, stage, marker, draw } = scene();
+    t.after(() => view.destroy());
+    marker.setMatrix({ ...at(0), a: 30 });
+    const pivot = new Container();
+    const arm = new Container();
+    const mask = new BitmapObject(new BitmapStore(6, 4, true, red));
+    stage.addChildAt(pivot, index);
+    pivot.addChildAt(arm, 0);
+    arm.addChildAt(mask, 0);
+    marker.setMask(mask);
+    draw("sample");
+    pivot.setScaleX(1.5);
+    arm.setMatrix(at(48));
+    assert.deepEqual(draw("midpoint"), { moved: true, first: 30 });
+    assert.deepEqual(draw("sample"), { moved: false, first: 72 });
+  }
+});

@@ -402,6 +402,8 @@ export class RenderView implements Drawer {
    * object's span stands for it only where its walk counted none (plain).
    */
   private unkept = 0;
+  /** A script mask on a descendant can move independently of the filtered subtree. */
+  private scriptMasks = 0;
   /**
    * Where the spans of the children of the object walked at each depth lie
    * (Spans.under), the root's first, read by each child.
@@ -1032,6 +1034,7 @@ export class RenderView implements Drawer {
     // its pass, not its quad on the stage.
     const plane = !hidden && !root && o.space !== null;
     if (!hidden && !plane && o.mask) {
+      this.scriptMasks++;
       const mask = !o.maskOf && !o.mask.encloses(o) && !o.mask.space ? o.mask : null;
       if (mask?.parent && !this.inAlphaMask && cached(o) && cached(mask)) {
         alphaMask = mask;
@@ -1132,6 +1135,7 @@ export class RenderView implements Drawer {
     const grouped = !hidden && blendsDirect(mode) && cachedChain(o) && severalFills(o);
     let drawnFrom = 0;
     let output: KeptOutput | null = null;
+    const scriptMasks = this.scriptMasks;
     let undrawnBefore = 0;
     // Its mask clips what its filters run on, inside their layer, as adl masks a filtered object
     // before it filters it, by its shape or by its alpha alike: their bitmap is the masked object,
@@ -1812,7 +1816,9 @@ export class RenderView implements Drawer {
       this.scene.layerEnd(mode, layerRow, this.filterLayers.chainOf(fitted, this.filters));
       if (output) {
         output.undrawnTexts = this.undrawnTexts - undrawnBefore;
-        if (this.textItems.retryMissing(output.undrawnTexts)) {
+        // keptOutput checks this object's own mask only. A child's mask
+        // could otherwise stay at its halfway placement on the next draw.
+        if (this.textItems.retryMissing(output.undrawnTexts) || this.scriptMasks !== scriptMasks) {
           output.keeping = false;
         }
 
@@ -2889,7 +2895,7 @@ export class RenderView implements Drawer {
       return this.planeMask(root, mask);
     }
 
-    const onStage = toStageFlat(mask, root ? null : this.positions);
+    const onStage = (!root && this.positions?.maskPlace(mask)) || toStageFlat(mask);
     if (!root) {
       // Moved by the viewport, as the stage's walk is (walkFrom).
       return this.viewX === 0 && this.viewY === 0
@@ -3135,10 +3141,10 @@ function radialOf(part: PartPaint): GradientFill | null {
 }
 
 /** Where `o` stands on the stage, its matrices as the walk takes them, after their scroll's shift. */
-function toStageFlat(o: DisplayObject, positions?: Positions | null): Matrix {
+function toStageFlat(o: DisplayObject): Matrix {
   let m = o.flatPlaced;
   for (let p = o.parent; p; p = p.parent) {
-    m = concat(m, positions?.maskParent(p, toStageFlat) ?? p.flatPlaced);
+    m = concat(m, p.flatPlaced);
   }
 
   return m;

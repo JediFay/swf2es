@@ -1,6 +1,6 @@
 import type { Matrix } from "@swf2es/format";
 import type { DisplayObject } from "../display/displayobject.js";
-import { sameLinear } from "../display/geometry.js";
+import { concat, sameLinear } from "../display/geometry.js";
 
 /** The six matrix fields are scratch for the midpoint, never the object's own matrix. */
 interface Sample extends Matrix {
@@ -57,6 +57,7 @@ function turn(out: Matrix, from: Matrix, to: Matrix): boolean {
 /** Stage-only placements relative to each object's parent. */
 export class Positions {
   private readonly samples = new WeakMap<DisplayObject, Sample>();
+  private readonly ancestors: DisplayObject[] = [];
   private frame = 0;
   private halfway = false;
   moved = false;
@@ -146,26 +147,31 @@ export class Positions {
     return last;
   }
 
-  /** A script's mask is placed independently of the usual walk's stack. */
-  maskParent(o: DisplayObject, toStage: (o: DisplayObject) => Matrix): Matrix | null {
-    if (!this.halfway || !o.parent || !o.visible) {
+  /** Follow the same parent scales as the walk for the jump limit, even
+   * when a script's mask is requested before the walk reaches its parents. */
+  maskPlace(mask: DisplayObject): Matrix | null {
+    if (!this.halfway || !mask.parent) {
       return null;
     }
 
-    const last = this.samples.get(o);
-    if (!last || last.stamp !== o.changedBeyondMatrixAt) {
-      return null;
+    const path = this.ancestors;
+    let root = mask.parent;
+    while (root.parent) {
+      path.push(root);
+      root = root.parent;
     }
 
-    if (last.frame === this.frame) {
-      return last.moving ? last : null;
+    let world = root.flatPlaced;
+    while (path.length) {
+      const o = path.pop() as DisplayObject;
+      const last = this.samples.get(o);
+      const midpoint =
+        o.visible && last && last.stamp === o.changedBeyondMatrixAt
+          ? this.sample(o, world.a, world.b, world.c, world.d)
+          : null;
+      world = concat(midpoint ?? o.flatPlaced, world);
     }
 
-    if (last.actual === o.matrix) {
-      return null;
-    }
-
-    const { a, b, c, d } = toStage(o.parent);
-    return this.sample(o, a, b, c, d);
+    return concat(mask.flatPlaced, world);
   }
 }
