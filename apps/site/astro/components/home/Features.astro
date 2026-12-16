@@ -1,11 +1,11 @@
 ---
+import { Code } from "astro:components";
 // What swf2es plays: the ActionScript it compiles beside the Bounce demo in a window, over the
 // code of it that draws each ball, then what the player draws and does, a part to a cell on
 // hairlines. The SWF plays from the browser build the player page plays with
 // (player/swf2es.js), which loads only once its button is pressed.
 import githubDark from "@shikijs/themes/github-dark";
 import githubLight from "@shikijs/themes/github-light";
-import { Code } from "astro:components";
 import bounceSource from "../../../demos/Bounce.as?raw";
 import { base } from "../../site.ts";
 
@@ -39,6 +39,13 @@ const excerpt = (() => {
     .map((line) => line.slice(indent))
     .join("\n");
 })();
+
+// Shiki normally recognises method modifiers only inside a class. The excerpt starts at the method.
+const method = {
+  name: "actionscript-method",
+  scopeName: "source.actionscript.method",
+  patterns: [{ include: "source.actionscript.3#method" }],
+};
 
 // Each with a stroke icon: what it draws in two lines of the grid.
 const parts = [
@@ -126,17 +133,15 @@ const parts = [
       </div>
       <Code
         code={excerpt}
-        lang="actionscript-3"
+        lang={method}
+        embeddedLangs={["actionscript-3"]}
         themes={{ light: githubLight, dark: githubDark }}
         defaultColor={false}
+        wrap
       />
       <figcaption>
-        Bounce.as
-        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-          <path d="M5 12h14M13 6l6 6-6 6" />
-        </svg>
-        <span>JavaScript, run by the browser's JIT</span>
-        <a href={`${base}play/?swf=demos%2Fbounce.swf`}>Click to add balls, or open it in the player</a>
+        Click to add balls.
+        <a href={`${base}play/?swf=demos%2Fbounce.swf`}>Open in the player →</a>
       </figcaption>
     </figure>
   </div>
@@ -261,31 +266,19 @@ const parts = [
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.625rem;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
     padding: 0.875rem 1.5rem;
     border-top: 1px solid var(--swf2es-line);
-    color: var(--swf2es-muted);
-    font: 0.75rem var(--__sl-font-mono);
-  }
-
-  figcaption svg {
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-  }
-
-  figcaption span {
-    color: var(--swf2es-brand);
+    font-size: 0.875rem;
   }
 
   figcaption a {
-    margin-inline-start: auto;
-    color: var(--swf2es-muted);
-    font-family: var(--sl-font);
+    color: var(--swf2es-link);
   }
 
   figcaption a:hover {
-    color: var(--swf2es-text);
+    text-decoration: underline;
   }
 
   /* The SWF's own stage, at its 480 by 320, on its own night blue in either theme. */
