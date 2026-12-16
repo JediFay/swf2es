@@ -27,6 +27,7 @@ import {
   type ColorRow,
   Commands,
   DIFFERENCE,
+  DISPLACEMENT,
   ERASE,
   FILTER,
   Filters,
@@ -949,6 +950,87 @@ test("the output of a filter is let go even on refusal or exception", () => {
       f.backend.destroy();
     }
   }
+});
+
+test("filter inputs are reused without lending a kept texture's pixels to the next layer", () => {
+  const f = frame();
+  const { backend, scene, keeps } = f;
+  const state = backend as unknown as {
+    filterInput: Uint32Array | null;
+    kept: Map<number, { pixels: Uint8Array }>;
+  };
+  const layer = (w: number, colour: number, keep = -1) => {
+    const at = scene.layerBegin(0, keep);
+    scene.layerRect(at, 0, 0, w, 1);
+    fill(f, rectangle(0, 0, w, 1, colour));
+    if (keep < 0) {
+      f.filters.add(BLUR, [0, 0, 1, 1]);
+    } else {
+      // A missing map leaves the chain's input as its output.
+      f.filters.add(DISPLACEMENT, []);
+    }
+
+    scene.layerEnd(NORMAL, -1, f.filters.close());
+  };
+
+  const target = drawTarget(2, 1);
+  layer(2, WHITE);
+  execute(f, target);
+  const input = state.filterInput;
+  assert.ok(input);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(WHITE, WHITE));
+  scene.reset();
+  layer(2, WHITE);
+  execute(f, target);
+  assert.equal(state.filterInput, input);
+  assert.deepEqual(backend.takeFrame(), Uint32Array.of(WHITE, WHITE));
+
+  for (const w of [1, 2]) {
+    const red = keeps.add();
+    scene.reset();
+    layer(w, 0xff0000ff, red.id);
+    execute(f, target);
+    assert.deepEqual(backend.takeFrame(), Uint32Array.of(RED, w === 2 ? RED : 0));
+    const pixels = state.kept.get(red.id)?.pixels;
+    assert.ok(pixels);
+    assert.equal(pixels.buffer.byteLength, w * 4);
+    assert.notEqual(pixels.buffer, state.filterInput?.buffer);
+
+    scene.reset();
+    layer(2, 0xffff0000);
+    scene.keptLayer(red.id, NORMAL, -1, 2 - w, 0, w, 1);
+    execute(f, target);
+    assert.deepEqual(backend.takeFrame(), Uint32Array.of(w === 2 ? RED : BLUE, RED));
+  }
+
+  backend.release();
+  assert.equal(state.filterInput, null);
+  backend.destroy();
+});
+
+test("oversized filter inputs leave small scratch storage alone", () => {
+  const f = frame();
+  const state = f.backend as unknown as { filterInput: Uint32Array | null };
+  const layer = (side: number) => {
+    f.scene.reset();
+    const at = f.scene.layerBegin(0);
+    f.scene.layerRect(at, 0, 0, side, side);
+    fill(f, rectangle(0, 0, side, side));
+    f.filters.add(BLUR, [0, 0, 1, 1]);
+    f.scene.layerEnd(NORMAL, -1, f.filters.close());
+    assert.equal(draw(f, 1, 1)[0], WHITE);
+    assert.deepEqual(f.backend.filteredRects, [0, 0, side, side]);
+  };
+
+  layer(8);
+  const input = state.filterInput;
+  assert.ok(input);
+  layer(4);
+  assert.equal(state.filterInput, input);
+  layer(513);
+  assert.equal(state.filterInput, input);
+  f.backend.destroy();
+  assert.equal(state.filterInput, null);
 });
 
 test("the filter instance can still be released as idle after losing the raster instance", () => {

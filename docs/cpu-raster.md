@@ -934,6 +934,14 @@ tolerance against the triangles.
   is converted to ARGB. A 6 × 5 layer reading a solid 1,024 × 1,024 map
   converts at most 120 bytes, down from 4 MiB.
 
+  The input to a filter chain is scratch space once the last filter
+  returns a different buffer. Keep at most one input per backend,
+  up to 1 MiB, and use a shorter view for a smaller layer. A missing
+  displacement map can leave the input as the output. In that case
+  transfer the whole input to the texture or copy a shorter view
+  so a kept texture owns only the bytes counted against its limit.
+  The backend drops this scratch buffer on idle release.
+
   Multiple filtered layers can cover the same pixel. To count it once,
   visit rectangles by left edge and keep the furthest right edge seen
   on each row. This takes 2 KiB of row storage at 512 × 512 plus the
