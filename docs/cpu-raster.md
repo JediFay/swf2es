@@ -141,8 +141,14 @@ a copy of the destination in the raster instance. `rasterDestination`
 reserves up to 4 MiB after setup, enough for a 1024 × 1024 draw.
 `rasterOver` calls the same `overRow` as `drawBitmap`, using Flash's
 `s + ((d * (256 − sa)) >> 8)` per channel. All sources, even the store
-itself, are taken before writing the result. A clear pixel leaves the
-destination alone. Only a completed draw with ink asks for writable
+itself, are taken before writing the result. The loop checks eight
+pixels at a time, then four. It skips clear groups, copies opaque groups
+and uses the SIMD blend from `copyPixels` for mixed groups. On a plain
+composite a clear source leaves every destination byte alone, including
+an alpha byte held by an opaque store. The transformed path applies the
+store's alpha rule to every covered pixel, even a clear one.
+
+Only a completed plain draw with ink asks for writable
 pixels, copies the rectangle back and calls `changed()` once. This
 keeps an untouched library bitmap shared and eligible for release. The limit keeps the extra buffer within
 a quarter of the size an idle instance retains.
