@@ -78,6 +78,9 @@ const TEXTURE_LIMIT = 32768;
 /** Limit all the filtered textures retained by a draw to one render arena (arena.zig). */
 const OUTPUT_BYTES = 128 << 20;
 
+/** The input to one 512 × 512 layer at most, reused until the backend goes idle. */
+const FILTER_INPUT_BYTES = 1 << 20;
+
 /**
  * The most masks a sample's count holds, the eight bits of the WebGL
  * backend's stencil (draws.ts, STENCIL_MOST): masks pushed past it are left
@@ -249,6 +252,7 @@ export class CpuBackend implements Backend {
   private originY = 0;
   /** native's filter kernels, which applyFilter runs, made as a chain first runs. */
   private bitmaps: BitmapKernel | null = null;
+  private filterInput: Uint32Array | null = null;
   /**
    * The pixels of the filtered layers whose chains ran, of every draw, a
    * nested one's counted once: the area the checking drawer allows its
@@ -335,7 +339,12 @@ export class CpuBackend implements Backend {
 
   /** A failed raster draw can leave the filter instance or shared buffers to release when idle. */
   get held(): boolean {
-    return this.kernel.held || !!this.bitmaps?.capacity || this.kernel.sharedBytes > 0;
+    return (
+      this.kernel.held ||
+      !!this.bitmaps?.capacity ||
+      this.kernel.sharedBytes > 0 ||
+      this.filterInput !== null
+    );
   }
 
   /** The bytes of the textures' copies the kernel's instance holds. */
@@ -376,6 +385,7 @@ export class CpuBackend implements Backend {
     this.ramps.length = 0;
     this.filterOrder.length = 0;
     this.filterRight = null;
+    this.filterInput = null;
     this.kernel.release();
     this.bitmaps?.dispose();
     this.bitmaps = null;
@@ -1200,17 +1210,42 @@ export class CpuBackend implements Backend {
     this.originY = y;
     this.openLevel(x, y, width, height, false, fresh, 0, false);
     this.walk(commands, scene, rows, geometries, textures, from, end);
-    const pixels = new Uint32Array(w * h);
+
+    this.bitmaps ??= new BitmapKernel();
+    const bitmaps = this.bitmaps;
+    const size = w * h;
+    const spare = this.filterInput;
+    const buffer = spare && spare.length >= size ? spare : new Uint32Array(size);
+    const pixels = buffer.length === size ? buffer : buffer.subarray(0, size);
+
+    // A layer owns the input until we know which pixels its chain returns.
+    if (buffer === spare) {
+      this.filterInput = null;
+    }
+
     const drawn = this.kernel.finish(pixels);
     this.forgetOutputs();
     if (!drawn) {
       return null;
     }
 
-    this.bitmaps ??= new BitmapKernel();
-    const output = runChain(this.bitmaps, filters, chain, textures, pixels, w, h);
+    let output = runChain(bitmaps, filters, chain, textures, pixels, w, h);
     if (!output) {
       return null;
+    }
+
+    // A chain with a missing map may return its input. A kept texture
+    // must own its pixels and count the full allocation against its limit.
+    if (output.buffer === buffer.buffer && output.byteLength < buffer.byteLength) {
+      output = output.slice();
+    }
+
+    if (
+      this.bitmaps === bitmaps &&
+      output.buffer !== buffer.buffer &&
+      buffer.byteLength <= FILTER_INPUT_BYTES
+    ) {
+      this.filterInput = buffer;
     }
 
     // Inside a plane these are local supersampled texels. They give
