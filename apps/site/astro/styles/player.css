@@ -272,9 +272,8 @@ body.dragging .player-app .stage {
 .player-app .controls {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px 16px;
-  align-items: center;
+  gap: 8px 12px;
+  align-items: flex-end;
 }
 
 .player-app .controls label {
@@ -293,8 +292,18 @@ body.dragging .player-app .stage {
   align-items: center;
 }
 
+.player-app .control-settings label {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.player-app .control-settings select {
+  padding-inline: 6px;
+}
+
 .player-app .render-switches {
-  justify-content: center;
+  margin-inline-start: auto;
 }
 
 .player-app .playback-controls {
@@ -304,14 +313,7 @@ body.dragging .player-app .stage {
 }
 
 .player-app .playback-controls button {
-  padding-inline: 10px;
-}
-
-@media (min-width: 70rem) {
-  .player-app .control-settings,
-  .player-app .playback-controls {
-    flex: 1 1 0;
-  }
+  padding-inline: 8px;
 }
 
 @media (max-width: 45rem) {
@@ -319,7 +321,6 @@ body.dragging .player-app .stage {
     flex-basis: 100%;
   }
 
-  .player-app .render-switches,
   .player-app .playback-controls {
     justify-content: flex-start;
   }

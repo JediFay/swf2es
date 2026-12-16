@@ -217,6 +217,7 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
           [
             ["Enable Stage3D", false],
             ["Sharp Bitmaps", false],
+            ["Smooth Movement (2×)", false],
           ],
         );
         await click("sharp-bitmaps");
