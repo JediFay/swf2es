@@ -47,6 +47,49 @@ test("timers fire in the order of their times, each at its own time", { skip }, 
   assert.deepEqual(lines, ["A 200", "B 250", "A 300", "B 400", "A 400"]);
 });
 
+test("a timer due on a fractional frame fires on that frame", { skip }, async () => {
+  const swf = bare(compiler(out)("Timers"), 4);
+  for (const rate of [24, 30, 60, 120]) {
+    const counts = { A: 0, B: 0 };
+    const scripting = new Scripting(await createCodegen(wasm), {
+      print(line) {
+        const label = line[0];
+        if (label === "A" || label === "B") {
+          counts[label]++;
+        }
+      },
+      realTime: null,
+    });
+    await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+    const player = new Player(swf, scripting);
+    player.frameRate = rate;
+    await player.start();
+
+    // The movie starts its 100 ms and 150 ms timers in the constructor.
+    // Count from there in whole frames, including a tie with either timer.
+    for (let frame = 1; frame <= 2 * rate; frame++) {
+      player.tick();
+      const where = `frame ${frame} at ${rate} fps`;
+      assert.equal(counts.A, Math.floor((frame * 1000) / (rate * 100)), `A at ${where}`);
+      assert.equal(counts.B, Math.floor((frame * 1000) / (rate * 150)), `B at ${where}`);
+    }
+
+    player.destroy();
+  }
+});
+
+test("the frame clock accumulates fractional steps through a change of rate", async () => {
+  const scripting = new Scripting(await createCodegen(wasm), { realTime: null });
+  const { timers } = scripting;
+  for (const rate of [60, 24]) {
+    for (let frame = 0; frame < 3600 * rate; frame++) {
+      timers.beginFrame(1000 / rate);
+    }
+  }
+
+  assert.ok(Math.abs(timers.clock - 7200000) < 1e-6, String(timers.clock));
+});
+
 test("timers due at once fire in the order started, after others around them were stopped", {
   skip,
 }, async () => {

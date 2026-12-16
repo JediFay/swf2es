@@ -19,6 +19,8 @@ export class Timers {
    * Timer fires by it without a real clock, and sounds go by it with one.
    */
   clock = 0;
+  /** Rounding lost on the last addition to the frame clock. */
+  private carry = 0;
   /**
    * By the frame clock, the time getTimer tells and a timer started now
    * counts from (sounds go by it with either clock): the clock,
@@ -183,9 +185,16 @@ export class Timers {
   beginFrame(ms: number): void {
     if (this.realTime) {
       this.spin.settle();
+      this.clock += ms;
+    } else {
+      // Compensated summation keeps a long sequence of fractional frames
+      // on the grid, even across changes of frame rate.
+      const step = ms - this.carry;
+      const next = this.clock + step;
+      this.carry = next - this.clock - step;
+      this.clock = next;
     }
 
-    this.clock += ms;
     this.now = this.clock;
   }
 
@@ -198,7 +207,9 @@ export class Timers {
   private fireByClock(): void {
     try {
       for (;;) {
-        const next = this.timers.pop(this.clock);
+        // A timer and a frame can reach the same instant by different
+        // sums. Allow the same rounding error as the real-time passes.
+        const next = this.timers.pop(this.clock + GRID_SLACK);
         if (!next) {
           break;
         }
