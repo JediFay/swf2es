@@ -80,8 +80,9 @@ License (`src/render/lyon/LICENSE.third-party`, the release's notices); and thos
 decoder (`src/audio/nellymoser.zig`), under the MIT License, of the code
 derived from SVG 1.1's feTurbulence (`src/render/pixels.zig`'s
 perlinNoise), under the W3C Software and Document License, and of the
-clipping and plane setup translated from SwiftShader
-(`src/render/raster.zig`), under the Apache License 2.0.
+clipping, plane setup and texture sampling translated from SwiftShader
+(`src/render/raster.zig` and `src/render/raster-sampler.zig`), under the
+Apache License 2.0.
 
 ## bitmap
 
@@ -412,9 +413,16 @@ draws nothing;
 and malformed draws and layers, unbalanced, past the 4095 the kernel takes
 or past the memory, through the wrapper and
 as random words given to the module, are refused or drawn a band at a
-time without a trap. `node --test
-tests/unit/native-raster.test.ts` reads small cases, and `zig build test`
-runs `raster.zig`'s own.
+time without a trap.
+
+`node --test tests/unit/native-raster.test.ts` exercises the wrapper.
+In `packages/native`, `zig build test` runs the kernel tests, including
+the tests at the end of these files in `src/render/`.
+
+- `raster.zig` covers triangles, masks, layers and the band loops.
+- `raster-sampler.zig` covers texel selection and radial gradients.
+- `raster-blend.zig` compares scalar and SIMD source-over blending.
+- `raster-resolve.zig` checks how samples round to bitmap and stage pixels.
 
 ## DXT encoding
 
