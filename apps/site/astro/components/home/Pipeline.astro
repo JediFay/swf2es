@@ -1,114 +1,138 @@
 ---
-// How a SWF becomes what the page shows, a stage to a cell.
+// How a SWF becomes what the page shows, a stage to a step along one line; the compiler, the
+// stage of its own, is the filled dot.
 import { REPOSITORY } from "../../site.ts";
 
 const stages = [
   {
     name: "SWF",
     code: "@swf2es/format",
-    text: "Read in the browser: tags, shapes, bitmaps, sounds and the ActionScript bytecode in them.",
+    text: "Tags, shapes, bitmaps, sounds and bytecode, read in the browser.",
   },
   {
     name: "Compiler",
     code: "codegen.wasm",
-    text: "Written in Zig. It parses and verifies each method, then writes it out as JavaScript.",
+    text: "Written in Zig. Verifies each method, then writes it out as JavaScript.",
+    filled: true,
   },
   {
     name: "JavaScript",
     code: "modules",
-    text: "The browser's JIT runs them. Compiled ahead of time, they come out the same.",
+    text: "The browser's JIT runs them. Ahead of time, they come out the same.",
   },
   {
-    name: "Runtime and player",
+    name: "Runtime",
     code: "@swf2es/player",
-    text: "AS3's object model and builtins, Flash's display list, timeline, text, sound and input.",
+    text: "AS3's object model, the display list, timeline, text, sound and input.",
   },
   {
     name: "Renderer",
-    code: "WebGL 2",
-    text: "Fills, strokes, filters, blend modes and masks drawn by its own renderer, and Stage3D on top.",
+    code: "WebGL 2 / CPU",
+    text: "WebGL 2 draws the stage and Stage3D. The CPU can handle bitmap draws.",
   },
 ];
 ---
 
-<section id="pipeline" class="chapter">
-  <div class="intro">
-    <h2>
-      From SWF to JavaScript.
-      <span
-        >The same compiler runs in the page as a SWF loads and in the <code>swf2es</code> command.</span
-      >
-    </h2>
-    <a class="more" href={`${REPOSITORY}/blob/main/docs/architecture.md`}>The architecture notes</a>
+<section id="pipeline" class="home-section">
+  <div class="head-row">
+    <div>
+      <span class="eyebrow">How it works</span>
+      <h2 class="title">From SWF to JavaScript.</h2>
+    </div>
+    <p>
+      The same compiler runs in the page as a SWF loads and in the swf2es command, so both come
+      out the same.
+    </p>
   </div>
 
-  <ol class="cells">
-    {
-      stages.map((stage, i) => (
-        <li>
-          <span class="step" aria-hidden="true">
-            {String(i + 1).padStart(2, "0")}
-          </span>
-          <strong>{stage.name}</strong>
-          <code>{stage.code}</code>
-          <p>{stage.text}</p>
-        </li>
-      ))
-    }
-  </ol>
+  <div class="scroll">
+    <ol>
+      {
+        stages.map((stage, i) => (
+          <li>
+            <span class:list={["mark", { filled: stage.filled }]} aria-hidden="true" />
+            <p class="code">
+              {String(i + 1).padStart(2, "0")} · {stage.code}
+            </p>
+            <h3>{stage.name}</h3>
+            <p>{stage.text}</p>
+          </li>
+        ))
+      }
+    </ol>
+  </div>
+
+  <a class="more" href={`${REPOSITORY}/blob/main/docs/architecture.md`}>
+    The architecture notes
+    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+      <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"></path>
+    </svg>
+  </a>
 </section>
 
 <style>
-  .cells {
-    --cells: 5;
+  .scroll {
+    margin-top: 4rem;
+    overflow-x: auto;
+  }
+
+  ol {
+    position: relative;
+    display: flex;
+    min-width: 56rem;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* The line the steps sit on. */
+  ol::before {
+    position: absolute;
+    inset: 0.4375rem 0 auto;
+    height: 1px;
+    background: var(--swf2es-line);
+    content: "";
   }
 
   li {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline-end: 1.5rem;
   }
 
-  .cells > li {
-    padding-inline: 1.25rem;
+  .mark {
+    position: relative;
+    display: block;
+    width: 0.8125rem;
+    height: 0.8125rem;
+    border: 2px solid var(--swf2es-brand);
+    border-radius: 50%;
+    background: var(--swf2es-bg);
+    box-shadow: 0 0 0 6px var(--swf2es-bg);
   }
 
-  .step {
-    margin-bottom: 1.5rem;
-    color: var(--swf2es-brand);
-    font-family: var(--__sl-font-mono);
-    font-size: 0.75rem;
+  .mark.filled {
+    background: var(--swf2es-brand);
   }
 
-  strong {
+  .code {
+    margin-top: 1.75rem;
+    color: var(--swf2es-muted);
+    font: 0.75rem var(--__sl-font-mono);
+  }
+
+  h3 {
+    margin: 0.625rem 0 0.5rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  li > p:last-child {
     font-size: 0.9375rem;
-    font-weight: 500;
+    line-height: 1.6;
   }
 
-  .cells code {
-    align-self: flex-start;
-    color: var(--swf2es-faint);
-    font-size: 0.75rem;
-  }
-
-  p {
-    margin-top: 0.75rem;
-    font-size: 0.8125rem;
-    line-height: 1.55;
-  }
-
-  @media (max-width: 64rem) {
-    .cells {
-      --cells: 1;
-    }
-
-    .cells > li + li {
-      border-inline-start: 0;
-      border-top: 1px solid var(--swf2es-line);
-    }
-
-    .cells > li {
-      padding-inline: var(--home-pad);
-    }
+  .more {
+    margin-top: 2.5rem;
   }
 </style>

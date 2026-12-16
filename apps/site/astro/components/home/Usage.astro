@@ -1,7 +1,7 @@
 ---
-// The ways in: what each is at the left, its code in a window at the right, and its page in
-// the guide, at the release the site ships, as the guide gives them.
-import { Code } from "@astrojs/starlight/components";
+import { Code } from "astro:components";
+import githubDark from "@shikijs/themes/github-dark";
+import githubLight from "@shikijs/themes/github-light";
 import { base, facts } from "../../site.ts";
 
 const cdn = `https://unpkg.com/swf2es@${facts.version}`;
@@ -10,8 +10,8 @@ const snippets = [
     title: "One tag",
     text: "Load the browser build from a CDN and give the element a SWF.",
     file: "index.html",
-    guide: "docs/from-a-cdn/",
     lang: "html",
+    guide: "docs/from-a-cdn/",
     code: `<script type="module" src="${cdn}"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>`,
@@ -20,8 +20,8 @@ const snippets = [
     title: "Old Flash tags",
     text: "Play the object and embed tags a page already has, SWFObject's included.",
     file: "index.html",
-    guide: "docs/replace-the-flash-tags-on-an-existing-page/",
     lang: "html",
+    guide: "docs/replace-the-flash-tags-on-an-existing-page/",
     code: `<script src="${cdn}/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 
@@ -35,8 +35,8 @@ const snippets = [
     title: "Ahead of time",
     text: "Compile a SWF's ActionScript before you ship it, and serve the modules beside it.",
     file: "terminal",
+    lang: "shellscript",
     guide: "docs/compile-ahead-of-time/",
-    lang: "sh",
     code: `npm install -g @swf2es/cli
 swf2es movie.swf -o movie.swf2es --emit-libraries`,
   },
@@ -44,9 +44,8 @@ swf2es movie.swf -o movie.swf2es --emit-libraries`,
     title: "On the desktop",
     text: "Play a SWF from a file or a URL, or an AIR application, in a window of its own, with sockets and files.",
     file: "terminal",
+    lang: "shellscript",
     guide: "docs/play-a-swf-on-the-desktop/",
-    lang: "sh",
-    // Each comment above its command, which the window is too narrow to have them beside.
     code: `# a local SWF
 npx @swf2es/desktop movie.swf
 # one by its URL
@@ -59,42 +58,116 @@ npx @swf2es/desktop app.xml`,
 ];
 ---
 
-<section id="usage" class="chapter">
-  <div class="intro">
-    <h2>
-      Put a SWF on your page.
-      <span>The packages for a page are ES modules, with no dependencies outside <code>@swf2es/*</code>.</span>
-    </h2>
+<section id="usage" class="home-section">
+  <div class="head-row">
+    <div>
+      <span class="eyebrow">On your page</span>
+      <h2 class="title">Put a SWF on your page.</h2>
+    </div>
+    <p>The browser packages are ES modules with no dependencies outside <code>@swf2es/*</code>.</p>
   </div>
 
   {
     snippets.map(({ title, text, file, guide, lang, code }) => (
-      <div class="row">
+      <div class="example">
         <div>
           <h3>{title}</h3>
           <p>{text}</p>
-          <a class="more" href={`${base}${guide}`}>
-            In the guide
+          <a class="more" href={`${base}${guide}`} aria-label={`In the guide — ${title}`}>
+            In the guide →
           </a>
         </div>
         <div class="window">
-          <div class="window-bar">{file}</div>
-          <Code code={code} lang={lang} frame="none" />
+          <div class="window-bar">
+            <span class="dot" />
+            <span class="dot" />
+            <span class="dot" />
+            <span class="name">{file}</span>
+            <button type="button" class="aside copy" data-code={code} aria-live="polite">
+              Copy
+            </button>
+          </div>
+          <Code
+            code={code}
+            lang={lang}
+            themes={{ light: githubLight, dark: githubDark }}
+            defaultColor={false}
+            wrap
+          />
         </div>
       </div>
     ))
   }
 </section>
 
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#usage .copy")) {
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.code ?? "");
+        button.textContent = "Copied";
+      } catch {
+        button.textContent = "Select to copy";
+      }
+
+      setTimeout(() => {
+        button.textContent = "Copy";
+      }, 1600);
+    });
+  }
+</script>
+
 <style>
-  /* The code sits on its window, without a frame of its own. */
-  .window :global(.expressive-code) {
-    margin: 0;
+  .head-row {
+    margin-bottom: 3rem;
   }
 
-  .window :global(.expressive-code pre) {
-    border: 0;
-    border-radius: 0;
-    background: var(--swf2es-bg);
+  .example {
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    align-items: start;
+    gap: 1.25rem clamp(2rem, 5vw, 4rem);
+    padding-top: clamp(2rem, 4vw, 3rem);
+    border-top: 1px solid var(--swf2es-line);
+  }
+
+  .example + .example {
+    margin-top: clamp(2rem, 4vw, 3rem);
+  }
+
+  h3 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .example p {
+    margin: 0.5rem 0 1rem;
+  }
+
+  .window :global(pre) {
+    padding-inline: clamp(0.875rem, 3vw, 1.5rem);
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 52rem) {
+    .example {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .copy {
+    height: 1.625rem;
+    padding: 0 0.625rem;
+    border: 1px solid var(--swf2es-line);
+    border-radius: 0.375rem;
+    background: transparent;
+    color: var(--swf2es-muted);
+    font: 0.75rem var(--__sl-font-mono);
+    cursor: pointer;
+  }
+
+  .copy:hover {
+    color: var(--swf2es-text);
   }
 </style>

@@ -81,8 +81,12 @@ package {
       var color:uint = COLORS[_balls.length % COLORS.length];
       var s:Shape = new Shape();
       var m:Matrix = new Matrix();
+
       m.createGradientBox(r * 2, r * 2, 0, -r * 1.3, -r * 1.3);
-      s.graphics.beginGradientFill(GradientType.RADIAL, [0xffffff, color], [1, 1], [0, 200], m);
+      s.graphics.beginGradientFill(
+        GradientType.RADIAL, [0xffffff, color],
+        [1, 1], [0, 200], m
+      );
       s.graphics.drawCircle(0, 0, r);
       s.graphics.endFill();
       s.filters = [new GlowFilter(color, 0.8, 16, 16, 2)];

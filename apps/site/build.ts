@@ -6,6 +6,7 @@
 // worker. Run after `pnpm build`:
 //
 //   pnpm --filter @swf2es/site build      (or node apps/site/build.ts)
+//   pnpm dev                              (the same staging, then Astro's dev server; PORT, 4321)
 //
 // The ActionScript 3 demo compiles with ASC in the oracle's image, so
 // podman or docker is needed, as for `pnpm test`.
@@ -22,7 +23,7 @@ import {
 } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build as astro } from "astro";
+import { build as astro, dev } from "astro";
 import { bundleApp } from "./bundle.ts";
 import { buildDemos } from "./demos.ts";
 import { BASE, build, root, sourceUrl } from "./facts.ts";
@@ -195,10 +196,22 @@ writeFileSync(
 
 // Astro asks to send anonymous usage data unless told not to.
 process.env.ASTRO_TELEMETRY_DISABLED ??= "1";
+
+// --dev serves the pages from Astro's dev server over what was staged, reloading as they change,
+// on PORT (4321 by default), instead of building them.
+if (process.argv.includes("--dev")) {
+  await dev({ root: here, server: { port: Number(process.env.PORT ?? 4321) } });
+  await new Promise(() => {});
+}
+
+// When the output lives outside the working directory, Astro stages its prerender
+// files in the caller's .astro. From tests/site they cannot resolve the site's Shiki themes.
+const outputPath = relative(process.cwd(), out) || ".";
+process.chdir(here);
 await astro({ root: here, logLevel: "warn" });
 
 const kb = (n: number) => `${(n / 1024).toFixed(0)} KB`;
-console.log(`site: ${relative(process.cwd(), out) || "."}, ${kb(sizeOf(out))} at ${build}`);
+console.log(`site: ${outputPath}, ${kb(sizeOf(out))} at ${build}`);
 for (const part of ["player", "app", "demos", "licenses", "docs", "_astro", "pagefind"]) {
   if (existsSync(join(out, part))) {
     console.log(`  ${part}/ ${kb(sizeOf(join(out, part)))}`);

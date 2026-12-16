@@ -1336,7 +1336,7 @@ async function check(): Promise<void> {
           },
         ],
         [
-          "the home page shows the release and the repository's figures, and plays its demo",
+          "the home page shows the release and the repository's figures, plays its demo, and hands a dropped SWF to the player",
           async () => {
             await send("Page.navigate", { url: base });
             await until(
@@ -1388,14 +1388,14 @@ async function check(): Promise<void> {
             // The compatibility page's own figures, worked out from the same baselines.
             assert.equal(page.figures.length, 3);
             assert.deepEqual(page.figures, page.compatibility);
-            // Every AS3 benchmark's total and AVM1's sections, each a ratio, from docs/benchmarks.md.
+            // Every AS3 benchmark's total and AVM1's sections, each a ratio, from docs/benchmarks.md,
+            // each set fastest first.
             const published = benchmarks(root);
             assert.deepEqual(page.races, [published.avm2.length, published.avm1.length]);
             assert.ok(page.races[1] > 0, "no AVM1 sections");
-            assert.deepEqual(
-              page.ratios,
-              [...published.avm2, ...published.avm1].map((race) => `${race.ratio}×`),
-            );
+            const fastest = (races: { ratio: number }[]) =>
+              [...races].sort((a, b) => b.ratio - a.ratio).map((race) => `${race.ratio}×`);
+            assert.deepEqual(page.ratios, [...fastest(published.avm2), ...fastest(published.avm1)]);
             for (const ratio of page.ratios) {
               assert.match(ratio, /^\d+(\.\d+)?×$/);
             }
@@ -1425,11 +1425,28 @@ async function check(): Promise<void> {
             }
             assert.deepEqual([keys.end, keys.home], ["tab-avm1", "tab-avm2"]);
 
-            // Its demo plays through the browser build the player page uses.
-            await value("document.querySelector('#demo .start')?.click()");
+            // Its Bounce window plays the demo through the browser build the player page uses.
+            await value("document.querySelector('#plays .start')?.click()");
             await until(
-              "!!customElements.get('swf2es-player') && !!document.querySelector('#demo swf2es-player') && document.querySelector('#demo .status').textContent === 'playing'",
+              "!!customElements.get('swf2es-player') && !!document.querySelector('#plays swf2es-player') && document.querySelector('#plays .status').textContent === 'playing'",
             );
+
+            // A SWF dropped on its close goes to the player page, which plays it.
+            await value(
+              `(async () => {
+                const bytes = await (await fetch(${JSON.stringify(`${base}demos/bounce.swf`)})).arrayBuffer();
+                const dropped = new DataTransfer();
+                dropped.items.add(new File([bytes], "bounce.swf"));
+                document.querySelector("#start .drop").dispatchEvent(
+                  new DragEvent("drop", { dataTransfer: dropped, bubbles: true, cancelable: true }));
+              })()`,
+            );
+            await until(
+              `location.pathname === ${JSON.stringify(new URL(`${base}play/`).pathname)}`,
+            );
+            await until(playing("bounce.swf"));
+            // The query it came by is gone, and so is the file, taken as it played.
+            assert.equal(await value<string>("location.search"), "");
           },
         ],
         [
