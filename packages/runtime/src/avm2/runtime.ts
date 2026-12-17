@@ -1816,21 +1816,20 @@ export class Runtime {
     }
 
     // A hook's wrapper stands for its method (method-hooks.ts): a closure
-    // taken while hooked is the one taken before, and after, and one
-    // taken before calls the hooks from when it is read again while hooked.
+    // taken while hooked is the one taken before, and after. One read
+    // while hooked calls the hooks, and one read after calls the method
+    // again; $via is the wrapper it calls, undefined for none.
     const original = (method as CountedMethod).$original ?? method;
+    const via = method === original ? undefined : method;
     let f = typeof o === "object" ? byMethod.get(original) : undefined;
-    if (f && method !== original && f.$via !== method) {
-      f.$f = method.bind(o);
-      f.$via = method;
+    if (f && f.$via !== via) {
+      f.$f = this.closureCall(method, o);
+      f.$via = via;
     }
 
     if (!f) {
       const checked = (method as CountedMethod).$min !== undefined;
-      f = this.newFunctionObject(
-        checked ? (...args: Value[]) => this.callBound(method, o, args) : method.bind(o),
-        null,
-      );
+      f = this.newFunctionObject(this.closureCall(method, o), null);
       // Its length is the method's declared parameters, not the wrapper's: a
       // native's from its ABC, a compiled method's from the parameters it declares.
       f.$length = (method as CountedMethod).$length ?? method.length;
@@ -1840,8 +1839,8 @@ export class Runtime {
       f.$closure = checked ? CHECKED_CLOSURE : DIRECT_CLOSURE;
       // Whose method it is, for moduleOf.
       f.$of = this.receiverTraits(o) ?? traits;
-      if (method !== original) {
-        f.$via = method;
+      if (via !== undefined) {
+        f.$via = via;
       }
 
       if (typeof o === "object") {
@@ -1850,6 +1849,13 @@ export class Runtime {
     }
 
     return f;
+  }
+
+  /** What a closure of `method` bound to `o` calls. */
+  private closureCall(method: Method, o: Value): Method {
+    return (method as CountedMethod).$min !== undefined
+      ? (...args: Value[]) => this.callBound(method, o, args)
+      : method.bind(o);
   }
 
   setProperty(o: Value, mn: Multiname, v: Value, init = false): void {

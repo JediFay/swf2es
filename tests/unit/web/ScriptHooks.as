@@ -182,6 +182,21 @@ package hooks
 			loaded = [];
 		}
 
+		public static var held:Function;
+
+		public static function hold(b:Base):Boolean
+		{
+			var f:Function = b.score;
+			var same:Boolean = held == null || held == f;
+			held = f;
+			return same;
+		}
+
+		public static function callHeld(n:int):int
+		{
+			return held(n);
+		}
+
 		public static function sameClosure(b:Base, f:Function):Boolean
 		{
 			return b.score == f;

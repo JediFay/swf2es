@@ -981,7 +981,11 @@ unhook();
   One the SWF took before the hook calls the hook once the method is read
   from the same object again (by the SWF, or by the page through a
   reference); until then, one it holds, such as a listener added in a
-  constructor, keeps calling the method without the hook.
+  constructor, keeps calling the method without the hook. The same holds
+  the other way: after `unhook()`, a closure that went through the hook
+  calls the method directly again once the method is read from its
+  object; one held and never read again still passes through the hook's
+  empty wrapper, which costs a little on each call.
 - An exception the hook throws reaches ActionScript as an `Error` with its
   message, unless it is one `original` threw, which ActionScript gets back
   as it was. Throwing a reference throws its object.

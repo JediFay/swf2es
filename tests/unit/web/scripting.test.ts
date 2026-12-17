@@ -343,6 +343,35 @@ test("a method's closure is the same one hooked and unhooked", { skip }, async (
   player.destroy();
 });
 
+test("a closure read while hooked calls the method itself once read after", { skip }, async () => {
+  const { m, Runner, base, scripting, player } = await movie();
+  const rt = scripting.rt;
+  const runner = rt.classNamed("hooks::Runner", scripting.mainDomain);
+  const held = () =>
+    rt.getProperty(runner, rt.publicName("held")) as { $f: unknown; $via: unknown };
+  assert.equal(Runner.hold(base), true);
+  const own = held().$f;
+  assert.equal(held().$via, undefined);
+
+  const unhook = m.hook(
+    "hooks.Base",
+    "score",
+    (call) => (call.original(...call.args) as number) + 100,
+  );
+  assert.equal(Runner.callHeld(1), 2, "held, not read again");
+  assert.equal(Runner.hold(base), true, "read again: the same closure");
+  assert.equal(Runner.callHeld(1), 102);
+  assert.notEqual(held().$f, own);
+  assert.notEqual(held().$via, undefined);
+
+  unhook();
+  assert.equal(Runner.hold(base), true);
+  assert.equal(held().$via, undefined, "the wrapper left once read after");
+  assert.notEqual(held().$f, own, "bound anew");
+  assert.equal(Runner.callHeld(1), 2);
+  player.destroy();
+});
+
 test("the primitives' classes are refused", { skip }, async () => {
   const { m, player } = await movie();
   for (const [cls, member] of [
