@@ -38,8 +38,8 @@ const sets = [
 const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
 ---
 
-<section id="speed" class="home-section">
-  <div class="head-row">
+<section id="performance" class="home-section">
+  <div id="speed" class="head-row">
     <div>
       <span class="eyebrow">Performance</span>
       <h2 class="title">{heading}</h2>
@@ -116,7 +116,7 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
 </section>
 
 <script>
-  const tabs = [...document.querySelectorAll<HTMLButtonElement>("#speed [role=tab]")];
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>("#performance [role=tab]")];
 
   const select = (chosen: HTMLButtonElement): void => {
     for (const tab of tabs) {
@@ -160,6 +160,11 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
 </script>
 
 <style>
+  /* Old #speed bookmarks land at the same place as the section above its padding. */
+  .head-row {
+    scroll-margin-top: calc(var(--sl-nav-height) + var(--home-gap));
+  }
+
   .title {
     text-wrap: balance;
   }
