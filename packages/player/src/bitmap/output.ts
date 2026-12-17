@@ -91,9 +91,11 @@ export class BitmapOutput {
    */
   private over(pixels: Uint32Array, width: number, height: number): void {
     const { store } = this;
-    const into = store.pixels;
     const stride = store.width;
-    let written = false;
+    // The store is asked for its pixels only once one is drawn, and as the
+    // draw kernel asks, readable then writable: an empty draw leaves a
+    // shared buffer shared.
+    let into: Uint32Array | null = null;
     let from = 0;
     for (let row = 0, at = this.offset; row < height; row++, at += stride) {
       for (let i = at; i < at + width; i++) {
@@ -103,7 +105,11 @@ export class BitmapOutput {
           continue;
         }
 
-        written = true;
+        if (!into) {
+          void store.readable;
+          into = store.pixels;
+        }
+
         if (sa === 255) {
           into[i] = s;
           continue;
@@ -119,7 +125,7 @@ export class BitmapOutput {
       }
     }
 
-    if (written) {
+    if (into) {
       store.changed();
     }
   }
