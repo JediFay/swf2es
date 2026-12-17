@@ -43,7 +43,13 @@ import type { BitmapOutput } from "../bitmap/output.js";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { concatColorInto, IDENTITY_COLOR, sameColor } from "../display/color.js";
 import { Container } from "../display/container.js";
-import { blendsBelow, CLEAN, type DisplayObject, LOCAL_MATRIX } from "../display/displayobject.js";
+import {
+  blendsBelow,
+  CLEAN,
+  type DisplayObject,
+  LOCAL_MATRIX,
+  pickWork,
+} from "../display/displayobject.js";
 import { concat, invert, shifted } from "../display/geometry.js";
 import { leastEntry, transformsStops } from "../display/gradients.js";
 import { bitmapScale, drawnRect, outsideMaskMap, placeQuad } from "../display/plane.js";
@@ -515,8 +521,8 @@ export class RenderView implements Drawer {
       return null;
     }
 
-    const { cpu, gpu, readbacks, uploads, checked, fallbacks } = choice;
-    return { cpu, gpu, readbacks, uploads, checked, fallbacks };
+    const { cpu, gpu, readbacks, uploads, checked, fallbacks, reused } = choice;
+    return { cpu, gpu, readbacks, uploads, checked, fallbacks, reused };
   }
 
   /** The canvas the view draws on, which a host shows; a view given another backend has none. */
@@ -552,6 +558,7 @@ export class RenderView implements Drawer {
 
   /** The context came back: the backend made again, and every texture added again as it is drawn. */
   private readonly restored = () => {
+    this.paints.choice?.cache.clear();
     this.displayBitmaps?.contextLost();
     this.drawnRoot = null;
     this.spans.drop();
@@ -2385,16 +2392,29 @@ export class RenderView implements Drawer {
     height: number,
     samples = 4,
   ): Uint32Array {
+    const choice = this.paints.choice;
+    const timed = choice && !this.checked;
+    const epoch = pickWork.changes;
+    if (timed && !this.backend.lost && !this.backend.stale) {
+      const saved = choice.cache.get(o, m, width, height, samples, this.stageQuality);
+      if (saved) {
+        choice.reused++;
+        return saved;
+      }
+    }
+
+    let keep = false;
     const pixels = this.drawAlone(o, m, width, height, samples, (n) => {
-      const choice = this.paints.choice;
       const area = width * height * n * n;
-      const timed = choice && !this.checked;
       const start = timed ? performance.now() : 0;
-      if (this.companion && (!choice || choice.prefers(o, null, area))) {
-        const cpu = this.snapshotOnCpu(this.companion, o, width, height, n);
+      const companion = !choice || choice.prefers(o, null, area) ? this.companion : null;
+      if (companion) {
+        const cpu = this.snapshotOnCpu(companion, o, width, height, n);
         if (cpu) {
           if (timed) {
-            choice.snapshotTime(o, area, true, performance.now() - start);
+            const ms = performance.now() - start;
+            choice.snapshotTime(o, area, true, ms);
+            keep = ms >= 1;
           }
           return cpu;
         }
@@ -2408,9 +2428,17 @@ export class RenderView implements Drawer {
       const gpu = this.snapshotOnBackend(width, height, n);
       if (timed && !this.backend.lost && !this.backend.stale) {
         choice.snapshotTime(o, area, false, performance.now() - start);
+        // A changed source can move to WebGL and then settle again. A
+        // refused CPU draw, on the other hand, may be waiting on a source.
+        keep = !companion;
       }
       return gpu;
     });
+
+    if (keep && choice && pixels) {
+      choice.cache.save(o, m, width, samples, this.stageQuality, epoch, pixels);
+    }
+
     return pixels ?? new Uint32Array(Math.max(0, width * height));
   }
 
@@ -2962,6 +2990,7 @@ export class RenderView implements Drawer {
    */
   destroy(): void {
     this.destroyed = true;
+    this.paints.choice?.cache.clear();
     this.displayBitmaps?.destroy();
     this.companion?.destroy();
     this.backend.destroy();

@@ -5,6 +5,7 @@ import type { BitmapStore } from "../bitmap/bitmap.js";
 import { BitmapOutput } from "../bitmap/output.js";
 import type { DisplayObject } from "../display/displayobject.js";
 import type { Paints } from "./paints.js";
+import { SnapshotCache } from "./snapshot-cache.js";
 
 // See docs/benchmarks.md. A pair of reads then a run of uploads kept
 // choosing the wrong backend for both halves at 2 and 8.
@@ -132,6 +133,7 @@ interface Write {
 }
 
 export class DrawChoice {
+  readonly cache = new SnapshotCache();
   private readonly snapshots = new WeakMap<DisplayObject, DrawTrial>();
   private readonly modes = new WeakMap<DisplayObject, Mode>();
   private readonly writes = new WeakMap<BitmapStore, Write>();
@@ -154,6 +156,7 @@ export class DrawChoice {
   uploads = 0;
   checked = 0;
   fallbacks = 0;
+  reused = 0;
 
   /** A snapshot already needs its pixels on the CPU. Only plain draws leave them on the GPU. */
   prefers(o: DisplayObject, store: BitmapStore | null, samples: number, paints?: Paints): boolean {
