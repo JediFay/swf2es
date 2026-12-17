@@ -24,9 +24,10 @@ import {
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as astro, dev } from "astro";
-import { bundleApp } from "./bundle.ts";
+import { bundleApp, bundlePlayground } from "./bundle.ts";
 import { buildDemos } from "./demos.ts";
 import { BASE, build, root, sourceUrl } from "./facts.ts";
+import { playgroundMovies } from "./playground.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const out = join(here, "dist/site/");
@@ -70,6 +71,17 @@ mkdirSync(pub, { recursive: true });
 copyTree(player, join(pub, "player"), (file) => !file.endsWith(".map"));
 await bundleApp(here, join(pub, "app"), `${BASE}player/swf2es.js`);
 
+// Keep completions and hover help in sync with the public scripting API.
+const declarations = ["web/dist/scripting", "web/dist/avm1-scripting", "runtime/dist/avm2/inspect"];
+await bundlePlayground(
+  here,
+  join(pub, "app"),
+  declarations.map((path) => ({
+    filePath: `file:///${path.split("/").pop()}.d.ts`,
+    content: readFileSync(join(root, `packages/${path}.d.ts`), "utf8"),
+  })),
+);
+
 // At the root, the scope it serves: Pages sends no Service-Worker-Allowed for a wider one. A
 // classic script, which every browser registers, without the export that makes tsc's a module.
 writeFileSync(
@@ -82,6 +94,9 @@ const demos = buildDemos(join(here, "dist/demos-build/"));
 mkdirSync(join(pub, "demos"), { recursive: true });
 for (const demo of demos) {
   writeFileSync(join(pub, `demos/${demo.file}`), demo.bytes);
+}
+for (const [file, bytes] of playgroundMovies(join(here, "dist/demos-build/"))) {
+  writeFileSync(join(pub, `demos/${file}`), bytes);
 }
 
 writeFileSync(
@@ -134,6 +149,9 @@ copyFileSync(
   join(root, "packages/native/LICENSE.third-party"),
   join(licenses, "native-third-party.txt"),
 );
+for (const file of ["LICENSE", "ThirdPartyNotices.txt"]) {
+  copyFileSync(join(here, "node_modules/monaco-editor", file), join(licenses, `monaco-${file}`));
+}
 // The site's typefaces, Geist and Geist Mono, which the pages serve, each with its notice.
 for (const font of ["geist", "geist-mono"]) {
   copyFileSync(

@@ -1,0 +1,83 @@
+---
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import { base } from "../site.ts";
+import "../styles/playground.css";
+---
+<StarlightPage
+  frontmatter={{
+    title: "Scripting playground",
+    description: "Control an ActionScript movie from TypeScript or JavaScript directly in your browser.",
+    template: "splash",
+    tableOfContents: false,
+    head: [
+      { tag: "link", attrs: { rel: "stylesheet", href: `${base}app/playground.css` } },
+      { tag: "script", attrs: { defer: true, src: `${base}app/playground.js` } },
+    ],
+  }}
+>
+  <div class="not-content" id="playground" data-base={base}>
+    <div class="setup">
+      <p>Try a sample or drop your own SWF. The playground never uploads it.</p>
+      <div class="tools">
+        <select id="sample" aria-label="Sample movie">
+          <option value="hero">Hero · AS3</option>
+          <option value="saucer">Flying saucer · AS2</option>
+          <option value="local" hidden disabled>Local SWF</option>
+        </select>
+        <input id="swf-file" type="file" />
+        <label for="swf-file" class="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 16V3m-6 6 6-6 6 6M4 15v5h16v-5"/></svg>
+          Open SWF
+        </label>
+      </div>
+    </div>
+    <div class="panes">
+      <section class="source" aria-label="TypeScript editor">
+        <div class="bar">
+          <div class="tabs" role="tablist" aria-label="Editor files">
+            <button type="button" role="tab" id="script-tab" aria-selected="true" aria-controls="editor">
+              <span class="ts" aria-hidden="true">TS</span>script.ts
+            </button>
+            <button type="button" role="tab" id="types-tab" aria-selected="false" aria-controls="editor" tabindex="-1" hidden>
+              <span id="types-name"></span>.d.ts
+            </button>
+          </div>
+          <span class="readonly">Read only</span>
+          <a id="download-types" download hidden title="Download TypeScript declarations for this SWF" aria-label="Download TypeScript declarations">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+          </a>
+          <button type="button" class="quiet" id="reset-script" title="Restore the starter script and run it" disabled>Reset</button>
+          <button type="button" id="run-script" aria-keyshortcuts="Control+Enter Meta+Enter" disabled>
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M3 1 13 7 3 13Z"/></svg>
+            Run <kbd>Ctrl ↵</kbd>
+          </button>
+        </div>
+        <div id="editor" role="tabpanel" aria-labelledby="script-tab"></div>
+      </section>
+      <div class="right">
+        <section class="movie" aria-label="Movie">
+          <div class="bar">
+            <img src={`${base}icon.svg`} alt="" width="18" height="18"/>
+            <span id="filename">hero.swf</span>
+            <span id="vm"></span>
+            <span id="status" role="status">Loading…</span>
+          </div>
+          <div id="preview"></div>
+        </section>
+        <section class="console" aria-label="Console">
+          <div class="bar">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 5 7 7-7 7M12 19h9"/></svg>
+            Console
+            <button type="button" class="quiet" id="clear-output">Clear</button>
+          </div>
+          <div id="output" tabindex="0" role="log" aria-live="off"></div>
+        </section>
+      </div>
+    </div>
+    <div class="help">
+      <p>Run restarts the movie with your script. Type <code>movie.</code> to explore the API.</p>
+      <a href={`${base}docs/scripting-a-movie/`}>Scripting guide →</a>
+    </div>
+    <noscript>Enable JavaScript to run the playground.</noscript>
+  </div>
+</StarlightPage>

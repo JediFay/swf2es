@@ -20,6 +20,7 @@
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@rspack/core": "2.3.1",
     "@shikijs/themes": "4.5.0",
-    "astro": "^7.4.7"
+    "astro": "^7.4.7",
+    "monaco-editor": "0.58.0"
   }
 }

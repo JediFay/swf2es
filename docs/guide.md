@@ -770,6 +770,31 @@ Flash:
 
 ## Scripting a movie
 
+Try the [scripting playground](https://swf2es.dev/playground/) with a sample
+or your own SWF. Run starts a fresh movie. The editor accepts TypeScript
+and JavaScript and suggests members when you type `movie.`. Use a self-contained
+SWF. The preview disables SWF networking and Flash Workers. Only run scripts you trust.
+
+For ActionScript 3, the editor reads the public classes in the SWF. In the
+Hero sample, type `movie.create("demo.Hero", 0, 0).` to see `move` and the
+methods inherited from MovieClip. Open the **hero.d.ts** tab to browse the
+declarations or use the download button to save them. Switching tabs keeps
+your script and the movie running. Classes loaded later and fields added at
+runtime are outside this snapshot.
+
+To use the downloaded types with `@swf2es/web` in your own project, put
+`hero.d.ts` beside your script and import its `Movie` type.
+
+```ts
+import { scripting } from "@swf2es/web";
+import type { Movie } from "./hero.js";
+
+const movie = scripting(element) as Movie;
+const hero = movie.create("demo.Hero", 240, 120);
+movie.root.addChild(hero);
+hero.move(30, 0);
+```
+
 Use `scripting(element)` for ActionScript 3 or `scripting(element, "avm1")`
 for [ActionScript 1 and 2](#actionscript-1-and-2). The SWF needs no callbacks. The page can leave
 `allowscriptaccess="never"` in place. That setting controls the SWF's access
