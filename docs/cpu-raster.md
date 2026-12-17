@@ -202,13 +202,25 @@ saved; on the CPU it tints as it composites, and saves and reuses the
 untinted source as the snapshot did, where the destination's pixels are
 on the CPU.
 
+A plain draw on the CPU is rasterized straight into the store, which leaves
+nothing to save. One that repeats the draw before it exactly (the same
+object, matrix, size and samples) is drawn alone instead, where the cache
+would keep it, and saved; the next is composited from it, as a game
+stamping one tile into its bitmaps thousands of times a frame needs. A
+draw that fits the store whole at a whole place is composited with the
+rasterizer's source-over arithmetic directly, as `drawBitmap`'s placing and
+sampling would cost about as much as drawing the tile again.
+
 Each view keeps up to eight sources of at most 4,096 pixels each, at most
 128 KiB of pixel data. The key uses an object serial, the draw matrix,
 dimensions, sample count and quality. The view checks change stamps down
 to the leaves because a stage render can clear dirty flags between casts.
 It limits the walk to 128 objects, filters, layers, fills and strokes in
 total. Script masks, mutable images, visible text and other inputs that
-can change independently of the tree rule out reuse. Restoring the context
+can change independently of the tree rule out reuse. A script's drawing
+in solid and gradient paints is kept: each Graphics change marks its
+owner, and the slot also keeps the sum of the drawings' versions, which
+count every change, so a drawing changed without the mark misses too. Restoring the context
 or destroying the view drops the entries.
 
 On a miss the choice comes after the walk and plan. A snapshot already needs its pixels on the
