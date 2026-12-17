@@ -293,18 +293,20 @@ await check("an AS3 and an AVM1 SWF play from the bundle's file on another origi
       );
       assert.deepEqual(errors, []);
       assert.deepEqual([...traces].sort(), [as3Line, avm1Line].sort());
-      const controls = await evaluate<number>(`(async () => {
+      const controls = await evaluate<number[]>(`(async () => {
         // The helper may come from a second module instance on a page
         // whose first import already registered the element.
         const { scripting } = await import("${origin}/${VERSION}/dist/swf2es.js?second");
-        const element = document.querySelector("swf2es-player");
-        await element.ready;
+        const [element, legacy] = document.querySelectorAll("swf2es-player");
+        await Promise.all([element.ready, legacy.ready]);
         const movie = scripting(element);
         const point = movie.create("flash.geom.Point", 8, 9);
         movie.root.x = point.x + point.y;
-        return movie.root.x;
+        const avm1 = scripting(legacy, "avm1");
+        avm1.root._x = 23;
+        return [movie.root.x, avm1.root._x];
       })()`);
-      assert.equal(controls.value, 17, controls.exception ?? "scripting from the CDN");
+      assert.deepEqual(controls.value, [17, 23], controls.exception ?? "scripting from the CDN");
       // codegen.wasm and the renderer's chunk beside it, by relative URL.
       assert.ok(asked.includes(`/${VERSION}/dist/codegen.wasm`), asked.join(" "));
       assert.ok(

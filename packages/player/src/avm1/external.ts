@@ -2,7 +2,7 @@
 // ExternalInterface, where every SWF calling it is allowed, and the URLs of
 // the SWFs whose code calls it or fscommand, known by their compiled blocks
 // (docs/avm1.md, "ExternalInterface").
-import type { avm1 } from "@swf2es/runtime";
+import { avm1 } from "@swf2es/runtime";
 import type { MovieClip } from "../display/display.js";
 import type { ExternalInterfaceHost } from "../hosts.js";
 import type { Avm1 } from "./avm1.js";
@@ -13,6 +13,11 @@ type Value = avm1.Value;
 
 /** The page's ExternalInterface, and the SWFs that call out to the page. */
 export class ExternalCalls implements ExternalHost {
+  /** Page subscriptions run after the movie's own frame actions and timers. */
+  afterFrame: (() => void) | null = null;
+  /** A call from the page may change the stage between frames. */
+  hostCalls = 0;
+
   /** Each SWF's blocks, by which a function's or block's code is known as that SWF's. */
   private readonly codeSwfs = new WeakMap<avm1.Region[], Avm1Swf>();
   /** The URLs of every SWF that has had code to run, unloaded ones too. */
@@ -78,7 +83,7 @@ export class ExternalCalls implements ExternalHost {
    * what it queued run after it: what it returned, undefined where it did
    * not run or threw.
    */
-  callIn(body: () => Value): Value {
+  callIn(body: (cx: avm1.Activation) => Value): Value {
     const movie = this.movie;
     const root = movie.root as MovieClip | null;
     const cx = root === null || movie.halted || !movie.loaded ? null : movie.activationOf(root);
@@ -90,7 +95,7 @@ export class ExternalCalls implements ExternalHost {
     movie.timers.begin();
     try {
       movie.rt.call(cx, () => {
-        result = body();
+        result = body(cx);
       });
       movie.queue.run();
     } finally {
@@ -98,5 +103,51 @@ export class ExternalCalls implements ExternalHost {
     }
 
     return result;
+  }
+
+  /** Use GetMember and SetMember so a removed clip follows its path,
+   * and lookups and conversions use the main SWF's version. */
+  getMember(o: object, key: string, wrap: (value: Value, depth: number) => Value): Value {
+    const version = this.movie.version;
+    let depth = 1;
+    const value = this.callIn((cx) => {
+      const member = this.movie.rt.version(version).getMember(cx, key, o);
+      // Capture super's starting point before a queued action or another
+      // property read can change it, as CallMethod does for this version.
+      if (version >= 7 && member instanceof avm1.ScriptFunction) {
+        depth = Math.max(avm1.foundDepth, 1);
+      }
+
+      return member;
+    });
+
+    return wrap(value, depth);
+  }
+
+  setMember(o: object, key: string, value: Value): void {
+    this.hostCalls++;
+    this.callIn((cx) => {
+      this.movie.rt.version(this.movie.version).setMember(cx, value, key, o);
+      return undefined;
+    });
+  }
+
+  invoke(fn: object, receiver: object | undefined, args: Value[], depth: number): Value {
+    this.hostCalls++;
+    return this.callIn(() => {
+      const self =
+        receiver instanceof avm1.Avm1Object && receiver.display
+          ? receiver.display.live()
+          : receiver;
+      if (self === null) {
+        return undefined;
+      }
+
+      return avm1.invoke(fn, self, args, this.movie.version, receiver ? depth : 0);
+    });
+  }
+
+  callable(value: object): boolean {
+    return value instanceof avm1.Avm1Function;
   }
 }

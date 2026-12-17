@@ -38,6 +38,7 @@ import {
   relativeUrls,
   scriptAccess,
 } from "./attributes.js";
+import { type Avm1Movie, avm1Controls } from "./avm1-scripting.js";
 import {
   captureHost,
   codegenForPlayer,
@@ -109,6 +110,7 @@ export interface Session {
   scripting: Scripting | null;
   player: Player | null;
   controls?: ScriptedMovie;
+  avm1Controls?: Avm1Movie;
   playback: Playback | null;
   stage3D: Stage3DSession | null;
   /** The ExternalInterface callbacks the SWF put on the element. */
@@ -179,10 +181,18 @@ const RESERVED = new Set(["then", "toJSON", "handleEvent"]);
 // An app and a script tag can load separate copies of the package. Ask
 // the registered element's copy to work with its own VM and display types.
 const CONTROLS = Symbol.for("swf2es.scripting");
+const AVM1_CONTROLS = Symbol.for("swf2es.avm1Scripting");
 
+/** Control an ActionScript 1 or 2 movie using its native clip and variable names. */
+export function scripting(element: Swf2esPlayerElement, vm: "avm1"): Avm1Movie;
 /** Control the current AS3 movie from the page after awaiting element.ready.
  * This grants the movie no additional access to the page. */
-export function scripting(element: Swf2esPlayerElement): ScriptedMovie {
+export function scripting(element: Swf2esPlayerElement): ScriptedMovie;
+export function scripting(element: Swf2esPlayerElement, vm?: "avm1"): ScriptedMovie | Avm1Movie {
+  if (vm === "avm1") {
+    return element[AVM1_CONTROLS]();
+  }
+
   return element[CONTROLS]();
 }
 
@@ -286,6 +296,27 @@ export class Swf2esPlayerElement extends ElementBase {
 
     session.controls ??= movieControls(player.scripting, player.root);
     return session.controls;
+  }
+
+  [AVM1_CONTROLS](): Avm1Movie {
+    const session = this.#session;
+    const player = session?.player;
+    const vm = player?.avm1;
+    if (
+      !this.#readiness.settled ||
+      !session ||
+      !player ||
+      player.destroyed ||
+      !vm?.loaded ||
+      vm.halted ||
+      !vm.root.avm1 ||
+      vm.fileLifetime.signal.aborted
+    ) {
+      throw new Error("swf2es: scripting needs a loaded ActionScript 1 or 2 movie");
+    }
+
+    session.avm1Controls ??= avm1Controls(vm, player.stage);
+    return session.avm1Controls;
   }
 
   /** The player playing, for a host that needs more than the element gives; null before a load and after destroy. */
@@ -831,7 +862,8 @@ export class Swf2esPlayerElement extends ElementBase {
       let avm1: Avm1 | null = null;
       if (
         !isAs3(swf) &&
-        (readActions(swf).blocks.length > 0 ||
+        (attribute(this, "preloadavm1")?.toLowerCase() === "true" ||
+          readActions(swf).blocks.length > 0 ||
           definesInput(swf) ||
           definesSound(swf) ||
           definesImports(swf))

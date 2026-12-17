@@ -388,6 +388,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.ended = value;
     if (value) {
       // Player skips future ticks for a halted movie.
+      this.fileLifetime.abort();
       this.capture.destroy();
     }
   }
@@ -1569,6 +1570,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The player gone: SharedObject writes what its scripts changed, as Flash did as a SWF closed. */
   destroy(closeAudio = true): void {
     this.destroyed = true;
+    // A page callback can destroy the player while its frame actions
+    // are still draining. No subsequent action may enter this VM.
+    this.rt.disabled = true;
     for (const bytes of this.codeLive) {
       this.codegen.releaseActions(bytes);
     }
