@@ -29,6 +29,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { mouseMovie } from "../avm1-input.ts";
 import { flashAssembler, script } from "../avm1-script.ts";
 import { rectPath } from "../player/cases/common.ts";
 import { bare, cases, scripted } from "../player/cases.ts";
@@ -771,6 +772,7 @@ writeFileSync(
   `${site}touch.swf`,
   bare(abcs.get("TouchTest") as Uint8Array, 1, "TouchTest", 200, 100),
 );
+writeFileSync(`${site}touch-avm1.swf`, mouseMovie("tap"));
 writeFileSync(
   `${site}margins.swf`,
   bare(abcs.get("MarginsTest") as Uint8Array, 1, "MarginsTest", 100, 100),
@@ -3172,6 +3174,115 @@ check(
     await send("Emulation.setTouchEmulationEnabled", { enabled: false });
   },
 );
+
+check("the primary touch drives AVM1 mouse listeners and buttons", async (evaluate, send) => {
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  const [left, top] = await call<[number, number]>(
+    evaluate,
+    `window.taps = [], window.record = s => taps.push(s), touchPlayer("/web-test/touch-avm1.swf")`,
+  );
+  const touch = (type: string, ...xs: number[]) =>
+    send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: xs.map((x, id) => ({ x: left + x, y: top + 10, id })),
+    });
+  const log = () => call<string[]>(evaluate, "taps.splice(0)");
+
+  try {
+    assert.deepEqual(await log(), ["tap:ready"]);
+    await touch("touchStart", 10, 20);
+    await touch("touchEnd");
+    const tap = await log();
+    assert.deepEqual(tap, [
+      "tap:move:10,10",
+      "tap:over",
+      "tap:down",
+      "tap:press",
+      "tap:up",
+      "tap:release",
+    ]);
+
+    await touch("touchStart", 10);
+    await touch("touchMove", 120);
+    await touch("touchEnd");
+    const drag = await log();
+    assert.ok(drag.includes("tap:move:120,10"));
+    assert.ok(drag.includes("tap:outside"));
+    assert.ok(!drag.includes("tap:release"));
+
+    await touch("touchStart", 10);
+    await touch("touchCancel");
+    const canceled = await log();
+    assert.ok(canceled.includes("tap:outside"));
+    assert.ok(!canceled.includes("tap:release"));
+
+    await touch("touchStart", 10);
+    await touch("touchEnd");
+    // A frame between cancellation and the next press may roll over the button again.
+    const next = (await log()).filter((event) => event !== "tap:over");
+    assert.deepEqual(next, ["tap:down", "tap:press", "tap:up", "tap:release"]);
+
+    // A real mouse cannot steal a finger's drag or release it early.
+    const mouse = (type: string, buttons: number) =>
+      send("Input.dispatchMouseEvent", {
+        type,
+        x: left + 70,
+        y: top + 10,
+        button: "left",
+        buttons,
+        clickCount: 1,
+      });
+    await touch("touchStart", 10);
+    await mouse("mousePressed", 1);
+    await touch("touchEnd");
+    await mouse("mouseReleased", 0);
+    const mixed = await log();
+
+    // Rebind another canvas to this same player. An ExternalInterface
+    // callback may unbind it in the middle of the move or the press.
+    const rebound = await call(
+      evaluate,
+      `(async () => {
+        const { bindCanvasPointer } = await import("/player/scene/pointer.js");
+        const player = document.getElementById("touch").player;
+        const canvas = document.createElement("canvas");
+        canvas.width = 100;
+        canvas.height = 80;
+        canvas.style.cssText = "position:fixed;left:0;top:0";
+        document.body.append(canvas);
+        const results = [];
+        for (const [x, stop] of [[15, "tap:move:15,10"], [20, "tap:down"], [25, ""]]) {
+          const off = bindCanvasPointer(canvas, player, { bounds: canvas.getBoundingClientRect() });
+          window.record = s => {
+            taps.push(s);
+            if (s === stop) {
+              off();
+            }
+          };
+          for (const type of ["pointerdown", "pointerup"]) {
+            canvas.dispatchEvent(new PointerEvent(type, {
+              bubbles: true, pointerType: "touch", isPrimary: true,
+              pointerId: 7, clientX: x, clientY: 10,
+            }));
+          }
+          off();
+          results.push([player.pointer.captured, taps.splice(0)]);
+        }
+        canvas.remove();
+        return results;
+      })()`,
+    );
+    assert.deepEqual(rebound, [
+      [false, ["tap:move:15,10"]],
+      [false, ["tap:move:20,10", "tap:down", "tap:press", "tap:up", "tap:out", "tap:outside"]],
+      [false, ["tap:move:25,10", "tap:over", "tap:down", "tap:press", "tap:up", "tap:release"]],
+    ]);
+    assert.deepEqual(mixed, ["tap:down", "tap:press", "tap:up", "tap:release"]);
+  } finally {
+    await call(evaluate, "delete window.record, delete window.taps, touchDestroy()");
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+});
 
 check("destroyed players release their compilers", async (evaluate, send) => {
   await send("HeapProfiler.collectGarbage");

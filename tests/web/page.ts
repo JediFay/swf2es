@@ -1292,7 +1292,7 @@ function touchDestroy() {
 }
 
 /** A player of the touch SWF, made once the test has given the page a touch screen; where its stage is. */
-async function touchPlayer() {
+async function touchPlayer(src = "/web-test/touch.swf") {
   // A check that failed before its touchDestroy left its player, which
   // element("touch") would find before this one.
   if (document.getElementById("touch")) {
@@ -1301,7 +1301,7 @@ async function touchPlayer() {
 
   const p = await newPlayer();
   p.id = "touch";
-  p.setAttribute("src", "/web-test/touch.swf");
+  p.setAttribute("src", src);
   p.setAttribute("allowscriptaccess", "always");
   document.body.append(p);
   const seed = document.createElement("textarea");
