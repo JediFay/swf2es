@@ -133,6 +133,9 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     check(hero.currentFrame === 3, "play");
     hero.gotoAndStop(1);
     fails(() => hero.gotoAndPlay({}), "non-scalar frame");
+    fails(() => hero.gotoAndStop(1.5), "fractional frame");
+    fails(() => hero.gotoAndPlay(true), "boolean frame");
+    check(hero.currentFrame === 1, "invalid jump did not move");
     fails(() => hero.x = Infinity, "invalid x");
     hero.x = 200;
     hero.y = 3;
@@ -173,6 +176,13 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     check(log.join() === "first", "listener mutation");
     p.player.tick();
     check(log.join() === "first,late", "late listener");
+    // As in AS3, a timeline property can still refer to the detached clip.
+    root.removeChild(hero);
+    check(root.hero === hero && root.getChildByName("hero") === null, "detached timeline property");
+    const replacement = movie.create("flash.display.Sprite");
+    replacement.name = "hero";
+    root.addChild(replacement);
+    check(root.hero === hero && root.getChildByName("hero") === replacement, "live child");
     await p.load(bytes);
     check(scripting(p).root.hero.x === 0, "fresh movie");
     fails(() => hero.x = 100, "stale write");

@@ -2250,6 +2250,12 @@ export class Runtime {
     return qname(publicNs, this.nameString(name));
   }
 
+  /** A host asking for a member visible to the SWF uses the same
+   * versions as a public name supplied by ActionScript at run time. */
+  userName(name: string): Multiname {
+    return publicQname(name, this.userVersions);
+  }
+
   // Natives' typed reach into AS3 objects (as3-types.ts): getProperty,
   // setProperty and callProperty of the public name, the lookup natives
   // made before, with the name checked against the class's declarations

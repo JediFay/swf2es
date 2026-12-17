@@ -810,14 +810,57 @@ clips available too.
 
 ### Find children and control playback
 
-- `movie.root.hero` looks up a direct child by instance name each time.
-  A missing child gives `undefined`. Use `getChildByName("x")` for a name
-  that conflicts with a property or method. It returns `null` for a miss.
+- `movie.root.hero` reads a public ActionScript member first, then looks
+  for a direct child named `hero`. A miss gives `undefined`.
+- Use `movie.root.getChildByName("hero")` to find the child currently on
+  the display list. It returns `null` for a miss. A timeline property can
+  still refer to a clip after `removeChild` takes it off the display list.
 - Read or set `x` and `y` in the parent's coordinates. On a MovieClip,
   read `currentFrame` and `totalFrames`, call `play()` or `stop()`, or pass
   a frame number (starting at 1) or label to `gotoAndPlay` or `gotoAndStop`.
 - A saved reference follows the same object. Look up its name again if
   the timeline replaces it.
+
+### Create objects and call methods
+
+`movie.create(name, ...args)` runs the ActionScript constructor. For a
+display object, call `addChild` to put it on stage. This example uses a
+SWF that defines `game.Hero` with a constructor that takes two coordinates,
+a `move` method and a static `created` counter.
+
+```js
+const group = movie.create("flash.display.Sprite");
+movie.root.addChild(group);
+
+const hero = movie.create("game.Hero", 100, 200);
+group.addChild(hero);
+hero.gotoAndPlay("walk");
+hero.move(10, 0);
+
+const Hero = movie.getClass("game.Hero");
+console.log(Hero.created);
+```
+
+Both functions look in the main movie's application domain. Use
+`game.Hero` or `game::Hero`. Public fields, getters, setters and methods
+use the SWF's API version. Looking up a class can run its initializer.
+An unknown class or an uncaught ActionScript exception throws a JavaScript
+`Error`.
+
+Pass strings, numbers, booleans, `null`, `undefined` or references from the
+same load. For example, `group.getChildAt(0) === hero` after the code above.
+To pass an array, create it with `movie.create("Array")` and call `push`.
+The player rejects JavaScript objects and functions and references from
+other movies. The names `then` and `toJSON` are reserved for JavaScript.
+
+In TypeScript, supply the public members you use as a type argument.
+
+```ts
+const hero = movie.create<{ move(dx: number, dy: number): void }>("game.Hero", 100, 200);
+movie.root.addChild(hero);
+hero.move(10, 0);
+const Hero = movie.getClass<{ created: number }>("game.Hero");
+```
 
 ### Follow movie frames
 
