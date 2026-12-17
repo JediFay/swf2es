@@ -121,6 +121,9 @@ interface Subscription {
 type PublicName = ReturnType<Scripting["rt"]["userName"]>;
 
 /** A member's name as hook takes it: "static " for the class's own, then "get " or "set " for an accessor. */
+/** A stack overflow's message, as the runtime's caught (errors.ts) tells it. */
+const STACK_OVERFLOW = /call stack/;
+
 const MEMBER = /^(static )?(?:(get|set) )?([^\s]+)$/;
 
 // The VM links display objects to their ActionScript counterparts. All
@@ -188,10 +191,11 @@ function changed(b: Bindings): void {
 
 function scriptError(b: Bindings, error: unknown): Error {
   const carried = carry(b, error);
-  // A hook or page function that throws it again throws the AS3 value itself.
-  if (carried !== error) {
-    b.thrown.set(carried, error);
-  }
+  // A hook or page function that throws it again throws what the movie
+  // threw: its AS3 value, or the runtime's own error as it is, which a
+  // catch in the movie turns into what it stands for (a stack overflow's
+  // 1023, an unsupported feature's IllegalOperationError) or lets through.
+  b.thrown.set(carried, error);
 
   return carried;
 }
@@ -444,6 +448,11 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
 
     if (b.thrown.has(error)) {
       return b.thrown.get(error);
+    }
+
+    // The stack ran out in the page's own frames, under the movie's.
+    if (error instanceof RangeError && STACK_OVERFLOW.test(error.message)) {
+      return error;
     }
 
     const target = b.targets.get(error);
