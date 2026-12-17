@@ -2899,9 +2899,13 @@ export class Runtime {
   /** The callee a method gets with no object to bind it to, by the method. */
   private readonly unboundCallees = new WeakMap<Method, AsObject>();
 
-  /** Where each installed method is, by the method and by its bound form, for arguments.callee. */
+  /**
+   * Where each installed method is, by the method and by its bound form,
+   * for arguments.callee; and whether it is compiled, not a native, for
+   * what a hook can replace (method-hooks.ts).
+   */
   /** @internal */
-  readonly homes = new WeakMap<Method, { traits: Traits; id: number }>();
+  readonly homes = new WeakMap<Method, { traits: Traits; id: number; compiled: boolean }>();
 
   /**
    * Hook a class's own compiled method or accessor: see method-hooks.ts.
@@ -2912,8 +2916,8 @@ export class Runtime {
   }
 
   /** Notes method `f`, and `bound`, its form for a bound call, as `traits`' method at dispatch id `id`. */
-  installed(f: Method, bound: Method, traits: Traits, id: number): void {
-    const home = { traits, id };
+  installed(f: Method, bound: Method, traits: Traits, id: number, compiled: boolean): void {
+    const home = { traits, id, compiled };
     this.homes.set(f, home);
     this.homes.set(bound, home);
   }

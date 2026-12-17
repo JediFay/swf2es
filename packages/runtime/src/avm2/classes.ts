@@ -207,8 +207,13 @@ export function newClass(
       const key = aliases[i] as string;
       const entry = proto[boundKey(aliases[i + 1] as number)];
       home[key] = entry;
-      if (typeof entry === "function" && rt.homes.get(entry)?.traits !== itraits) {
-        noteCopy(home, key, entry);
+      // A compiled method of a base, or a hook's wrapper of one; a native,
+      // which no hook replaces, is left out.
+      if (typeof entry === "function") {
+        const owner = rt.homes.get(entry);
+        if (owner ? owner.compiled && owner.traits !== itraits : entry.$original !== undefined) {
+          noteCopy(home, key, entry);
+        }
       }
     }
   }

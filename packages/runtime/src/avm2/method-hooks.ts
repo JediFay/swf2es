@@ -58,7 +58,7 @@ export type MethodHook = (self: Value, args: Value[], proceed: (args: Value[]) =
 /** Where the runtime keeps a method apart from its class's prototype. */
 export interface MethodPlaces {
   /** Each installed method's traits and dispatch id, by the method and by its bound entry. */
-  homes: WeakMap<Method, { traits: Traits; id: number }>;
+  homes: WeakMap<Method, { traits: Traits; id: number; compiled: boolean }>;
   /** What callstatic calls, by the factory that made it. */
   staticMethods: WeakMap<Factory, Method>;
 }

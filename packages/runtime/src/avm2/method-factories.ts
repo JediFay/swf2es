@@ -150,7 +150,7 @@ export function installMethod(
   const bound = (f as Method & { $bound?: Method }).$bound ?? f;
   proto[methodKey(d)] = f;
   proto[boundKey(d)] = bound;
-  rt.installed(f, bound, traits, d);
+  rt.installed(f, bound, traits, d, !natives.has(factory));
   const key = untypedSetKey(d);
   if (!natives.has(factory) || !params.some((t) => COERCED.has(t))) {
     if (key in proto) {
