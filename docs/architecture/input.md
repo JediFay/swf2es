@@ -448,8 +448,12 @@ Flash start, and takes every mode. Without a touch screen
 reports the gesture event names in a fresh string vector in any mode.
 One contact allows a swipe and two allow all six gestures.
 
-`bindPointer` sends the pointer events whose `pointerType` is `"touch"`
-to `input/touch.ts`; a pen is a mouse. The browser's primary touch, the
+In a standalone AVM1 movie, `bindPointer` sends the primary touch to
+the movie's mouse. A finger lands with a move and a press. Canceling
+the touch releases the mouse without activating a button or menu item.
+
+For AS3, `bindPointer` sends the pointer events whose `pointerType` is
+`"touch"` to `input/touch.ts`. A pen is a mouse. The browser's primary touch, the
 first finger down while none was, moves the mouse, in every mode, as
 Flash's plug-in did (AIR's `mapTouchToMouse`, true by default, turns
 that off in touchPoint mode): a press is a move to the point, where the
