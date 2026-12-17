@@ -1,22 +1,35 @@
 export const hero = `// Create a character from the SWF's AS3 class.
 const hero = movie.create("demo.Hero", 240, 120);
+hero.buttonMode = true;
 movie.root.addChild(hero);
 
+// Move a little closer to the pointer each frame.
+const stage = hero.stage!;
+let x = hero.x;
+let y = hero.y;
+movie.on(stage, "mouseMove", () => {
+  x = Math.max(40, Math.min(stage.stageWidth - 40, stage.mouseX));
+  y = Math.max(46, Math.min(stage.stageHeight - 46, stage.mouseY));
+});
+
+const speed = 0.1;
 let time = 0;
 movie.onFrame(() => {
   time += 0.08;
-  hero.y = 120 + Math.sin(time) * 18;
+  const bob = Math.sin(time) * 8;
+  hero.move((x - hero.x) * speed, (y + bob - hero.y) * speed);
 });
 
+const glow = movie.create("flash.filters.GlowFilter", 0x30fff3, 1, 18, 18, 2);
+const filters = movie.create("Array", glow);
+let glowing = false;
 movie.on(hero, "click", () => {
-  hero.move(30, 0);
-  if (hero.x > 440) {
-    hero.x = 40;
-  }
-  console.log("Hero moved to", hero.x);
+  glowing = !glowing;
+  hero.filters = glowing ? filters : null;
+  console.log("Glow", glowing ? "on" : "off");
 });
 
-console.log("Click the hero to move it.");
+console.log("Move your mouse. Click the hero to toggle the glow.");
 `;
 
 export const saucer = `// Find a named clip on the AS2 timeline.

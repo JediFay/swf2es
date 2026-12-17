@@ -55,6 +55,11 @@ export async function playground({ value, send, until, redirected, base }: Page)
       await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });
     }
   };
+  const click = async (x: number, y: number) => {
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    }
+  };
   const edit = async (text: string) => {
     const [x, y] = await value<number[]>(`(() => {
       const area = document.getElementById("editor");
@@ -62,10 +67,7 @@ export async function playground({ value, send, until, redirected, base }: Page)
       const r = area.getBoundingClientRect();
       return [r.left + 80,r.top + 90];
     })()`);
-    for (const type of ["mousePressed", "mouseReleased"]) {
-      await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
-    }
-
+    await click(x, y);
     await key("a", "KeyA", 65, 2);
     await send("Input.insertText", { text });
   };
@@ -97,6 +99,19 @@ export async function playground({ value, send, until, redirected, base }: Page)
   const code =
     "document.querySelector('#editor .view-lines').textContent.replaceAll('\\u00a0', ' ')";
   assert.equal(await value(`${types}.textContent.trim()`), "hero.d.ts");
+
+  // Click the hero at its starting point, in the actual preview.
+  const [x, y] = await value<number[]>(`(() => {
+    const preview = document.getElementById("preview");
+    preview.scrollIntoView({block:"center",behavior:"instant"});
+    const r = preview.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height * 120 / 270];
+  })()`);
+  await click(x, y);
+  await until(has("Glow on"));
+  await click(x, y);
+  await until(has("Glow off"));
+
   await edit('console.log("kept");');
   await value(`${script}.focus()`);
   await key("ArrowRight", "ArrowRight", 39);
