@@ -141,50 +141,37 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       }
       assert(!choice.prefers(key, null, 20), "refused snapshot kept the CPU hold");
 
-      // A GPU trial that must read back is not run where a readback alone has lately waited as
-      // long as the CPU's draw: it could not win. Under that, it runs as before.
-      const skipped = choice.skippedTrials;
-      const costly = object();
-      for (let i = 0; i < 3; i++) {
-        assert(choice.prefers(costly, null, 20, undefined, 30), "early costly trial");
-        choice.snapshotTime(costly, 20, true, 3);
-      }
-      assert(choice.prefers(costly, null, 20, undefined, 30), "ran a trial a readback loses");
-      assert(choice.skippedTrials === skipped + 1, "uncounted skipped trial");
-      assert(choice.prefers(costly, null, 20, undefined, 30), "skipped trial left no hold");
-      const cheap = object();
-      for (let i = 0; i < 3; i++) {
-        assert(choice.prefers(cheap, null, 20, undefined, 1), "early cheap trial");
-        choice.snapshotTime(cheap, 20, true, 3);
-      }
-      assert(!choice.prefers(cheap, null, 20, undefined, 1), "skipped a trial a fast read allows");
-      assert(choice.skippedTrials === skipped + 1, "counted a trial that ran");
-      // Once a probe ran, its own read is among the waits: a cold first probe that lost does not
-      // end the trial, whose second probe runs as before.
-      const cold = object();
-      for (let i = 0; i < 3; i++) {
-        assert(choice.prefers(cold, null, 20, undefined, 0), "early cold trial");
-        choice.snapshotTime(cold, 20, true, 10);
-      }
-      assert(!choice.prefers(cold, null, 20, undefined, 0), "missing cold first probe");
-      choice.snapshotTime(cold, 20, false, 30);
-      assert(!choice.prefers(cold, null, 20, undefined, 30), "cold first probe ended the trial");
-      assert(choice.skippedTrials === skipped + 1, "counted a probed trial as skipped");
-
-      // The view asks a snapshot's floor by the samples it draws, and a store draw's by the
-      // store's texels, which a GPU trial's read of the store would take.
-      const floors = [];
-      const floorOf = direct.backend.readbackFloor;
-      direct.backend.readbackFloor = (area, store) => {
-        floors.push([area, store]);
-        return 0;
+      // A GPU that keeps losing its trials, each of which reads back, is tried less and less
+      // often: each lost trial doubles the CPU draws before the next. A win starts again.
+      const cycle = (o, gpuMs) => {
+        let draws = 0;
+        while (choice.prefers(o, null, 20)) {
+          choice.snapshotTime(o, 20, true, 3);
+          draws++;
+          assert(draws < 10_000, "never tried the GPU again");
+        }
+        // The probes, and where the GPU won, the GPU's hold.
+        for (let gpu = 0; !choice.prefers(o, null, 20); gpu++) {
+          assert(gpu < 10_000, "trial never settled");
+          choice.snapshotTime(o, 20, false, gpuMs);
+        }
+        // The draw that ended the trial was the hold's first.
+        choice.snapshotTime(o, 20, true, 3);
+        return draws;
       };
-      draw(direct, object());
-      direct.snapshot(object(), m, 5, 4, 1);
-      direct.backend.readbackFloor = floorOf;
-      const asked = JSON.stringify(floors);
-      assert(floors.some(([a, s]) => s && a === 100), "store draw's floor not by its texels: " + asked);
-      assert(floors.some(([a, s]) => !s && a === 20), "snapshot's floor not by its samples: " + asked);
+      const losing = object();
+      cycle(losing, 30);
+      const holds = [1, 2, 3, 4].map(() => cycle(losing, 30));
+      assert(
+        holds[1] > holds[0] * 1.8 && holds[2] > holds[1] * 1.8 && holds[3] > holds[2] * 1.8,
+        "lost trials did not back off: " + holds,
+      );
+      const winning = object();
+      cycle(winning, 30);
+      cycle(winning, 30);
+      cycle(winning, 1);
+      const after = cycle(winning, 30);
+      assert(after <= holds[0] + 3, "a won trial kept the backoff: " + after + " against " + holds[0]);
     } finally {
       direct.destroy();
     }

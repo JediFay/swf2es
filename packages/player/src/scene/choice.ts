@@ -16,6 +16,8 @@ const LARGE_STORE = 1024 * 1024;
 const SAMPLE_BUDGET = 6 * 1024 * 1024;
 /** The draws a trial's verdict holds for, before the object is tried again. */
 const HOLD = 96;
+/** The most a run of lost GPU trials doubles the hold: 96 << 5 is 3,072 draws. */
+const MOST_BACKOFF = 5;
 
 // Small draws can pay off even for a fast read. Above that, allow more
 // samples only where readPixels has actually stalled the caller.
@@ -31,8 +33,8 @@ class DrawTrial {
   private probes = 0;
   private wins = 0;
   private hold = 0;
-  /** Whether a probe of the current trial has run. */
-  private probed = false;
+  /** GPU trials lost in a row, each doubling the next hold. */
+  private losses = 0;
 
   constructor(
     private readonly samples: number,
@@ -51,24 +53,6 @@ class DrawTrial {
     return this.hold > 0;
   }
 
-  /**
-   * A GPU trial due ended before it runs, as lost, where `readMs`, the least a readback has
-   * waited lately, would alone cost as much as the CPU's draw: the trial could not win, and on
-   * a GPU whose reads wait tens of milliseconds it is a stall to find out. Whether it ended.
-   */
-  hopeless(readMs: number): boolean {
-    // Once a probe has run, its own read is among the waits: a cold first one, which gpu()
-    // allows another probe for, must not end the trial.
-    if (this.holding || this.probes === 0 || this.probed || readMs < this.cpuMs * 0.8) {
-      return false;
-    }
-
-    this.probes = 0;
-    this.wins = 0;
-    this.hold = HOLD;
-    return true;
-  }
-
   prefersCpu(): boolean {
     if (this.holding) {
       this.hold--;
@@ -83,7 +67,6 @@ class DrawTrial {
     this.cpuMs = this.slow ? Math.min(this.cpuMs, ms) : ms;
     if (++this.slow === 3) {
       this.probes = 2;
-      this.probed = false;
       this.wins = 0;
       this.slow = 0;
     }
@@ -94,7 +77,6 @@ class DrawTrial {
       return;
     }
 
-    this.probed = true;
     const won = ms < this.cpuMs * 0.8;
     if (won) {
       this.wins++;
@@ -108,8 +90,12 @@ class DrawTrial {
         return;
       }
 
-      // Revisit even a winning GPU when the object's content changes in place.
-      this.hold = HOLD;
+      // Revisit even a winning GPU when the object's content changes in place. A GPU that keeps
+      // losing is tried less and less often: each trial must read back, and where a read waits
+      // tens of milliseconds for the GPU's queue, as on some systems it does, the trial itself
+      // is the stall.
+      this.losses = this.wins < 2 ? this.losses + 1 : 0;
+      this.hold = HOLD << Math.min(Math.max(0, this.losses - 1), MOST_BACKOFF);
     }
   }
 }
@@ -181,24 +167,12 @@ export class DrawChoice {
   checked = 0;
   fallbacks = 0;
   reused = 0;
-  /** GPU trials not run, as a readback alone would have cost more than the CPU's draw. */
-  skippedTrials = 0;
 
-  /**
-   * A snapshot already needs its pixels on the CPU. Only plain draws leave them on the GPU.
-   * `readMs` is the least a readback has waited lately (WebGLBackend.readbackFloor), which a GPU
-   * trial would pay.
-   */
-  prefers(
-    o: DisplayObject,
-    store: BitmapStore | null,
-    samples: number,
-    paints?: Paints,
-    readMs = 0,
-  ): boolean {
+  /** A snapshot already needs its pixels on the CPU. Only plain draws leave them on the GPU. */
+  prefers(o: DisplayObject, store: BitmapStore | null, samples: number, paints?: Paints): boolean {
     if (!store) {
       const trial = this.snapshots.get(o);
-      return samples <= SAMPLE_BUDGET && (!trial?.similar(samples) || this.cpuTrial(trial, readMs));
+      return samples <= SAMPLE_BUDGET && (!trial?.similar(samples) || trial.prefersCpu());
     }
 
     let mode = this.modes.get(o);
@@ -237,21 +211,12 @@ export class DrawChoice {
         store.version > 0 &&
         store.lastRead >= store.version - 1 &&
         paints?.needsPixelUpload(store) === true);
-    // A store the CPU took for its reads is read again: a GPU trial pays a readback too.
     mode.testing = !!(
       eligible &&
       mode.trial?.similar(samples, store.width * store.height) &&
-      !this.cpuTrial(mode.trial, readMs)
+      !mode.trial.prefersCpu()
     );
     return eligible && !mode.testing;
-  }
-
-  private cpuTrial(trial: DrawTrial, readMs: number): boolean {
-    if (trial.hopeless(readMs)) {
-      this.skippedTrials++;
-    }
-
-    return trial.prefersCpu();
   }
 
   refusedSnapshot(o: DisplayObject): void {

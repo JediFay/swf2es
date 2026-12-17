@@ -37,7 +37,6 @@ import { LinkLosses } from "./losses.js";
 import { ProgramQueue } from "./precompile.js";
 import { LAYER_UNIT, TEXTURE_UNIT } from "./programs.js";
 import { RampBuilder } from "./ramps.js";
-import { ReadbackWaits } from "./readbacks.js";
 import { Stage } from "./stage.js";
 import { type Layer, type Open, objectOf, TargetPool } from "./targets.js";
 
@@ -173,9 +172,6 @@ export class WebGLBackend implements Backend {
   private readonly below: number[] = [];
   /** The program `compositeOver` draws with, linked ahead (programs); null till then and after a lost context. */
   private overProgram: OverProgram | null = null;
-  /** How long readPixels waited lately, the GPU's queue and the read's own cost: snapshots' and stores'. */
-  private readonly snapshotWaits = new ReadbackWaits();
-  private readonly storeWaits = new ReadbackWaits();
   /** Framebuffers onto registry textures, drawn into or read, by texture id, with the texture they were made for. */
   private textureFramebuffers: ({ texture: WebGLTexture; framebuffer: WebGLFramebuffer } | null)[] =
     [];
@@ -783,10 +779,7 @@ export class WebGLBackend implements Backend {
         samples,
       );
       this.state.bindFramebuffer(layer.framebuffer);
-      const area = width * height * samples * samples;
-      this.snapshotWaits.time(area, () =>
-        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes),
-      );
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
       this.pool.giveLayer(layer);
     } catch (e) {
       this.gaveUp(e);
@@ -957,20 +950,9 @@ export class WebGLBackend implements Backend {
     }
 
     const bytes = new Uint8Array(width * height * 4);
-    const gl = this.gl;
     this.state.bindFramebuffer(framebuffer);
-    this.storeWaits.time(width * height, () =>
-      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes),
-    );
+    this.gl.readPixels(0, 0, width, height, this.gl.RGBA, this.gl.UNSIGNED_BYTE, bytes);
     return bytes;
-  }
-
-  /**
-   * The least a recent readback of at most `area` waited here, in ms: of a snapshot of that many
-   * samples, or of a store of that many texels; 0 where none is recent (ReadbackWaits).
-   */
-  readbackFloor(area: number, store: boolean): number {
-    return (store ? this.storeWaits : this.snapshotWaits).floor(area);
   }
 
   /**

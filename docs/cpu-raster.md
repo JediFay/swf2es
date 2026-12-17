@@ -227,21 +227,14 @@ counts as shown once the GPU takes the draw.
 - **U (upload):** `Paints.storeTexture` uploads the version a CPU draw
   wrote, without an intervening CPU read. A store used by another CPU
   draw counts as read. Reading texels to upload them does not.
-- **Readback floor:** the WebGL backend times each `readPixels` with its
-  size (`webgl/readbacks.ts`), snapshots' by the samples drawn and stores'
-  reads by the texels read, in two records. The floor is the least of the
-  last eight waits within 30 seconds of no larger reads of the same kind,
-  since the draw queued just before a read is part of its wait, and none
-  until two are recent, so that one cold read cannot decide alone. A GPU trial
-  due for a snapshot weighs the snapshots' floor for its samples; one for a
-  store the CPU took for its reads weighs the stores' floor for the whole
-  store, which its read would take. Neither starts where that floor is at
-  least 80% of the CPU's draw time.
-  It would lose, and on a system where every read waits tens of
-  milliseconds the trial itself is the stall. The object holds the CPU as
-  after a lost trial (`skippedTrials` counts these). Once a trial's first
-  probe has run it always finishes, so a cold first probe's own slow read
-  cannot end it.
+- **Trials back off:** a trial's verdict holds for 96 draws of the object,
+  then it is tried again. Each GPU trial that loses in a row doubles the
+  next hold, up to 3,072 draws, and a GPU win starts again at 96. A trial
+  pays a synchronous readback, which waits for the GPU's whole queue: on
+  some systems (ANGLE over Direct3D 11 among them) tens of milliseconds
+  however small the draw, so a losing trial repeated is a repeated stall.
+  Only the object's own trials count; another object's reads say nothing
+  about what this one's would cost.
 - After **3 R** in a row the key can use the CPU within its budget.
   **4 U** in a row send it back to WebGL. A fallback or an over-budget
   draw starts a new GPU streak. A key can take a destination newer on
