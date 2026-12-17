@@ -2410,7 +2410,7 @@ export class RenderView implements Drawer {
       const area = width * height * n * n;
       const start = timed ? performance.now() : 0;
       const companion =
-        !choice || choice.prefers(o, null, area, undefined, this.readbackFloor())
+        !choice || choice.prefers(o, null, area, undefined, this.readbackFloor(area))
           ? this.companion
           : null;
       if (companion) {
@@ -2669,7 +2669,7 @@ export class RenderView implements Drawer {
       if (
         choice &&
         this.companion &&
-        choice.prefers(o, store, area, this.paints, this.readbackFloor())
+        choice.prefers(o, store, area, this.paints, this.readbackFloor(area))
       ) {
         const output = choice.output(store, x, y);
         // A tinted draw is tinted as it is composited: the rasterizer cannot composite it itself.
@@ -2767,9 +2767,9 @@ export class RenderView implements Drawer {
     return true;
   }
 
-  /** The least a readback waited lately on the backend, in ms (Backend.readbackFloor). */
-  private readbackFloor(): number {
-    return this.backend.readbackFloor?.() ?? 0;
+  /** The least a readback of a draw of at most `area` samples waited lately, in ms (Backend.readbackFloor). */
+  private readbackFloor(area: number): number {
+    return this.backend.readbackFloor?.(area) ?? 0;
   }
 
   /** Whether draws into stores are followed (Drawer's `displayDraws`): under `bitmapResolution: "display"`. */

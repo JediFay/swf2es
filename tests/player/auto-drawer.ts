@@ -159,6 +159,17 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       }
       assert(!choice.prefers(cheap, null, 20, undefined, 1), "skipped a trial a fast read allows");
       assert(choice.skippedTrials === skipped + 1, "counted a trial that ran");
+      // Once a probe ran, its own read is among the waits: a cold first probe that lost does not
+      // end the trial, whose second probe runs as before.
+      const cold = object();
+      for (let i = 0; i < 3; i++) {
+        assert(choice.prefers(cold, null, 20, undefined, 0), "early cold trial");
+        choice.snapshotTime(cold, 20, true, 10);
+      }
+      assert(!choice.prefers(cold, null, 20, undefined, 0), "missing cold first probe");
+      choice.snapshotTime(cold, 20, false, 30);
+      assert(!choice.prefers(cold, null, 20, undefined, 30), "cold first probe ended the trial");
+      assert(choice.skippedTrials === skipped + 1, "counted a probed trial as skipped");
     } finally {
       direct.destroy();
     }

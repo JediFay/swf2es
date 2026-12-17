@@ -782,7 +782,10 @@ export class WebGLBackend implements Backend {
         samples,
       );
       this.state.bindFramebuffer(layer.framebuffer);
-      this.waits.time(() => gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes));
+      const area = width * height * samples * samples;
+      this.waits.time(area, () =>
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes),
+      );
       this.pool.giveLayer(layer);
     } catch (e) {
       this.gaveUp(e);
@@ -955,13 +958,18 @@ export class WebGLBackend implements Backend {
     const bytes = new Uint8Array(width * height * 4);
     const gl = this.gl;
     this.state.bindFramebuffer(framebuffer);
-    this.waits.time(() => gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes));
+    this.waits.time(width * height, () =>
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes),
+    );
     return bytes;
   }
 
-  /** The least a recent readback waited here, in ms; 0 where none is recent (ReadbackWaits). */
-  readbackFloor(): number {
-    return this.waits.floor();
+  /**
+   * The least a recent readback of a draw of at most `area` samples waited here, in ms; 0 where
+   * none is recent (ReadbackWaits).
+   */
+  readbackFloor(area: number): number {
+    return this.waits.floor(area);
   }
 
   /**

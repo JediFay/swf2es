@@ -31,6 +31,8 @@ class DrawTrial {
   private probes = 0;
   private wins = 0;
   private hold = 0;
+  /** Whether a probe of the current trial has run. */
+  private probed = false;
 
   constructor(
     private readonly samples: number,
@@ -55,7 +57,9 @@ class DrawTrial {
    * a GPU whose reads wait tens of milliseconds it is a stall to find out. Whether it ended.
    */
   hopeless(readMs: number): boolean {
-    if (this.holding || this.probes === 0 || readMs < this.cpuMs * 0.8) {
+    // Once a probe has run, its own read is among the waits: a cold first one, which gpu()
+    // allows another probe for, must not end the trial.
+    if (this.holding || this.probes === 0 || this.probed || readMs < this.cpuMs * 0.8) {
       return false;
     }
 
@@ -79,6 +83,7 @@ class DrawTrial {
     this.cpuMs = this.slow ? Math.min(this.cpuMs, ms) : ms;
     if (++this.slow === 3) {
       this.probes = 2;
+      this.probed = false;
       this.wins = 0;
       this.slow = 0;
     }
@@ -89,6 +94,7 @@ class DrawTrial {
       return;
     }
 
+    this.probed = true;
     const won = ms < this.cpuMs * 0.8;
     if (won) {
       this.wins++;
