@@ -1,5 +1,4 @@
 :root:has(#playground) {
-  --sl-content-width: 90rem;
   --sl-text-h1: 2rem;
 }
 
@@ -108,7 +107,6 @@
 
 #playground .panes {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   gap: 1rem;
 }
 
@@ -117,6 +115,7 @@
   flex-direction: column;
   gap: 1rem;
   min-width: 0;
+  min-height: 0;
 }
 
 #playground section {
@@ -271,6 +270,7 @@
 
 #preview {
   aspect-ratio: 16 / 9;
+  min-height: 0;
   width: 100%;
   background: #080a10;
 }
@@ -286,7 +286,7 @@
   contain: size;
   height: 0;
   flex: 1;
-  min-height: clamp(32rem, 60vh, 46rem);
+  min-height: 0;
 }
 
 /* Monaco draws its scrollbars with elements instead of native controls. */
@@ -311,9 +311,8 @@
 }
 
 #playground .console {
-  min-height: 11rem;
   contain: size;
-  flex: 1;
+  flex: 0 0 clamp(8rem, 17vh, 20rem);
 }
 
 #playground .console .bar {
@@ -323,7 +322,7 @@
 #output {
   flex: 1;
   height: 0;
-  min-height: 8rem;
+  min-height: 0;
   padding: 0.8rem 1rem;
   overflow: auto;
   overflow-wrap: anywhere;
@@ -356,6 +355,54 @@
   pointer-events: none;
 }
 
+@media (width > 56rem) {
+  /* Put Starlight's title and the movie picker in one row. */
+  main:has(#playground) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(29rem, 1fr) auto;
+    column-gap: 1rem;
+    height: calc(100dvh - var(--sl-nav-height));
+    padding: 1rem var(--sl-content-pad-x) 0.75rem;
+  }
+
+  main:has(#playground) :is(.content-panel, .sl-container, .sl-markdown-content),
+  #playground,
+  #playground .setup {
+    display: contents;
+  }
+
+  main:has(#playground) .page-heading h1 {
+    margin: 0;
+    font-size: 1.5rem;
+  }
+
+  main:has(#playground) footer {
+    display: none;
+  }
+
+  #playground .tools {
+    grid-area: 1 / 2 / span 2;
+    align-self: center;
+  }
+
+  #playground .panes {
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, min(48%, 36rem + 10vw)) minmax(0, 1fr);
+    margin-block: 1rem 0.75rem;
+  }
+
+  #playground .help {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+
+  #playground .movie,
+  #preview {
+    flex: 1;
+  }
+}
+
 @media (max-width: 56rem) {
   #playground .panes {
     grid-template-columns: minmax(0, 1fr);
@@ -369,8 +416,8 @@
   #playground .source {
     height: clamp(24rem, 55svh, 33rem);
   }
-  #editor {
-    min-height: 0;
+  #playground .console {
+    height: 11rem;
   }
   #playground .tools {
     flex-wrap: wrap;

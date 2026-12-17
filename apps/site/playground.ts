@@ -140,7 +140,11 @@ export function playgroundMovies(out: string): Map<string, Uint8Array> {
     "Hero",
     readFileSync(new URL("./demos/Hero.as", import.meta.url), "utf8"),
   );
-  const scene = [...pixels(1, valley(), 3), w.place({ character: 2, depth: 1, matrix: { tx: 0 } })];
+  const scene = [
+    w.backgroundColor(0x080a10),
+    ...pixels(1, valley(), 3),
+    w.place({ character: 2, depth: 1, matrix: { tx: 0 } }),
+  ];
   const character = (rows: string[]) => [
     ...pixels(
       3,

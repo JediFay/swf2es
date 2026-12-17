@@ -105,7 +105,8 @@ export async function playground({ value, send, until, redirected, base }: Page)
     const preview = document.getElementById("preview");
     preview.scrollIntoView({block:"center",behavior:"instant"});
     const r = preview.getBoundingClientRect();
-    return [r.left + r.width / 2, r.top + r.height * 120 / 270];
+    const scale = Math.min(r.width / 480, r.height / 270);
+    return [r.left + r.width / 2, r.top + r.height / 2 - 15 * scale];
   })()`);
   await click(x, y);
   await until(has("Glow on"));
