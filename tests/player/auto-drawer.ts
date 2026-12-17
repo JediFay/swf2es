@@ -337,26 +337,102 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     assert(!t.pending.length, "resumed frame left pending uploads");
     hidden.destroy();
 
+    const event = (surface, name) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timed out waiting for " + name)), 5000);
+      surface.canvas.addEventListener(name, () => {
+        clearTimeout(timer);
+        // Let the browser finish delivering the event before asking for the next one.
+        setTimeout(resolve, 0);
+      }, { once: true });
+    });
+
+    // Repeated snapshots into fresh tinted bitmaps. Set the cost with
+    // the clock so this exercises the slow path on any machine.
+    const { drawDisplayObject } = await import("/player/bitmap/draw.js");
+    const icons = new RenderView({ ...auto, checked: false });
+    assert(await icons.drawerReady, "no automatic icon drawer");
+    const clip = new Container();
+    const art = new Container();
+    const ink = new Drawing();
+    ink.beginFill({ type: "solid", color: 0xffc04020 });
+    ink.drawRect(0, 0, 4, 3);
+    ink.endFill();
+    const leaf = new ShapeObject({
+      type: "shape", id: 1, layers: ink.layers,
+      shape: { bounds: { xMin: 0, xMax: 80, yMin: 0, yMax: 60 }, edgeBounds: null },
+    });
+    art.addChildAt(leaf, 0);
+    clip.addChildAt(art, 0);
+    const take = () => icons.snapshot(clip, m, 5, 4, 1);
+    let time = 0, cost = 0;
+    Object.defineProperty(performance, "now", { configurable: true, value: () => time += cost });
+    try {
+      const expected = take();
+      cost = 3;
+      take().fill(0);
+      assert(icons.drawerCounts.cpu === 2, "kept a cheap snapshot");
+      for (let i = 0; i < 6; i++) {
+        const dst = new BitmapStore(5, 4, true, 0);
+        const tint = { ...IDENTITY_COLOR, rAdd: i + 1 };
+        drawDisplayObject(icons, dst, clip, m, tint, "normal", null, 1);
+        assert(dst.readable[0] === 0xffc04020 + ((i + 1) << 16), "reused a previous tint");
+      }
+      assert(icons.drawerCounts.reused === 6 && !icons.drawerCounts.gpu, "repeated an icon draw");
+      take().fill(0);
+      same({ readable: take() }, expected);
+
+      // The stage cleared the flags. Only the leaf's stamp reveals the
+      // edit. Real draws still count toward the automatic WebGL trial.
+      for (let i = 1; i <= 3; i++) {
+        leaf.matrix.tx = i;
+        leaf.invalidate(CONTENT);
+        icons.render(clip);
+        const pixels = take();
+        assert(!pixels[i - 1] && pixels[i] === expected[0], "stale icon after stage render");
+        same({ readable: take() }, pixels);
+      }
+      const counts = icons.drawerCounts;
+      assert(counts.cpu === 4 && counts.gpu === 1 && counts.reused === 11, "lost the WebGL trial");
+
+      // A refused CPU attempt can mean a source is still loading. Its
+      // fallback must not prevent the next attempt.
+      const cpu = icons.companion;
+      const attempt = cpu.trySnapshotArgb;
+      cpu.trySnapshotArgb = () => null;
+      const fallback = icons.snapshot(art, m, 5, 4, 1);
+      cpu.trySnapshotArgb = attempt;
+      same({ readable: icons.snapshot(art, m, 5, 4, 1) }, fallback);
+      assert(icons.drawerCounts.cpu === counts.cpu + 1, "kept a refused snapshot");
+
+      const before = take();
+      const hits = icons.drawerCounts.reused;
+      const lose = icons.gl.getExtension("WEBGL_lose_context");
+      const lost = event(icons, "webglcontextlost");
+      lose.loseContext();
+      await lost;
+      assert(!take().some(Boolean), "used cached pixels while lost");
+      const restored = event(icons, "webglcontextrestored");
+      lose.restoreContext();
+      await restored;
+      same({ readable: take() }, before);
+      assert(icons.drawerCounts.reused === hits, "used a snapshot past restoration");
+    } finally {
+      delete performance.now;
+      icons.destroy();
+    }
+
     const view = new RenderView(options);
     view.render(o);
     assert(await view.drawerReady, "failed to install after an early upload");
     try {
       let lose = view.gl.getExtension("WEBGL_lose_context");
-      const event = name => new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("timed out waiting for " + name)), 5000);
-        view.canvas.addEventListener(name, () => {
-          clearTimeout(timer);
-          // Let the browser finish delivering the event before asking for the next one.
-          setTimeout(resolve, 0);
-        }, { once: true });
-      });
       const expectedSnapshot = view.snapshot(o, m, 5, 4, 1);
-      const lost = event("webglcontextlost");
+      const lost = event(view, "webglcontextlost");
       lose.loseContext();
       await lost;
       assert(!view.drawInto(store(), o, m, 2, 3, 5, 4, 2), "drew into a lost context");
       assert(!view.snapshot(o, m, 5, 4, 1).some(Boolean), "changed context loss fallback");
-      const restored = event("webglcontextrestored");
+      const restored = event(view, "webglcontextrestored");
       lose.restoreContext();
       await restored;
       same({ readable: view.snapshot(o, m, 5, 4, 1) }, expectedSnapshot);
@@ -364,7 +440,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       // Loss while taking the checked reference must not turn a clear
       // fallback into a mismatch with a successful CPU draw.
       lose = view.gl.getExtension("WEBGL_lose_context");
-      const during = event("webglcontextlost");
+      const during = event(view, "webglcontextlost");
       const snapshotGpu = view.backend.snapshot;
       view.backend.snapshot = function(...args) {
         view.backend.snapshot = snapshotGpu;
@@ -374,7 +450,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       view.snapshot(o, m, 5, 4, 1);
       view.backend.snapshot = snapshotGpu;
       await during;
-      const again = event("webglcontextrestored");
+      const again = event(view, "webglcontextrestored");
       lose.restoreContext();
       await again;
       same({ readable: view.snapshot(o, m, 5, 4, 1) }, expectedSnapshot);

@@ -188,8 +188,24 @@ from the first upload and imports the companion in a separate chunk.
 failure or through context loss follow the usual WebGL path. Hosts
 without a stage can use `cpuDrawer()` directly.
 
-One view shares its registries between the two backends. The choice
-comes after the walk and plan. A snapshot already needs its pixels on the
+One view shares its registries between the two backends. Before walking
+a snapshot, the automatic drawer can reuse the pixels of a small vector
+clip (`scene/snapshot-cache.ts`). A common case is a skill icon drawn into
+a new bitmap with a tint. The view saves the untinted source after a CPU
+draw of at least 1 ms or a successful WebGL selection. It skips CPU
+refusals and checked draws. A hit returns a copy and leaves the timing
+history alone. The caller still applies the current tint and blend.
+
+Each view keeps up to eight sources of at most 4,096 pixels each, at most
+128 KiB of pixel data. The key uses an object serial, the draw matrix,
+dimensions, sample count and quality. The view checks change stamps down
+to the leaves because a stage render can clear dirty flags between casts.
+It limits the walk to 128 objects, filters, layers, fills and strokes in
+total. Script masks, mutable images, visible text and other inputs that
+can change independently of the tree rule out reuse. Restoring the context
+or destroying the view drops the entries.
+
+On a miss the choice comes after the walk and plan. A snapshot already needs its pixels on the
 CPU, so the view tries the CPU within budget. A plain source-over draw can
 stay in the destination texture. For these the view learns by drawn
 `DisplayObject`, with a drawer-wide prior for new objects. Two weak maps
