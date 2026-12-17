@@ -34,6 +34,7 @@ import { zip } from "../zip-writer.ts";
 import { fullscreenChecks } from "./fullscreen.ts";
 import { isolationChecks } from "./isolation.ts";
 import { loadingChecks } from "./loading.ts";
+import { playground } from "./playground.ts";
 import { stage3DChecks } from "./stage3d.ts";
 
 /** A SWF's URL, sandbox and the shared object it saves its file name in, by what was there before. */
@@ -170,7 +171,7 @@ async function check(): Promise<void> {
         }
 
         const shown = await value<string>(
-          "document.getElementById('status').textContent + ' | ' + document.getElementById('log').innerText.slice(-600)",
+          "document.getElementById('status').textContent + ' | ' + (document.getElementById('log') ?? document.getElementById('output')).innerText.slice(-600)",
         );
         throw new Error(`${expression} not within ${ms} ms; the page shows: ${shown}`);
       };
@@ -464,6 +465,12 @@ async function check(): Promise<void> {
             assert.ok(
               ![...urls].some((u) => u.includes(`${BASE}modules/`)),
               "the page loaded the packages' modules",
+            );
+            assert.ok(
+              ![...urls].some((url) =>
+                /\/app\/(playground|ts\.worker|editor\.worker|preview)\./.test(url),
+              ),
+              "Play loaded playground assets",
             );
             // A label caught before its text is parsed is empty.
             const seen = (await value<string[]>("loadingSeen")).filter((label) => label !== "");
@@ -1244,6 +1251,10 @@ async function check(): Promise<void> {
         ],
         ...stage3DChecks({ value, send, until, navigate, out, site }),
         ...fullscreenChecks({ value, send, until, navigate, out }),
+        [
+          "the scripting playground runs TypeScript for either VM and opens a dropped SWF",
+          () => playground({ value, send, until, redirected, base }),
+        ],
         [
           "the file picker filters SWFs, but on iOS takes any file, where a filter greys SWFs out",
           async () => {

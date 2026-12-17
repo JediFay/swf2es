@@ -770,6 +770,11 @@ Flash:
 
 ## Scripting a movie
 
+Try the [scripting playground](https://swf2es.dev/playground/) with a sample
+or your own SWF. Run starts a fresh movie. The editor accepts TypeScript
+and JavaScript and suggests members when you type `movie.`. Use a self-contained
+SWF. The preview disables SWF networking and Flash Workers. Only run scripts you trust.
+
 Use `scripting(element)` for ActionScript 3 or `scripting(element, "avm1")`
 for [ActionScript 1 and 2](#actionscript-1-and-2). The SWF needs no callbacks. The page can leave
 `allowscriptaccess="never"` in place. That setting controls the SWF's access
