@@ -11,6 +11,7 @@ const here = Astro.url.pathname;
 // Each link is current anywhere under its part of the site; Performance is the home page's.
 const links = [
   { label: "Player", href: `${base}play/`, part: `${base}play/` },
+  { label: "Playground", href: `${base}playground/`, part: `${base}playground/` },
   { label: "Guide", href: guide, part: `${base}docs/` },
   { label: "Compatibility", href: `${base}compatibility/`, part: `${base}compatibility/` },
   { label: "Performance", href: `${base}#performance`, part: null },
@@ -164,6 +165,16 @@ const links = [
     .site-links {
       gap: 1rem;
       margin-inline-start: 0;
+    }
+  }
+
+  @media (50rem <= width < 60rem) {
+    .search {
+      flex: 0 0 auto;
+    }
+
+    .search :global(button[data-open-modal] > :is(span, kbd)) {
+      display: none;
     }
   }
 
