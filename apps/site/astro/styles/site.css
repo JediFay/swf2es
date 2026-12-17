@@ -236,8 +236,8 @@ starlight-theme-select select {
 }
 
 @supports (appearance: base-select) {
-  starlight-theme-select select,
-  starlight-theme-select select::picker(select) {
+  :is(starlight-theme-select select, .site-select),
+  :is(starlight-theme-select select, .site-select)::picker(select) {
     appearance: base-select;
   }
 
@@ -245,7 +245,7 @@ starlight-theme-select select {
     display: none;
   }
 
-  starlight-theme-select select::picker(select) {
+  :is(starlight-theme-select select, .site-select)::picker(select) {
     margin-block-start: 4px;
     padding: 4px;
     border: 1px solid var(--swf2es-border);
@@ -255,14 +255,14 @@ starlight-theme-select select {
     box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
   }
 
-  starlight-theme-select option {
+  :is(starlight-theme-select select, .site-select) option {
     padding: 0.375rem 0.625rem;
     border-radius: 0.25rem;
     background: transparent;
     color: var(--swf2es-text);
   }
 
-  starlight-theme-select option:is(:hover, :focus-visible, :checked) {
+  :is(starlight-theme-select select, .site-select) option:is(:hover, :focus-visible, :checked) {
     background: color-mix(in srgb, var(--swf2es-bg) 90%, var(--swf2es-brand));
   }
 }
