@@ -96,16 +96,8 @@ export function bindCanvasPointer(
   const touched = (type: "move" | "down" | "up", e: PointerEvent) => {
     const touch = player.touch;
 
-    // A standalone AVM1 movie has only a mouse. Follow the first
-    // finger from a press on this canvas, even when it leaves.
-    if (!touch) {
-      if (!pointer || !e.isPrimary) {
-        return;
-      }
-
-      if (type === "down" ? pointer.captured || pressing : !touches.has(e.pointerId)) {
-        return;
-      }
+    if (!touch && type !== "down" && !touches.has(e.pointerId)) {
+      return;
     }
 
     const [x, y, width, height] = at;
@@ -236,8 +228,15 @@ export function bindCanvasPointer(
       return;
     }
 
-    pressed.set(e.pointerId, e.pointerType === "touch" || !touching());
-    if (e.pointerType === "touch") {
+    // Standalone AVM1 has one mouse. The first finger can take it
+    // only while all physical buttons are up, including Key's 2 and 4.
+    const touch = e.pointerType === "touch";
+    if (touch && !player.touch && (!pointer || !e.isPrimary || pressed.size || pointer.captured)) {
+      return;
+    }
+
+    pressed.set(e.pointerId, touch || !touching());
+    if (touch) {
       touched("down", e);
     } else {
       send("down", e);

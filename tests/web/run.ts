@@ -3223,12 +3223,12 @@ check("the primary touch drives AVM1 mouse listeners and buttons", async (evalua
     assert.deepEqual(next, ["tap:down", "tap:press", "tap:up", "tap:release"]);
 
     // A real mouse cannot steal a finger's drag or release it early.
-    const mouse = (type: string, buttons: number) =>
+    const mouse = (type: string, buttons: number, button = "left") =>
       send("Input.dispatchMouseEvent", {
         type,
-        x: left + 70,
+        x: left + (button === "left" ? 70 : 10),
         y: top + 10,
-        button: "left",
+        button,
         buttons,
         clickCount: 1,
       });
@@ -3236,7 +3236,18 @@ check("the primary touch drives AVM1 mouse listeners and buttons", async (evalua
     await mouse("mousePressed", 1);
     await touch("touchEnd");
     await mouse("mouseReleased", 0);
-    const mixed = await log();
+    assert.deepEqual(await log(), ["tap:down", "tap:press", "tap:up", "tap:release"]);
+
+    // The other way round, a middle press owns Key.isDown(4) until mouseup.
+    const middle = () =>
+      call(evaluate, 'document.getElementById("touch").player.avm1.input.keyIsDown(4)');
+    await mouse("mousePressed", 4, "middle");
+    assert.equal(await middle(), true);
+    await touch("touchStart", 10);
+    await mouse("mouseReleased", 0, "middle");
+    await touch("touchEnd");
+    assert.equal(await middle(), false);
+    assert.deepEqual(await log(), []);
 
     // Rebind another canvas to this same player. An ExternalInterface
     // callback may unbind it in the middle of the move or the press.
@@ -3277,7 +3288,6 @@ check("the primary touch drives AVM1 mouse listeners and buttons", async (evalua
       [false, ["tap:move:20,10", "tap:down", "tap:press", "tap:up", "tap:out", "tap:outside"]],
       [false, ["tap:move:25,10", "tap:over", "tap:down", "tap:press", "tap:up", "tap:release"]],
     ]);
-    assert.deepEqual(mixed, ["tap:down", "tap:press", "tap:up", "tap:release"]);
   } finally {
     await call(evaluate, "delete window.record, delete window.taps, touchDestroy()");
     await send("Emulation.setTouchEmulationEnabled", { enabled: false });
