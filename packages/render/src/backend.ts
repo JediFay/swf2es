@@ -182,6 +182,11 @@ export interface Backend {
     margin?: number,
     tint?: Tint | null,
   ): boolean;
+  /**
+   * The least a recent synchronous readback waited, in ms, for a backend whose reads wait on a
+   * GPU: the floor of what drawing there and reading back costs; 0 where none is recent.
+   */
+  readbackFloor?(): number;
   /** Texture `id`'s `width` by `height` texels read back, premultiplied RGBA; null where it cannot. */
   readTexture(id: number, width: number, height: number): Uint8Array | null;
   /** Texture `id`'s rectangle cleared to `pixel`, premultiplied ARGB; whether it was. */

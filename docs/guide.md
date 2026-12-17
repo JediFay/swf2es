@@ -476,9 +476,14 @@ Right-click the player for **Show stats**, **Hide stats** or **Move stats**.
 The meter starts hidden. Menu choices persist for the origin; code changes
 affect that player without updating storage.
 
-The meter shows played fps, displayed fps, frame time, draw calls and
-memory. Displayed fps can fall below played fps when rendering falls
-behind or exceed it with [smooth animation](#smooth-animation-experimental).
+The meter shows played fps, displayed fps, frame time, draw calls,
+readbacks and memory. Displayed fps can fall below played fps when
+rendering falls behind or exceed it with
+[smooth animation](#smooth-animation-experimental). The readbacks figure
+counts the times the player read pixels back from the GPU since the meter
+appeared, their total wait and the longest one. Each read waits for the
+GPU to finish its queued work, which takes tens of milliseconds on some
+systems. A stutter that coincides with a new readback points there.
 It does no ongoing work while hidden.
 
 `performancemeter="false"` hides the menu controls and ignores stored

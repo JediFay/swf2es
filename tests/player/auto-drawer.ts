@@ -140,6 +140,25 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         slow();
       }
       assert(!choice.prefers(key, null, 20), "refused snapshot kept the CPU hold");
+
+      // A GPU trial that must read back is not run where a readback alone has lately waited as
+      // long as the CPU's draw: it could not win. Under that, it runs as before.
+      const skipped = choice.skippedTrials;
+      const costly = object();
+      for (let i = 0; i < 3; i++) {
+        assert(choice.prefers(costly, null, 20, undefined, 30), "early costly trial");
+        choice.snapshotTime(costly, 20, true, 3);
+      }
+      assert(choice.prefers(costly, null, 20, undefined, 30), "ran a trial a readback loses");
+      assert(choice.skippedTrials === skipped + 1, "uncounted skipped trial");
+      assert(choice.prefers(costly, null, 20, undefined, 30), "skipped trial left no hold");
+      const cheap = object();
+      for (let i = 0; i < 3; i++) {
+        assert(choice.prefers(cheap, null, 20, undefined, 1), "early cheap trial");
+        choice.snapshotTime(cheap, 20, true, 3);
+      }
+      assert(!choice.prefers(cheap, null, 20, undefined, 1), "skipped a trial a fast read allows");
+      assert(choice.skippedTrials === skipped + 1, "counted a trial that ran");
     } finally {
       direct.destroy();
     }

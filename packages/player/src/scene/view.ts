@@ -523,8 +523,8 @@ export class RenderView implements Drawer {
       return null;
     }
 
-    const { cpu, gpu, readbacks, uploads, checked, fallbacks, reused } = choice;
-    return { cpu, gpu, readbacks, uploads, checked, fallbacks, reused };
+    const { cpu, gpu, readbacks, uploads, checked, fallbacks, reused, skippedTrials } = choice;
+    return { cpu, gpu, readbacks, uploads, checked, fallbacks, reused, skippedTrials };
   }
 
   /** The canvas the view draws on, which a host shows; a view given another backend has none. */
@@ -2409,7 +2409,10 @@ export class RenderView implements Drawer {
     const pixels = this.drawAlone(o, m, width, height, samples, (n) => {
       const area = width * height * n * n;
       const start = timed ? performance.now() : 0;
-      const companion = !choice || choice.prefers(o, null, area) ? this.companion : null;
+      const companion =
+        !choice || choice.prefers(o, null, area, undefined, this.readbackFloor())
+          ? this.companion
+          : null;
       if (companion) {
         const cpu = this.snapshotOnCpu(companion, o, width, height, n);
         if (cpu) {
@@ -2663,7 +2666,11 @@ export class RenderView implements Drawer {
     const start = timed ? performance.now() : 0;
     const drawn = this.drawAlone(o, m, width, height, samples, (n) => {
       area = width * height * n * n;
-      if (choice && this.companion && choice.prefers(o, store, area, this.paints)) {
+      if (
+        choice &&
+        this.companion &&
+        choice.prefers(o, store, area, this.paints, this.readbackFloor())
+      ) {
         const output = choice.output(store, x, y);
         // A tinted draw is tinted as it is composited: the rasterizer cannot composite it itself.
         const pixels = this.snapshotOnCpu(
@@ -2758,6 +2765,11 @@ export class RenderView implements Drawer {
     choice.reused++;
     output.complete(saved, width, height, ct);
     return true;
+  }
+
+  /** The least a readback waited lately on the backend, in ms (Backend.readbackFloor). */
+  private readbackFloor(): number {
+    return this.backend.readbackFloor?.() ?? 0;
   }
 
   /** Whether draws into stores are followed (Drawer's `displayDraws`): under `bitmapResolution: "display"`. */

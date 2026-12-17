@@ -227,6 +227,14 @@ counts as shown once the GPU takes the draw.
 - **U (upload):** `Paints.storeTexture` uploads the version a CPU draw
   wrote, without an intervening CPU read. A store used by another CPU
   draw counts as read. Reading texels to upload them does not.
+- **Readback floor:** the WebGL backend times each `readPixels` and keeps
+  the least of the last eight waits within 30 seconds
+  (`webgl/readbacks.ts`). A GPU trial due for a snapshot, or for a store
+  the CPU took for its reads, does not run where that floor is at least
+  80% of the CPU's draw time. It would lose, and on a system where every
+  read waits tens of milliseconds the trial itself is the stall. The
+  object holds the CPU as after a lost trial (`skippedTrials` counts
+  these).
 - After **3 R** in a row the key can use the CPU within its budget.
   **4 U** in a row send it back to WebGL. A fallback or an over-budget
   draw starts a new GPU streak. A key can take a destination newer on
