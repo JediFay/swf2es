@@ -2806,6 +2806,12 @@ export class RenderView implements Drawer {
       return false;
     }
 
+    // A plain draw into a store whose texture is current goes to the GPU's
+    // choice: composited here, the whole store would be uploaded again.
+    if (!ct && !this.paints.needsPixelUpload(store)) {
+      return false;
+    }
+
     const saved = choice.cache.get(o, m, width, height, samples, this.stageQuality);
     if (!saved) {
       return false;

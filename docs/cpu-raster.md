@@ -209,7 +209,9 @@ would keep it, and saved; the next is composited from it, as a game
 stamping one tile into its bitmaps thousands of times a frame needs. A
 draw that fits the store whole at a whole place is composited with the
 rasterizer's source-over arithmetic directly, as `drawBitmap`'s placing and
-sampling would cost about as much as drawing the tile again.
+sampling would cost about as much as drawing the tile again. A plain draw
+into a store whose texture is current is left to the drawer's choice, as
+composited on the CPU the whole store would be uploaded again.
 
 Each view keeps up to eight sources of at most 4,096 pixels each, at most
 128 KiB of pixel data. The key uses an object serial, the draw matrix,

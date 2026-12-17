@@ -133,6 +133,21 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
           assert(!wrong, "case " + i + "." + k + ": " + wrong + " " + JSON.stringify({ m, samples, opaque }));
         }
       }
+      // A store whose texture is current is left to the drawer's choice: composited from kept
+      // pixels on the CPU, it would be uploaded again whole.
+      {
+        const o = shape();
+        const m = { a: 1, b: 0, c: 0, d: 1, tx: 2, ty: 3 };
+        const shown = new BitmapStore(32, 32, true, 0);
+        for (let k = 0; k < 3; k++) {
+          drawDisplayObject(keeping, shown, o, m, null, "normal", null, 2);
+        }
+        const before = keeping.drawerCounts.reused;
+        assert(before > 0, "the shown store's draws were not reused before its upload");
+        keeping.paints.storeTexture(shown);
+        drawDisplayObject(keeping, shown, o, m, null, "normal", null, 2);
+        assert(keeping.drawerCounts.reused === before, "reused into a store whose texture is current");
+      }
       const reused = keeping.drawerCounts.reused;
       assert(reused > ${cases}, "few repeated draws reused: " + reused);
       assert(plain.drawerCounts.reused === 0, "the plain view reused");
