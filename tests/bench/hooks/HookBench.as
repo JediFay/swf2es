@@ -153,6 +153,19 @@ package bench
 			return f.length;
 		}
 
+		// The hooked method's closure, read once and called.
+		public static function closureCall(t:Target, count:int):int
+		{
+			var f:Function = t.hooked;
+			var r:int = 0;
+			for (var i:int = 0; i < count; i++)
+			{
+				r = f(i & 7);
+			}
+
+			return r;
+		}
+
 		// A closure made for each of many objects.
 		public static function closureMade(t:Target, count:int):int
 		{

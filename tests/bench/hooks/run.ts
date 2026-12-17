@@ -5,7 +5,8 @@
 // the runtime's hook alone (Runtime.hookMethod); then the same once the
 // hook is removed. Each loop is called typed, which binds the call, and
 // untyped, which goes through the inline cache; a method of another
-// class, untyped; and a method's closure, read again and made anew.
+// class, untyped; and a method's closure, read again and made anew, and
+// the hooked method's, read and called.
 //
 //   node tests/bench/hooks/run.ts [--runs N, 7] [--before DIR]
 //
@@ -86,6 +87,7 @@ if (values.child) {
 
     times[`${phase} elsewhereUntyped`] = time("elsewhereUntyped", CALLS, elsewhere);
     times[`${phase} closureRead`] = time("closureRead", CALLS);
+    times[`${phase} closureCall`] = time("closureCall", hookedCalls);
     times[`${phase} closureMade`] = time("closureMade", CLOSURES);
   };
 
