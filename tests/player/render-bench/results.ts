@@ -15,4 +15,6 @@ export interface Result {
   pixels: number[];
   allocations: number;
   checks: number;
+  /** First batch in ms and total draws, including that batch. */
+  snapshots?: { first: number; cpu: number; gpu: number; reused: number };
 }

@@ -1,4 +1,6 @@
 import { GlState } from "../../../packages/context3d/dist/device/index.js";
+import { BitmapStore } from "../../../packages/player/dist/bitmap/bitmap.js";
+import { drawDisplayObject } from "../../../packages/player/dist/bitmap/draw.js";
 import { Container } from "../../../packages/player/dist/display/container.js";
 import { CONTENT, TRANSFORM } from "../../../packages/player/dist/display/displayobject.js";
 import { Drawing } from "../../../packages/player/dist/display/drawing.js";
@@ -115,6 +117,149 @@ export function scene(name: string, options: Options): Result {
     }
 
     check(gl);
+    return out;
+  } finally {
+    view.destroy();
+  }
+}
+
+// Integer-aligned vector fills keep the pixels identical on both backends
+// even when the automatic drawer switches during a run.
+function icon(index: number, background = 0): Container {
+  const clip = new Container();
+  const art = new Container();
+  clip.addChildAt(art, 0);
+  for (let i = 0; i < (background || 16); i++) {
+    const drawing = new Drawing();
+    const alpha = background ? 0x88000000 : 0xff000000;
+    const color = alpha + ((0x87a9f3 + index * 0x735311 + i * 0x357619) & 0xffffff);
+    drawing.beginFill({
+      type: "gradient",
+      radial: true,
+      focal: 0,
+      spread: 0,
+      linearRgb: false,
+      matrix: { a: 0.035, b: 0, c: 0, d: 0.035, tx: 23, ty: 23 },
+      stops: [
+        { ratio: 0, color: alpha + 0xffffff },
+        { ratio: 255, color },
+      ],
+    });
+    const inset = background ? 0 : i;
+    drawing.drawRect(inset, inset, 46 - 2 * inset, 46 - 2 * inset);
+    drawing.endFill();
+    const shape = new ShapeObject({
+      type: "shape",
+      id: i + 1,
+      shape: {
+        bounds: {
+          xMin: inset * 20,
+          yMin: inset * 20,
+          xMax: (46 - inset) * 20,
+          yMax: (46 - inset) * 20,
+        },
+        edgeBounds: null,
+      },
+      layers: drawing.layers,
+    });
+    art.addChildAt(shape, i);
+  }
+
+  return clip;
+}
+
+/** Repeated cooldowns during movement. Each cast tints the same four
+ * objects into fresh bitmaps. Zero, one or all change between casts. */
+export async function snapshots(name: string, options: Options): Promise<Result> {
+  const queued = name === "queued";
+  const view = new RenderView({
+    width: queued ? 960 : 256,
+    height: queued ? 540 : 64,
+    drawer: "auto",
+    checked: false,
+  });
+  const gl = view.gl;
+  const out = result(gl, name, options.samples);
+  const m = { a: 1, b: 0, c: 0, d: 1, tx: 1, ty: 1 };
+  const tint = {
+    rMul: 0.5,
+    gMul: 0.5,
+    bMul: 0.5,
+    aMul: 1,
+    rAdd: -50,
+    gAdd: -50,
+    bAdd: -50,
+    aAdd: 0,
+  };
+  const stage = new Container();
+  const icons = Array.from({ length: 4 }, (_, i) => icon(i));
+  for (const [i, clip] of icons.entries()) {
+    clip.matrix.tx = i * 52;
+    stage.addChildAt(clip, i);
+  }
+
+  const moving = icon(4, queued ? options.branches : 0);
+  if (queued) {
+    moving.matrix.a = 22;
+    moving.matrix.d = 12;
+  }
+  stage.addChildAt(moving, 0);
+  const pixel = new Uint8Array(4);
+  let first = 0;
+  try {
+    if (!(await view.drawerReady)) {
+      throw new Error("automatic drawer unavailable");
+    }
+
+    for (let f = 0; f < options.frames; f++) {
+      moving.matrix.tx = (queued ? -10 : 204) + (f % 6);
+      moving.invalidate(TRANSFORM);
+      if (f > 0) {
+        for (const [i, clip] of icons.entries()) {
+          if (name === "changing" || (name === "rotating" && i === f % 4)) {
+            const art = clip.children[0];
+            art.matrix.tx = 1 - art.matrix.tx;
+            art.invalidate(TRANSFORM);
+          }
+        }
+      }
+
+      // The stage clears the dirty flags before the script draws. A
+      // readback here also waits for any outstanding work on that frame.
+      view.render(stage);
+      const start = performance.now();
+      const bitmaps = icons.map((clip) => {
+        const store = new BitmapStore(50, 50, true, 0);
+        drawDisplayObject(view, store, clip, m, tint, "normal", null, options.samples);
+        return store;
+      });
+      const elapsed = performance.now() - start;
+      // Wait outside the batch as well, so moving a wait out of the
+      // script is visible separately from a reduction in GPU work.
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      if (f === 0) {
+        first = elapsed;
+      } else {
+        out.cpu.push(elapsed);
+        out.completed.push(performance.now() - start);
+      }
+
+      let digest = 2166136261;
+      for (const store of bitmaps) {
+        for (const pixel of store.readable) {
+          digest = Math.imul(digest ^ pixel, 16777619);
+        }
+      }
+      out.pixels.push(digest >>> 0);
+      view.frame?.();
+    }
+
+    check(gl);
+    const counts = view.drawerCounts;
+    if (!counts || counts.cpu + counts.gpu + (counts.reused ?? 0) !== options.frames * 4) {
+      throw new Error("missing snapshot draws");
+    }
+    out.snapshots = { first, cpu: counts.cpu, gpu: counts.gpu, reused: counts.reused ?? 0 };
     return out;
   } finally {
     view.destroy();

@@ -828,6 +828,37 @@ With 12 reads followed by 20 displays at width 96, repeated over
 170 draws, the old rule uploaded all 100 displays from
 the CPU. The new one uploaded 25 on SwiftShader and none on the Radeon.
 
+## Repeated tinted snapshots
+
+Run the same four vector icons through `BitmapData.draw`'s display-object
+path in two built checkouts. Each batch tints them into fresh 50 × 50
+bitmaps after a moving stage frame. The first batch is timed separately.
+Subsequent batches change zero, one or all four icons. With `--gpu`, a
+fourth case queues `--branches` full-screen gradient layers before drawing
+the unchanged icons. The default is 64 layers.
+
+    node tests/player/render-bench.ts <before> <after> --snapshots --gpu --branches 112 --runs 4 --frames 36
+
+The runner alternates checkout order and checks every batch's pixel digest.
+CPU time includes synchronous reads during the batch. Completed time
+includes a final one-pixel read so the GPU has to finish the stage too.
+The output includes the CPU, GPU and reuse counts across all batches.
+
+Median repeat batch times in ms for the command above on Chrome 159,
+Ryzen 9 9950X3D integrated graphics, RADV. Each column gives the median
+of four run medians against `4373fedc5`.
+
+| Icons | CPU before | CPU with reuse | Completed before | Completed with reuse |
+|---|---:|---:|---:|---:|
+| Unchanged | 1.49 | 0.12 | 1.55 | 0.32 |
+| One changes in rotation | 1.46 | 0.66 | 1.53 | 0.78 |
+| All change | 1.52 | 1.49 | 1.58 | 1.55 |
+| Unchanged, GPU work queued | 28.72 | 0.18 | 28.92 | 23.55 |
+
+With the GPU busy, most of the time saved in the script was a wait for
+work already queued. Both unchanged cases reused 140 of 144 draws per
+run. The first four draws still rendered each icon once.
+
 ## Reference numbers
 
 Measured on one laptop (Intel Core i9-13900H; Intel Iris Xe and an
