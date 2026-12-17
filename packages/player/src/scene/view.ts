@@ -410,6 +410,19 @@ export class RenderView implements Drawer {
    * object's span stands for it only where its walk counted none (plain).
    */
   private unkept = 0;
+  /** The last draw into a store, which a plain draw repeating it keeps (drawStore). */
+  private readonly lastDraw = {
+    serial: -1,
+    a: 0,
+    b: 0,
+    c: 0,
+    d: 0,
+    tx: 0,
+    ty: 0,
+    width: 0,
+    height: 0,
+    samples: 0,
+  };
   /**
    * Where the spans of the children of the object walked at each depth lie
    * (Spans.under), the root's first, read by each child.
@@ -2648,8 +2661,9 @@ export class RenderView implements Drawer {
 
     const choice = this.paints.choice;
     const timed = choice !== null && !this.checked;
-    // A tinted draw's pixels on the CPU are kept as a snapshot's are, untinted (snapshot).
-    if (ct && timed && this.reuseTinted(store, o, m, x, y, width, height, samples, ct)) {
+    const repeat = this.repeatsLastDraw(o, m, width, height, samples);
+    // A draw's pixels on the CPU are kept as a snapshot's are, untinted (snapshot).
+    if (timed && this.reuseKept(store, o, m, x, y, width, height, samples, ct)) {
       return true;
     }
 
@@ -2665,6 +2679,19 @@ export class RenderView implements Drawer {
       area = width * height * n * n;
       if (choice && this.companion && choice.prefers(o, store, area, this.paints)) {
         const output = choice.output(store, x, y);
+        const fits = output.fits(width, height);
+        // A plain draw is drawn into the store where it lands, which leaves nothing to keep.
+        // One that repeats the draw before it is drawn alone, so that the next is composited
+        // from it: a game may stamp one object into its bitmaps thousands of times a frame.
+        // Kept only where the next could be reused (reuseKept) and the cache would keep it,
+        // so that a bitmap, a moving object or a fresh store pays nothing for it.
+        const keepPlain =
+          !ct &&
+          timed &&
+          repeat &&
+          fits &&
+          this.paints.needsPixelUpload(store) &&
+          choice.cache.keeps(o, m, width * height, pickWork.changes);
         // A tinted draw is tinted as it is composited: the rasterizer cannot composite it itself.
         const pixels = this.snapshotOnCpu(
           this.companion,
@@ -2672,11 +2699,11 @@ export class RenderView implements Drawer {
           width,
           height,
           n,
-          !ct && output.fits(width, height) ? output : undefined,
+          !ct && !keepPlain && fits ? output : undefined,
         );
         if (pixels) {
           output.complete(pixels, width, height, ct);
-          if (ct && timed && performance.now() - start >= 1) {
+          if (keepPlain || (ct && timed && performance.now() - start >= 1)) {
             keep = pixels;
           }
 
@@ -2724,11 +2751,47 @@ export class RenderView implements Drawer {
   }
 
   /**
-   * A tinted draw's pixels kept from before (SnapshotCache), tinted into
-   * `store` on the CPU, where its pixels are; whether they were. Nothing is
-   * drawn or read back, as with a snapshot taken again.
+   * Whether this draw repeats the one before it: the same object, matrix,
+   * size and samples. Noted as the one before the next.
    */
-  private reuseTinted(
+  private repeatsLastDraw(
+    o: DisplayObject,
+    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
+    width: number,
+    height: number,
+    samples: number,
+  ): boolean {
+    const last = this.lastDraw;
+    const same =
+      last.serial === o.serial &&
+      last.a === m.a &&
+      last.b === m.b &&
+      last.c === m.c &&
+      last.d === m.d &&
+      last.tx === m.tx &&
+      last.ty === m.ty &&
+      last.width === width &&
+      last.height === height &&
+      last.samples === samples;
+    last.serial = o.serial;
+    last.a = m.a;
+    last.b = m.b;
+    last.c = m.c;
+    last.d = m.d;
+    last.tx = m.tx;
+    last.ty = m.ty;
+    last.width = width;
+    last.height = height;
+    last.samples = samples;
+    return same;
+  }
+
+  /**
+   * A draw's pixels kept from before (SnapshotCache), tinted by `ct` where
+   * given, composited into `store` on the CPU, where its pixels are; whether
+   * they were. Nothing is drawn or read back, as with a snapshot taken again.
+   */
+  private reuseKept(
     store: BitmapStore,
     o: DisplayObject,
     m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
@@ -2737,7 +2800,7 @@ export class RenderView implements Drawer {
     width: number,
     height: number,
     samples: number,
-    ct: ColorTransformValues,
+    ct: ColorTransformValues | null,
   ): boolean {
     const choice = this.paints.choice;
     if (!choice || this.backend.lost || this.backend.stale) {
@@ -2746,6 +2809,12 @@ export class RenderView implements Drawer {
 
     const output = choice.output(store, x, y);
     if (!output.fits(width, height)) {
+      return false;
+    }
+
+    // A plain draw into a store whose texture is current goes to the GPU's
+    // choice: composited here, the whole store would be uploaded again.
+    if (!ct && !this.paints.needsPixelUpload(store)) {
       return false;
     }
 
