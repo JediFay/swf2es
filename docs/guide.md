@@ -998,8 +998,8 @@ Until the first hook, the player runs as it does without the scripting
 API: nothing checks whether a method is hooked. While a hook is on, its
 method's calls pay for the hook. Installing or removing one empties the
 player's lookup caches, as loading a SWF's classes does, and in V8 a
-hook's calls can leave untyped calls in general, and the hooked method's
-own call sites, a little slower (a few percent, a few nanoseconds a call)
+hook's calls can leave untyped calls and method closure reads in general,
+and the hooked method's own call sites, a little slower (a few percent, a few nanoseconds a call)
 until the page is reloaded.
 
 ### Pass a function to ActionScript
