@@ -34,16 +34,25 @@ import "../styles/playground.css";
     <div class="panes">
       <section class="source" aria-label="TypeScript editor">
         <div class="bar">
-          <span class="ts" aria-hidden="true">TS</span>
-          <span>script.ts</span>
-          <a id="download-types" download hidden title="Download TypeScript declarations for this SWF">↓ .d.ts</a>
+          <div class="tabs" role="tablist" aria-label="Editor files">
+            <button type="button" role="tab" id="script-tab" aria-selected="true" aria-controls="editor">
+              <span class="ts" aria-hidden="true">TS</span>script.ts
+            </button>
+            <button type="button" role="tab" id="types-tab" aria-selected="false" aria-controls="editor" tabindex="-1" hidden>
+              <span id="types-name"></span>.d.ts
+            </button>
+          </div>
+          <span class="readonly">Read only</span>
+          <a id="download-types" download hidden title="Download TypeScript declarations for this SWF" aria-label="Download TypeScript declarations">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+          </a>
           <button type="button" class="quiet" id="reset-script" title="Restore the starter script and run it" disabled>Reset</button>
           <button type="button" id="run-script" aria-keyshortcuts="Control+Enter Meta+Enter" disabled>
             <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M3 1 13 7 3 13Z"/></svg>
             Run <kbd>Ctrl ↵</kbd>
           </button>
         </div>
-        <div id="editor"></div>
+        <div id="editor" role="tabpanel" aria-labelledby="script-tab"></div>
       </section>
       <div class="right">
         <section class="movie" aria-label="Movie">

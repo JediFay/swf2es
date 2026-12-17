@@ -777,9 +777,23 @@ SWF. The preview disables SWF networking and Flash Workers. Only run scripts you
 
 For ActionScript 3, the editor reads the public classes in the SWF. In the
 Hero sample, type `movie.create("demo.Hero", 0, 0).` to see `move` and the
-methods inherited from MovieClip. Use **↓ .d.ts** to save the declarations.
-In a project with `@swf2es/web` installed, import the `Movie` type from that
-file. Classes loaded later and fields added at runtime are not in the file.
+methods inherited from MovieClip. Open the **hero.d.ts** tab to browse the
+declarations or use the download button to save them. Switching tabs keeps
+your script and the movie running. Classes loaded later and fields added at
+runtime are outside this snapshot.
+
+To use the downloaded types with `@swf2es/web` in your own project, put
+`hero.d.ts` beside your script and import its `Movie` type.
+
+```ts
+import { scripting } from "@swf2es/web";
+import type { Movie } from "./hero.js";
+
+const movie = scripting(element) as Movie;
+const hero = movie.create("demo.Hero", 240, 120);
+movie.root.addChild(hero);
+hero.move(30, 0);
+```
 
 Use `scripting(element)` for ActionScript 3 or `scripting(element, "avm1")`
 for [ActionScript 1 and 2](#actionscript-1-and-2). The SWF needs no callbacks. The page can leave

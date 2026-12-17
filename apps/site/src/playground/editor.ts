@@ -45,7 +45,12 @@ export function scriptEditor(container: HTMLElement, base: string, run: () => vo
     strict: true,
     skipLibCheck: true,
   });
+  // Both files belong to one TypeScript project, even before the first
+  // time someone opens the declaration tab.
+  ts.typescriptDefaults.setEagerModelSync(true);
+  ts.typescriptDefaults.setDiagnosticsOptions({ onlyVisible: true });
   const model = editor.createModel("", "typescript", uri);
+  const types = editor.createModel("", "typescript", Uri.parse("file:///classes.d.ts"));
   theme();
   new MutationObserver(theme).observe(document.documentElement, {
     attributes: true,
@@ -70,11 +75,75 @@ export function scriptEditor(container: HTMLElement, base: string, run: () => vo
     fixedOverflowWidgets: true,
     scrollbar: { verticalScrollbarSize: 9, horizontalScrollbarSize: 9 },
   });
-  view.addCommand(KeyMod.CtrlCmd | KeyCode.Enter, run);
+  view.addCommand(KeyMod.CtrlCmd | KeyCode.Enter, () => {
+    if (view.getModel() === model) {
+      run();
+    }
+  });
+
+  const scriptTab = document.getElementById("script-tab") as HTMLButtonElement;
+  const typesTab = document.getElementById("types-tab") as HTMLButtonElement;
+  const positions = new Map<editor.ITextModel, editor.ICodeEditorViewState | null>();
+  function show(tab: HTMLButtonElement): void {
+    const readOnly = tab === typesTab;
+    const next = readOnly ? types : model;
+    const current = view.getModel();
+    if (!current || current === next || tab.hidden) {
+      return;
+    }
+
+    positions.set(current, view.saveViewState());
+    for (const button of [scriptTab, typesTab]) {
+      button.tabIndex = button === tab ? 0 : -1;
+      button.setAttribute("aria-selected", String(button === tab));
+    }
+
+    container.setAttribute("aria-labelledby", tab.id);
+    view.updateOptions({
+      readOnly,
+      domReadOnly: readOnly,
+      ariaLabel: readOnly ? "TypeScript declarations" : "TypeScript for this movie",
+    });
+    view.setModel(next);
+    view.restoreViewState(positions.get(next) ?? null);
+  }
+
+  for (const tab of [scriptTab, typesTab]) {
+    tab.addEventListener("click", () => show(tab));
+    tab.addEventListener("keydown", (event) => {
+      if (typesTab.hidden) {
+        return;
+      }
+
+      let next: HTMLButtonElement;
+      switch (event.key) {
+        case "ArrowLeft":
+        case "ArrowRight":
+          next = tab === scriptTab ? typesTab : scriptTab;
+          break;
+        case "Home":
+          next = scriptTab;
+          break;
+        case "End":
+          next = typesTab;
+          break;
+        default:
+          return;
+      }
+
+      event.preventDefault();
+      show(next);
+      next.focus();
+    });
+  }
 
   return {
     model,
     types(avm1: boolean, declarations?: string) {
+      show(scriptTab);
+      positions.clear();
+      typesTab.hidden = !declarations;
+      types.setValue(declarations ?? "");
       let movie = 'import("./scripting").ScriptedMovie';
       if (avm1) {
         movie = 'import("./avm1-scripting").Avm1Movie';
@@ -84,7 +153,6 @@ export function scriptEditor(container: HTMLElement, base: string, run: () => vo
 
       ts.typescriptDefaults.setExtraLibs([
         ...SCRIPTING_TYPES,
-        { filePath: "file:///classes.d.ts", content: declarations ?? "" },
         {
           filePath: "file:///movie.d.ts",
           content: `

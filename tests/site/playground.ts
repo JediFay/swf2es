@@ -92,6 +92,22 @@ export async function playground({ value, send, until, redirected, base }: Page)
   assert.doesNotMatch(declarations, /createEmptyFunction|mapTouchToMouse|flash.text::StageText/);
   assert.match(declarations, /disposeXML\(/, "a member shared by Flash Player and AIR");
   const link = await value<string>(`${download}.href`);
+  const types = "document.getElementById('types-tab')";
+  const script = "document.getElementById('script-tab')";
+  const code =
+    "document.querySelector('#editor .view-lines').textContent.replaceAll('\\u00a0', ' ')";
+  assert.equal(await value(`${types}.textContent.trim()`), "hero.d.ts");
+  await edit('console.log("kept");');
+  await value(`${script}.focus()`);
+  await key("ArrowRight", "ArrowRight", 39);
+  await until(`${code}.includes("As3_demo_Hero")`);
+  assert.equal(await value(`${types}.getAttribute('aria-selected')`), "true");
+  assert.equal(await value("document.getElementById('run-script').offsetWidth"), 0);
+  await edit("this must not modify the declarations");
+  assert.ok(await value(`${code}.includes("As3_demo_Hero")`));
+  assert.ok(await value(has("Click the hero")));
+  await value(`${script}.click()`);
+  await until(`${code}.includes('console.log("kept")')`);
   await suggest("movie.", "getDefinitionNames");
   await suggest('movie.create("demo.Hero", 0, 0).mov', "move");
   await suggest('movie.create("demo::Hero", 0, 0).gotoAndSt', "gotoAndStop");
@@ -108,6 +124,7 @@ export async function playground({ value, send, until, redirected, base }: Page)
   assert.equal(await value("typeof movie"), "undefined");
   assert.equal(await value(`${download}.href`), link, "Run regenerated the same file");
 
+  await value(`${types}.click()`);
   await value(`(() => {
     const select = document.getElementById('sample');
     select.value = 'saucer';
@@ -115,6 +132,7 @@ export async function playground({ value, send, until, redirected, base }: Page)
   })()`);
   await until(has("Flying clip: ship"));
   assert.equal(await value("document.getElementById('vm').textContent"), "AVM1");
+  assert.ok(await value(`${types}.hidden && ${script}.getAttribute("aria-selected") === "true"`));
   assert.ok(await value(`${download}.hidden && !${download}.hasAttribute("href")`));
   await suggest("movie.root.", "_alpha");
   await edit("console.log('old script');");
@@ -131,6 +149,7 @@ export async function playground({ value, send, until, redirected, base }: Page)
   assert.equal(await value(has("Root: Scene")), false);
   await until(`!${download}.hidden`);
   assert.equal(await value(`${download}.download`), "mine.d.ts");
+  assert.equal(await value(`${types}.textContent.trim()`), "mine.d.ts");
   const local = await value<string>(contents);
   assert.match(local, /readonly root: Root<"Scene">/);
   assert.doesNotMatch(local, /demo::Hero|"Actor":|secret:| then\(| toJSON\(/);

@@ -82,6 +82,8 @@
 }
 
 #playground #run-script {
+  flex-shrink: 0;
+  white-space: nowrap;
   background: var(--swf2es-button);
   border-color: transparent;
   color: white;
@@ -145,18 +147,100 @@
   width: 1.125rem;
 }
 
-#download-types {
-  font: 0.8125rem var(--__sl-font-mono);
+#playground .source .bar {
+  padding-left: 0;
+  gap: 0.4rem;
+}
+
+#playground .tabs {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  margin-right: auto;
+}
+
+#playground .tabs [role="tab"] {
+  min-width: 0;
+  padding-inline: 0.9rem;
+  color: var(--swf2es-muted);
+  border: none;
+  border-right: 1px solid var(--swf2es-border);
+  border-radius: 0;
+  font-size: 0.8125rem;
   white-space: nowrap;
 }
 
-@media (max-width: 27rem) {
+#playground .tabs #script-tab {
+  flex-shrink: 0;
+}
+
+#playground .tabs #types-tab {
+  gap: 0;
+}
+
+#types-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#playground .tabs [aria-selected="true"] {
+  background: var(--swf2es-code);
+  box-shadow: inset 0 2px var(--swf2es-link);
+  color: var(--swf2es-text);
+}
+
+#playground .tabs [role="tab"]:focus-visible {
+  outline-offset: -3px;
+}
+
+#playground #download-types {
+  padding: 0.5rem;
+  color: var(--swf2es-muted);
+  display: flex;
+  border-radius: 0.35rem;
+}
+
+#playground #download-types:hover {
+  color: var(--swf2es-link);
+  background: var(--swf2es-tint);
+}
+
+#playground #reset-script {
+  margin-left: 0;
+}
+
+#playground .readonly {
+  font-size: 0.75rem;
+  color: var(--swf2es-muted);
+  white-space: nowrap;
+}
+
+#playground #download-types[hidden],
+#playground #types-tab[hidden],
+#playground .bar:has(#types-tab[aria-selected="true"]) :is(#reset-script, #run-script),
+#playground .bar:has(#script-tab[aria-selected="true"]) .readonly {
+  display: none;
+}
+
+@media (max-width: 33rem), (56rem < width < 68rem) {
   #playground :is(.ts, kbd) {
     display: none;
   }
-  #playground .bar {
-    gap: 0.35rem;
-    padding-inline: 0.55rem;
+  #playground .source .bar {
+    gap: 0.2rem;
+    padding-right: 0.4rem;
+  }
+  #playground .tabs [role="tab"],
+  #playground #run-script,
+  #playground #reset-script,
+  #playground #download-types {
+    padding-inline: 0.5rem;
+  }
+}
+
+@media (max-width: 23rem) {
+  #playground .source .bar:has(#script-tab[aria-selected="true"]) #download-types {
+    display: none;
   }
 }
 

@@ -221,7 +221,10 @@ async function openMovie(local?: File): Promise<void> {
   status.textContent = "Loading…";
   const as2 = selection.value === "saucer";
   const name = as2 ? "saucer.swf" : "hero.swf";
-  download.download = `${(local?.name ?? name).replace(/\.swf$/i, "")}.d.ts`;
+  const stem = (local?.name ?? name).replace(/\.swf$/i, "");
+  download.download = `${stem}.d.ts`;
+  byId("types-name").textContent = stem;
+  byId("types-tab").title = download.download;
   byId("filename").textContent = local?.name ?? name;
   const sample = as2 ? saucer : hero;
   original = local ? "" : sample;

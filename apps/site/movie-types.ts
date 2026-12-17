@@ -5,7 +5,6 @@ import { as3Declarations } from "../../packages/cli/src/as3-types.ts";
 // Only the signature reader. The SWF reader also brings in the native decoders.
 import {
   type Class as AbcClass,
-  type Surface as AbcSurface,
   type Trait as AbcTrait,
   readSurface,
 } from "../../packages/format/src/abc-surface.ts";
@@ -37,12 +36,12 @@ function inFlash({ name }: AbcTrait): boolean {
 
 // An internal base has no public name to pass to create(), but its
 // public methods and the public class it extends are still accessible.
-function publicSurface(abcs: Uint8Array[]): AbcSurface[] {
+function publicSurface(abcs: Uint8Array[]) {
   const libraries = [builtinLibrary, playerglobalLibrary].map(readSurface);
-  const surfaces = libraries.concat(abcs.map(readSurface));
+  const movie = abcs.map(readSurface);
   const internal = new Map<string, AbcClass>();
   const derived: AbcClass[] = [];
-  for (const abc of surfaces) {
+  for (const abc of libraries.concat(movie)) {
     const library = libraries.includes(abc);
     // Promise resolution and JSON serialization never reach AS3.
     const keep = (t: AbcTrait) => !/(^|::)(then|toJSON)$/.test(t.name) && (!library || inFlash(t));
@@ -82,23 +81,35 @@ function publicSurface(abcs: Uint8Array[]): AbcSurface[] {
     }
   }
 
-  return surfaces;
+  return { libraries, movie };
 }
 
 self.onmessage = ({ data: { abcs, root } }) => {
-  const declarations = as3Declarations({
-    abcs: publicSurface(abcs),
-    libraries: [],
+  // Keep the movie's classes at the top. The Flash library's interfaces
+  // live in their own namespace so their aliases in the movie can't clash.
+  const { libraries, movie } = publicSurface(abcs);
+  const options = {
     name: "",
+    ref: "Ref",
+    value: "unknown",
+  };
+  const declarations = as3Declarations({
+    ...options,
+    abcs: movie,
+    libraries: [{ abcs: libraries, classes: "Flash.Classes" }],
+    header: ["Public AS3 members for swf2es scripting. Import Movie as a type."],
+    // The scripting bridge exposes the object's members directly.
+    imports: ['import type { ScriptedMovie } from "@swf2es/web";', "type Ref<T> = T;"],
+  });
+  const flash = as3Declarations({
+    ...options,
+    abcs: libraries,
+    libraries: [],
     header: [
-      "Public AS3 members for swf2es scripting. Import Movie as a type.",
       "Includes the avmplus builtin API, under the Mozilla Public License 2.0.",
       "https://mozilla.org/MPL/2.0/",
     ],
-    // The scripting bridge exposes the object's members directly.
-    imports: ['import type { ScriptedMovie } from "@swf2es/web";', "type Ref<T> = T;"],
-    ref: "Ref",
-    value: "unknown",
+    imports: [],
   });
 
   // ApplicationDomain accepts both forms. Keep the general overloads
@@ -112,8 +123,8 @@ type Names<T> = PublicNames<T> & {
 };
 
 type Primitives = { int: number; uint: number; Number: number; Boolean: boolean; String: string };
-type Instances = Omit<Names<Classes>, keyof Primitives> & Primitives;
-type ClassObjects = Names<Statics>;
+type Instances = Omit<Names<Classes & Flash.Classes>, keyof Primitives> & Primitives;
+type ClassObjects = Names<Statics & Flash.Statics>;
 type Root<N> = N extends keyof Instances ? Instances[N] : ScriptedMovie["root"];
 
 export type Movie = {
@@ -121,6 +132,10 @@ export type Movie = {
   create<N extends keyof Instances>(name: N, ...args: unknown[]): Instances[N];
   getClass<N extends keyof ClassObjects>(name: N): ClassObjects[N];
 } & ScriptedMovie;
+
+export namespace Flash {
+${flash.trimEnd().replace(/^(?=.)/gm, "  ")}
+}
 `,
   );
 };
