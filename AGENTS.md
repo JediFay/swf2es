@@ -382,8 +382,9 @@ node tests/bench/typed/run.ts [<dir A> <dir B>] [runs]   # new of classes and ca
 node tests/bench/hooks/run.ts [--runs N] [--before DIR]   # a method called in a loop from AS3
                               # while another of its class is hooked from the page, against none
                               # hooked, and the hooked one's own calls by a page hook and by the
-                              # runtime's alone, then removed; DIR, a built checkout, in turn with
-                              # this one (one without hooks runs the same phases unhooked)
+                              # runtime's alone, then removed, with another class's untyped calls
+                              # and method closures read and made; DIR, a built checkout, in turn
+                              # with this one (one without hooks runs the same phases unhooked)
 node tests/bench/vector/run.ts [<dir A> <dir B>] [runs]   # indexed reads, writes, push and pop on
                               # Vectors of int, Number, String, Object and a class, and on Arrays,
                               # as the ones above

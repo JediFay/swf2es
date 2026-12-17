@@ -4,7 +4,8 @@
 // a passthrough page hook, which converts its arguments and result, and by
 // the runtime's hook alone (Runtime.hookMethod); then the same once the
 // hook is removed. Each loop is called typed, which binds the call, and
-// untyped, which goes through the inline cache.
+// untyped, which goes through the inline cache; a method of another
+// class, untyped; and a method's closure, read again and made anew.
 //
 //   node tests/bench/hooks/run.ts [--runs N, 7] [--before DIR]
 //
@@ -24,6 +25,8 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 /** Calls of a loop: fewer through a page hook, whose calls cost far more. */
 const CALLS = 4_000_000;
 const PAGE_CALLS = 200_000;
+/** Objects whose closure a loop makes, each one kept by the runtime's cache until collected. */
+const CLOSURES = 200_000;
 const REPEATS = 5;
 
 type Times = Record<string, number>;
@@ -62,13 +65,14 @@ if (values.child) {
   const movie = movieControls(scripting, player.root);
   const Loops = movie.getClass("bench.Loops");
   const target = movie.create("bench.Target");
+  const elsewhere = movie.create("bench.Elsewhere");
 
   /** The fastest of REPEATS runs of a loop, in nanoseconds a call. */
-  const time = (loop: string, calls: number) => {
+  const time = (loop: string, calls: number, receiver = target) => {
     let best = Number.POSITIVE_INFINITY;
     for (let i = 0; i < REPEATS; i++) {
       const begin = performance.now();
-      Loops[loop](target, calls);
+      Loops[loop](receiver, calls);
       best = Math.min(best, performance.now() - begin);
     }
 
@@ -79,12 +83,17 @@ if (values.child) {
       times[`${phase} other${kind}`] = time(`other${kind}`, CALLS);
       times[`${phase} hooked${kind}`] = time(`hooked${kind}`, hookedCalls);
     }
+
+    times[`${phase} elsewhereUntyped`] = time("elsewhereUntyped", CALLS, elsewhere);
+    times[`${phase} closureRead`] = time("closureRead", CALLS);
+    times[`${phase} closureMade`] = time("closureMade", CLOSURES);
   };
 
   // A build without hooks runs the same phases unhooked, as a control for
   // what running after the others costs a loop.
   const hooks = typeof movie.hook === "function";
   Loops.warm(target, 100_000);
+  Loops.elsewhereUntyped(elsewhere, 100_000);
   const times: Times = {};
   loops("none", CALLS, times);
   let unhook = hooks

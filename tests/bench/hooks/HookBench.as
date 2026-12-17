@@ -40,6 +40,21 @@ package bench
 
 package bench
 {
+	// A class of its own, untouched by the hooks on Target's.
+	public class Elsewhere
+	{
+		public var total:int = 0;
+
+		public function other(n:int):int
+		{
+			total -= n;
+			return total;
+		}
+	}
+}
+
+package bench
+{
 	public class Warm1
 	{
 		public var v:int = 1;
@@ -85,6 +100,9 @@ package bench
 
 package bench
 {
+	import flash.display.Sprite;
+	import flash.geom.Point;
+
 	public class Loops
 	{
 		public static function hookedBound(t:Target, count:int):int
@@ -123,9 +141,48 @@ package bench
 		// The runtime's untyped calls of a SWF reach many methods of many
 		// classes with arguments of every kind, not one method with ints:
 		// the paths they share have seen all of those before any hook.
+		// A method's closure read again: the runtime's cache of them.
+		public static function closureRead(t:Target, count:int):int
+		{
+			var f:Function = null;
+			for (var i:int = 0; i < count; i++)
+			{
+				f = t.other;
+			}
+
+			return f.length;
+		}
+
+		// A closure made for each of many objects.
+		public static function closureMade(t:Target, count:int):int
+		{
+			var f:Function = null;
+			for (var i:int = 0; i < count; i++)
+			{
+				f = new Target().other;
+			}
+
+			return f.length;
+		}
+
+		public static function elsewhereUntyped(t:*, count:int):*
+		{
+			var r:* = 0;
+			for (var i:int = 0; i < count; i++)
+			{
+				r = t.other(i & 7);
+			}
+
+			return r;
+		}
+
 		public static function warm(t:*, count:int):*
 		{
 			var others:Array = [new Warm1(), new Warm2(), new Warm3(), t];
+			// The player's natives, which a SWF's untyped calls reach too.
+			var sprite:* = new Sprite();
+			var date:* = new Date(0);
+			var point:* = new Point(1, 2);
 			var r:* = 0;
 			for (var i:int = 0; i < count; i++)
 			{
@@ -136,6 +193,10 @@ package bench
 				{
 					r = o.w;
 				}
+
+				r = sprite.hasEventListener("x");
+				r = date.getTime();
+				r = point.add(point);
 			}
 
 			return r;
