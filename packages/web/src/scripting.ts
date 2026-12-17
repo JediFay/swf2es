@@ -28,6 +28,20 @@ export type MovieObject = {
 /** A detached snapshot of a movie object's public declarations. */
 export type MovieType = ReturnType<Scripting["rt"]["describeType"]>;
 
+/** A live flash.events.Event in this load. */
+export interface MovieEvent {
+  readonly type: string;
+  readonly target: object | null;
+  readonly currentTarget: object | null;
+  readonly eventPhase: number;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  preventDefault(): void;
+  isDefaultPrevented(): boolean;
+  stopPropagation(): void;
+  stopImmediatePropagation(): void;
+}
+
 export interface ScriptedMovie {
   readonly root: MovieObject;
   /** The main application domain's own definition names, without initializing them. */
@@ -38,11 +52,23 @@ export interface ScriptedMovie {
   create<T = MovieObject>(name: string, ...args: unknown[]): T;
   /** Read and call the public static members of a class. */
   getClass<T extends object = object>(name: string): T;
+  /** Listen on an AS3 event dispatcher. Call the returned function to unsubscribe. */
+  on<E extends MovieEvent = MovieEvent>(
+    dispatcher: object,
+    type: string,
+    listener: (event: E) => void,
+  ): () => void;
   /** After each movie tick, before drawing. Returns a function that stops listening. */
   onFrame(listener: () => void): () => void;
 }
 
 type Listener = { call: (() => void) | null };
+interface Subscription {
+  dispatcher: Target;
+  type: string;
+  handler: object;
+  call: ((event: MovieEvent) => void) | null;
+}
 type PublicName = ReturnType<Scripting["rt"]["userName"]>;
 
 // The VM links display objects to their ActionScript counterparts. All
@@ -55,6 +81,17 @@ interface Target {
 // page from defining properties that shadow the AS3 object's members.
 const shell: object = Object.freeze(Object.create(null));
 
+function eventBindings({ rt }: Scripting) {
+  const dispatcher = rt.classNamed("flash.events::IEventDispatcher");
+  return {
+    dispatcher,
+    event: rt.classNamed("flash.events::Event"),
+    add: rt.interfaceMethod(dispatcher, "addEventListener"),
+    remove: rt.interfaceMethod(dispatcher, "removeEventListener"),
+    subscriptions: new WeakMap<object, Subscription>(),
+  };
+}
+
 function bindings(s: Scripting) {
   const { rt } = s;
   return {
@@ -63,6 +100,7 @@ function bindings(s: Scripting) {
     handles: new WeakMap<object, object>(),
     names: new Map<string, PublicName>(),
     jumps: new WeakSet<object>(),
+    events: null as ReturnType<typeof eventBindings> | null,
     domain: s.code.applicationDomainOf(s.mainDomain),
     getDefinition: rt.publicName("getDefinition"),
     classType: rt.classNamed("Class"),
@@ -324,6 +362,50 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
     }
   }
 
+  // Both the AS3 listener and the page's unsubscribe function hold just
+  // the key. An orphaned dispatcher can be collected, and dropping live
+  // releases every callback even if the page keeps the unsubscribe function.
+  function deliver(key: object, event: unknown) {
+    const b = live;
+    const events = b?.events;
+    const fn = events?.subscriptions.get(key)?.call;
+    if (!b || !events || !fn) {
+      return;
+    }
+
+    try {
+      // An AS3 override can call its listener with arbitrary arguments.
+      if (b.s.rt.isInstance(event, events.event)) {
+        fn(wrap(event) as MovieEvent);
+      }
+    } catch (error) {
+      reportError(error);
+    }
+  }
+
+  function unsubscribe(key: object) {
+    const b = live;
+    const events = b?.events;
+    const sub = events?.subscriptions.get(key);
+    if (!b || !events || !sub) {
+      return;
+    }
+
+    // A dispatch may already have copied the listeners. Silence this one
+    // before calling a possibly overridden removeEventListener.
+    sub.call = null;
+    events.subscriptions.delete(key);
+    b.s.hostCalls++;
+    try {
+      b.s.rt.callProperty(sub.dispatcher, events.remove, sub.type, sub.handler);
+    } catch (error) {
+      // The override might have thrown before removing the AS3 listener.
+      // Keep just enough to retry, without reviving the page callback.
+      events.subscriptions.set(key, sub);
+      throw scriptError(b, error);
+    }
+  }
+
   function notify() {
     // Replace the list on subscription changes only. A listener added
     // mid-frame waits for the next one, a removed one stops immediately.
@@ -379,6 +461,45 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
       } catch (error) {
         throw scriptError(b, error);
       }
+    },
+    on<E extends MovieEvent>(dispatcher: object, type: string, fn: (event: E) => void) {
+      const b = active();
+      const o = target(dispatcher);
+      const rt = b.s.rt;
+      if (typeof type !== "string" || typeof fn !== "function") {
+        throw new TypeError("swf2es: expected an event type and a listener");
+      }
+
+      b.events ??= eventBindings(b.s);
+      const events = b.events;
+      if (!rt.isInstance(o, events.dispatcher)) {
+        throw new TypeError("swf2es: expected an ActionScript event dispatcher");
+      }
+
+      const key = {};
+      const handler = rt.newFunctionObject((event: unknown) => deliver(key, event), null);
+      events.subscriptions.set(key, {
+        dispatcher: o,
+        type,
+        handler,
+        call: fn as Subscription["call"],
+      });
+      b.s.hostCalls++;
+      try {
+        rt.callProperty(o, events.add, type, handler);
+        active();
+      } catch (error) {
+        try {
+          unsubscribe(key);
+        } catch {
+          // Report the original error even if the override refuses cleanup.
+          events.subscriptions.delete(key);
+        }
+
+        throw scriptError(b, error);
+      }
+
+      return () => unsubscribe(key);
     },
     onFrame(fn: () => void) {
       const b = active();

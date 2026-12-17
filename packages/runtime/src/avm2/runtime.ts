@@ -2493,6 +2493,19 @@ export class Runtime {
     throw this.error("TypeError", 1006, "method");
   }
 
+  /** Hosts know the declared method name. Its interface namespace can
+   * bind to a different implementation from the public method. */
+  interfaceMethod(iface: AsObject, member: string): Multiname {
+    const desc = iface.$desc as ClassDesc;
+    for (const [ns, , name, b] of desc.instance.bindings) {
+      if (name === member && (b & 7) === BIND_Method) {
+        return qname(ns, name);
+      }
+    }
+
+    throw this.error("TypeError", 1006, "method");
+  }
+
   /**
    * The key of the method an interface's method, dispatch id `disp` in
    * the interface's layout, is on `o`, an object of a class that
