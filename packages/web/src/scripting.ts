@@ -120,10 +120,10 @@ interface Subscription {
 }
 type PublicName = ReturnType<Scripting["rt"]["userName"]>;
 
-/** A member's name as hook takes it: "static " for the class's own, then "get " or "set " for an accessor. */
 /** A stack overflow's message, as the runtime's caught (errors.ts) tells it. */
 const STACK_OVERFLOW = /call stack/;
 
+/** A member's name as hook takes it: "static " for the class's own, then "get " or "set " for an accessor. */
 const MEMBER = /^(static )?(?:(get|set) )?([^\s]+)$/;
 
 // The VM links display objects to their ActionScript counterparts. All
