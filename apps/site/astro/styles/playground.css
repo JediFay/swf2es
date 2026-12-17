@@ -36,7 +36,8 @@
   color: var(--swf2es-link);
 }
 
-#playground :is(.bar button, .button, select) {
+/* Monaco uses .button for the Find widget's icon font as well. */
+#playground :is(.bar button, .tools > :is(.button, select)) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -65,7 +66,7 @@
   padding-inline: 0.45rem;
 }
 
-#playground :is(.bar button, .button, select):hover {
+#playground :is(.bar button, .tools > :is(.button, select)):hover {
   color: var(--swf2es-link);
   background: var(--swf2es-tint);
 }
@@ -288,6 +289,27 @@
   min-height: clamp(32rem, 60vh, 46rem);
 }
 
+/* Monaco draws its scrollbars with elements instead of native controls. */
+#editor .monaco-scrollable-element > .scrollbar {
+  --vscode-scrollbar-background: transparent;
+  --vscode-scrollbarSlider-background: var(--sl-color-gray-3);
+  --vscode-scrollbarSlider-hoverBackground: var(--sl-color-gray-2);
+  --vscode-scrollbarSlider-activeBackground: var(--sl-color-gray-1);
+}
+
+#editor .monaco-scrollable-element > .scrollbar > .slider {
+  border-radius: 1rem;
+}
+
+#editor .find-widget {
+  --vscode-editorWidget-background: var(--swf2es-card);
+  --vscode-editorWidget-foreground: var(--swf2es-text);
+  --vscode-widget-border: var(--swf2es-border);
+  --vscode-input-background: var(--swf2es-code);
+  --vscode-input-foreground: var(--swf2es-text);
+  --vscode-focusBorder: var(--swf2es-link);
+}
+
 #playground .console {
   min-height: 11rem;
   contain: size;
@@ -308,6 +330,7 @@
   white-space: pre-wrap;
   font: 0.8125rem / 1.65 var(--__sl-font-mono);
   color: var(--swf2es-code-text);
+  scrollbar-color: var(--sl-color-gray-3) transparent;
   scrollbar-width: thin;
 }
 

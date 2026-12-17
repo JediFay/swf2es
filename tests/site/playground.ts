@@ -108,6 +108,20 @@ export async function playground({ value, send, until, redirected, base }: Page)
   assert.ok(await value(has("Click the hero")));
   await value(`${script}.click()`);
   await until(`${code}.includes('console.log("kept")')`);
+
+  // The Find buttons use a font for their icons. A page-wide .button
+  // rule once replaced it with the text font, leaving empty squares.
+  await edit("movie.root");
+  await key("f", "KeyF", 70, 2);
+  const icons = "#editor .find-widget.visible .button.codicon";
+  await until(`!!document.querySelector("${icons}")`);
+  assert.ok(await value("document.fonts.load('16px codicon').then(faces => faces.length > 0)"));
+  assert.ok(
+    await value(`[...document.querySelectorAll("${icons}")].every(button =>
+      getComputedStyle(button, "::before").fontFamily.includes("codicon"))`),
+  );
+  await key("Escape", "Escape", 27);
+
   await suggest("movie.", "getDefinitionNames");
   await suggest('movie.create("demo.Hero", 0, 0).mov', "move");
   await suggest('movie.create("demo::Hero", 0, 0).gotoAndSt', "gotoAndStop");
