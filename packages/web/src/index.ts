@@ -19,7 +19,7 @@ export {
   type SocketProxy,
   type WindowFullScreen,
 } from "./config.js";
-export { defineElement, Swf2esPlayerElement, type SwfSource, TAG } from "./element.js";
+export { defineElement, Swf2esPlayerElement, type SwfSource, scripting, TAG } from "./element.js";
 export { ExternalInterfaceError, type PageValue } from "./external.js";
 export { type Placement, place, type ScaleMode, scaleMode } from "./layout.js";
 export type { MeterCorner } from "./meter.js";
@@ -32,6 +32,7 @@ export {
   replaceFlash,
   watchFlash,
 } from "./replace.js";
+export type { MovieObject, ScriptedMovie } from "./scripting.js";
 export type { Stage3DSurfaceFactory, Stage3DSurfaceLoader } from "./stage3d.js";
 
 defineElement();

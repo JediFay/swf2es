@@ -287,12 +287,23 @@ async function check(name: string, run: () => Promise<void>): Promise<void> {
 await check("an AS3 and an AVM1 SWF play from the bundle's file on another origin", () =>
   withPage(
     ready,
-    async (_evaluate, send, fresh, listen) => {
+    async (evaluate, send, fresh, listen) => {
       const { traces, errors } = await play(fresh, listen, send, (t) =>
         [as3Line, avm1Line].every((line) => t.includes(line)),
       );
       assert.deepEqual(errors, []);
       assert.deepEqual([...traces].sort(), [as3Line, avm1Line].sort());
+      const controls = await evaluate<number>(`(async () => {
+        // The helper may come from a second module instance on a page
+        // whose first import already registered the element.
+        const { scripting } = await import("${origin}/${VERSION}/dist/swf2es.js?second");
+        const element = document.querySelector("swf2es-player");
+        await element.ready;
+        const { root } = scripting(element);
+        root.x = 17;
+        return root.x;
+      })()`);
+      assert.equal(controls.value, 17, controls.exception ?? "scripting from the CDN");
       // codegen.wasm and the renderer's chunk beside it, by relative URL.
       assert.ok(asked.includes(`/${VERSION}/dist/codegen.wasm`), asked.join(" "));
       assert.ok(

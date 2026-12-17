@@ -61,6 +61,7 @@ import {
   storeMeter,
 } from "./meter.js";
 import { type FrameListener, type Look, Playback } from "./playback.js";
+import { movieControls, type ScriptedMovie } from "./scripting.js";
 import type { Stage3DSession } from "./stage3d.js";
 import { UncaughtReports } from "./uncaught.js";
 import { UNMUTE_STYLE, UnmutePrompt } from "./unmute.js";
@@ -107,6 +108,7 @@ export interface Session {
   codegen: Codegen | null;
   scripting: Scripting | null;
   player: Player | null;
+  controls?: ScriptedMovie;
   playback: Playback | null;
   stage3D: Stage3DSession | null;
   /** The ExternalInterface callbacks the SWF put on the element. */
@@ -173,6 +175,16 @@ function deferred(): Deferred {
  * `handleEvent` would take every event the element is added as a listener for.
  */
 const RESERVED = new Set(["then", "toJSON", "handleEvent"]);
+
+// An app and a script tag can load separate copies of the package. Ask
+// the registered element's copy to work with its own VM and display types.
+const CONTROLS = Symbol.for("swf2es.scripting");
+
+/** Control the current AS3 movie from the page after awaiting element.ready.
+ * This grants the movie no additional access to the page. */
+export function scripting(element: Swf2esPlayerElement): ScriptedMovie {
+  return element[CONTROLS]();
+}
 
 export class Swf2esPlayerElement extends ElementBase {
   static readonly observedAttributes = [
@@ -257,6 +269,23 @@ export class Swf2esPlayerElement extends ElementBase {
   /** Resolves once the SWF loading, or the next one asked for, plays; rejects if it fails. */
   get ready(): Promise<void> {
     return this.#readiness.promise;
+  }
+
+  [CONTROLS](): ScriptedMovie {
+    const session = this.#session;
+    const player = session?.player;
+    if (
+      !this.#readiness.settled ||
+      !session ||
+      !player?.scripting ||
+      player.destroyed ||
+      !player.root.object
+    ) {
+      throw new Error("swf2es: scripting needs a loaded ActionScript 3 movie");
+    }
+
+    session.controls ??= movieControls(player.scripting, player.root);
+    return session.controls;
   }
 
   /** The player playing, for a host that needs more than the element gives; null before a load and after destroy. */
@@ -698,10 +727,12 @@ export class Swf2esPlayerElement extends ElementBase {
       const swf = readSwf(bytes);
       // A SWF with no code still needs its VM for the input its buttons and fields take.
       // So does one with a sound of its own, which its VM's SoundHost plays, and one that
-      // imports from another SWF, whose code it links.
+      // imports from another SWF, whose code it links. The page can also
+      // request AS3 objects for a timeline with no scripts of its own.
       const scripted =
         isAs3(swf) &&
-        (definesInput(swf) ||
+        (attribute(this, "preloadas3")?.toLowerCase() === "true" ||
+          definesInput(swf) ||
           definesSound(swf) ||
           definesImports(swf) ||
           swf.tags.some((t) => t.code === tags.DoABC || t.code === tags.DoABC2));
