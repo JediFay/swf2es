@@ -1,5 +1,7 @@
 // Page access to one AS3 movie. Objects cross the boundary by handle.
+
 import { Container, type DisplayObject, MovieClip, type Scripting } from "@swf2es/player";
+import { argument, frameListeners, handle, unwrap } from "./script-handles.js";
 
 /** A display object in one load. A missing child is undefined by property
  * and null by getChildByName. Only MovieClips have a playhead. */
@@ -62,7 +64,6 @@ export interface ScriptedMovie {
   onFrame(listener: () => void): () => void;
 }
 
-type Listener = { call: (() => void) | null };
 interface Subscription {
   dispatcher: Target;
   type: string;
@@ -76,10 +77,6 @@ type PublicName = ReturnType<Scripting["rt"]["userName"]>;
 interface Target {
   readonly $display?: DisplayObject;
 }
-
-// All state lives in the weak maps. A frozen empty target keeps the
-// page from defining properties that shadow the AS3 object's members.
-const shell: object = Object.freeze(Object.create(null));
 
 function eventBindings({ rt }: Scripting) {
   const dispatcher = rt.classNamed("flash.events::IEventDispatcher");
@@ -147,38 +144,11 @@ function scriptError(b: Bindings, error: unknown): Error {
   }
 }
 
-function argument(b: Bindings, value: unknown): unknown {
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === "number" ||
-    typeof value === "string" ||
-    typeof value === "boolean"
-  ) {
-    return value;
-  }
-
-  const target = b.targets.get(value as object);
-  if (!target) {
-    throw new TypeError("swf2es: expected a primitive or a handle from this movie");
-  }
-
-  return target;
-}
-
-// Reuse the rest parameter array. In particular, never put a page's own
-// functions or objects into ActionScript slots or constructor arguments.
-function unwrap(b: Bindings, args: unknown[]): void {
-  for (let i = 0; i < args.length; i++) {
-    args[i] = argument(b, args[i]);
-  }
-}
-
 export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie {
   // A page may keep a handle or unsubscribe function indefinitely. Detach
   // both directions together so neither can keep an unloaded VM alive.
   let live: Bindings | null = bindings(s);
-  let listeners: Listener[] = [];
+  const frames = frameListeners(() => live?.s);
 
   function active(): Bindings {
     if (!live || live.s.destroyed) {
@@ -219,20 +189,7 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
     }
 
     const raw = value as Target;
-    let handle: object;
-    if (rt.typeOf(raw) === "function") {
-      // Each callable needs a target of its own for the apply trap.
-      // Keep the receiver inside AS3, where bound methods remember it.
-      const fn = () => {};
-      b.targets.set(fn, raw);
-      handle = new Proxy(fn, members);
-    } else {
-      handle = new Proxy(shell, members);
-    }
-
-    b.targets.set(handle, raw);
-    b.handles.set(raw, handle);
-    return handle;
+    return handle(b, raw, rt.typeOf(raw) === "function", members);
   }
 
   function child(d: DisplayObject | undefined, name: string): MovieObject | null {
@@ -406,33 +363,12 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
     }
   }
 
-  function notify() {
-    // Replace the list on subscription changes only. A listener added
-    // mid-frame waits for the next one, a removed one stops immediately.
-    const batch = listeners;
-    for (let i = 0; i < batch.length; i++) {
-      const fn = batch[i].call;
-      try {
-        fn?.();
-      } catch (error) {
-        reportError(error);
-      }
-    }
-  }
-
   // The host can also destroy the underlying Player directly.
   s.lifetime.addEventListener(
     "abort",
     () => {
-      if (live) {
-        live.s.afterFrame = null;
-        live = null;
-      }
-
-      for (const listener of listeners) {
-        listener.call = null;
-      }
-      listeners = [];
+      frames.clear();
+      live = null;
     },
     { once: true },
   );
@@ -501,25 +437,6 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
 
       return () => unsubscribe(key);
     },
-    onFrame(fn: () => void) {
-      const b = active();
-      if (typeof fn !== "function") {
-        throw new TypeError("swf2es: expected a frame listener");
-      }
-
-      const listener: Listener = { call: fn };
-      listeners = [...listeners, listener];
-      b.s.afterFrame = notify;
-
-      return () => {
-        if (listener.call) {
-          listener.call = null;
-          listeners = listeners.filter((entry) => entry !== listener);
-          if (!listeners.length && live) {
-            live.s.afterFrame = null;
-          }
-        }
-      };
-    },
+    onFrame: frames.onFrame,
   });
 }

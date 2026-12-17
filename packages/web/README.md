@@ -38,6 +38,11 @@ Call `off()` to unsubscribe.
 For an AS3 animation with no code, add `preloadas3="true"` to the element
 before loading. The SWF needs no access to the page.
 
+For ActionScript 1 and 2, use `const legacy = scripting(movie, "avm1")`.
+Read and set variables, call methods such as `legacy.root.hero.gotoAndStop("walk")`
+and listen with `legacy.onFrame(fn)`. Set `preloadavm1="true"` before
+loading a timeline with no code of its own.
+
 Or turn a page's Flash `<object>` and `<embed>` tags into players:
 
 ```js

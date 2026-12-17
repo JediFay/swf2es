@@ -27,6 +27,7 @@ export {
   DONT_ENUM,
   find,
   fold,
+  foundDepth,
   get,
   has,
   invoke,

@@ -290,6 +290,7 @@ See the [full interface](#configuration-reference) and
 | `flashvars` | URL-encoded name/value pairs passed to the SWF. |
 | `allowscriptaccess` | `sameDomain`, `always` or `never` for [ExternalInterface](#externalinterface) and fscommand. |
 | `preloadas3` | `true` prepares [scripting](#scripting-a-movie) for an AS3 timeline with no code of its own. |
+| `preloadavm1` | `true` prepares [scripting](#scripting-a-movie) for an AS1 or AS2 timeline with no code of its own. |
 | `allownetworking` | `all`, `internal` or `none` for networking and page access. |
 | `base`, `relativeurls` | Where the SWF's relative asset URLs resolve. |
 | `cache` | `false` disables the module cache for this element. |
@@ -769,8 +770,8 @@ Flash:
 
 ## Scripting a movie
 
-Use `scripting(element)` to control named display objects in an ActionScript 3
-movie from JavaScript. The SWF needs no callbacks. The page can leave
+Use `scripting(element)` for ActionScript 3 or `scripting(element, "avm1")`
+for [ActionScript 1 and 2](#actionscript-1-and-2). The SWF needs no callbacks. The page can leave
 `allowscriptaccess="never"` in place. That setting controls the SWF's access
 to the page through [ExternalInterface](#externalinterface) and fscommand.
 
@@ -912,10 +913,44 @@ and before drawing. Several ticks can share a draw. Extra frames from
 [Smooth Animation](#smooth-animation-experimental) add no calls.
 Call the returned function to unsubscribe.
 
-Loading another SWF or calling `destroy()` removes the listeners and
-invalidates the old references. Call `scripting(element)` again after the
-next load. It throws before the movie is ready or without an AS3 runtime.
-ActionScript 1 and 2 movies are currently unsupported by this API.
+In both VMs, loading another SWF or calling `destroy()` removes the
+listeners and invalidates the old references. Get fresh controls after
+the next load. Asking before the movie is ready or for the wrong VM throws.
+
+### ActionScript 1 and 2
+
+Use the SWF's own variable and clip names. For example, a MovieClip in
+AVM1 has `_x` and `_currentframe`. You can also call functions the SWF
+defines on the timeline.
+
+```js
+import { scripting } from "@swf2es/web";
+
+await element.ready;
+const movie = scripting(element, "avm1");
+const hero = movie.root.hero;
+if (hero) {
+  hero.gotoAndStop("walk");
+  hero._x = 100;
+  const off = movie.onFrame(() => {
+    hero._x += 2;
+    if (hero._x >= 200) {
+      off();
+    }
+  });
+}
+```
+
+In TypeScript, use `movie.root.hero as Avm1Clip` for a known clip.
+The web package exports the `Avm1Clip` and `Avm1Movie` types.
+
+Lookups follow the SWF version. SWF 6 and earlier ignore case. A removed
+clip reference can reach a new clip at the same path. Call methods on
+their object so they receive it as `this`. Use `onFrame` to follow the
+movie without replacing its own `onEnterFrame`.
+
+For a timeline with no ActionScript, set `preloadavm1="true"` before
+loading. The class, reflection and event helpers above are for AS3.
 
 ## ExternalInterface
 

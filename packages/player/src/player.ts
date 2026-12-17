@@ -440,7 +440,7 @@ export class Player {
       (this.touch?.redraws ?? 0) +
       (this.scripting?.updates ?? 0) +
       (this.keyboard?.handled ?? 0) +
-      (this.scripting?.hostCalls ?? 0) +
+      (this.scripting?.hostCalls ?? this.avm1?.external.hostCalls ?? 0) +
       this.menuChanges +
       this.activations
     );
@@ -727,6 +727,7 @@ export class Player {
     if (this.avm1 && !this.scripting) {
       this.avm1.tick();
       this.avm1Pointer?.frameEnded();
+      this.avm1.external.afterFrame?.();
       return;
     }
 
