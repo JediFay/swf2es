@@ -1,7 +1,7 @@
 // Page access to one AS3 movie. Objects cross the boundary by handle.
 
 import { Container, type DisplayObject, MovieClip, type Scripting } from "@swf2es/player";
-import { argument, frameListeners, handle, unwrap } from "./script-handles.js";
+import { argument, frameListeners, handle, unwrap, type Value } from "./script-handles.js";
 
 /** A display object in one load. A missing child is undefined by property
  * and null by getChildByName. Only MovieClips have a playhead. */
@@ -44,6 +44,30 @@ export interface MovieEvent {
   stopImmediatePropagation(): void;
 }
 
+/** One call of a hooked method, as a hook gets it. */
+export interface MethodCall {
+  /** The receiver, or null for a static method. */
+  readonly self: MovieObject | null;
+  /** The arguments, primitives or handles: a copy, which original is not given unless passed. */
+  readonly args: unknown[];
+  /**
+   * Run the next hook, or the method itself after the last, with these
+   * arguments, primitives or handles, and return its result. An
+   * ActionScript exception it throws reaches the hook as an Error, which
+   * thrown again from the hook is the same exception in ActionScript.
+   */
+  original(...args: unknown[]): unknown;
+}
+
+/**
+ * A member in a namespace other than public: the namespace's URI, and its
+ * local name with "static ", "get " or "set " before it as in a string.
+ */
+export interface QualifiedMember {
+  namespace: string;
+  name: string;
+}
+
 export interface ScriptedMovie {
   readonly root: MovieObject;
   /** The main application domain's own definition names, without initializing them. */
@@ -62,6 +86,30 @@ export interface ScriptedMovie {
   ): () => void;
   /** After each movie tick, before drawing. Returns a function that stops listening. */
   onFrame(listener: () => void): () => void;
+  /**
+   * Run `hook` in place of a class's own method, getter or setter, every
+   * call from then on, however it is made; it calls `call.original` to run
+   * the method, and what it returns is the method's result, converted to
+   * its return type. `member` is a public name, `"move"`, `"get score"`,
+   * `"set score"`, with `"static "` before it for the class's own, or a
+   * QualifiedMember for another namespace. Hooks on one method run in the
+   * order added, each one's original the next. A subclass's override runs
+   * in place of the hook, which runs only if it calls super; a method
+   * closure taken before keeps the method. Natives cannot be hooked.
+   * Returns a function that removes this hook alone.
+   */
+  hook(
+    className: string,
+    member: string | QualifiedMember,
+    hook: (call: MethodCall) => unknown,
+  ): () => void;
+  /**
+   * A Function of the movie that calls `fn` with its arguments, as
+   * primitives or handles, and returns its result: a handle to pass
+   * wherever ActionScript takes a function, such as addEventListener.
+   * An exception it throws is an ActionScript Error with its message.
+   */
+  fn(fn: (...args: never[]) => unknown): (...args: unknown[]) => unknown;
 }
 
 interface Subscription {
@@ -71,6 +119,9 @@ interface Subscription {
   call: ((event: MovieEvent) => void) | null;
 }
 type PublicName = ReturnType<Scripting["rt"]["userName"]>;
+
+/** A member's name as hook takes it: "static " for the class's own, then "get " or "set " for an accessor. */
+const MEMBER = /^(static )?(?:(get|set) )?([^\s]+)$/;
 
 // The VM links display objects to their ActionScript counterparts. All
 // handles are keyed by AS3 identity, even when reached by instance name.
@@ -97,6 +148,10 @@ function bindings(s: Scripting) {
     handles: new WeakMap<object, object>(),
     names: new Map<string, PublicName>(),
     jumps: new WeakSet<object>(),
+    /** Each hook's removal, by the key its page function holds. */
+    hooks: new Map<object, () => void>(),
+    /** The ActionScript exception each Error the page was given stands for. */
+    thrown: new WeakMap<object, unknown>(),
     events: null as ReturnType<typeof eventBindings> | null,
     domain: s.code.applicationDomainOf(s.mainDomain),
     getDefinition: rt.publicName("getDefinition"),
@@ -132,6 +187,16 @@ function changed(b: Bindings): void {
 }
 
 function scriptError(b: Bindings, error: unknown): Error {
+  const carried = carry(b, error);
+  // A hook or page function that throws it again throws the AS3 value itself.
+  if (carried !== error) {
+    b.thrown.set(carried, error);
+  }
+
+  return carried;
+}
+
+function carry(b: Bindings, error: unknown): Error {
   if (error instanceof Error) {
     return error;
   }
@@ -363,11 +428,109 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
     }
   }
 
+  // What a page's hook or function throws, as ActionScript throws it: an
+  // exception from the movie again as it was, a handle's object or a
+  // primitive as it is, and anything else as an Error with its message.
+  function rethrown(b: Bindings, error: unknown): unknown {
+    if (typeof error !== "object" && typeof error !== "function") {
+      return typeof error === "symbol" || typeof error === "bigint"
+        ? fault(b, String(error))
+        : error;
+    }
+
+    if (error === null) {
+      return error;
+    }
+
+    if (b.thrown.has(error)) {
+      return b.thrown.get(error);
+    }
+
+    const target = b.targets.get(error);
+    if (target) {
+      return target;
+    }
+
+    return fault(b, error instanceof Error ? error.message : String(error));
+  }
+
+  function fault(b: Bindings, message: string): unknown {
+    const rt = b.s.rt;
+    return rt.constructWith(rt.builtinClass("Error"), [message]);
+  }
+
+  // A page function called from ActionScript, its arguments as handles and
+  // its result back as a value of the movie.
+  function enter(fn: (...args: never[]) => unknown, args: unknown[]): Value {
+    const b = live;
+    if (!b || b.s.destroyed) {
+      return undefined;
+    }
+
+    try {
+      for (let i = 0; i < args.length; i++) {
+        args[i] = wrap(args[i]);
+      }
+
+      return argument(b, (fn as (...args: unknown[]) => unknown)(...args));
+    } catch (error) {
+      throw rethrown(b, error);
+    }
+  }
+
+  function runHook(
+    hook: (call: MethodCall) => unknown,
+    isStatic: boolean,
+    self: Value,
+    args: Value[],
+    proceed: (args: Value[]) => Value,
+  ): Value {
+    const b = live;
+    if (!b || b.s.destroyed) {
+      return proceed(args);
+    }
+
+    try {
+      return argument(
+        b,
+        hook({
+          self: isStatic ? null : (wrap(self) as MovieObject),
+          args: args.map((a) => wrap(a)),
+          original(...next: unknown[]) {
+            const now = active();
+            unwrap(now, next);
+            try {
+              return wrap(proceed(next));
+            } catch (error) {
+              throw scriptError(now, error);
+            }
+          },
+        }),
+      );
+    } catch (error) {
+      throw rethrown(b, error);
+    }
+  }
+
+  // The page's removal holds just the key, as an unsubscribe function does.
+  function unhook(key: object) {
+    const remove = live?.hooks.get(key);
+    if (remove) {
+      live?.hooks.delete(key);
+      remove();
+    }
+  }
+
   // The host can also destroy the underlying Player directly.
   s.lifetime.addEventListener(
     "abort",
     () => {
       frames.clear();
+      // The prototypes keep no page function past the movie.
+      for (const remove of live?.hooks.values() ?? []) {
+        remove();
+      }
+
       live = null;
     },
     { once: true },
@@ -438,5 +601,47 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
       return () => unsubscribe(key);
     },
     onFrame: frames.onFrame,
+    hook(className: string, member: string | QualifiedMember, fn: (call: MethodCall) => unknown) {
+      const b = active();
+      if (typeof fn !== "function") {
+        throw new TypeError("swf2es: expected a hook function");
+      }
+
+      const name = typeof member === "string" ? member : member?.name;
+      const uri = typeof member === "string" ? null : member?.namespace;
+      const parts = typeof name === "string" ? MEMBER.exec(name) : null;
+      if (!parts || (uri !== null && typeof uri !== "string")) {
+        throw new TypeError('swf2es: expected a member such as "move", "get x" or "static set y"');
+      }
+
+      const cls = lookup(className);
+      const isStatic = parts[1] !== undefined;
+      const kind = (parts[2] ?? "method") as "method" | "get" | "set";
+      let remove: () => void;
+      try {
+        remove = b.s.rt.hookMethod(
+          cls as object,
+          { static: isStatic, kind, name: parts[3], uri },
+          (self, args, proceed) => runHook(fn, isStatic, self, args, proceed),
+        );
+      } catch (error) {
+        throw scriptError(b, error);
+      }
+
+      const key = {};
+      b.hooks.set(key, remove);
+      return () => unhook(key);
+    },
+    fn(fn: (...args: never[]) => unknown) {
+      const b = active();
+      if (typeof fn !== "function") {
+        throw new TypeError("swf2es: expected a function");
+      }
+
+      const f = b.s.rt.newFunctionObject((...args: unknown[]) => enter(fn, args), null);
+      // Function.length is the page function's.
+      f.$length = fn.length;
+      return wrap(f) as (...args: unknown[]) => unknown;
+    },
   });
 }

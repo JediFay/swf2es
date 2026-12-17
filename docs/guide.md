@@ -881,8 +881,9 @@ An unknown class or an uncaught ActionScript exception throws a JavaScript
 Pass strings, numbers, booleans, `null`, `undefined` or references from the
 same load. For example, `group.getChildAt(0) === hero` after the code above.
 To pass an array, create it with `movie.create("Array")` and call `push`.
-The player rejects JavaScript objects and functions and references from
-other movies. The names `then` and `toJSON` are reserved for JavaScript.
+The player rejects JavaScript objects and references from other movies,
+and JavaScript functions unless [`movie.fn`](#pass-a-function-to-actionscript)
+wraps them. The names `then` and `toJSON` are reserved for JavaScript.
 
 In TypeScript, supply the public members you use as a type argument.
 
@@ -936,6 +937,67 @@ Call `off()` later to stop listening. A custom dispatcher can call your
 listener during registration, before `movie.on` returns. If removal
 throws, the callback stays silent and you can retry.
 
+### Hook a method
+
+`movie.hook(className, member, hook)` runs `hook` in place of one of a
+class's own methods. Every call from then on reaches it, however the
+SWF makes the call: typed or untyped, through an interface, or from the
+page. Call `call.original` to run the method, with the same or other
+arguments. What the hook returns becomes the method's result, converted to
+the method's return type.
+
+```js
+const unhook = movie.hook("game.Hero", "move", (call) => {
+  const [dx, dy] = call.args;
+  console.log(call.self.name, "moves by", dx, dy);
+  return call.original(dx * 2, dy); // twice as fast
+});
+// later
+unhook();
+```
+
+- `call.self` is the receiver, or `null` for a static method. `call.args`
+  holds the arguments as primitives or references, as elsewhere.
+- Name a getter or setter as `"get score"` or `"set score"`, and a static
+  member with `"static "` in front: `"static create"`, `"static get count"`.
+- Public names are looked up as the SWF sees them. For a private, protected
+  or internal member, pass its namespace and name:
+  `{ namespace: "game:Hero", name: "heal" }`. ASC names a class's private
+  and protected namespaces `package:Class` (`Class` alone in the top-level
+  package) and its package's internal namespace by the package name. A name
+  that matches nothing, or more than one member, throws.
+- Several hooks on one method run in the order you added them. Each one's
+  `original` calls the next, and the last one's calls the method. Each
+  `unhook()` removes its own hook alone.
+- Hook a method on the class that declares it. A subclass that inherits it
+  runs the hook too. A subclass that overrides it runs its own method
+  instead, and reaches the hook only when it calls `super`.
+- A method closure the SWF took before the hook, such as a listener
+  `addEventListener` was given, keeps calling the method without it, as a
+  closure keeps its method in Flash.
+- An exception the hook throws reaches ActionScript as an `Error` with its
+  message, unless it is one `original` threw, which ActionScript gets back
+  as it was. Throwing a reference throws its object.
+- Methods of the Flash library that run as native code, such as
+  `addChild`, and AVM1 movies cannot be hooked.
+
+Unhooked methods run as before: the player changes nothing until you hook
+one, and a hook costs only the calls of the method it is on.
+
+### Pass a function to ActionScript
+
+`movie.fn(fn)` makes an ActionScript `Function` that calls `fn` with its
+arguments as primitives or references, and returns its result to
+ActionScript. Pass it wherever ActionScript takes a function.
+
+```js
+const listener = movie.fn((event) => console.log(event.type));
+hero.addEventListener("click", listener);
+```
+
+Its `length` is the function's. An exception it throws reaches ActionScript
+as an `Error` with its message.
+
 ### Follow movie frames
 
 `movie.onFrame(fn)` calls `fn` once per movie tick after frame scripts
@@ -944,7 +1006,7 @@ and before drawing. Several ticks can share a draw. Extra frames from
 Call the returned function to unsubscribe.
 
 In both VMs, loading another SWF or calling `destroy()` removes the
-listeners and invalidates the old references. Get fresh controls after
+listeners and hooks and invalidates the old references. Get fresh controls after
 the next load. Asking before the movie is ready or for the wrong VM throws.
 
 ### ActionScript 1 and 2
