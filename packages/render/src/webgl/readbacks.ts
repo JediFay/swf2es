@@ -3,8 +3,9 @@
  * has finished everything queued before it, which costs a fraction of a millisecond on some
  * systems and tens of milliseconds, however small the read, on others (ANGLE over Direct3D 11
  * among them). The automatic drawer weighs a GPU trial that must read back against it
- * (WebGLBackend.readbackFloor). Each wait is kept with the samples drawn for it, as the draw
- * queued just before a read is part of its wait: a large draw's must not stand for a small one's.
+ * (WebGLBackend.readbackFloor). Each wait is kept with its size, as the draw queued just before
+ * a read is part of its wait: a large draw's must not stand for a small one's. A backend keeps one
+ * for its snapshots, sized by the samples drawn, and one for its stores' reads, sized by texels.
  */
 export class ReadbackWaits {
   /** The last KEPT waits, in ms, when each ended and the samples drawn for it, a ring. */
@@ -14,7 +15,7 @@ export class ReadbackWaits {
   private next = 0;
   private count = 0;
 
-  /** `read` done, of a draw of `area` samples, its wait noted; what it returns. */
+  /** `read` done, of `area` samples or texels, its wait noted; what it returns. */
   time<T>(area: number, read: () => T): T {
     const start = performance.now();
     const result = read();
@@ -29,9 +30,9 @@ export class ReadbackWaits {
   }
 
   /**
-   * The least of the recent waits, within FRESH_MS, of draws of at most `area` samples: what a
-   * readback of such a draw costs here at the least, the read itself and the work queued before
-   * it; 0 where none is recent, which leaves the drawer to measure again.
+   * The least of the recent waits, within FRESH_MS, of reads of at most `area`: what such a
+   * readback costs here at the least, the read itself and the work queued before it; 0 where
+   * none is recent, which leaves the drawer to measure again.
    */
   floor(area: number, now = performance.now()): number {
     let least = Number.POSITIVE_INFINITY;

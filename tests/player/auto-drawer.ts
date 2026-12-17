@@ -170,6 +170,21 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       choice.snapshotTime(cold, 20, false, 30);
       assert(!choice.prefers(cold, null, 20, undefined, 30), "cold first probe ended the trial");
       assert(choice.skippedTrials === skipped + 1, "counted a probed trial as skipped");
+
+      // The view asks a snapshot's floor by the samples it draws, and a store draw's by the
+      // store's texels, which a GPU trial's read of the store would take.
+      const floors = [];
+      const floorOf = direct.backend.readbackFloor;
+      direct.backend.readbackFloor = (area, store) => {
+        floors.push([area, store]);
+        return 0;
+      };
+      draw(direct, object());
+      direct.snapshot(object(), m, 5, 4, 1);
+      direct.backend.readbackFloor = floorOf;
+      const asked = JSON.stringify(floors);
+      assert(floors.some(([a, s]) => s && a === 100), "store draw's floor not by its texels: " + asked);
+      assert(floors.some(([a, s]) => !s && a === 20), "snapshot's floor not by its samples: " + asked);
     } finally {
       direct.destroy();
     }
