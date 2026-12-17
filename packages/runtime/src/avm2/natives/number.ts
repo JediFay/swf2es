@@ -104,7 +104,7 @@ function installToString(rt: Runtime, cls: AsObject, kind: "int" | "uint" | "num
   (fn as Method & { $id?: number }).$id = (original as Method & { $id?: number }).$id;
   proto[methodKey(d)] = fn;
   proto[boundKey(d)] = fn;
-  rt.installed(fn, fn, traits, d);
+  rt.installed(fn, fn, traits, d, false);
 }
 
 export const numberNatives: Natives = {

@@ -77,6 +77,7 @@ import {
   unverifiedFactory,
   verifyErrorFactory,
 } from "./method-factories.js";
+import { type HookedMember, hookMethod, type MethodHook } from "./method-hooks.js";
 import { Modules } from "./modules.js";
 import {
   arrayIndex,
@@ -1814,13 +1815,21 @@ export class Runtime {
       this.closures.set(key, byMethod);
     }
 
-    let f = typeof o === "object" ? byMethod.get(method) : undefined;
+    // A hook's wrapper stands for its method (method-hooks.ts): a closure
+    // taken while hooked is the one taken before, and after. One read
+    // while hooked calls the hooks, and one read after calls the method
+    // again; $via is the wrapper it calls, undefined for none.
+    const original = (method as CountedMethod).$original ?? method;
+    const via = method === original ? undefined : method;
+    let f = typeof o === "object" ? byMethod.get(original) : undefined;
+    if (f && f.$via !== via) {
+      f.$f = this.closureCall(method, o);
+      f.$via = via;
+    }
+
     if (!f) {
       const checked = (method as CountedMethod).$min !== undefined;
-      f = this.newFunctionObject(
-        checked ? (...args: Value[]) => this.callBound(method, o, args) : method.bind(o),
-        null,
-      );
+      f = this.newFunctionObject(this.closureCall(method, o), null);
       // Its length is the method's declared parameters, not the wrapper's: a
       // native's from its ABC, a compiled method's from the parameters it declares.
       f.$length = (method as CountedMethod).$length ?? method.length;
@@ -1830,12 +1839,23 @@ export class Runtime {
       f.$closure = checked ? CHECKED_CLOSURE : DIRECT_CLOSURE;
       // Whose method it is, for moduleOf.
       f.$of = this.receiverTraits(o) ?? traits;
+      if (via !== undefined) {
+        f.$via = via;
+      }
+
       if (typeof o === "object") {
-        byMethod.set(method, f);
+        byMethod.set(original, f);
       }
     }
 
     return f;
+  }
+
+  /** What a closure of `method` bound to `o` calls. */
+  private closureCall(method: Method, o: Value): Method {
+    return (method as CountedMethod).$min !== undefined
+      ? (...args: Value[]) => this.callBound(method, o, args)
+      : method.bind(o);
   }
 
   setProperty(o: Value, mn: Multiname, v: Value, init = false): void {
@@ -2572,7 +2592,8 @@ export class Runtime {
    * traits, as avmplus' AbcEnv keeps the first MethodEnv of each method
    * a vtable makes (VTable::makeMethodEnv): what callstatic calls.
    */
-  private readonly staticMethods = new WeakMap<Factory, Method>();
+  /** @internal */
+  readonly staticMethods = new WeakMap<Factory, Method>();
 
   /** Keep `method`, made by `factory`, for callstatic, unless it made one before. */
   keepStatic(factory: Factory, method: Method): void {
@@ -2878,12 +2899,25 @@ export class Runtime {
   /** The callee a method gets with no object to bind it to, by the method. */
   private readonly unboundCallees = new WeakMap<Method, AsObject>();
 
-  /** Where each installed method is, by the method and by its bound form, for arguments.callee. */
-  private readonly homes = new WeakMap<Method, { traits: Traits; id: number }>();
+  /**
+   * Where each installed method is, by the method and by its bound form,
+   * for arguments.callee; and whether it is compiled, not a native, for
+   * what a hook can replace (method-hooks.ts).
+   */
+  /** @internal */
+  readonly homes = new WeakMap<Method, { traits: Traits; id: number; compiled: boolean }>();
+
+  /**
+   * Hook a class's own compiled method or accessor: see method-hooks.ts.
+   * Returns what removes the hook.
+   */
+  hookMethod(cls: AsObject, member: HookedMember, hook: MethodHook): () => void {
+    return hookMethod(this, this, cls, member, hook);
+  }
 
   /** Notes method `f`, and `bound`, its form for a bound call, as `traits`' method at dispatch id `id`. */
-  installed(f: Method, bound: Method, traits: Traits, id: number): void {
-    const home = { traits, id };
+  installed(f: Method, bound: Method, traits: Traits, id: number, compiled: boolean): void {
+    const home = { traits, id, compiled };
     this.homes.set(f, home);
     this.homes.set(bound, home);
   }
