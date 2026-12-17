@@ -93,8 +93,10 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       // Every draw on the CPU, where draws are kept.
       v.paints.choice.prefers = () => true;
       if (!keeps) {
+        // Nothing kept, so every draw is rasterized straight into the store.
         v.paints.choice.cache.get = () => null;
         v.paints.choice.cache.save = () => {};
+        v.paints.choice.cache.keeps = () => false;
       }
       return v;
     };
