@@ -50,6 +50,7 @@ export async function bundlePlayground(
       context: here,
       entry: {
         playground: "./dist/js/playground/main.js",
+        "movie-types.worker": "./movie-types.ts",
         "ts.worker": "monaco-editor/languages/features/typescript/ts.worker.js",
         "editor.worker": "monaco-editor/editor/editor.worker.js",
       },
@@ -62,6 +63,12 @@ export async function bundlePlayground(
         // Bundling Monaco's fallback new Worker() too duplicates TypeScript.
         parser: { javascript: { worker: false, url: false } },
         rules: [
+          // The declaration worker uses the CLI's generator directly.
+          {
+            test: /\.ts$/,
+            loader: "builtin:swc-loader",
+            options: { jsc: { parser: { syntax: "typescript" }, target: "es2022" } },
+          },
           { test: /\.css$/, type: "css" },
           { test: /\.ttf$/, type: "asset/resource" },
         ],

@@ -1,4 +1,43 @@
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { compiler } from "../player/scripts.ts";
+import * as w from "../swf-writer.ts";
+
+// The internal class can't be constructed by name, but its public methods
+// and those of Sprite should be available on the root.
+function customMovie(): string {
+  const compile = compiler(fileURLToPath(new URL("./out/scripts", import.meta.url)));
+  const abc = compile(
+    "Scene",
+    `package {
+    import flash.display.Sprite;
+    internal class Actor extends Sprite {
+      public function walk(dx:Number):void { x += dx; }
+      public function then():void {}
+      public function toJSON():void {}
+    }
+    public class Scene extends Actor {
+      public static const STEP:int = 5;
+      private var secret:int;
+    }
+  }`,
+  );
+  const movie = w.swf({
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.doAbc(abc, "Scene"),
+      w.symbolClass([[0, "Scene"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+
+  return Buffer.from(movie).toString("base64");
+}
 
 interface Page {
   value<T>(expression: string): Promise<T>;
@@ -34,7 +73,7 @@ export async function playground({ value, send, until, redirected, base }: Page)
     await edit(prefix);
     await key(" ", "Space", 32, 2);
     await until(
-      `[...document.querySelectorAll(".suggest-widget.visible .monaco-list-row")].some(row=>row.textContent.includes("${member}"))`,
+      `[...document.querySelectorAll(".suggest-widget.visible .label-name")].some(label=>label.textContent === "${member}")`,
     );
     await key("Escape", "Escape", 27);
   };
@@ -43,7 +82,20 @@ export async function playground({ value, send, until, redirected, base }: Page)
   await until(has("Click the hero"));
   assert.equal(await value("document.getElementById('vm').textContent"), "AVM2");
   assert.ok(await value("document.querySelector('#preview iframe').contentDocument === null"));
+  const download = "document.getElementById('download-types')";
+  const contents = `fetch(${download}.href).then(r => r.text())`;
+  await until(`!${download}.hidden`);
+  assert.equal(await value(`${download}.download`), "hero.d.ts");
+  const declarations = await value<string>(contents);
+  assert.match(declarations, /"demo::Hero": As3_demo_Hero;/);
+  assert.match(declarations, /move\(dx: number, dy: number\): void;/);
+  assert.doesNotMatch(declarations, /createEmptyFunction|mapTouchToMouse|flash.text::StageText/);
+  assert.match(declarations, /disposeXML\(/, "a member shared by Flash Player and AIR");
+  const link = await value<string>(`${download}.href`);
   await suggest("movie.", "getDefinitionNames");
+  await suggest('movie.create("demo.Hero", 0, 0).mov', "move");
+  await suggest('movie.create("demo::Hero", 0, 0).gotoAndSt', "gotoAndStop");
+  await suggest('movie.getClass("flash.display.BlendMode").AD', "ADD");
 
   // A TypeScript-only annotation, a real class from the SWF and a fresh
   // realm on every run. Only the script in the preview can see movie.
@@ -54,6 +106,7 @@ export async function playground({ value, send, until, redirected, base }: Page)
   await key("Enter", "Enter", 13, 2);
   await until(has("position 42 12 null"));
   assert.equal(await value("typeof movie"), "undefined");
+  assert.equal(await value(`${download}.href`), link, "Run regenerated the same file");
 
   await value(`(() => {
     const select = document.getElementById('sample');
@@ -62,10 +115,11 @@ export async function playground({ value, send, until, redirected, base }: Page)
   })()`);
   await until(has("Flying clip: ship"));
   assert.equal(await value("document.getElementById('vm').textContent"), "AVM1");
+  assert.ok(await value(`${download}.hidden && !${download}.hasAttribute("href")`));
   await suggest("movie.root.", "_alpha");
   await edit("console.log('old script');");
-  await value(`(async () => {
-    const bytes = await (await fetch("${base}demos/bounce.swf")).blob();
+  await value(`(() => {
+    const bytes = Uint8Array.from(atob("${customMovie()}"), c => c.charCodeAt(0));
     const dropped = new DataTransfer();
     dropped.items.add(new File([bytes], "mine.swf"));
     document.body.dispatchEvent(new DragEvent("drop", {dataTransfer:dropped, bubbles:true, cancelable:true}));
@@ -74,10 +128,19 @@ export async function playground({ value, send, until, redirected, base }: Page)
   assert.equal(await value("document.getElementById('filename').textContent"), "mine.swf");
   assert.equal(await value("document.getElementById('vm').textContent"), "AVM2");
   assert.equal(await value(has("old script")), false);
-  assert.equal(await value(has('["Bounce"]')), false);
+  assert.equal(await value(has("Root: Scene")), false);
+  await until(`!${download}.hidden`);
+  assert.equal(await value(`${download}.download`), "mine.d.ts");
+  const local = await value<string>(contents);
+  assert.match(local, /readonly root: Root<"Scene">/);
+  assert.doesNotMatch(local, /demo::Hero|"Actor":|secret:| then\(| toJSON\(/);
+  await suggest("movie.root.wa", "walk");
+  await suggest("movie.root.grap", "graphics");
+  await suggest('movie.getClass("Scene").ST', "STEP");
+  await suggest('movie.create("Number", 1).toFi', "toFixed");
 
-  await value("document.getElementById('run-script').click()");
-  await until(has('["Bounce"]'));
+  await value("document.getElementById('reset-script').click()");
+  await until(has("Root: Scene"));
   assert.ok(
     await value("document.getElementById('output').clientHeight < 600"),
     "console grows with long traces",
@@ -86,7 +149,7 @@ export async function playground({ value, send, until, redirected, base }: Page)
   await value("document.getElementById('run-script').click()");
   await until(has("SyntaxError: Line 1"));
   await value("document.getElementById('reset-script').click()");
-  await until(has('["Bounce"]'));
+  await until(has("Root: Scene"));
   await value("document.getElementById('clear-output').click()");
-  assert.equal(await value(has('["Bounce"]')), false);
+  assert.equal(await value(has("Root: Scene")), false);
 }

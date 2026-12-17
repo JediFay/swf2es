@@ -1,7 +1,7 @@
-import type { Output, Preview } from "./preview.js";
+import type { Definitions, Output, Preview } from "./preview.js";
 
 interface Listener {
-  loaded(vm: "avm1" | "avm2"): void;
+  loaded(vm: "avm1" | "avm2", definitions?: Definitions): void;
   failed(message: string): void;
   log(message: string, error: boolean): void;
 }
@@ -54,7 +54,19 @@ export function sandbox(
       case "ready":
         if (!ready && (data.vm === "avm1" || data.vm === "avm2")) {
           ready = true;
-          listener.loaded(data.vm);
+          const d = data.definitions;
+          if (
+            preview.declarations &&
+            data.vm === "avm2" &&
+            d &&
+            typeof d.root === "string" &&
+            Array.isArray(d.abcs) &&
+            d.abcs.every((bytes) => bytes instanceof Uint8Array)
+          ) {
+            listener.loaded(data.vm, d);
+          } else {
+            listener.loaded(data.vm);
+          }
         }
         break;
       case "failed":

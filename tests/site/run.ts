@@ -468,7 +468,9 @@ async function check(): Promise<void> {
             );
             assert.ok(
               ![...urls].some((url) =>
-                /\/app\/(playground|ts\.worker|editor\.worker|preview)\./.test(url),
+                /\/app\/(playground|ts\.worker|editor\.worker|movie-types\.worker|preview)\./.test(
+                  url,
+                ),
               ),
               "Play loaded playground assets",
             );

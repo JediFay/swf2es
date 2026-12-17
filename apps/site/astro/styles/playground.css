@@ -145,6 +145,21 @@
   width: 1.125rem;
 }
 
+#download-types {
+  font: 0.8125rem var(--__sl-font-mono);
+  white-space: nowrap;
+}
+
+@media (max-width: 27rem) {
+  #playground :is(.ts, kbd) {
+    display: none;
+  }
+  #playground .bar {
+    gap: 0.35rem;
+    padding-inline: 0.55rem;
+  }
+}
+
 #filename {
   text-overflow: ellipsis;
   overflow: hidden;

@@ -1,17 +1,24 @@
 // Runs only in the sandbox. Each Run gets a fresh frame, so the previous
 // movie, its JS callbacks and any changes to globals all go away together.
+import { readDoAbc, tags } from "@swf2es/format";
 import { configure, type Swf2esPlayerElement, scripting } from "@swf2es/web";
 
 export interface Preview {
   swf: Blob;
   codegen: Blob;
+  declarations: boolean;
   script?: string;
+}
+
+export interface Definitions {
+  abcs: Uint8Array[];
+  root: string;
 }
 
 export type Output =
   | { kind: "starting" }
   | { kind: "failed"; text: string }
-  | { kind: "ready"; vm: "avm1" | "avm2" }
+  | { kind: "ready"; vm: "avm1" | "avm2"; definitions?: Definitions }
   | { kind: "log" | "error"; text: string };
 
 function format(value: unknown): string {
@@ -26,7 +33,10 @@ function format(value: unknown): string {
   return String(value);
 }
 
-async function start({ swf, codegen, script }: Preview, port: MessagePort): Promise<void> {
+async function start(
+  { swf, codegen, script, declarations }: Preview,
+  port: MessagePort,
+): Promise<void> {
   const post: (message: Output) => void = port.postMessage.bind(port);
   post({ kind: "starting" });
 
@@ -70,7 +80,21 @@ async function start({ swf, codegen, script }: Preview, port: MessagePort): Prom
     await element.load(await swf.arrayBuffer());
     const avm1 = element.player?.avm1;
     const movie = avm1 ? scripting(element, "avm1") : scripting(element);
-    post({ kind: "ready", vm: avm1 ? "avm1" : "avm2" });
+    const ready: Output = { kind: "ready", vm: avm1 ? "avm1" : "avm2" };
+    if (declarations && "describe" in movie && element.player) {
+      try {
+        // Transfer just the linked ABCs. The player still owns the SWF.
+        const { bytes, tags: records } = element.player.swf;
+        const abcs = records
+          .filter((tag) => tag.code === tags.DoABC || tag.code === tags.DoABC2)
+          .map((tag) => readDoAbc(bytes, tag).abc.slice());
+        ready.definitions = { abcs, root: movie.describe(movie.root).name };
+      } catch {
+        console.warn("Could not read the movie's classes. Using the general scripting types.");
+      }
+    }
+
+    port.postMessage(ready, ready.definitions?.abcs.map((abc) => abc.buffer) ?? []);
     if (script !== undefined) {
       // Only code emitted for an explicit Run or an unedited bundled sample.
       new Function("movie", script)(movie);

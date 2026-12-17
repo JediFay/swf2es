@@ -775,6 +775,12 @@ or your own SWF. Run starts a fresh movie. The editor accepts TypeScript
 and JavaScript and suggests members when you type `movie.`. Use a self-contained
 SWF. The preview disables SWF networking and Flash Workers. Only run scripts you trust.
 
+For ActionScript 3, the editor reads the public classes in the SWF. In the
+Hero sample, type `movie.create("demo.Hero", 0, 0).` to see `move` and the
+methods inherited from MovieClip. Use **↓ .d.ts** to save the declarations.
+In a project with `@swf2es/web` installed, import the `Movie` type from that
+file. Classes loaded later and fields added at runtime are not in the file.
+
 Use `scripting(element)` for ActionScript 3 or `scripting(element, "avm1")`
 for [ActionScript 1 and 2](#actionscript-1-and-2). The SWF needs no callbacks. The page can leave
 `allowscriptaccess="never"` in place. That setting controls the SWF's access

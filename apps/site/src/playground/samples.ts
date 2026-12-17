@@ -1,9 +1,5 @@
 export const hero = `// Create a character from the SWF's AS3 class.
-type Hero = MovieObject & {
-  move(dx: number, dy: number): void;
-};
-
-const hero = movie.create<Hero>("demo.Hero", 240, 120);
+const hero = movie.create("demo.Hero", 240, 120);
 movie.root.addChild(hero);
 
 let time = 0;

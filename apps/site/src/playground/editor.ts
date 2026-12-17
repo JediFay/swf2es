@@ -74,12 +74,17 @@ export function scriptEditor(container: HTMLElement, base: string, run: () => vo
 
   return {
     model,
-    types(avm1: boolean) {
-      const movie = avm1
-        ? 'import("./avm1-scripting").Avm1Movie'
-        : 'import("./scripting").ScriptedMovie';
+    types(avm1: boolean, declarations?: string) {
+      let movie = 'import("./scripting").ScriptedMovie';
+      if (avm1) {
+        movie = 'import("./avm1-scripting").Avm1Movie';
+      } else if (declarations) {
+        movie = 'import("./classes").Movie';
+      }
+
       ts.typescriptDefaults.setExtraLibs([
         ...SCRIPTING_TYPES,
+        { filePath: "file:///classes.d.ts", content: declarations ?? "" },
         {
           filePath: "file:///movie.d.ts",
           content: `
@@ -87,6 +92,9 @@ export function scriptEditor(container: HTMLElement, base: string, run: () => vo
           type MovieObject = import("./scripting").MovieObject;
           type MovieEvent = import("./scripting").MovieEvent;
           type Avm1Clip = import("./avm1-scripting").Avm1Clip;
+          declare module "@swf2es/web" {
+            export type ScriptedMovie = import("./scripting").ScriptedMovie;
+          }
           declare module "@swf2es/player" {
             interface Scripting { rt: { describeType(): import("./inspect").TypeDescription } }
           }

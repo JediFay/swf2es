@@ -1,4 +1,5 @@
 import { scriptEditor } from "./editor.js";
+import type { Definitions } from "./preview.js";
 import { hero, saucer, starter } from "./samples.js";
 import { sandbox } from "./sandbox.js";
 
@@ -16,9 +17,12 @@ const stage = byId("preview");
 const vm = byId("vm");
 const output = byId("output");
 const status = byId("status");
+const download = byId<HTMLAnchorElement>("download-types");
 const editor = scriptEditor(byId("editor"), `${base}app/`, () => void execute());
 
 let close: (() => void) | undefined;
+let clearTypes: (() => void) | undefined;
+let needsTypes = false;
 let current: Blob | undefined;
 let original = "";
 let localVersion: number | undefined;
@@ -85,12 +89,56 @@ function clear(): void {
 
 let codegen: Promise<Blob> | undefined;
 
+// Keep the declarations across runs of this movie. A new file cancels
+// the worker and releases the previous download even if it is still busy.
+function generateTypes(definitions: Definitions): void {
+  const failed = () => log("Could not generate .d.ts. Using the general scripting types.");
+  try {
+    const worker = new Worker(`${base}app/movie-types.worker.js`);
+    const timeout = window.setTimeout(failWorker, 15000);
+    function stop(): void {
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.terminate();
+      clearTimeout(timeout);
+    }
+
+    function failWorker(): void {
+      stop();
+      clearTypes = undefined;
+      failed();
+    }
+
+    clearTypes = stop;
+    worker.onerror = failWorker;
+    worker.onmessage = ({ data }: MessageEvent<string>) => {
+      stop();
+      editor.types(false, data);
+      download.href = URL.createObjectURL(new Blob([data], { type: "text/plain;charset=utf-8" }));
+      download.hidden = false;
+      clearTypes = () => {
+        URL.revokeObjectURL(download.href);
+        download.removeAttribute("href");
+        download.hidden = true;
+      };
+    };
+    worker.postMessage(
+      definitions,
+      definitions.abcs.map((abc) => abc.buffer),
+    );
+  } catch {
+    clearTypes?.();
+    clearTypes = undefined;
+    failed();
+  }
+}
+
 async function preview(id: number, swf: Blob, script?: string): Promise<void> {
   codegen ??= getBlob("player/codegen.wasm").catch((error) => {
     codegen = undefined;
     throw error;
   });
-  const data = { swf, codegen: await codegen, script };
+  const data = { swf, codegen: await codegen, script, declarations: needsTypes };
   if (id !== generation) {
     return;
   }
@@ -101,7 +149,10 @@ async function preview(id: number, swf: Blob, script?: string): Promise<void> {
       busy(false);
       fail(message);
     },
-    loaded(machine) {
+    loaded(machine, definitions) {
+      // Reopening the file retries a failed declaration worker. A normal
+      // Run should never pay to read and transfer those ABCs again.
+      needsTypes = false;
       vm.textContent = machine.toUpperCase();
       // The first successful load can be a retry. Preserve edits made
       // while the player was starting or before the user tried again.
@@ -116,6 +167,10 @@ async function preview(id: number, swf: Blob, script?: string): Promise<void> {
         if (script === undefined) {
           log("Movie loaded. Press Run to try the script.");
         }
+      }
+
+      if (definitions) {
+        generateTypes(definitions);
       }
 
       status.textContent = "Running";
@@ -157,15 +212,20 @@ async function execute(): Promise<void> {
 async function openMovie(local?: File): Promise<void> {
   const id = ++generation;
   clear();
+  clearTypes?.();
+  clearTypes = undefined;
+  needsTypes = true;
   busy(true);
   current = undefined;
   vm.textContent = "";
   status.textContent = "Loading…";
   const as2 = selection.value === "saucer";
   const name = as2 ? "saucer.swf" : "hero.swf";
+  download.download = `${(local?.name ?? name).replace(/\.swf$/i, "")}.d.ts`;
   byId("filename").textContent = local?.name ?? name;
   const sample = as2 ? saucer : hero;
   original = local ? "" : sample;
+  editor.types(!local && as2);
   editor.model.setValue(original);
   const version = editor.model.getVersionId();
   localVersion = local ? version : undefined;
@@ -177,7 +237,6 @@ async function openMovie(local?: File): Promise<void> {
       return;
     }
 
-    editor.types(as2);
     const swf = await getBlob(`demos/${name}`);
     if (id === generation) {
       current = swf;
