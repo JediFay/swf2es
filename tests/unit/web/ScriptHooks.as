@@ -8,10 +8,15 @@ package hooks
 
 package hooks
 {
+	import flash.display.BitmapData;
+	import flash.display.Sprite;
+	import flash.events.Event;
+
 	public class Base implements IScorer
 	{
 		public static var lastError:Error;
 		public var hp:int = 10;
+		public var pings:int = 0;
 		private var secret:int = 7;
 
 		public function Base()
@@ -66,6 +71,24 @@ package hooks
 			lastError = new Error(message);
 			throw lastError;
 		}
+
+		public function onPing(event:Event):void
+		{
+			pings++;
+		}
+
+		// Recursion without end: the stack's overflow, Error 1023.
+		public function deep(n:int):int
+		{
+			return deep(n + 1) + 1;
+		}
+
+		// Unsupported without a renderer: an IllegalOperationError.
+		public function snap():String
+		{
+			new BitmapData(1, 1).draw(new Sprite());
+			return "drawn";
+		}
 	}
 }
 
@@ -112,11 +135,100 @@ package hooks
 
 package hooks
 {
+	import flash.display.Loader;
+	import flash.errors.IllegalOperationError;
 	import flash.events.Event;
 	import flash.events.EventDispatcher;
+	import flash.system.ApplicationDomain;
+	import flash.system.LoaderContext;
+	import flash.utils.ByteArray;
 
 	public class Runner
 	{
+		public static var loaders:Array = [];
+		public static var loaded:Array = [];
+
+		// A SWF, its bytes as a string's char codes, into a child domain of its own.
+		public static function load(swf:String):void
+		{
+			var bytes:ByteArray = new ByteArray();
+			for (var i:int = 0; i < swf.length; i++)
+			{
+				bytes.writeByte(swf.charCodeAt(i));
+			}
+
+			var context:LoaderContext = new LoaderContext(false, new ApplicationDomain(ApplicationDomain.currentDomain));
+			context.allowCodeImport = true;
+			var loader:Loader = new Loader();
+			loader.contentLoaderInfo.addEventListener(Event.COMPLETE, loadedChild);
+			loader.loadBytes(bytes, context);
+			loaders.push(loader);
+		}
+
+		private static function loadedChild(event:Event):void
+		{
+			loaded.push(event.target.content);
+		}
+
+		public static function unload():void
+		{
+			for (var i:int = 0; i < loaders.length; i++)
+			{
+				loaders[i].contentLoaderInfo.removeEventListener(Event.COMPLETE, loadedChild);
+				loaders[i].unloadAndStop();
+			}
+
+			loaders = [];
+			loaded = [];
+		}
+
+		public static function sameClosure(b:Base, f:Function):Boolean
+		{
+			return b.score == f;
+		}
+
+		public static function listen(d:EventDispatcher, b:Base):void
+		{
+			d.addEventListener("ping", b.onPing);
+		}
+
+		public static function unlisten(d:EventDispatcher, b:Base):void
+		{
+			d.removeEventListener("ping", b.onPing);
+		}
+
+		public static function overflow(b:Base):String
+		{
+			try
+			{
+				b.deep(0);
+			}
+			catch (e:Error)
+			{
+				return "Error " + e.errorID;
+			}
+
+			return "none";
+		}
+
+		public static function unsupported(f:Function):String
+		{
+			try
+			{
+				return f();
+			}
+			catch (e:IllegalOperationError)
+			{
+				return "IllegalOperationError";
+			}
+			catch (e:*)
+			{
+				return "other " + e;
+			}
+
+			return "";
+		}
+
 		public static function typed(b:Base, n:int):int
 		{
 			return b.score(n);

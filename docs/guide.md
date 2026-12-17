@@ -957,7 +957,11 @@ unhook();
 ```
 
 - `call.self` is the receiver, or `null` for a static method. `call.args`
-  holds the arguments as primitives or references, as elsewhere.
+  holds the arguments as primitives or references, as elsewhere. A call
+  the compiler typed gives them converted to the parameters' types; an
+  untyped one (on a `*` or `Object` value) gives them as the caller passed
+  them, and the method converts them, and checks their count, when
+  `original` calls it.
 - Name a getter or setter as `"get score"` or `"set score"`, and a static
   member with `"static "` in front: `"static create"`, `"static get count"`.
 - Public names are looked up as the SWF sees them. For a private, protected
@@ -972,17 +976,27 @@ unhook();
 - Hook a method on the class that declares it. A subclass that inherits it
   runs the hook too. A subclass that overrides it runs its own method
   instead, and reaches the hook only when it calls `super`.
-- A method closure the SWF took before the hook, such as a listener
-  `addEventListener` was given, keeps calling the method without it, as a
-  closure keeps its method in Flash.
+- A method closure, such as `hero.move` given to `addEventListener`, is
+  the same object hooked or not, so removing a listener works either way.
+  One the SWF took before the hook calls the hook once the method is read
+  from the same object again (by the SWF, or by the page through a
+  reference); until then, one it holds, such as a listener added in a
+  constructor, keeps calling the method without the hook.
 - An exception the hook throws reaches ActionScript as an `Error` with its
   message, unless it is one `original` threw, which ActionScript gets back
   as it was. Throwing a reference throws its object.
 - Methods of the Flash library that run as native code, such as
-  `addChild`, and AVM1 movies cannot be hooked.
+  `addChild`, the methods of `int`, `uint`, `Number`, `Boolean`, `String`
+  and `Namespace`, which compiled code calls directly on their values, and
+  AVM1 movies cannot be hooked.
 
-Unhooked methods run as before: the player changes nothing until you hook
-one, and a hook costs only the calls of the method it is on.
+Until the first hook, the player runs as it does without the scripting
+API: nothing checks whether a method is hooked. While a hook is on, its
+method's calls pay for the hook. Installing or removing one empties the
+player's lookup caches, as loading a SWF's classes does, and in V8 a
+hook's calls can leave untyped calls in general, and the hooked method's
+own call sites, a little slower (a few percent, a few nanoseconds a call)
+until the page is reloaded.
 
 ### Pass a function to ActionScript
 

@@ -17,6 +17,8 @@ export type CountedMethod = Method & {
   $max?: number;
   $length?: number;
   $coerce?: TypeRef[];
+  /** On a hook's wrapper, the method it stands for (method-hooks.ts). */
+  $original?: Method;
 };
 
 /**

@@ -12,25 +12,26 @@
 //
 // A subclass that does not override the method finds the wrapper through
 // its prototype chain; one that overrides it has its own, which calls the
-// wrapper only through super. A closure of the method taken before the hook
-// keeps the method, as a MethodClosure keeps its MethodEnv in Flash.
+// wrapper only through super. A subclass that implements an interface its
+// base does not keeps a copy of the base's entry as its alias (classes.ts),
+// which newClass tells this file of (noteCopy), weakly, so that a hook
+// replaces the copy too and an unloaded subclass is not kept. Closures are
+// cached by the method a wrapper stands for ($original), so that `o.m ==
+// o.m` holds across hooks; one taken before the hook calls it from when
+// it is read again while hooked (Runtime.boundClosure).
 
 import type { AsObject, ClassDesc, Factory, Method, TypeRef, Value } from "./descriptors.js";
-import type { Domain, Script } from "./domain.js";
-import { isNativeFactory } from "./method-factories.js";
+import { type CountedMethod, isNativeFactory } from "./method-factories.js";
 import { invalidate } from "./property-cache.js";
 import type { Runtime } from "./runtime.js";
 import {
-  BIND_Const,
   BIND_Get,
   BIND_GetSet,
   BIND_Method,
   BIND_Set,
-  BIND_Var,
   boundKey,
   methodKey,
-  slotKey,
-  Traits,
+  type Traits,
 } from "./traits.js";
 
 /** Which of a class's members a hook goes on. */
@@ -60,11 +61,41 @@ export interface MethodPlaces {
   homes: WeakMap<Method, { traits: Traits; id: number }>;
   /** What callstatic calls, by the factory that made it. */
   staticMethods: WeakMap<Factory, Method>;
-  /** The domains whose classes may copy the method (see subclasses). */
-  loadedDomains(): Domain[];
 }
 
-type CountedMethod = Method & { $length?: number; $id?: number };
+type HookMethod = CountedMethod & { $id?: number };
+
+/** Where a subclass keeps a copy of an entry it inherits, held weakly. */
+interface Copy {
+  home: WeakRef<AsObject>;
+  key: string;
+}
+
+/** The copies of each entry subclasses keep, by the entry a wrapper stands for. */
+const copies = new WeakMap<Method, Copy[]>();
+
+/**
+ * newClass's: `home[key]` was set to `value`, an entry of a class `traits`
+ * extends, which a hook of it must replace there too. Kept weakly, so that
+ * a subclass whose domain is unloaded goes.
+ */
+export function noteCopy(home: AsObject, key: string, value: Method): void {
+  const original = (value as HookMethod).$original ?? value;
+  let list = copies.get(original);
+  if (!list) {
+    list = [];
+    copies.set(original, list);
+  }
+
+  // Unloaded subclasses' go when the list has doubled since it was last swept.
+  if (list.length >= 8 && (list.length & (list.length - 1)) === 0) {
+    const live = list.filter((c) => c.home.deref() !== undefined);
+    list.length = 0;
+    list.push(...live);
+  }
+
+  list.push({ home: new WeakRef(home), key });
+}
 
 /** One method's hooks, and its entries while it has any. */
 class HookedMethod {
@@ -98,10 +129,16 @@ class HookedMethod {
             return self.run(self.hooks, 0, this, args, true);
           };
 
-    // Closures of the wrapper have the method's length and id.
-    for (const f of [this.wrapper, this.boundWrapper] as CountedMethod[]) {
-      f.$length = (method as CountedMethod).$length ?? method.length;
-      f.$id = (method as CountedMethod).$id;
+    // Closures of the wrapper have the method's length and id, and are
+    // cached as the method's (boundClosure).
+    for (const f of [this.wrapper, this.boundWrapper] as HookMethod[]) {
+      f.$length = (method as HookMethod).$length ?? method.length;
+      f.$id = (method as HookMethod).$id;
+    }
+
+    (this.wrapper as HookMethod).$original = method;
+    if (this.boundWrapper !== this.wrapper) {
+      (this.boundWrapper as HookMethod).$original = bound;
     }
   }
 
@@ -146,12 +183,7 @@ class HookedMethod {
    * entries, and its subclasses' have copies of them.
    */
   private install(): void {
-    const prototypes = ownPrototypes(this.traits);
-    for (const t of subclasses(this.places.loadedDomains(), this.traits)) {
-      prototypes.push(...ownPrototypes(t));
-    }
-
-    for (const o of prototypes) {
+    for (const o of ownPrototypes(this.traits)) {
       for (const key of Object.getOwnPropertyNames(o)) {
         // The value as held: a spilled slot's accessor is not run.
         const value = Object.getOwnPropertyDescriptor(o, key)?.value;
@@ -161,6 +193,11 @@ class HookedMethod {
           o[key] = wrapper;
         }
       }
+    }
+
+    this.swapCopies(this.method, this.wrapper);
+    if (this.bound !== this.method) {
+      this.swapCopies(this.bound, this.boundWrapper);
     }
 
     if (this.places.staticMethods.get(this.factory) === this.method) {
@@ -177,11 +214,28 @@ class HookedMethod {
     }
 
     this.replaced = [];
+    // Copies made while hooked have the wrapper.
+    this.swapCopies(this.wrapper, this.method);
+    if (this.bound !== this.method) {
+      this.swapCopies(this.boundWrapper, this.bound);
+    }
+
     if (this.places.staticMethods.get(this.factory) === this.wrapper) {
       this.places.staticMethods.set(this.factory, this.method);
     }
 
     invalidate();
+  }
+
+  /** Each live copy of the entry that has `from`, given `to`. */
+  private swapCopies(from: Method, to: Method): void {
+    const original = (from as HookMethod).$original ?? from;
+    for (const { home, key } of copies.get(original) ?? []) {
+      const o = home.deref();
+      if (o !== undefined && Object.getOwnPropertyDescriptor(o, key)?.value === from) {
+        o[key] = to;
+      }
+    }
   }
 }
 
@@ -209,6 +263,14 @@ export function hookMethod(
 
   if (itraits.isInterface) {
     throw new TypeError(`swf2es: ${itraits.errorName} is an interface, whose methods have no code`);
+  }
+
+  // Compiled code keeps a primitive's methods per module from their first
+  // call (the codegen's `virtual`), so a hook there would be missed.
+  if (isPrimitiveClass(rt, cls)) {
+    throw new TypeError(
+      `swf2es: ${itraits.errorName}'s methods are called directly on its values, and cannot be hooked`,
+    );
   }
 
   const traits = member.static ? rt.traitsOf(cls) : itraits;
@@ -348,45 +410,20 @@ function labelOf(member: HookedMember): string {
   return `${member.static ? "static " : ""}${kind}${name}`;
 }
 
-/**
- * The instance traits of the classes made so far that extend `traits`'s
- * class, found through the scripts that define them: a class that
- * implements an interface its base does not, for a method it inherits,
- * keeps a copy of the base's entry as its alias (classes.ts).
- */
-function subclasses(domains: Domain[], traits: Traits): Traits[] {
-  const found: Traits[] = [];
-  const scripts = new Set<Script>();
-  for (const domain of domains) {
-    for (const list of domain.globals.values()) {
-      for (const { script } of list) {
-        if (script.global === null || scripts.has(script)) {
-          continue;
-        }
+/** The classes whose values are primitives, or a Namespace: the codegen's `virtual`'s. */
+const PRIMITIVE_CLASSES = ["int", "uint", "Number", "float", "Boolean", "String", "Namespace"];
 
-        scripts.add(script);
-        for (const [, , , binding] of script.desc.traits.bindings) {
-          const kind = binding & 7;
-          if (kind !== BIND_Var && kind !== BIND_Const) {
-            continue;
-          }
-
-          // A slot past SPILL_SLOTS is read through its accessor, which runs no script.
-          const t = (script.global[slotKey(binding >> 3)] as AsObject | undefined)?.$it;
-          if (t instanceof Traits && t !== traits && extendsTraits(t, traits)) {
-            found.push(t);
-          }
-        }
-      }
+function isPrimitiveClass(rt: Runtime, cls: AsObject): boolean {
+  for (const name of PRIMITIVE_CLASSES) {
+    let primitive: AsObject;
+    try {
+      primitive = rt.builtinClass(name);
+    } catch {
+      // float only where the library has it.
+      continue;
     }
-  }
 
-  return found;
-}
-
-function extendsTraits(t: Traits, base: Traits): boolean {
-  for (let b = t.base; b !== null; b = b.base) {
-    if (b === base) {
+    if (primitive === cls) {
       return true;
     }
   }

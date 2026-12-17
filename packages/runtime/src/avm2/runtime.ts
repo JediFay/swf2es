@@ -1815,7 +1815,16 @@ export class Runtime {
       this.closures.set(key, byMethod);
     }
 
-    let f = typeof o === "object" ? byMethod.get(method) : undefined;
+    // A hook's wrapper stands for its method (method-hooks.ts): a closure
+    // taken while hooked is the one taken before, and after, and one
+    // taken before calls the hooks from when it is read again while hooked.
+    const original = (method as CountedMethod).$original ?? method;
+    let f = typeof o === "object" ? byMethod.get(original) : undefined;
+    if (f && method !== original && f.$via !== method) {
+      f.$f = method.bind(o);
+      f.$via = method;
+    }
+
     if (!f) {
       const checked = (method as CountedMethod).$min !== undefined;
       f = this.newFunctionObject(
@@ -1831,8 +1840,12 @@ export class Runtime {
       f.$closure = checked ? CHECKED_CLOSURE : DIRECT_CLOSURE;
       // Whose method it is, for moduleOf.
       f.$of = this.receiverTraits(o) ?? traits;
+      if (method !== original) {
+        f.$via = method;
+      }
+
       if (typeof o === "object") {
-        byMethod.set(method, f);
+        byMethod.set(original, f);
       }
     }
 
@@ -2890,11 +2903,6 @@ export class Runtime {
    */
   hookMethod(cls: AsObject, member: HookedMember, hook: MethodHook): () => void {
     return hookMethod(this, this, cls, member, hook);
-  }
-
-  /** @internal The root and the domains modules were loaded into (Modules.domains). */
-  loadedDomains(): Domain[] {
-    return [this.root, ...this.modules.domains()];
   }
 
   /** Notes method `f`, and `bound`, its form for a bound call, as `traits`' method at dispatch id `id`. */

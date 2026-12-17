@@ -34,8 +34,9 @@ counts them for inlining, and holey walks 4–7% slower);
 lookup leaves in one; `method-hooks.ts`, the hooks a host puts on a
 class's compiled methods (`Runtime.hookMethod`, the scripting API's
 `hook`), which replace the method's entries on its class's prototypes and
-its subclasses' copies of them, and put them back once the last is gone,
-so that nothing else asks whether a method is hooked; `array-conversion.ts`, Number(array) while Array's
+the copies subclasses keep as interface aliases (which `newClass` notes,
+weakly), and put them back once the last is gone, so that nothing else
+asks whether a method is hooked; `array-conversion.ts`, Number(array) while Array's
 conversion is the builtins'; `errors.ts`, error messages, what an AS3
 catch gets of an exception (`Runtime.caught`), and the stack a host shows
 for an AS3 error; `runtime-xml.ts`, what E4X's opcodes ask of the runtime

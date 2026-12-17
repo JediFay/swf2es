@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
 import { containerEngine } from "../../../oracle/oracle.ts";
 import { Player } from "../../../packages/player/dist/player.js";
@@ -31,6 +33,9 @@ try {
 const wasm = await WebAssembly.compile(
   await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
 );
+
+setFlagsFromString("--expose-gc");
+const gc = runInNewContext("gc") as () => void;
 
 /** A handle, whose members are handles or values, and which may be called. */
 type Handle = { [member: string]: Handle } & ((...args: unknown[]) => unknown);
@@ -60,16 +65,20 @@ async function movie() {
   };
 }
 
+type Traits = { proto: object; base: { proto: object } };
+
 /** The method entries of class `name`'s prototype objects, to compare before and after. */
 function entries(scripting: Scripting, name: string): Map<string, unknown> {
   const rt = scripting.rt;
-  const cls = rt.classNamed(`hooks::${name}`, scripting.mainDomain) as {
-    $it: { proto: object; base: { proto: object } };
-  };
+  const cls = rt.classNamed(`hooks::${name}`, scripting.mainDomain) as { $it: Traits };
+  return ownEntries(cls.$it);
+}
+
+function ownEntries(traits: Traits): Map<string, unknown> {
   const found = new Map<string, unknown>();
   for (
-    let o: object | null = cls.$it.proto;
-    o !== null && o !== cls.$it.base.proto;
+    let o: object | null = traits.proto;
+    o !== null && o !== traits.base.proto;
     o = Object.getPrototypeOf(o)
   ) {
     for (const key of Object.getOwnPropertyNames(o)) {
@@ -89,6 +98,7 @@ test("a hook runs on bound, untyped, interface, super and closure calls", { skip
   assert.equal(Runner.untyped(base, 3), 6);
   assert.equal(Runner.untyped(over, 3), 7);
   const before = Runner.closure(base) as (n: number) => number;
+  const beforePlain = Runner.closure(plain) as (n: number) => number;
 
   const calls: unknown[] = [];
   const unhook = m.hook("hooks.Base", "score", (call) => {
@@ -109,9 +119,14 @@ test("a hook runs on bound, untyped, interface, super and closure calls", { skip
   assert.equal(Runner.viaInterface(over, 3), 107);
   assert.equal(over.scoreByName(3), 106, "a super call by name");
   assert.deepEqual(calls.slice(0, 2), [base, 3]);
-  // A closure taken earlier keeps the method; one taken now has the hook.
-  assert.equal(before(2), 4);
+  // A closure taken earlier is the one a read gives now, which has the
+  // hook since the page's read of score above; one of an object whose
+  // method nothing read while hooked keeps the method.
+  assert.equal(before(2), 104);
   assert.equal((Runner.closure(base) as (n: number) => number)(2), 104);
+  assert.equal(beforePlain(2), 4);
+  assert.equal((Runner.closure(plain) as (n: number) => number)(2), 104);
+  assert.equal(beforePlain(2), 104);
 
   unhook();
   unhook();
@@ -298,4 +313,153 @@ test("unloading drops every hook", { skip }, async () => {
   assert.deepEqual(entries(scripting, "Base"), own);
   unhook();
   assert.throws(() => m.hook("hooks.Base", "score", () => 0), /unloaded/);
+});
+
+test("a method's closure is the same one hooked and unhooked", { skip }, async () => {
+  const { m, Runner, base, player } = await movie();
+  const early = Runner.closure(base);
+  const unhook = m.hook("hooks.Base", "score", (call) => call.original(...call.args));
+  assert.equal(Runner.sameClosure(base, early), true, "while hooked");
+  unhook();
+  assert.equal(Runner.sameClosure(base, early), true, "after");
+
+  // A listener added before the hook comes off while hooked.
+  const target = m.create("flash.events.EventDispatcher") as Handle;
+  Runner.listen(target, base);
+  const unping = m.hook("hooks.Base", "onPing", (call) => call.original(...call.args));
+  Runner.unlisten(target, base);
+  Runner.dispatch(target, "ping");
+  assert.equal(base.pings, 0);
+
+  // And one added while hooked, after.
+  const later = m.create("hooks.Base") as Handle;
+  Runner.listen(target, later);
+  Runner.dispatch(target, "ping");
+  assert.equal(later.pings, 1);
+  unping();
+  Runner.unlisten(target, later);
+  Runner.dispatch(target, "ping");
+  assert.equal(later.pings, 1);
+  player.destroy();
+});
+
+test("the primitives' classes are refused", { skip }, async () => {
+  const { m, player } = await movie();
+  for (const [cls, member] of [
+    ["String", "toString"],
+    ["String", "static fromCharCode"],
+    ["int", "toString"],
+    ["uint", "valueOf"],
+    ["Number", "toFixed"],
+    ["Boolean", "toString"],
+    ["Namespace", "toString"],
+  ]) {
+    assert.throws(
+      () => m.hook(cls, member, () => 0),
+      /called directly on its values, and cannot be hooked/,
+      `${cls} ${member}`,
+    );
+  }
+
+  player.destroy();
+});
+
+test("the runtime's own errors cross a hook as they are", { skip }, async () => {
+  const { m, Runner, base, player } = await movie();
+  m.hook("hooks.Base", "deep", (call) => call.original(...call.args));
+  assert.equal(Runner.overflow(base), "Error 1023");
+
+  m.hook("hooks.Base", "snap", (call) => call.original());
+  assert.equal(Runner.unsupported(base.snap), "IllegalOperationError", "through a hook");
+  const snap = m.fn(() => base.snap());
+  assert.equal(Runner.unsupported(snap), "IllegalOperationError", "through a page function");
+  player.destroy();
+});
+
+/** ScriptHooksChild.as's SWF, as the char codes of a string. */
+function childSwf(): string {
+  const source = readFileSync(new URL("ScriptHooksChild.as", import.meta.url), "utf8");
+  const swf = bare(compiler(out)("ScriptHooksChild", source), 1, "ScriptHooksChild");
+  return String.fromCharCode(...swf);
+}
+
+/** Load the child SWF once more, play until it has, and give its Late's traits. */
+async function loadChild(
+  scripting: Scripting,
+  player: Player,
+  Runner: Record<string, (...args: unknown[]) => unknown>,
+  swf: string,
+): Promise<Traits> {
+  const rt = scripting.rt;
+  const runner = rt.classNamed("hooks::Runner", scripting.mainDomain);
+  const loaded = (name: string) =>
+    rt.getProperty(rt.getProperty(runner, rt.publicName("loaded")), rt.publicName(name));
+  const count = loaded("length");
+  Runner.load(swf);
+  for (let i = 0; i < 20 && loaded("length") === count; i++) {
+    await scripting.settled();
+    player.tick();
+  }
+
+  const content = loaded(String(count));
+  assert.ok(content, "the child loaded");
+  const late = rt.getProperty(content, rt.publicName("late")) as object;
+  return rt.traitsOf(late) as unknown as Traits;
+}
+
+/** How many of a class's own entries are a hook's wrappers. */
+function wrappers(traits: Traits): number {
+  return [...ownEntries(traits).values()].filter(
+    (v) => (v as { $original?: unknown }).$original !== undefined,
+  ).length;
+}
+
+test("subclasses in child domains, loaded before and while hooked, and unloaded", {
+  skip,
+}, async () => {
+  const { m, Runner, scripting, player } = await movie();
+  const swf = childSwf();
+  // In a function of its own, so that the test keeps none of the children.
+  const children = async () => {
+    const before = await loadChild(scripting, player, Runner, swf);
+    const unhook = m.hook(
+      "hooks.Base",
+      "score",
+      (call) => (call.original(...call.args) as number) + 100,
+    );
+    const during = await loadChild(scripting, player, Runner, swf);
+    const viaLate = (i: number) => ((Runner.loaded as unknown as Handle)[i] as Handle).viaLate(4);
+    assert.equal(viaLate(0), 108, "loaded before the hook");
+    assert.equal(viaLate(1), 108, "loaded while hooked");
+    assert.ok(wrappers(before) > 0 && wrappers(during) > 0);
+    unhook();
+    assert.equal(viaLate(0), 8);
+    assert.equal(viaLate(1), 8);
+    assert.equal(wrappers(before), 0);
+    assert.equal(wrappers(during), 0, "the alias of one made while hooked put back too");
+
+    // A hook still on the base when the children go.
+    m.hook("hooks.Base", "score", (call) => call.original(...call.args));
+    assert.equal(viaLate(0), 8);
+    return [new WeakRef(before.proto), new WeakRef(during.proto)];
+  };
+  const gone = await children();
+
+  Runner.unload();
+  for (let i = 0; i < 5; i++) {
+    await scripting.settled();
+    player.tick();
+  }
+
+  for (let i = 0; i < 10 && gone.some((ref) => ref.deref() !== undefined); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gc();
+  }
+
+  assert.deepEqual(
+    gone.map((ref) => ref.deref() === undefined),
+    [true, true],
+    "the children's classes collected",
+  );
+  player.destroy();
 });

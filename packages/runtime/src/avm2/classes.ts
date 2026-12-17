@@ -6,6 +6,7 @@
 import type { Abc, AsObject, ClassDesc, Method, Scope, Value } from "./descriptors.js";
 import { firstDefinition } from "./domain.js";
 import { installMethod } from "./method-factories.js";
+import { noteCopy } from "./method-hooks.js";
 import { formatClassName, type Multiname, NS_Public, qualifiedName } from "./names.js";
 import { invalidate } from "./property-cache.js";
 import type { Runtime } from "./runtime.js";
@@ -196,11 +197,19 @@ export function newClass(
 
   // Calls through an interface read one name whatever the class; set
   // here, before any instance exists, so that the prototype keeps its shape.
+  // An alias of a method the class inherits is a copy of its base's
+  // entry, which a hook of the base's method must find (method-hooks.ts).
   const aliases = desc.aliases;
   if (aliases) {
     const proto = itraits.proto;
     for (let i = 0; i < aliases.length; i += 2) {
-      itraits.methodHome(1)[aliases[i] as string] = proto[boundKey(aliases[i + 1] as number)];
+      const home = itraits.methodHome(1);
+      const key = aliases[i] as string;
+      const entry = proto[boundKey(aliases[i + 1] as number)];
+      home[key] = entry;
+      if (typeof entry === "function" && rt.homes.get(entry)?.traits !== itraits) {
+        noteCopy(home, key, entry);
+      }
     }
   }
 
