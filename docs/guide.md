@@ -862,6 +862,28 @@ hero.move(10, 0);
 const Hero = movie.getClass<{ created: number }>("game.Hero");
 ```
 
+### Inspect a class or object
+
+`movie.getDefinitionNames()` lists the main movie's own definitions without
+running their initializers. Names use `package::Name` and can include
+functions as well as classes. Classes from the Flash library are available
+through `getClass` even though they are absent from this list.
+
+```js
+console.log(movie.getDefinitionNames());
+const type = movie.describe(movie.getClass("game.Hero"));
+console.table(type.methods);          // static methods
+console.table(type.instance.methods); // instance methods, no new Hero needed
+console.table(movie.describe(hero).properties);
+```
+
+`movie.describe(handle)` returns a plain JavaScript snapshot (`MovieType`).
+It includes inherited public declarations, the class that declared each
+member, property types and access, and method signatures with optional
+parameters marked. It skips dynamic fields and unresolved parent interfaces
+and never calls getters.
+Keep the snapshot for repeated use. Editing it leaves the movie unchanged.
+
 ### Follow movie frames
 
 `movie.onFrame(fn)` calls `fn` once per movie tick after frame scripts

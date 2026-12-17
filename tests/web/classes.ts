@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { ScriptedMovie } from "@swf2es/web";
+import type { MovieType, ScriptedMovie } from "@swf2es/web";
 import { square } from "../player/cases/common.ts";
 import { withPage } from "../player/chrome.ts";
 import { compiler } from "../player/scripts.ts";
@@ -61,6 +61,12 @@ function spawn(movie: ScriptedMovie) {
   return { group, added, hero, count: Hero.created };
 }
 
+function inspect(movie: ScriptedMovie, value: object) {
+  const type: MovieType = movie.describe(value);
+  const move = type.methods.find((m) => m.name === "move");
+  return { type, move };
+}
+
 const { value, exception } = await withPage("runSwf", (evaluate) =>
   evaluate<string>(`(async () => {
     const {configure, scripting} = await import("@swf2es/web");
@@ -81,11 +87,56 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     const movie = scripting(p);
     const {root} = movie;
     check(typeof movie.create === "function", "missing movie.create");
+    const names = movie.getDefinitionNames();
+    check(names.includes("demo::ScriptHero") && names.includes("demo::ScriptLookup") &&
+      !names.includes("flash.display::Sprite"), "definitions in this domain");
+    names.length = 0;
+    check(movie.getDefinitionNames().includes("demo::ScriptHero"), "detached names");
     check(movie.getClass("Function").createEmptyFunction === undefined, "internal member");
     check(!movie.getClass("flash.external.ExternalInterface").available, "page access");
     const Hero = movie.getClass("demo.ScriptHero");
+    const cls = movie.describe(Hero);
+    check(cls.name === "demo::ScriptHero" && cls.methods.some(m => m.name === "same") &&
+      cls.properties.some(p => p.name === "created") &&
+      !cls.methods.some(m => m.name === "move"), "static members");
+    check(cls.instance.methods.some(m => m.name === "move") &&
+      cls.instance.constructorParameters.length === 2 &&
+      cls.instance.constructorParameters[0].type === "Number", "inspect without constructing");
     check(Hero.created === 0 && Hero === movie.getClass("demo::ScriptHero"), "static identity");
     const {hero, added, group, count} = (${spawn.toString()})(movie);
+    const {type, move: method} = (${inspect.toString()})(movie, hero);
+    check(type.instance === null && type.name === cls.name &&
+      type.bases[0] === "flash.display::MovieClip", "instance and base");
+    check(method.declaredBy === type.name && method.returnType === type.name &&
+      method.parameters.length === 2 && !method.parameters[0].optional &&
+      method.parameters[1].optional && method.parameters[1].type === "Number", "method signature");
+    const props = new Map(type.properties.map(p => [p.name,p]));
+    check(props.get("score").type === "int" && props.get("points").access === "readwrite" &&
+      props.get("unread").access === "readonly" && props.get("x").declaredBy === "flash.display::DisplayObject" &&
+      !props.has("secret") && !props.has("created"), "public properties without reading getters");
+    check(props.get("targets").access === "writeonly" &&
+      props.get("targets").type === "__AS3__.vec::Vector.<demo::ScriptHero>", "write-only Vector");
+    const scaleMode = movie.describe(movie.getClass("flash.display.StageScaleMode"));
+    check(scaleMode.properties.some(p => p.name === "SHOW_ALL" && p.access === "readonly"),
+      "static constant");
+    const triangles = movie.describe(hero.graphics).methods.find(m => m.name === "drawTriangles");
+    check(triangles.parameters[0].type === "__AS3__.vec::Vector.<Number>" &&
+      triangles.parameters[1].type === "__AS3__.vec::Vector.<int>", "numeric Vector names");
+    for (const vector of [movie.describe(movie.getClass("Vector.<String>")).instance,
+      movie.describe(movie.create("Vector.<String>"))]) {
+      const params = vector.constructorParameters;
+      check(params.length === 2 && params[0].type === "uint" && params[1].type === "Boolean" &&
+        params.every(p => p.optional), "specialized Vector constructor");
+    }
+    const dispatcher = movie.describe(movie.getClass("demo.ScriptEvents")).instance;
+    check(dispatcher.methods.some(m => m.name === "reset" && m.declaredBy === "demo::ScriptEvents") &&
+      dispatcher.methods.some(m => m.name === "addEventListener" && m.declaredBy === "flash.events::IEventDispatcher") &&
+      type.methods.filter(m => m.name === "addEventListener").length === 1,
+      "interface, inherited declarations and implementation");
+    method.parameters[0].type = "changed";
+    check(movie.describe(hero).methods.find(m => m.name === "move").parameters[0].type === "Number",
+      "detached signatures");
+    fails(() => movie.describe({}), "host object description");
     check(group.parent === null && hero.x === 90 && hero.y === 8, "constructor");
     check(count === 1 && added === hero, "static method");
     Hero.created = 5;
@@ -145,6 +196,9 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     await q.load(bytes);
     const other = scripting(q);
     check(root.z === 0 && other.root.z === undefined, "member API version");
+    const hasZ = m => m.describe(m.root).properties.some(p => p.name === "z");
+    check(hasZ(movie) && !hasZ(other), "reflection API version");
+    fails(() => other.describe(hero), "foreign description");
     fails(() => other.root.addChild(hero), "foreign argument");
     fails(() => other.root.value = point, "foreign assignment");
     check(other.getClass("demo.ScriptHero").created === 0, "isolated statics");
@@ -152,6 +206,9 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     fails(() => move(2), "stale method");
     fails(() => Hero.created, "stale class");
     fails(() => movie.create("Object"), "stale movie");
+    fails(() => movie.getDefinitionNames(), "stale names");
+    fails(() => movie.describe(hero), "stale description");
+    check(JSON.parse(JSON.stringify(cls)).instance.name === "demo::ScriptHero", "plain snapshot");
     fails(() => other.create("Array", hero), "stale argument");
     q.destroy();
     p.setAttribute("allowscriptaccess", "always");
@@ -160,6 +217,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     window.constructedAfterStop = () => { constructed = true; };
     await p.load(Uint8Array.from(${JSON.stringify([...unload])}));
     const lazyMovie = scripting(p);
+    check(lazyMovie.getDefinitionNames().includes("demo::ScriptLazy"), "lazy definition");
     check(!started, "lazy initializer");
     fails(() => lazyMovie.create("demo.ScriptLazy"), "unload in class initializer");
     check(started && !constructed, "constructor ran after unload");
@@ -170,4 +228,4 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
 );
 assert.equal(exception, null, exception ?? "browser exception");
 assert.equal(value, "ok");
-console.log("AS3 classes, public members, object identity and isolation passed");
+console.log("AS3 classes, public members, reflection, object identity and isolation passed");
