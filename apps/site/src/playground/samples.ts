@@ -33,7 +33,15 @@ console.log("Move your mouse. Click the hero to toggle the glow.");
 `;
 
 export const saucer = `// Find a named clip on the AS2 timeline.
-const ship = movie.root.ship as Avm1Clip;
+const ship = movie.root.ship as Avm1Clip & {
+  blur: { blurX: number; blurY: number };
+  toggleBlur(): void;
+};
+
+// The SWF supplies the filter and the AS2 function.
+ship.blur.blurX = 14;
+ship.blur.blurY = 4;
+ship.onRelease = ship.toggleBlur;
 
 let time = 0;
 movie.onFrame(() => {
@@ -43,6 +51,7 @@ movie.onFrame(() => {
 });
 
 console.log("Flying clip:", ship._name);
+console.log("Click the saucer to toggle the blur.");
 `;
 
 export function starter(avm1: boolean): string {

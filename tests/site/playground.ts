@@ -60,7 +60,7 @@ export async function playground({ value, send, until, redirected, base }: Page)
       await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
     }
   };
-  const edit = async (text: string) => {
+  const edit = async (text: string, mode: "replace" | "append" = "replace") => {
     const [x, y] = await value<number[]>(`(() => {
       const area = document.getElementById("editor");
       area.scrollIntoView({block:"start",behavior:"instant"});
@@ -68,7 +68,12 @@ export async function playground({ value, send, until, redirected, base }: Page)
       return [r.left + 80,r.top + 90];
     })()`);
     await click(x, y);
-    await key("a", "KeyA", 65, 2);
+    if (mode === "append") {
+      await key("End", "End", 35, 2);
+    } else {
+      await key("a", "KeyA", 65, 2);
+    }
+
     await send("Input.insertText", { text });
   };
   const suggest = async (prefix: string, member: string) => {
@@ -164,6 +169,30 @@ export async function playground({ value, send, until, redirected, base }: Page)
   assert.equal(await value("document.getElementById('vm').textContent"), "AVM1");
   assert.ok(await value(`${types}.hidden && ${script}.getAttribute("aria-selected") === "true"`));
   assert.ok(await value(`${download}.hidden && !${download}.hasAttribute("href")`));
+
+  // Hold the moving saucer at the same spot as the hero for both clicks.
+  await edit(
+    `
+    let last = -1;
+    movie.onFrame(() => {
+      ship._x = 240;
+      ship._y = 120;
+      const filters = ship.filters as { blurX: number; blurY: number }[];
+      if (filters.length !== last) {
+        last = filters.length;
+        console.log(last ? [filters[0].blurX, filters[0].blurY] : "Parked");
+      }
+    });`,
+    "append",
+  );
+  await key("Enter", "Enter", 13, 2);
+  await until(has("Parked"));
+  await click(x, y);
+  await until(has("Blur on"));
+  await until(has("[14,4]"));
+  await click(x, y);
+  await until(has("Blur off"));
+
   await suggest("movie.root.", "_alpha");
   await edit("console.log('old script');");
   await value(`(() => {

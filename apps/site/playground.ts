@@ -159,7 +159,17 @@ export function playgroundMovies(out: string): Map<string, Uint8Array> {
     ]),
   ];
   const stage = { width: 480, height: 270, frameRate: 30, frameCount: 1 };
-  const stop = script("stop();", 8)(flashAssembler()).end().bytes();
+  const actions = script(
+    `stop();
+    ship.blur = new flash.filters.BlurFilter();
+    ship.toggleBlur = function() {
+      this.filters = this.filters.length ? [] : [this.blur];
+      trace(this.filters.length ? "Blur on" : "Blur off");
+    };`,
+    8,
+  )(flashAssembler())
+    .end()
+    .bytes();
 
   return new Map([
     [
@@ -187,7 +197,7 @@ export function playgroundMovies(out: string): Map<string, Uint8Array> {
           ...scene,
           ...character(saucer),
           w.place({ character: 5, depth: 2, name: "ship", matrix: { tx: 4800, ty: 2600 } }),
-          w.doAction([...stop]),
+          w.doAction([...actions]),
           w.showFrame(),
           w.end(),
         ],
