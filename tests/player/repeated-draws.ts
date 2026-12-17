@@ -148,6 +148,26 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         drawDisplayObject(keeping, shown, o, m, null, "normal", null, 2);
         assert(keeping.drawerCounts.reused === before, "reused into a store whose texture is current");
       }
+      // A tile stamped into a fresh bitmap each time, which reuse would refuse, is never kept.
+      {
+        const o = shape();
+        const m = { a: 1, b: 0, c: 0, d: 1, tx: 1, ty: 1 };
+        const cache = keeping.paints.choice.cache;
+        const save = cache.save;
+        let saves = 0;
+        cache.save = (...args) => {
+          saves++;
+          return save.apply(cache, args);
+        };
+        try {
+          for (let k = 0; k < 4; k++) {
+            drawDisplayObject(keeping, new BitmapStore(24, 24, true, 0), o, m, null, "normal", null, 2);
+          }
+        } finally {
+          cache.save = save;
+        }
+        assert(saves === 0, "kept " + saves + " draws into fresh bitmaps");
+      }
       const reused = keeping.drawerCounts.reused;
       assert(reused > ${cases}, "few repeated draws reused: " + reused);
       assert(plain.drawerCounts.reused === 0, "the plain view reused");

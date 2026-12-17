@@ -2667,13 +2667,6 @@ export class RenderView implements Drawer {
       return true;
     }
 
-    // A plain draw is drawn into the store where it lands, which leaves nothing to keep. One
-    // that repeats the draw before it is drawn alone, so that the next is composited from it:
-    // a game may stamp one object into its bitmaps thousands of times a frame. Kept only where
-    // the cache would keep it, so that a bitmap or a moving object pays nothing for it.
-    const keepPlain =
-      !ct && timed && repeat && choice.cache.keeps(o, m, width * height, pickWork.changes);
-
     // Defer the destination upload in auto mode. Writing the CPU pixels
     // needs no texture, unless the draw itself samples the destination.
     const handle = choice ? null : this.paints.storeTexture(store);
@@ -2686,6 +2679,19 @@ export class RenderView implements Drawer {
       area = width * height * n * n;
       if (choice && this.companion && choice.prefers(o, store, area, this.paints)) {
         const output = choice.output(store, x, y);
+        const fits = output.fits(width, height);
+        // A plain draw is drawn into the store where it lands, which leaves nothing to keep.
+        // One that repeats the draw before it is drawn alone, so that the next is composited
+        // from it: a game may stamp one object into its bitmaps thousands of times a frame.
+        // Kept only where the next could be reused (reuseKept) and the cache would keep it,
+        // so that a bitmap, a moving object or a fresh store pays nothing for it.
+        const keepPlain =
+          !ct &&
+          timed &&
+          repeat &&
+          fits &&
+          this.paints.needsPixelUpload(store) &&
+          choice.cache.keeps(o, m, width * height, pickWork.changes);
         // A tinted draw is tinted as it is composited: the rasterizer cannot composite it itself.
         const pixels = this.snapshotOnCpu(
           this.companion,
@@ -2693,7 +2699,7 @@ export class RenderView implements Drawer {
           width,
           height,
           n,
-          !ct && !keepPlain && output.fits(width, height) ? output : undefined,
+          !ct && !keepPlain && fits ? output : undefined,
         );
         if (pixels) {
           output.complete(pixels, width, height, ct);
