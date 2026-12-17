@@ -142,6 +142,7 @@ export default defineConfig({
         {
           label: "Integration",
           items: [
+            { slug: "docs/scripting-a-movie", label: "Scripting a movie" },
             { slug: "docs/externalinterface", label: "ExternalInterface" },
             { slug: "docs/sockets-and-files", label: "Sockets and files" },
             { slug: "docs/workers", label: "Workers" },

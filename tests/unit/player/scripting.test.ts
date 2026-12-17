@@ -1513,7 +1513,14 @@ test("destroy closes the open connections, aborts the fetches and closes the aud
       aborted = signal;
       return new Promise(() => {});
     },
-    audio: { decode: () => Promise.reject(new Error("no device")), close: () => audioClosed++ },
+    audio: {
+      decode: () => Promise.reject(new Error("no device")),
+      close() {
+        // Even a throwing host must find the page's handles detached.
+        assert.ok(scripting.lifetime.aborted);
+        audioClosed++;
+      },
+    },
   });
   const events = { open() {}, data() {}, close() {}, error() {} };
   const wsEvents = { open() {}, message() {}, close() {}, error() {}, certificateError() {} };

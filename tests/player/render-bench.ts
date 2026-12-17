@@ -1,6 +1,8 @@
 // Alternating A/B runs of the same browser fixtures against two built checkouts.
 // Timings are diagnostic, never CI thresholds. Use --gpu for hardware measurements.
 // node tests/player/render-bench.ts <checkout A> <checkout B> [--gpu] [--runs 3]
+// --snapshots draws four small icons into new tinted bitmaps per frame.
+// With --gpu it also queues --branches layers of background work first.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -33,11 +35,14 @@ const options: Options = {
 assert.ok(options.frames >= 3, "--frames must be at least 3");
 const runs = option("runs", 3);
 const gpu = args.includes("--gpu");
-const names = args.includes("--targets")
-  ? ["targets"]
-  : args.includes("--rebuild")
-    ? ["rebuilding"]
-    : ["visible", "moving", "tenth", "hidden", "filtered"];
+const snapshots = args.includes("--snapshots");
+const names = snapshots
+  ? ["steady", "rotating", "changing", ...(gpu ? ["queued"] : [])]
+  : args.includes("--targets")
+    ? ["targets"]
+    : args.includes("--rebuild")
+      ? ["rebuilding"]
+      : ["visible", "moving", "tenth", "hidden", "filtered"];
 const modules = [
   "native",
   "format",
@@ -73,7 +78,7 @@ for (let run = 0; run < runs; run++) {
       const fn =
         name === "targets"
           ? `m.targets(${JSON.stringify(options)})`
-          : `m.scene(${JSON.stringify(name)}, ${JSON.stringify(options)})`;
+          : `m.${snapshots ? "snapshots" : "scene"}(${JSON.stringify(name)}, ${JSON.stringify(options)})`;
       const { value, exception } = await withPage(
         "runSwf",
         (evaluate) => evaluate<Result>(`import("/page/render-bench/page.ts").then(m => ${fn})`),
@@ -97,11 +102,20 @@ for (let run = 0; run < runs; run++) {
 
       results.push({ run, root, commit, dirty, result: value });
       const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1];
-      console.error(
-        `${run + 1} ${commit.slice(0, 8)} ${name}: CPU ${median(value.cpu).toFixed(3)} ms, ` +
-          `walk ${value.walk.length ? median(value.walk).toFixed(3) : "-"}, ` +
-          `completed ${median(value.completed).toFixed(3)}, allocations ${value.allocations}`,
-      );
+      const counts = value.snapshots;
+      const label = `${run + 1} ${commit.slice(0, 8)} ${name}: CPU ${median(value.cpu).toFixed(3)} ms`;
+      const completed = median(value.completed).toFixed(3);
+      if (counts) {
+        console.error(
+          `${label}, completed ${completed}, first ${counts.first.toFixed(3)}, ` +
+            `${counts.cpu} CPU, ${counts.gpu} GPU, ${counts.reused} reused`,
+        );
+      } else {
+        console.error(
+          `${label}, walk ${value.walk.length ? median(value.walk).toFixed(3) : "-"}, ` +
+            `completed ${completed}, allocations ${value.allocations}`,
+        );
+      }
     }
   }
 }

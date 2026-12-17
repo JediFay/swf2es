@@ -276,6 +276,14 @@ export class Playback {
     }
 
     this.busy = performance.now() - start;
+
+    // A frame listener may have unloaded the element or stopped its
+    // Player directly. In the latter case the view is still running.
+    if (this.destroyed || this.player.destroyed) {
+      this.destroy();
+      return;
+    }
+
     // The frame's clicks, Tabs and scripts may have moved the SWF's focus into or out of a field.
     this.textInput.sync();
 

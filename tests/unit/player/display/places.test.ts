@@ -18,7 +18,9 @@ import {
 } from "../../../../packages/format/dist/index.js";
 import {
   ButtonObject,
+  Container,
   type DisplayObject,
+  displayFor,
   type MovieClip,
   ShapeObject,
 } from "../../../../packages/player/dist/display/display.js";
@@ -593,6 +595,62 @@ class Shape extends ShapeObject {
     super(null);
   }
 }
+
+test("the initial placement shares an identity until a host takes a mutable matrix", () => {
+  const first = new Shape();
+  const second = new Shape();
+  const identity = first[LOCAL_MATRIX];
+  assert.equal(second[LOCAL_MATRIX], identity);
+
+  const exposed = first.matrix;
+  exposed.tx = 17;
+  assert.equal(first[LOCAL_MATRIX], exposed);
+  assert.equal(second[LOCAL_MATRIX], identity);
+  assert.deepEqual(second.matrix, IDENTITY);
+  assert.deepEqual(new Shape().matrix, IDENTITY);
+});
+
+test("a script object shadows a host prototype's matrix getter", () => {
+  class Host extends Container {}
+  Object.defineProperty(Host.prototype, "matrix", { get: () => null });
+
+  const host = new Host("script");
+  assert.ok(Object.hasOwn(host, "matrix"));
+  assert.deepEqual(host.matrix, IDENTITY);
+  host.matrix.tx = 27;
+  assert.equal(host[LOCAL_MATRIX].tx, 27);
+});
+
+test("a script object's own matrix stays private if a timeline later places it", () => {
+  const library = readLibrary(readSwf(everyField()));
+  const sprite = library.characters.get(2);
+  assert.ok(sprite?.type === "sprite");
+  const store = new Places();
+  const i = store.add(bare({ matrix: move }));
+  store.seal();
+  const placed = new Shape();
+  placed.applyPlace(store, i);
+  const shared = placed[LOCAL_MATRIX];
+
+  for (const object of [
+    new Container("script"),
+    new ShapeObject(null, "script"),
+    displayFor(sprite, library, false, "script"),
+  ]) {
+    const initial = object.matrix;
+    assert.equal(Object.getOwnPropertyDescriptor(object, "matrix")?.value, initial);
+    initial.tx = 19;
+    assert.equal(object[LOCAL_MATRIX], initial);
+
+    object.applyPlace(store, i);
+    assert.deepEqual(object.matrix, shared);
+    assert.notEqual(object.matrix, shared);
+    object.matrix.tx = 31;
+    assert.equal(initial.tx, 19);
+    assert.equal(object[LOCAL_MATRIX].tx, 31);
+    assert.equal(shared.tx, move.tx / 20);
+  }
+});
 
 test("timeline placements share matrices until a script replaces one", () => {
   const store = new Places();

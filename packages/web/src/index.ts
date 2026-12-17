@@ -12,6 +12,7 @@ import { defineElement } from "./element.js";
 export { filtersGreyOutFiles } from "@swf2es/player";
 export { AirApp, type AirAppFile, openAirApp } from "./air.js";
 export { parseColor, parseFlashVars, type RelativeUrls, scriptAccess } from "./attributes.js";
+export type { Avm1Clip, Avm1Movie } from "./avm1-scripting.js";
 export {
   type Configuration,
   configuration,
@@ -19,7 +20,7 @@ export {
   type SocketProxy,
   type WindowFullScreen,
 } from "./config.js";
-export { defineElement, Swf2esPlayerElement, type SwfSource, TAG } from "./element.js";
+export { defineElement, Swf2esPlayerElement, type SwfSource, scripting, TAG } from "./element.js";
 export { ExternalInterfaceError, type PageValue } from "./external.js";
 export { type Placement, place, type ScaleMode, scaleMode } from "./layout.js";
 export type { MeterCorner } from "./meter.js";
@@ -32,6 +33,7 @@ export {
   replaceFlash,
   watchFlash,
 } from "./replace.js";
+export type { MovieEvent, MovieObject, MovieType, ScriptedMovie } from "./scripting.js";
 export type { Stage3DSurfaceFactory, Stage3DSurfaceLoader } from "./stage3d.js";
 
 defineElement();

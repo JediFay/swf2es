@@ -68,6 +68,7 @@ import {
 } from "./errors.js";
 import { FloatValue, floatValue } from "./float.js";
 import { type ClassHook, hookedBinding, type NativesProvider, type PropertyHook } from "./hooks.js";
+import { inspectType, type TypeDescription } from "./inspect.js";
 import {
   type CountedMethod,
   installMethod,
@@ -2250,6 +2251,12 @@ export class Runtime {
     return qname(publicNs, this.nameString(name));
   }
 
+  /** A host asking for a member visible to the SWF uses the same
+   * versions as a public name supplied by ActionScript at run time. */
+  userName(name: string): Multiname {
+    return publicQname(name, this.userVersions);
+  }
+
   // Natives' typed reach into AS3 objects (as3-types.ts): getProperty,
   // setProperty and callProperty of the public name, the lookup natives
   // made before, with the name checked against the class's declarations
@@ -2480,6 +2487,19 @@ export class Runtime {
       if (b >> 3 === disp && (b & 7) === BIND_Method) {
         r = this.callProperty(o, qname(ns, name), ...args);
         return r;
+      }
+    }
+
+    throw this.error("TypeError", 1006, "method");
+  }
+
+  /** Hosts know the declared method name. Its interface namespace can
+   * bind to a different implementation from the public method. */
+  interfaceMethod(iface: AsObject, member: string): Multiname {
+    const desc = iface.$desc as ClassDesc;
+    for (const [ns, , name, b] of desc.instance.bindings) {
+      if (name === member && (b & 7) === BIND_Method) {
+        return qname(ns, name);
       }
     }
 
@@ -3023,6 +3043,11 @@ export class Runtime {
    */
   definitionNames(domain: Domain): string[] {
     return definitionNames(domain);
+  }
+
+  /** The public declarations visible to user code, without reading any values. */
+  describeType(o: AsObject): TypeDescription {
+    return inspectType(this.traitsOf(o), this.apiVersion, o.$it);
   }
 
   /** See definitionNamed in definitions.ts. */

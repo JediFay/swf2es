@@ -380,7 +380,7 @@ function namespaceKey(ns: Namespace, version: number): string {
 }
 
 /** The nearest traits from `owner` up that has the signature of dispatch id `d`, which declares the method, and the signature. */
-function signatureOf(owner: Traits, d: number): [Traits, Signature] {
+export function signatureOf(owner: Traits, d: number): [Traits, Signature] {
   for (let c: Traits | null = owner; c; c = c.base) {
     const signature = c.signatures.get(d);
     if (signature) {

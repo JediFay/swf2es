@@ -404,7 +404,7 @@ export class Symbols {
           return new TextObject(symbol.character, false, symbol.library, creator.version);
         }
 
-        const display = displayFor(symbol.character, symbol.library);
+        const display = displayFor(symbol.character, symbol.library, false, "script");
         // A bound button a script makes has its states, as a timeline's does.
         if (display instanceof ButtonObject && symbol.character.type === "button") {
           this.s.makeButtonStates(display, symbol.character, symbol.library);
@@ -417,12 +417,12 @@ export class Symbols {
         case "flash.display::SimpleButton":
           return new ButtonObject();
         case "flash.display::MovieClip":
-          return new MovieClip(EMPTY_TIMELINE, library);
+          return new MovieClip(EMPTY_TIMELINE, library, "script");
         case "flash.display::Shape":
-          return new ShapeObject(null);
+          return new ShapeObject(null, "script");
         case "flash.display::Sprite":
         case "flash.display::Loader":
-          return new Container();
+          return new Container("script");
         // What reaches it past the classes above only the player makes: DisplayObject,
         // InteractiveObject, DisplayObjectContainer, Stage and TextLine; a timeline's
         // MorphShape and StaticText; an AVM1 SWF's load's AVM1Movie (requestLoad). A
@@ -442,7 +442,7 @@ export class Symbols {
       }
     }
 
-    return new Container();
+    return new Container("script");
   }
 }
 

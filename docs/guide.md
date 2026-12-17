@@ -23,7 +23,8 @@ project. To update a page that already embeds Flash, use
 
 [Player options](#the-element-and-its-options) control playback and how
 the SWF interacts with your page. The integration guides cover
-[JavaScript communication](#externalinterface), [sockets and files](#sockets-and-files),
+[controlling clips from JavaScript](#scripting-a-movie),
+[ExternalInterface](#externalinterface), [sockets and files](#sockets-and-files),
 [workers](#workers), and [Content-Security-Policy](#webassembly-and-csp).
 
 ### Use the developer tools
@@ -61,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.60"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.61"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -79,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.60";
+import { configure } from "https://unpkg.com/swf2es@0.1.61";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -108,7 +109,7 @@ For a page with Flash `<object>` or `<embed>` tags, use this in
 `player.js` instead of creating a player yourself:
 
 ```js title="player.js"
-import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.60";
+import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.61";
 
 configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
 
@@ -126,7 +127,7 @@ plug-in detection and other options.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.60`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.61`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -287,7 +288,9 @@ See the [full interface](#configuration-reference) and
 | `bgcolor` | Override the stage's background colour. |
 | `wmode` | `transparent` lets the page show through the stage. |
 | `flashvars` | URL-encoded name/value pairs passed to the SWF. |
-| `allowscriptaccess` | `sameDomain`, `always` or `never` for JavaScript communication. |
+| `allowscriptaccess` | `sameDomain`, `always` or `never` for [ExternalInterface](#externalinterface) and fscommand. |
+| `preloadas3` | `true` prepares [scripting](#scripting-a-movie) for an AS3 timeline with no code of its own. |
+| `preloadavm1` | `true` prepares [scripting](#scripting-a-movie) for an AS1 or AS2 timeline with no code of its own. |
 | `allownetworking` | `all`, `internal` or `none` for networking and page access. |
 | `base`, `relativeurls` | Where the SWF's relative asset URLs resolve. |
 | `cache` | `false` disables the module cache for this element. |
@@ -568,7 +571,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.60/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.61/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -740,10 +743,10 @@ the page's scripts (`crossorigin` lets it load on a cross-origin isolated
 page whose policy is `require-corp`, too):
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.60/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.61/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.60";
+  import { watchFlash } from "https://unpkg.com/swf2es@0.1.61";
 
   watchFlash();
 </script>
@@ -764,6 +767,215 @@ Flash:
   SWFs, but less well than the browser does what they stand in for;
 - a script that checks whether `navigator` was tampered with can tell
   the plug-in is not the browser's own, and may take the page for a bot's.
+
+## Scripting a movie
+
+Try the [scripting playground](https://swf2es.dev/playground/) with a sample
+or your own SWF. Run starts a fresh movie. The editor accepts TypeScript
+and JavaScript and suggests members when you type `movie.`. Use a self-contained
+SWF. The preview disables SWF networking and Flash Workers. Only run scripts you trust.
+
+For ActionScript 3, the editor reads the public classes in the SWF. In the
+Hero sample, type `movie.create("demo.Hero", 0, 0).` to see `move` and the
+methods inherited from MovieClip. Open the **hero.d.ts** tab to browse the
+declarations or use the download button to save them. Switching tabs keeps
+your script and the movie running. Classes loaded later and fields added at
+runtime are outside this snapshot.
+
+To use the downloaded types with `@swf2es/web` in your own project, put
+`hero.d.ts` beside your script and import its `Movie` type.
+
+```ts
+import { scripting } from "@swf2es/web";
+import type { Movie } from "./hero.js";
+
+const movie = scripting(element) as Movie;
+const hero = movie.create("demo.Hero", 240, 120);
+movie.root.addChild(hero);
+hero.move(30, 0);
+```
+
+Use `scripting(element)` for ActionScript 3 or `scripting(element, "avm1")`
+for [ActionScript 1 and 2](#actionscript-1-and-2). The SWF needs no callbacks. The page can leave
+`allowscriptaccess="never"` in place. That setting controls the SWF's access
+to the page through [ExternalInterface](#externalinterface) and fscommand.
+
+### Move a named clip
+
+This example expects a MovieClip named `hero` on the main timeline and a
+frame labelled `walk` inside it.
+
+```js
+import { scripting } from "@swf2es/web";
+
+const element = document.querySelector("swf2es-player");
+await element.ready;
+const movie = scripting(element);
+const hero = movie.root.hero;
+if (hero) {
+  hero.gotoAndPlay("walk");
+  hero.x = 200;
+
+  const off = movie.onFrame(() => {
+    hero.x += 2;
+    if (hero.x >= 400) {
+      off();
+      hero.stop();
+    }
+  });
+}
+```
+
+For an AS3 animation with no code, the player can skip loading the
+ActionScript runtime. Set `preloadas3="true"` before loading to make its
+clips available too.
+
+```html
+<swf2es-player src="animation.swf" preloadas3="true"></swf2es-player>
+```
+
+### Find children and control playback
+
+- `movie.root.hero` reads a public ActionScript member first, then looks
+  for a direct child named `hero`. A miss gives `undefined`.
+- Use `movie.root.getChildByName("hero")` to find the child currently on
+  the display list. It returns `null` for a miss. A timeline property can
+  still refer to a clip after `removeChild` takes it off the display list.
+- Read or set `x` and `y` in the parent's coordinates. On a MovieClip,
+  read `currentFrame` and `totalFrames`, call `play()` or `stop()`, or pass
+  a frame number (starting at 1) or label to `gotoAndPlay` or `gotoAndStop`.
+- A saved reference follows the same object. Look up its name again if
+  the timeline replaces it.
+
+### Create objects and call methods
+
+`movie.create(name, ...args)` runs the ActionScript constructor. For a
+display object, call `addChild` to put it on stage. This example uses a
+SWF that defines `game.Hero` with a constructor that takes two coordinates,
+a `move` method and a static `created` counter.
+
+```js
+const group = movie.create("flash.display.Sprite");
+movie.root.addChild(group);
+
+const hero = movie.create("game.Hero", 100, 200);
+group.addChild(hero);
+hero.gotoAndPlay("walk");
+hero.move(10, 0);
+
+const Hero = movie.getClass("game.Hero");
+console.log(Hero.created);
+```
+
+Both functions look in the main movie's application domain. Use
+`game.Hero` or `game::Hero`. Public fields, getters, setters and methods
+use the SWF's API version. Looking up a class can run its initializer.
+An unknown class or an uncaught ActionScript exception throws a JavaScript
+`Error`.
+
+Pass strings, numbers, booleans, `null`, `undefined` or references from the
+same load. For example, `group.getChildAt(0) === hero` after the code above.
+To pass an array, create it with `movie.create("Array")` and call `push`.
+The player rejects JavaScript objects and functions and references from
+other movies. The names `then` and `toJSON` are reserved for JavaScript.
+
+In TypeScript, supply the public members you use as a type argument.
+
+```ts
+const hero = movie.create<{ move(dx: number, dy: number): void }>("game.Hero", 100, 200);
+movie.root.addChild(hero);
+hero.move(10, 0);
+const Hero = movie.getClass<{ created: number }>("game.Hero");
+```
+
+### Inspect a class or object
+
+`movie.getDefinitionNames()` lists the main movie's own definitions without
+running their initializers. Names use `package::Name` and can include
+functions as well as classes. Classes from the Flash library are available
+through `getClass` even though they are absent from this list.
+
+```js
+console.log(movie.getDefinitionNames());
+const type = movie.describe(movie.getClass("game.Hero"));
+console.table(type.methods);          // static methods
+console.table(type.instance.methods); // instance methods, no new Hero needed
+console.table(movie.describe(hero).properties);
+```
+
+`movie.describe(handle)` returns a plain JavaScript snapshot (`MovieType`).
+It includes inherited public declarations, the class that declared each
+member, property types and access, and method signatures with optional
+parameters marked. It skips dynamic fields and unresolved parent interfaces
+and never calls getters.
+Keep the snapshot for repeated use. Editing it leaves the movie unchanged.
+
+### Listen to ActionScript events
+
+Use `movie.on` with a clip or any other AS3 `IEventDispatcher` in the
+same movie. This example starts the walk when you click the hero.
+
+```js
+const off = movie.on(hero, "click", (event) => {
+  hero.gotoAndPlay("walk");
+  console.log(event.target);
+});
+```
+
+The callback runs during AS3 dispatch at the default priority, at the
+target or as the event bubbles. It receives the live AS3 event, so you
+can call `stopPropagation()` or, for a cancelable event, `preventDefault()`.
+The browser reports callback errors and dispatch continues.
+
+Call `off()` later to stop listening. A custom dispatcher can call your
+listener during registration, before `movie.on` returns. If removal
+throws, the callback stays silent and you can retry.
+
+### Follow movie frames
+
+`movie.onFrame(fn)` calls `fn` once per movie tick after frame scripts
+and before drawing. Several ticks can share a draw. Extra frames from
+[Smooth Animation](#smooth-animation-experimental) add no calls.
+Call the returned function to unsubscribe.
+
+In both VMs, loading another SWF or calling `destroy()` removes the
+listeners and invalidates the old references. Get fresh controls after
+the next load. Asking before the movie is ready or for the wrong VM throws.
+
+### ActionScript 1 and 2
+
+Use the SWF's own variable and clip names. For example, a MovieClip in
+AVM1 has `_x` and `_currentframe`. You can also call functions the SWF
+defines on the timeline.
+
+```js
+import { scripting } from "@swf2es/web";
+
+await element.ready;
+const movie = scripting(element, "avm1");
+const hero = movie.root.hero;
+if (hero) {
+  hero.gotoAndStop("walk");
+  hero._x = 100;
+  const off = movie.onFrame(() => {
+    hero._x += 2;
+    if (hero._x >= 200) {
+      off();
+    }
+  });
+}
+```
+
+In TypeScript, use `movie.root.hero as Avm1Clip` for a known clip.
+The web package exports the `Avm1Clip` and `Avm1Movie` types.
+
+Lookups follow the SWF version. SWF 6 and earlier ignore case. A removed
+clip reference can reach a new clip at the same path. Call methods on
+their object so they receive it as `this`. Use `onFrame` to follow the
+movie without replacing its own `onEnterFrame`.
+
+For a timeline with no ActionScript, set `preloadavm1="true"` before
+loading. The class, reflection and event helpers above are for AS3.
 
 ## ExternalInterface
 

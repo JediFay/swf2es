@@ -34,6 +34,7 @@ import { zip } from "../zip-writer.ts";
 import { fullscreenChecks } from "./fullscreen.ts";
 import { isolationChecks } from "./isolation.ts";
 import { loadingChecks } from "./loading.ts";
+import { playground } from "./playground.ts";
 import { stage3DChecks } from "./stage3d.ts";
 
 /** A SWF's URL, sandbox and the shared object it saves its file name in, by what was there before. */
@@ -170,7 +171,7 @@ async function check(): Promise<void> {
         }
 
         const shown = await value<string>(
-          "document.getElementById('status').textContent + ' | ' + document.getElementById('log').innerText.slice(-600)",
+          "document.getElementById('status').textContent + ' | ' + (document.getElementById('log') ?? document.getElementById('output')).innerText.slice(-600)",
         );
         throw new Error(`${expression} not within ${ms} ms; the page shows: ${shown}`);
       };
@@ -464,6 +465,14 @@ async function check(): Promise<void> {
             assert.ok(
               ![...urls].some((u) => u.includes(`${BASE}modules/`)),
               "the page loaded the packages' modules",
+            );
+            assert.ok(
+              ![...urls].some((url) =>
+                /\/app\/(playground|ts\.worker|editor\.worker|movie-types\.worker|preview)\./.test(
+                  url,
+                ),
+              ),
+              "Play loaded playground assets",
             );
             // A label caught before its text is parsed is empty.
             const seen = (await value<string[]>("loadingSeen")).filter((label) => label !== "");
@@ -1245,6 +1254,10 @@ async function check(): Promise<void> {
         ...stage3DChecks({ value, send, until, navigate, out, site }),
         ...fullscreenChecks({ value, send, until, navigate, out }),
         [
+          "the scripting playground runs TypeScript for either VM and opens a dropped SWF",
+          () => playground({ value, send, until, redirected, base }),
+        ],
+        [
           "the file picker filters SWFs, but on iOS takes any file, where a filter greys SWFs out",
           async () => {
             await navigate("play/");
@@ -1347,6 +1360,8 @@ async function check(): Promise<void> {
               release: string;
               figures: string[];
               compatibility: string[];
+              performanceLink: string;
+              oldBookmark: boolean;
               races: number[];
               ratios: string[];
               title: string;
@@ -1364,8 +1379,11 @@ async function check(): Promise<void> {
                   release: document.querySelector(".hero .release").textContent,
                   figures: texts(document, "#standing .figure"),
                   compatibility: texts(compatibility, ".stat .figure"),
+                  performanceLink: [...compatibility.querySelectorAll(".site-links a")]
+                    .find((a) => a.textContent.trim() === "Performance")?.getAttribute("href"),
+                  oldBookmark: !!document.querySelector("#performance #speed"),
                   races: ["avm2", "avm1"].map((id) => document.querySelectorAll("#race-" + id + " li").length),
-                  ratios: texts(document, "#speed .ratio"),
+                  ratios: texts(document, "#performance .ratio"),
                   title: document.title,
                   ogTitle: document.querySelector("meta[property='og:title']")?.content,
                   description: document.querySelector("meta[name=description]")?.content,
@@ -1389,6 +1407,8 @@ async function check(): Promise<void> {
             // The compatibility page's own figures, worked out from the same baselines.
             assert.equal(page.figures.length, 3);
             assert.deepEqual(page.figures, page.compatibility);
+            assert.equal(page.performanceLink, `${BASE}#performance`);
+            assert.ok(page.oldBookmark, "the old #speed bookmark still reaches the benchmarks");
             // Every AS3 benchmark's total and AVM1's sections, each a ratio, from docs/benchmarks.md,
             // each set fastest first.
             const published = benchmarks(root);
@@ -1410,10 +1430,10 @@ async function check(): Promise<void> {
                 const names = (root) => [...root.querySelectorAll("nav")].map((n) =>
                   n.getAttribute("aria-label") ?? n.getAttribute("aria-labelledby"));
                 const navs = [names(document), names(other)];
-                const tabs = [...document.querySelectorAll("#speed [role=tab]")];
+                const tabs = [...document.querySelectorAll("#performance [role=tab]")];
                 const press = (key) => {
                   document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
-                  return document.querySelector("#speed [aria-selected=true]").id;
+                  return document.querySelector("#performance [aria-selected=true]").id;
                 };
                 tabs[0].focus();
                 const end = press("End");

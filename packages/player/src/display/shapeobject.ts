@@ -39,8 +39,8 @@ export class ShapeObject extends DisplayObject {
    */
   stale: StaleCache | null = null;
 
-  constructor(shape: ShapeCharacter | null) {
-    super();
+  constructor(shape: ShapeCharacter | null, source: "timeline" | "script" = "timeline") {
+    super(source);
     this.shape = shape;
     this.character = shape;
   }

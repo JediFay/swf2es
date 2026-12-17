@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { compiler } from "../player/scripts.ts";
+import * as w from "../swf-writer.ts";
+
+// The internal class can't be constructed by name, but its public methods
+// and those of Sprite should be available on the root.
+function customMovie(): string {
+  const compile = compiler(fileURLToPath(new URL("./out/scripts", import.meta.url)));
+  const abc = compile(
+    "Scene",
+    `package {
+    import flash.display.Sprite;
+    internal class Actor extends Sprite {
+      public function walk(dx:Number):void { x += dx; }
+      public function then():void {}
+      public function toJSON():void {}
+    }
+    public class Scene extends Actor {
+      public static const STEP:int = 5;
+      private var secret:int;
+    }
+  }`,
+  );
+  const movie = w.swf({
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.doAbc(abc, "Scene"),
+      w.symbolClass([[0, "Scene"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+
+  return Buffer.from(movie).toString("base64");
+}
+
+interface Page {
+  value<T>(expression: string): Promise<T>;
+  send<T>(method: string, params?: object): Promise<T>;
+  until(expression: string): Promise<void>;
+  redirected(path: string, pathname: string): Promise<void>;
+  base: string;
+}
+
+export async function playground({ value, send, until, redirected, base }: Page): Promise<void> {
+  const has = (text: string) =>
+    `document.getElementById('output').innerText.includes(${JSON.stringify(text)})`;
+  const key = async (key: string, code: string, windowsVirtualKeyCode: number, modifiers = 0) => {
+    for (const type of ["rawKeyDown", "keyUp"]) {
+      await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });
+    }
+  };
+  const click = async (x: number, y: number) => {
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    }
+  };
+  const edit = async (text: string, mode: "replace" | "append" = "replace") => {
+    const [x, y] = await value<number[]>(`(() => {
+      const area = document.getElementById("editor");
+      area.scrollIntoView({block:"start",behavior:"instant"});
+      const r = area.getBoundingClientRect();
+      return [r.left + 80,r.top + 90];
+    })()`);
+    await click(x, y);
+    if (mode === "append") {
+      await key("End", "End", 35, 2);
+    } else {
+      await key("a", "KeyA", 65, 2);
+    }
+
+    await send("Input.insertText", { text });
+  };
+  const suggest = async (prefix: string, member: string) => {
+    await edit(prefix);
+    await key(" ", "Space", 32, 2);
+    await until(
+      `[...document.querySelectorAll(".suggest-widget.visible .label-name")].some(label=>label.textContent === "${member}")`,
+    );
+    await key("Escape", "Escape", 27);
+  };
+
+  await redirected("playground/", new URL("playground/", base).pathname);
+  await until(has("Click the hero"));
+  assert.equal(await value("document.getElementById('vm').textContent"), "AVM2");
+  assert.ok(await value("document.querySelector('#preview iframe').contentDocument === null"));
+  const download = "document.getElementById('download-types')";
+  const contents = `fetch(${download}.href).then(r => r.text())`;
+  await until(`!${download}.hidden`);
+  assert.equal(await value(`${download}.download`), "hero.d.ts");
+  const declarations = await value<string>(contents);
+  assert.match(declarations, /"demo::Hero": As3_demo_Hero;/);
+  assert.match(declarations, /move\(dx: number, dy: number\): void;/);
+  assert.doesNotMatch(declarations, /createEmptyFunction|mapTouchToMouse|flash.text::StageText/);
+  assert.match(declarations, /disposeXML\(/, "a member shared by Flash Player and AIR");
+  const link = await value<string>(`${download}.href`);
+  const types = "document.getElementById('types-tab')";
+  const script = "document.getElementById('script-tab')";
+  const code =
+    "document.querySelector('#editor .view-lines').textContent.replaceAll('\\u00a0', ' ')";
+  assert.equal(await value(`${types}.textContent.trim()`), "hero.d.ts");
+
+  // Click the hero at its starting point, in the actual preview.
+  const [x, y] = await value<number[]>(`(() => {
+    const preview = document.getElementById("preview");
+    preview.scrollIntoView({block:"center",behavior:"instant"});
+    const r = preview.getBoundingClientRect();
+    const scale = Math.min(r.width / 480, r.height / 270);
+    return [r.left + r.width / 2, r.top + r.height / 2 - 15 * scale];
+  })()`);
+  await click(x, y);
+  await until(has("Glow on"));
+  await click(x, y);
+  await until(has("Glow off"));
+
+  await edit('console.log("kept");');
+  await value(`${script}.focus()`);
+  await key("ArrowRight", "ArrowRight", 39);
+  await until(`${code}.includes("As3_demo_Hero")`);
+  assert.equal(await value(`${types}.getAttribute('aria-selected')`), "true");
+  assert.equal(await value("document.getElementById('run-script').offsetWidth"), 0);
+  await edit("this must not modify the declarations");
+  assert.ok(await value(`${code}.includes("As3_demo_Hero")`));
+  assert.ok(await value(has("Click the hero")));
+  await value(`${script}.click()`);
+  await until(`${code}.includes('console.log("kept")')`);
+
+  // The Find buttons use a font for their icons. A page-wide .button
+  // rule once replaced it with the text font, leaving empty squares.
+  await edit("movie.root");
+  await key("f", "KeyF", 70, 2);
+  const icons = "#editor .find-widget.visible .button.codicon";
+  await until(`!!document.querySelector("${icons}")`);
+  assert.ok(await value("document.fonts.load('16px codicon').then(faces => faces.length > 0)"));
+  assert.ok(
+    await value(`[...document.querySelectorAll("${icons}")].every(button =>
+      getComputedStyle(button, "::before").fontFamily.includes("codicon"))`),
+  );
+  await key("Escape", "Escape", 27);
+
+  await suggest("movie.", "getDefinitionNames");
+  await suggest('movie.create("demo.Hero", 0, 0).mov', "move");
+  await suggest('movie.create("demo::Hero", 0, 0).gotoAndSt', "gotoAndStop");
+  await suggest('movie.getClass("flash.display.BlendMode").AD', "ADD");
+
+  // A TypeScript-only annotation, a real class from the SWF and a fresh
+  // realm on every run. Only the script in the preview can see movie.
+  await edit(`const x: number = 42;
+    const hero = movie.create("demo.Hero", x, 12);
+    movie.root.addChild(hero);
+    console.log("position", hero.x, hero.y, self.origin);`);
+  await key("Enter", "Enter", 13, 2);
+  await until(has("position 42 12 null"));
+  assert.equal(await value("typeof movie"), "undefined");
+  assert.equal(await value(`${download}.href`), link, "Run regenerated the same file");
+
+  await value(`${types}.click()`);
+  await value(`(() => {
+    const select = document.getElementById('sample');
+    select.value = 'saucer';
+    select.dispatchEvent(new Event('change'));
+  })()`);
+  await until(has("Flying clip: ship"));
+  assert.equal(await value("document.getElementById('vm').textContent"), "AVM1");
+  assert.ok(await value(`${types}.hidden && ${script}.getAttribute("aria-selected") === "true"`));
+  assert.ok(await value(`${download}.hidden && !${download}.hasAttribute("href")`));
+
+  // Hold the moving saucer at the same spot as the hero for both clicks.
+  await edit(
+    `
+    let last = -1;
+    movie.onFrame(() => {
+      ship._x = 240;
+      ship._y = 120;
+      const filters = ship.filters as { blurX: number; blurY: number }[];
+      if (filters.length !== last) {
+        last = filters.length;
+        console.log(last ? [filters[0].blurX, filters[0].blurY] : "Parked");
+      }
+    });`,
+    "append",
+  );
+  await key("Enter", "Enter", 13, 2);
+  await until(has("Parked"));
+  await click(x, y);
+  await until(has("Blur on"));
+  await until(has("[14,4]"));
+  await click(x, y);
+  await until(has("Blur off"));
+
+  await suggest("movie.root.", "_alpha");
+  await edit("console.log('old script');");
+  await value(`(() => {
+    const bytes = Uint8Array.from(atob("${customMovie()}"), c => c.charCodeAt(0));
+    const dropped = new DataTransfer();
+    dropped.items.add(new File([bytes], "mine.swf"));
+    document.body.dispatchEvent(new DragEvent("drop", {dataTransfer:dropped, bubbles:true, cancelable:true}));
+  })()`);
+  await until(has("Movie loaded."));
+  assert.equal(await value("document.getElementById('filename').textContent"), "mine.swf");
+  assert.equal(await value("document.getElementById('vm').textContent"), "AVM2");
+  assert.equal(await value(has("old script")), false);
+  assert.equal(await value(has("Root: Scene")), false);
+  await until(`!${download}.hidden`);
+  assert.equal(await value(`${download}.download`), "mine.d.ts");
+  assert.equal(await value(`${types}.textContent.trim()`), "mine.d.ts");
+  const local = await value<string>(contents);
+  assert.match(local, /readonly root: Root<"Scene">/);
+  assert.doesNotMatch(local, /demo::Hero|"Actor":|secret:| then\(| toJSON\(/);
+  await suggest("movie.root.wa", "walk");
+  await suggest("movie.root.grap", "graphics");
+  await suggest('movie.getClass("Scene").ST', "STEP");
+  await suggest('movie.create("Number", 1).toFi', "toFixed");
+
+  await value("document.getElementById('reset-script').click()");
+  await until(has("Root: Scene"));
+  assert.ok(
+    await value("document.getElementById('output').clientHeight < 600"),
+    "console grows with long traces",
+  );
+  await edit("const invalid: = ;");
+  await value("document.getElementById('run-script').click()");
+  await until(has("SyntaxError: Line 1"));
+  await value("document.getElementById('reset-script').click()");
+  await until(has("Root: Scene"));
+  await value("document.getElementById('clear-output').click()");
+  assert.equal(await value(has("Root: Scene")), false);
+}

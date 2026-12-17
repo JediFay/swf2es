@@ -16,11 +16,12 @@ export function displayFor(
   character: DisplayCharacter,
   importer: Library,
   hasImage = false,
+  source: "timeline" | "script" = "timeline",
 ): DisplayObject {
   const library = importer.origins?.get(character) ?? importer;
   switch (character.type) {
     case "shape":
-      return new ShapeObject(character);
+      return new ShapeObject(character, source);
     case "morph":
       return ShapeObject.ofMorph(character);
     case "bitmap": {
@@ -52,7 +53,7 @@ export function displayFor(
     }
   }
 
-  const clip = new MovieClip(character.timeline, library);
+  const clip = new MovieClip(character.timeline, library, source);
   clip.character = character;
   clip.scale9Grid = character.grid;
   return clip;

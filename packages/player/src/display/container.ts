@@ -35,8 +35,8 @@ export class Container extends DisplayObject {
   /** Counts the children put on the list, for removeAtDepth to see whether a listener put one back. */
   protected puts = 0;
 
-  constructor() {
-    super();
+  constructor(source: "timeline" | "script" = "timeline") {
+    super(source);
     this.frameChildren = this.children;
   }
 
