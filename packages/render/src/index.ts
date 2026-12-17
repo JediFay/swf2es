@@ -1,6 +1,6 @@
 // The renderer's core (docs/renderer.md): what a frame draws, as typed
 // arrays, and the planner that turns it into commands. No GPU, no DOM.
-export type { Backend, Target } from "./backend.js";
+export type { Backend, Target, Tint } from "./backend.js";
 export {
   CLEAR,
   COMPOSITE,

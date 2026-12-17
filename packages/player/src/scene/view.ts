@@ -34,11 +34,13 @@ import {
   type Span,
   spanDifference,
   Textures,
+  type Tint,
   WHOLE_ALIASED,
   WHOLE_SMOOTH,
 } from "@swf2es/render";
 import { WebGLBackend } from "@swf2es/render/webgl";
 import { argbOf, type BitmapStore, noticesRead } from "../bitmap/bitmap.js";
+import type { ColorTransformValues } from "../bitmap/composite.js";
 import type { BitmapOutput } from "../bitmap/output.js";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { concatColorInto, IDENTITY_COLOR, sameColor } from "../display/color.js";
@@ -2599,6 +2601,42 @@ export class RenderView implements Drawer {
     height: number,
     samples: number,
   ): boolean {
+    return this.drawStore(store, o, m, x, y, width, height, samples, null);
+  }
+
+  /**
+   * `o` drawn as `drawInto` draws it, tinted by `ct` as BitmapData.draw's
+   * colour transform tints it before it is composited. On the GPU it stays
+   * there, as `drawInto`'s does: a draw only shown, as an icon drawn tinted
+   * into a bitmap is, is never read back, where a snapshot's would be
+   * however small. False, having drawn nothing, where `drawInto` is, and
+   * for a tint the GPU cannot draw exactly, which the snapshot takes.
+   */
+  drawTinted(
+    store: BitmapStore,
+    o: DisplayObject,
+    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    samples: number,
+    ct: ColorTransformValues,
+  ): boolean {
+    return this.drawStore(store, o, m, x, y, width, height, samples, ct);
+  }
+
+  private drawStore(
+    store: BitmapStore,
+    o: DisplayObject,
+    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    samples: number,
+    ct: ColorTransformValues | null,
+  ): boolean {
     if (
       store.disposed ||
       store.holdsAlpha ||
@@ -2609,26 +2647,39 @@ export class RenderView implements Drawer {
     }
 
     const choice = this.paints.choice;
+    const timed = choice !== null && !this.checked;
+    // A tinted draw's pixels on the CPU are kept as a snapshot's are, untinted (snapshot).
+    if (ct && timed && this.reuseTinted(store, o, m, x, y, width, height, samples, ct)) {
+      return true;
+    }
+
     // Defer the destination upload in auto mode. Writing the CPU pixels
     // needs no texture, unless the draw itself samples the destination.
     const handle = choice ? null : this.paints.storeTexture(store);
     let cpu = false;
     let area = 0;
-    const start = choice && !this.checked ? performance.now() : 0;
+    let keep: Uint32Array | null = null;
+    const epoch = pickWork.changes;
+    const start = timed ? performance.now() : 0;
     const drawn = this.drawAlone(o, m, width, height, samples, (n) => {
       area = width * height * n * n;
       if (choice && this.companion && choice.prefers(o, store, area, this.paints)) {
         const output = choice.output(store, x, y);
+        // A tinted draw is tinted as it is composited: the rasterizer cannot composite it itself.
         const pixels = this.snapshotOnCpu(
           this.companion,
           o,
           width,
           height,
           n,
-          output.fits(width, height) ? output : undefined,
+          !ct && output.fits(width, height) ? output : undefined,
         );
         if (pixels) {
-          output.complete(pixels, width, height);
+          output.complete(pixels, width, height, ct);
+          if (ct && timed && performance.now() - start >= 1) {
+            keep = pixels;
+          }
+
           cpu = true;
           return true;
         }
@@ -2652,6 +2703,8 @@ export class RenderView implements Drawer {
         x,
         y,
         !store.transparent,
+        0,
+        ct ? tintOf(ct) : null,
       );
     });
     if (!drawn) {
@@ -2663,6 +2716,47 @@ export class RenderView implements Drawer {
     }
 
     choice?.wrote(o, store, cpu, start ? area : 0, start ? performance.now() - start : 0);
+    if (keep && choice) {
+      choice.cache.save(o, m, width, samples, this.stageQuality, epoch, keep);
+    }
+
+    return true;
+  }
+
+  /**
+   * A tinted draw's pixels kept from before (SnapshotCache), tinted into
+   * `store` on the CPU, where its pixels are; whether they were. Nothing is
+   * drawn or read back, as with a snapshot taken again.
+   */
+  private reuseTinted(
+    store: BitmapStore,
+    o: DisplayObject,
+    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    samples: number,
+    ct: ColorTransformValues,
+  ): boolean {
+    const choice = this.paints.choice;
+    if (!choice || this.backend.lost || this.backend.stale) {
+      return false;
+    }
+
+    const output = choice.output(store, x, y);
+    if (!output.fits(width, height)) {
+      return false;
+    }
+
+    const saved = choice.cache.get(o, m, width, height, samples, this.stageQuality);
+    if (!saved) {
+      return false;
+    }
+
+    // As a snapshot's reuse, it leaves what the choice has timed as it was.
+    choice.reused++;
+    output.complete(saved, width, height, ct);
     return true;
   }
 
@@ -3183,4 +3277,18 @@ function toStageFlat(o: DisplayObject): Matrix {
   }
 
   return m;
+}
+
+/** `ct` as a backend tints by it: BitmapData.draw's colour transform truncated to whole numbers. */
+function tintOf(ct: ColorTransformValues): Tint {
+  return [
+    Math.trunc(ct.rMul * 256),
+    Math.trunc(ct.gMul * 256),
+    Math.trunc(ct.bMul * 256),
+    Math.trunc(ct.aMul * 256),
+    Math.trunc(ct.rAdd),
+    Math.trunc(ct.gAdd),
+    Math.trunc(ct.bAdd),
+    Math.trunc(ct.aAdd),
+  ];
 }

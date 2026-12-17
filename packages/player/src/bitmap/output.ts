@@ -1,5 +1,5 @@
 import { BitmapStore } from "./bitmap.js";
-import { drawBitmap } from "./composite.js";
+import { type ColorTransformValues, drawBitmap } from "./composite.js";
 
 /** A plain source-over draw. On a snapshot, use drawObject's usual
  * composition. The rasterizer can also do it while it owns the bands. */
@@ -57,14 +57,20 @@ export class BitmapOutput {
     return !this.store.transparent;
   }
 
-  complete(pixels: Uint32Array, width: number, height: number): void {
+  /** `pixels` drawn over the store, tinted by `ct` first where given, unless the drawer wrote them itself. */
+  complete(
+    pixels: Uint32Array,
+    width: number,
+    height: number,
+    ct: ColorTransformValues | null = null,
+  ): void {
     if (this.written === undefined) {
       const at = { a: 1, b: 0, c: 0, d: 1, tx: this.x, ty: this.y };
       drawBitmap(
         this.store,
         new BitmapStore(width, height, true, 0, pixels),
         at,
-        null,
+        ct,
         "normal",
         null,
         false,
