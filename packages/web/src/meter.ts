@@ -5,8 +5,10 @@
 // may play several and show only its last), the player's ms in a frame
 // (its scripts and its drawing, as the frame listener tells them), the
 // draws of a frame the player drew and the WebGL calls that made them, the
-// JS heap where the browser tells it (Chromium's performance.memory), and
-// the WebAssembly memories behind the player. Off, it costs nothing: it is
+// readbacks since it showed (each readPixels waits for the GPU's queue, a
+// stall on some systems), the JS heap where the browser tells it
+// (Chromium's performance.memory), and the WebAssembly memories behind the
+// player. Off, it costs nothing: it is
 // not even made until first shown, and once hidden it hears no frames,
 // keeps no timer and leaves the context its own functions.
 import type { FrameStats } from "./playback.js";
@@ -61,6 +63,7 @@ const FIGURES = [
   ["frame", "frame"],
   ["sub-draws", "sub-draws"],
   ["gl-calls", "GL calls"],
+  ["readbacks", "readbacks"],
   ["heap", "JS heap"],
   ["codegen", "codegen"],
   ["native", "native"],
@@ -156,10 +159,15 @@ export function storeMeter(on: boolean): void {
  * context has its own functions back, its canvas none of the counter's
  * listeners, and the count costs nothing. A multi-draw is one call and the
  * draws it makes, as the GPU sees them. The renderer counts neither itself.
+ * Its readPixels are counted and timed the same way: the time is the wait
+ * for the GPU to finish what was queued before the read.
  */
 class DrawCounter {
   draws = 0;
   calls = 0;
+  reads = 0;
+  readMs = 0;
+  readWorst = 0;
   private gl: GL | null = null;
   private shown = false;
   private readonly restores: (() => void)[] = [];
@@ -224,12 +232,50 @@ class DrawCounter {
       this.patch(gl, name, drawcount);
     }
 
+    this.patchRead(gl);
+
     const multi = gl.getExtension("WEBGL_multi_draw");
     if (multi) {
       for (const [name, drawcount] of MULTI_DRAWS) {
         this.patch(multi, name, drawcount);
       }
     }
+  }
+
+  /** Wrap `gl.readPixels`, as `patch` wraps a draw, to count and time each read. */
+  private patchRead(gl: GL): void {
+    const functions = gl as unknown as Record<string, unknown>;
+    const original = functions.readPixels as (...args: unknown[]) => unknown;
+    if (typeof original !== "function") {
+      return;
+    }
+
+    const own = Object.getOwnPropertyDescriptor(gl, "readPixels");
+    functions.readPixels = (
+      a: unknown,
+      b: unknown,
+      c: unknown,
+      d: unknown,
+      e: unknown,
+      f: unknown,
+      g: unknown,
+      h: unknown,
+    ) => {
+      const start = performance.now();
+      const result = original.call(gl, a, b, c, d, e, f, g, h);
+      const ms = performance.now() - start;
+      this.reads++;
+      this.readMs += ms;
+      this.readWorst = Math.max(this.readWorst, ms);
+      return result;
+    };
+    this.restores.push(() => {
+      if (own) {
+        Object.defineProperty(gl, "readPixels", own);
+      } else {
+        delete functions.readPixels;
+      }
+    });
   }
 
   private unwrap(): void {
@@ -388,6 +434,7 @@ export class PerformanceMeter {
     this.since = performance.now();
     this.rate = 0;
     this.counter.draws = this.counter.calls = 0;
+    this.counter.reads = this.counter.readMs = this.counter.readWorst = 0;
     this.draws = this.calls = this.drawnFrames = 0;
     this.text("sub-draws", "–");
     this.text("gl-calls", "–");
@@ -459,6 +506,15 @@ export class PerformanceMeter {
       this.text("sub-draws", String(Math.round(this.draws / this.drawnFrames)));
       this.text("gl-calls", String(Math.round(this.calls / this.drawnFrames)));
     }
+
+    // Since shown: a read is rare, but each may stall a frame, and the worst is what one feels.
+    const counter = this.counter;
+    this.text(
+      "readbacks",
+      counter.reads === 0
+        ? "none"
+        : `${counter.reads}, ${counter.readMs.toFixed(0)} ms, max ${counter.readWorst.toFixed(1)}`,
+    );
 
     const heap = (performance as { memory?: MemoryInfo }).memory;
     const heapRow = this.cells.get("heap")?.parentElement;

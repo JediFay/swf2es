@@ -227,6 +227,18 @@ counts as shown once the GPU takes the draw.
 - **U (upload):** `Paints.storeTexture` uploads the version a CPU draw
   wrote, without an intervening CPU read. A store used by another CPU
   draw counts as read. Reading texels to upload them does not.
+- **Trials back off:** a trial's verdict holds for 96 draws of the object,
+  then it is tried again. From the second GPU trial lost in a row, each
+  doubles the CPU draws before the next may start (192, 384, … up to
+  3,072), and a GPU win ends the wait. A trial pays a synchronous readback, which waits for the GPU's
+  whole queue: on some systems (ANGLE over Direct3D 11 among them) tens of
+  milliseconds however small the draw, so a losing trial repeated is a
+  repeated stall. Only the object's own trials count, and snapshots and
+  draws into stores each keep their own; another object's reads say
+  nothing about what this one's would cost. The wait is the object's, not
+  the trial's, so a trial made anew for a new size waits too. Three CPU
+  draws in a row more than twice as slow as the lost trial measured end it,
+  as one may be a pause.
 - After **3 R** in a row the key can use the CPU within its budget.
   **4 U** in a row send it back to WebGL. A fallback or an over-budget
   draw starts a new GPU streak. A key can take a destination newer on
