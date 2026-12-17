@@ -29,6 +29,7 @@ export function bindCanvasPointer(
   shown: ShownStage,
 ): () => void {
   const page = canvas.ownerDocument.defaultView as Window;
+  const pointer = player.pointer;
   const fullScreen = player.scripting?.fullScreen;
   const unbindLock = fullScreen && bindMouseLock(canvas, fullScreen);
   // Live: read once, it follows the element's style as the page changes it.
@@ -90,13 +91,16 @@ export function bindCanvasPointer(
 
   // Each touch's last point, which a cancel, whose own may be anywhere, ends at.
   const touches = new Map<number, TouchState>();
+  const touching = () => !player.touch && touches.size > 0;
+  let pressing = false;
   const touched = (type: "move" | "down" | "up", e: PointerEvent) => {
     const touch = player.touch;
-    if (!touch) {
+
+    if (!touch && type !== "down" && !touches.has(e.pointerId)) {
       return;
     }
 
-    const [x, y, width, height] = place(e, e.width, e.height);
+    const [x, y, width, height] = at;
     const t: TouchState = {
       x,
       y,
@@ -117,15 +121,52 @@ export function bindCanvasPointer(
     }
 
     if (type === "move") {
-      touch.post(t);
+      (touch ?? pointer)?.post(t);
       flushSoon();
       return;
     }
 
-    touch.handle(type === "down" ? "begin" : "end", t);
+    if (touch) {
+      touch.handle(type === "down" ? "begin" : "end", t);
+      return;
+    }
+
+    if (type === "up") {
+      pointer?.handle("up", t);
+      return;
+    }
+
+    // A finger arrives with the press. Either callback may unbind
+    // this view, even before onMouseDown has taken the mouse.
+    pressing = true;
+    try {
+      pointer?.handle("move", t);
+      if (!player.destroyed && touches.has(t.id)) {
+        pointer?.handle("down", t);
+      }
+    } finally {
+      pressing = false;
+      if (!touches.has(t.id) && pointer?.captured) {
+        cancelTouch(t);
+      }
+    }
   };
+  const cancelTouch = (t: TouchState, time = t.time) => {
+    if (player.touch) {
+      player.touch.handle("cancel", { ...t, time });
+    } else if (!pressing && !player.destroyed) {
+      pointer?.handle("up", { ...t, time, canceled: true });
+    }
+  };
+  // False for a mouse or pen press ignored while a finger owns AVM1's
+  // mouse. Ignore its release too, even if the finger lifts first.
+  const pressed = new Map<number, boolean>();
   // The mouse's or a pen's, at the point `place` last found.
   const send = (type: "move" | "down" | "up" | "leave", e: PointerEvent) => {
+    if (!player.touch && (touches.size || pressed.get(e.pointerId) === false)) {
+      return;
+    }
+
     const p: PointerState = {
       x: at[0],
       y: at[1],
@@ -153,7 +194,6 @@ export function bindCanvasPointer(
   // press on it, one anywhere, as Flash keeps the mouse until the release. A release outside after
   // a press that held the mouse leaves it at the next move outside, as Flash's mouseLeave comes.
   // A lifted finger leaves the canvas too, as a touch: the mouse it moved stays, as Flash's does.
-  const pressed = new Set<number>();
   let leaveNext = false;
   const move = (e: PointerEvent) => {
     const touch = e.pointerType === "touch";
@@ -188,8 +228,15 @@ export function bindCanvasPointer(
       return;
     }
 
-    pressed.add(e.pointerId);
-    if (e.pointerType === "touch") {
+    // Standalone AVM1 has one mouse. The first finger can take it
+    // only while all physical buttons are up, including Key's 2 and 4.
+    const touch = e.pointerType === "touch";
+    if (touch && !player.touch && (!pointer || !e.isPrimary || pressed.size || pointer.captured)) {
+      return;
+    }
+
+    pressed.set(e.pointerId, touch || !touching());
+    if (touch) {
       touched("down", e);
     } else {
       send("down", e);
@@ -198,8 +245,9 @@ export function bindCanvasPointer(
   // A release over the canvas, or outside it after a press on it.
   const up = (e: PointerEvent) => {
     const inside = place(e, e.width, e.height)[4];
-    const ours = pressed.delete(e.pointerId);
-    if (!inside && !ours) {
+    const ours = pressed.get(e.pointerId);
+    pressed.delete(e.pointerId);
+    if (ours === false || (!inside && !ours)) {
       return;
     }
 
@@ -230,7 +278,7 @@ export function bindCanvasPointer(
     const t = touches.get(e.pointerId);
     if (t) {
       touches.delete(t.id);
-      player.touch?.handle("cancel", { ...t, time: e.timeStamp });
+      cancelTouch(t, e.timeStamp);
     }
   };
 
@@ -239,8 +287,7 @@ export function bindCanvasPointer(
   // hears nothing.
   const left = { lines: 0 };
   const wheel = (e: WheelEvent) => {
-    const pointer = player.pointer;
-    if (!pointer || e.deltaY === 0 || e.ctrlKey) {
+    if (!pointer || e.deltaY === 0 || e.ctrlKey || touching()) {
       return;
     }
 
@@ -278,7 +325,6 @@ export function bindCanvasPointer(
   const touchAction = canvas.style.touchAction;
   canvas.style.touchAction = "none";
   // Flash's arrow, auto's or a forced one, is the arrow, not the page's cursor.
-  const pointer = player.pointer;
   if (pointer) {
     pointer.onCursor = (cursor) => {
       canvas.style.cursor = cursor;
@@ -312,9 +358,8 @@ export function bindCanvasPointer(
 
     // A view can be rebound to the same player after these fingers lift.
     for (const t of touches.values()) {
-      player.touch?.handle("cancel", t);
+      touches.delete(t.id);
+      cancelTouch(t);
     }
-
-    touches.clear();
   };
 }
