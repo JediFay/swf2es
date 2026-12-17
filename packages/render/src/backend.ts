@@ -44,6 +44,23 @@ export interface Target {
  * reads, fills and copies the stores' textures. The texture ids it takes
  * are the `Textures` registry's.
  */
+/**
+ * A colour transform as a draw into a bitmap tints what it drew: red, green, blue and alpha's
+ * multipliers times 256, then their offsets, each a whole number (BitmapData.draw's, truncated).
+ */
+export type Tint = readonly [number, number, number, number, number, number, number, number];
+
+/**
+ * The most a tint's multiplier or offset may be for a backend's whole-number arithmetic: a byte
+ * times it stays well within an int.
+ */
+const TINT_LIMIT = 1 << 22;
+
+/** Whether a backend can tint by `tint` exactly: each value whole and within TINT_LIMIT. */
+export function tintFits(tint: Tint): boolean {
+  return tint.every((v) => Number.isInteger(v) && Math.abs(v) <= TINT_LIMIT);
+}
+
 export interface Backend {
   /**
    * Samples a pixel the stage and its layers are drawn with, 1 for none:
@@ -141,7 +158,10 @@ export interface Backend {
    * The commands drawn as `snapshot` draws them, then composited source
    * over into texture `id` at (x, y), where they stay; `opaque` for an
    * opaque store's texture. Drawn `margin` pixels wider each way, only what
-   * lies within composited. Whether it was drawn.
+   * lies within composited. With a `tint`, what was drawn is tinted as
+   * BitmapData.draw's colour transform tints it, then composited; a tint
+   * the backend cannot draw exactly (tintFits) is refused. Whether it was
+   * drawn.
    */
   drawIntoTexture(
     commands: Commands,
@@ -160,6 +180,7 @@ export interface Backend {
     y: number,
     opaque: boolean,
     margin?: number,
+    tint?: Tint | null,
   ): boolean;
   /** Texture `id`'s `width` by `height` texels read back, premultiplied RGBA; null where it cannot. */
   readTexture(id: number, width: number, height: number): Uint8Array | null;

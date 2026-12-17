@@ -175,6 +175,19 @@ export class CheckingDrawer implements Drawer {
   }
 
   drawInto(...args: Parameters<Drawer["drawInto"]>): boolean {
+    return this.into(args, null);
+  }
+
+  /** As drawInto, the tint left to the drawer: what is compared is what it tints. */
+  drawTinted(...args: Parameters<NonNullable<Drawer["drawTinted"]>>): boolean {
+    const [store, o, m, x, y, width, height, samples, ct] = args;
+    return this.into([store, o, m, x, y, width, height, samples], ct);
+  }
+
+  private into(
+    args: Parameters<Drawer["drawInto"]>,
+    ct: Parameters<NonNullable<Drawer["drawTinted"]>>[8] | null,
+  ): boolean {
     const [store, o, m, x, y, width, height, samples] = args;
     this.pending = null;
     this.checks.draws++;
@@ -185,7 +198,9 @@ export class CheckingDrawer implements Drawer {
       this.compare(pixels, [o, m, width, height, samples]);
     }
 
-    const drawn = this.drawer.drawInto(store, o, m, x, y, width, height, samples);
+    const drawn = ct
+      ? (this.drawer.drawTinted?.(store, o, m, x, y, width, height, samples, ct) ?? false)
+      : this.drawer.drawInto(store, o, m, x, y, width, height, samples);
     if (!drawn) {
       this.pending = { o, m: { ...m }, width, height, samples, pixels };
     }

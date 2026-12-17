@@ -5,6 +5,7 @@
 // renderer's draws, fetches, sockets and the threads workers run on.
 import type { avm2 } from "@swf2es/runtime";
 import type { BitmapStore } from "./bitmap/bitmap.js";
+import type { ColorTransformValues } from "./bitmap/composite.js";
 import type { Certificate } from "./certificates.js";
 import type { DisplayObject } from "./display/display.js";
 import type { VideoPicture } from "./media/video.js";
@@ -399,6 +400,23 @@ export interface Drawer {
     width: number,
     height: number,
     samples: number,
+  ): boolean;
+  /**
+   * `o` the same, tinted by `ct` as BitmapData.draw's colour transform tints
+   * it, then composited source over into `store` at (x, y), left where
+   * drawn as `drawInto`'s is. False if nothing was drawn: the caller then
+   * tints a snapshot. A drawer without it has every tinted draw snapshot.
+   */
+  drawTinted?(
+    store: BitmapStore,
+    o: DisplayObject,
+    m: Affine,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    samples: number,
+    ct: ColorTransformValues,
   ): boolean;
   /**
    * Whether the renderer follows draws into stores (`drawn`): where it keeps

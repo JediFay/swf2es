@@ -195,6 +195,12 @@ a new bitmap with a tint. The view saves the untinted source after a CPU
 draw of at least 1 ms or a successful WebGL selection. It skips CPU
 refusals and checked draws. A hit returns a copy and leaves the timing
 history alone. The caller still applies the current tint and blend.
+A tinted draw in the normal blend mode goes through `drawTinted`, which
+chooses as `drawInto` does: on WebGL it tints in the over pass and leaves
+the result in the store's texture, with nothing read back and nothing
+saved; on the CPU it tints as it composites, and saves and reuses the
+untinted source as the snapshot did, where the destination's pixels are
+on the CPU.
 
 Each view keeps up to eight sources of at most 4,096 pixels each, at most
 128 KiB of pixel data. The key uses an object serial, the draw matrix,

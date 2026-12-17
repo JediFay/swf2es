@@ -362,11 +362,19 @@ again when the store's version has moved since (`scene/paints.ts`,
 `storeTexture`). Every Bitmap showing a store samples that one texture,
 smoothed or not as each asks.
 
-By default a `draw` of a display object in the normal blend mode, with no colour
-transform, goes on the GPU instead of through a snapshot read back
-(`RenderView.drawInto`): the object is drawn as the snapshot draws it,
-into a layer of its own, as it may show the store itself, and that layer
-over the store's texture, source over, texel for texel. The texture is
+By default a `draw` of a display object in the normal blend mode goes on
+the GPU instead of through a snapshot read back (`RenderView.drawInto`):
+the object is drawn as the snapshot draws it, into a layer of its own, as
+it may show the store itself, and that layer over the store's texture,
+source over, texel for texel. A draw with a colour transform goes the same
+way (`RenderView.drawTinted`): the over pass tints each texel first, in
+the whole-number arithmetic of the CPU's tint of a drawn layer
+(`draw.zig`'s `tint`), so that the bytes are those the snapshot tinted on
+the CPU would give. A synchronous readback waits for all the GPU's queued
+work, which on some systems takes tens of milliseconds however small the
+draw: an icon drawn tinted into a bitmap and only shown is then never
+read back. A tint whose multipliers or offsets pass 2²² draws through the
+snapshot (`tintFits`), as does a drawer without `drawTinted`. The texture is
 then the store's newest pixels, its GPU copy (`GpuCopy`): shown as it
 is, with nothing read back nor uploaded, and kept however long it goes
 undrawn. The CPU's pixels are behind it till an operation reads them,
