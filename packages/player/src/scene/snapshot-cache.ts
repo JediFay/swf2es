@@ -5,6 +5,7 @@ import { Container } from "../display/container.js";
 import type { DisplayObject } from "../display/displayobject.js";
 import { isProjective, sameLinear } from "../display/geometry.js";
 import { ShapeObject } from "../display/shapeobject.js";
+import type { ShapeLayer } from "../display/shapes.js";
 import { TextLineObject } from "../display/textline.js";
 import { TextObject } from "../display/textobjects.js";
 
@@ -22,6 +23,8 @@ class Snapshot {
   width = 0;
   samples = 0;
   quality = "";
+  /** The sum of the versions of the drawings in the tree, as saved. */
+  inks = 0;
   pixels: Uint32Array = EMPTY;
 }
 
@@ -29,6 +32,8 @@ export class SnapshotCache {
   private readonly slots: Snapshot[] = [];
   private next = 0;
   private left = 0;
+  /** The versions of the drawings `unchanged` walked, summed. */
+  private inks = 0;
 
   clear(): void {
     this.slots.length = 0;
@@ -55,7 +60,6 @@ export class SnapshotCache {
     if (
       this.left < 0 ||
       o.changedAt > epoch ||
-      o.drawing ||
       o.mask ||
       o.maskOf ||
       o.space ||
@@ -71,6 +75,17 @@ export class SnapshotCache {
       if (f.kind === "shader" || f.kind === "displacementMap") {
         return false;
       }
+    }
+
+    // A script's drawing changes in place. Each change marks its owner, and
+    // counts in its version too, which the sum the slot keeps holds to.
+    const { drawing } = o;
+    if (drawing) {
+      if (!this.paintsKept(drawing.layers)) {
+        return false;
+      }
+
+      this.inks += drawing.version + 1;
     }
 
     if (o instanceof Container) {
@@ -92,11 +107,17 @@ export class SnapshotCache {
       return o instanceof TextObject && !o.visible && !o.clipDepth;
     }
 
-    if (!o.shape || o.morph || o.stale) {
+    if (o.morph || o.stale) {
       return false;
     }
 
-    for (const layer of o.shape.layers) {
+    // A script's Shape has its drawing alone.
+    return o.shape ? this.paintsKept(o.shape.layers) : drawing !== null;
+  }
+
+  /** Whether layers draw the same each time: solid and gradient paints, no triangles. */
+  private paintsKept(layers: readonly ShapeLayer[]): boolean {
+    for (const layer of layers) {
       this.left -= 1 + layer.fills.length + layer.strokes.length;
       if (this.left < 0 || layer.meshes?.length || layer.mirrored) {
         return false;
@@ -141,14 +162,31 @@ export class SnapshotCache {
       isProjective(m) ||
       !sameLinear(slot.matrix, m) ||
       slot.matrix.tx !== m.tx ||
-      slot.matrix.ty !== m.ty ||
-      !this.unchanged(o, slot.epoch)
+      slot.matrix.ty !== m.ty
     ) {
+      return null;
+    }
+
+    this.inks = 0;
+    if (!this.unchanged(o, slot.epoch) || this.inks !== slot.inks) {
       return null;
     }
 
     // A caller owns the returned pixels and can edit them.
     return slot.pixels.slice();
+  }
+
+  /** Whether `save` would keep a draw of `o` of `pixels` pixels. */
+  keeps(o: DisplayObject, m: Matrix, pixels: number, epoch: number): boolean {
+    this.left = CHECKS;
+    this.inks = 0;
+    return (
+      pixels <= PIXELS &&
+      o instanceof Container &&
+      (o.children.length > 0 || o.drawing !== null) &&
+      !isProjective(m) &&
+      this.unchanged(o, epoch)
+    );
   }
 
   save(
@@ -160,14 +198,7 @@ export class SnapshotCache {
     epoch: number,
     pixels: Uint32Array,
   ): void {
-    this.left = CHECKS;
-    if (
-      pixels.length > PIXELS ||
-      !(o instanceof Container) ||
-      !o.children.length ||
-      isProjective(m) ||
-      !this.unchanged(o, epoch)
-    ) {
+    if (!this.keeps(o, m, pixels.length, epoch)) {
       return;
     }
 
@@ -190,6 +221,7 @@ export class SnapshotCache {
     slot.width = width;
     slot.samples = samples;
     slot.quality = quality;
+    slot.inks = this.inks;
     if (slot.pixels.length === pixels.length) {
       slot.pixels.set(pixels);
     } else {
