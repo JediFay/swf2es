@@ -25,6 +25,27 @@ export class Modules {
   });
   private readonly unlocated: [Error, Domain][] = [];
 
+  /**
+   * The domains modules were loaded into besides the root, as far as their
+   * code is still kept: for what looks through every class made, as a
+   * method hook does (method-hooks.ts), never for code running.
+   */
+  domains(): Domain[] {
+    const found = new Set<Domain>();
+    for (const ref of this.moduleDomains.values()) {
+      const domain = ref.deref();
+      if (domain) {
+        found.add(domain);
+      }
+    }
+
+    for (const [, domain] of this.unlocated) {
+      found.add(domain);
+    }
+
+    return [...found];
+  }
+
   /** A domain whose definitions are looked up after `parent`'s. */
   newDomain(parent: Domain): Domain {
     return new Domain(parent, this.domainCount++);

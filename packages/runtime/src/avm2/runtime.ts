@@ -77,6 +77,7 @@ import {
   unverifiedFactory,
   verifyErrorFactory,
 } from "./method-factories.js";
+import { type HookedMember, hookMethod, type MethodHook } from "./method-hooks.js";
 import { Modules } from "./modules.js";
 import {
   arrayIndex,
@@ -2572,7 +2573,8 @@ export class Runtime {
    * traits, as avmplus' AbcEnv keeps the first MethodEnv of each method
    * a vtable makes (VTable::makeMethodEnv): what callstatic calls.
    */
-  private readonly staticMethods = new WeakMap<Factory, Method>();
+  /** @internal */
+  readonly staticMethods = new WeakMap<Factory, Method>();
 
   /** Keep `method`, made by `factory`, for callstatic, unless it made one before. */
   keepStatic(factory: Factory, method: Method): void {
@@ -2879,7 +2881,21 @@ export class Runtime {
   private readonly unboundCallees = new WeakMap<Method, AsObject>();
 
   /** Where each installed method is, by the method and by its bound form, for arguments.callee. */
-  private readonly homes = new WeakMap<Method, { traits: Traits; id: number }>();
+  /** @internal */
+  readonly homes = new WeakMap<Method, { traits: Traits; id: number }>();
+
+  /**
+   * Hook a class's own compiled method or accessor: see method-hooks.ts.
+   * Returns what removes the hook.
+   */
+  hookMethod(cls: AsObject, member: HookedMember, hook: MethodHook): () => void {
+    return hookMethod(this, this, cls, member, hook);
+  }
+
+  /** @internal The root and the domains modules were loaded into (Modules.domains). */
+  loadedDomains(): Domain[] {
+    return [this.root, ...this.modules.domains()];
+  }
 
   /** Notes method `f`, and `bound`, its form for a bound call, as `traits`' method at dispatch id `id`. */
   installed(f: Method, bound: Method, traits: Traits, id: number): void {

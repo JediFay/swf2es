@@ -120,6 +120,11 @@ export function nativeFactory(rt: Runtime, name: string, required: number, max: 
   return factory;
 }
 
+/** Whether `factory` makes a native, not compiled code. */
+export function isNativeFactory(factory: Factory): boolean {
+  return natives.has(factory);
+}
+
 /**
  * `f`, a method `factory` made, installed in `traits`' prototype at dispatch id `d`,
  * with what a call the compiler did not bind needs to coerce its arguments
