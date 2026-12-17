@@ -31,18 +31,21 @@ export class ReadbackWaits {
 
   /**
    * The least of the recent waits, within FRESH_MS, of reads of at most `area`: what such a
-   * readback costs here at the least, the read itself and the work queued before it; 0 where
-   * none is recent, which leaves the drawer to measure again.
+   * readback costs here at the least, the read itself and the work queued before it. 0 where
+   * fewer than two are recent, which leaves the drawer to measure again: one alone may be a
+   * cold read, a shader's first compile among it, and must not stand for every other draw's.
    */
   floor(area: number, now = performance.now()): number {
     let least = Number.POSITIVE_INFINITY;
+    let found = 0;
     for (let k = 0; k < this.count; k++) {
       if (now - this.ends[k] <= FRESH_MS && this.areas[k] <= area) {
         least = Math.min(least, this.waits[k]);
+        found++;
       }
     }
 
-    return least === Number.POSITIVE_INFINITY ? 0 : least;
+    return found < 2 ? 0 : least;
   }
 }
 

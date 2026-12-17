@@ -705,7 +705,8 @@ async function check(): Promise<void> {
             await value(
               `(() => { const g = ${gl}; g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(4)); return true; })()`,
             );
-            await until(`${reads} === ${before + 1}`);
+            // The SWF may read back meanwhile too.
+            await until(`${reads} > ${before}`);
             // While the context is lost, the context has its own functions back.
             assert.equal(await value<boolean>(wrapped), true);
             await value(

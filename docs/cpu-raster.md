@@ -231,7 +231,8 @@ counts as shown once the GPU takes the draw.
   size (`webgl/readbacks.ts`), snapshots' by the samples drawn and stores'
   reads by the texels read, in two records. The floor is the least of the
   last eight waits within 30 seconds of no larger reads of the same kind,
-  since the draw queued just before a read is part of its wait. A GPU trial
+  since the draw queued just before a read is part of its wait, and none
+  until two are recent, so that one cold read cannot decide alone. A GPU trial
   due for a snapshot weighs the snapshots' floor for its samples; one for a
   store the CPU took for its reads weighs the stores' floor for the whole
   store, which its read would take. Neither starts where that floor is at

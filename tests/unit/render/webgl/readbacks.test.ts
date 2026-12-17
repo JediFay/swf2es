@@ -19,6 +19,8 @@ test("the floor is the least recent wait, and none before a read", (t) => {
   assert.equal(waits.floor(100), 0);
 
   assert.equal(waits.time(100, reading(clock, 30)), "read");
+  // One read alone may be a cold one: no floor till a second.
+  assert.equal(waits.floor(100), 0);
   waits.time(100, reading(clock, 28));
   waits.time(100, reading(clock, 33));
   assert.equal(waits.floor(100), 28);
@@ -31,6 +33,7 @@ test("a wait older than the window no longer counts, and eight are kept", (t) =>
   waits.time(100, reading(clock, 0.25));
   clock.now += 20_000;
   waits.time(100, reading(clock, 25));
+  waits.time(100, reading(clock, 26));
   assert.equal(waits.floor(100), 0.25);
 
   // The fast read ages out: what the GPU's load is now decides.
@@ -53,10 +56,13 @@ test("a larger draw's wait does not stand for a smaller one's", (t) => {
   const waits = new ReadbackWaits();
   // A large filtered draw queued before its read waits long; a small draw's read does not.
   waits.time(1_000_000, reading(clock, 40));
+  waits.time(1_000_000, reading(clock, 41));
   assert.equal(waits.floor(2_500), 0);
   assert.equal(waits.floor(1_000_000), 40);
 
   waits.time(2_500, reading(clock, 28));
+  assert.equal(waits.floor(2_500), 0);
+  waits.time(2_500, reading(clock, 29));
   assert.equal(waits.floor(2_500), 28);
   assert.equal(waits.floor(40_000), 28);
   assert.equal(waits.floor(1_000), 0);
