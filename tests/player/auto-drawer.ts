@@ -182,23 +182,38 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       const kept = cycle(dropped, 30);
       assert(kept > first * 1.8, "a new trial lost the streak: " + kept + " after " + first);
 
-      // A CPU much slower than its trial measured ends even a long hold, and the streak with it.
+      // A CPU much slower than its trial measured ends even a long wait, after three such draws
+      // in a row, as one may be a pause: the GPU is tried again within the trial's own hold.
       const grown = object();
       for (let i = 0; i < 4; i++) {
         cycle(grown, 30);
       }
-      assert(choice.prefers(grown, null, 20), "no CPU hold to end");
-      choice.snapshotTime(grown, 20, true, 10);
+      const paused = object();
+      for (let i = 0; i < 4; i++) {
+        cycle(paused, 30);
+      }
       let rearm = 0;
       while (choice.prefers(grown, null, 20)) {
         choice.snapshotTime(grown, 20, true, 10);
-        assert(++rearm < 10, "a slower CPU kept its hold");
+        assert(++rearm < 120, "a slower CPU kept its wait");
       }
-      choice.snapshotTime(grown, 20, false, 30);
-      choice.snapshotTime(grown, 20, false, 30);
-      choice.snapshotTime(grown, 20, true, 10);
-      const restarted = cycle(grown, 30);
-      assert(restarted <= holds[0] + 3, "a slower CPU kept the streak: " + restarted);
+      // One slow draw among the usual ones leaves the wait.
+      choice.snapshotTime(paused, 20, true, 10);
+      for (let i = 0; i < 300; i++) {
+        assert(choice.prefers(paused, null, 20), "one slow draw ended the wait");
+        choice.snapshotTime(paused, 20, true, 3);
+      }
+
+      // A size that moves, which makes the trial anew each time, is held by the wait all the same.
+      const tween = object();
+      for (let i = 0; i < 3; i++) {
+        cycle(tween, 30);
+      }
+      for (let i = 0; i < 300; i++) {
+        const size = i % 40 < 20 ? 20 : 40;
+        assert(choice.prefers(tween, null, size), "a new size started a trial in the wait");
+        choice.snapshotTime(tween, size, true, 3);
+      }
     } finally {
       direct.destroy();
     }

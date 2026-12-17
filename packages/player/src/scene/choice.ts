@@ -16,7 +16,7 @@ const LARGE_STORE = 1024 * 1024;
 const SAMPLE_BUDGET = 6 * 1024 * 1024;
 /** The draws a trial's verdict holds for, before the object is tried again. */
 const HOLD = 96;
-/** The most a run of lost GPU trials doubles the hold: 96 << 5 is 3,072 draws. */
+/** The most a run of lost GPU trials doubles the wait: 96 << 5 is 3,072 draws. */
 const MOST_BACKOFF = 5;
 
 // Small draws can pay off even for a fast read. Above that, allow more
@@ -26,12 +26,41 @@ function readBudget(ms: number): number {
 }
 
 /**
- * GPU trials an object lost in a row, each doubling the next hold. Kept by
- * object, not by trial: a trial is made anew where the draw's size or time
- * moves, and the streak must outlive it.
+ * The GPU trials an object lost in a row on one path, snapshots or draws into
+ * stores, and the CPU draws left before another may start, which each loss
+ * doubles. Kept by object, not by trial: a trial is made anew where the
+ * draw's size or time moves, and the wait must outlive it. Each trial reads
+ * back, and where a read waits tens of milliseconds for the GPU's queue, as
+ * on some systems it does, a trial is itself the stall.
  */
 interface Streak {
   losses: number;
+  wait: number;
+  /** The CPU's time the last lost trial measured. */
+  cpuMs: number;
+  /** CPU draws in a row during the wait more than twice as slow as that. */
+  slower: number;
+}
+
+/**
+ * A CPU draw of `ms` counted against the streak's wait; whether the wait
+ * still holds. Three draws in a row more than twice as slow as the trial
+ * measured end it, the object's content grown, as one may be a pause.
+ */
+function waiting(streak: Streak, ms: number): boolean {
+  if (streak.wait === 0) {
+    return false;
+  }
+
+  streak.slower = ms > streak.cpuMs * 2 ? streak.slower + 1 : 0;
+  if (streak.slower === 3) {
+    streak.wait = 0;
+    streak.slower = 0;
+    return false;
+  }
+
+  streak.wait--;
+  return true;
 }
 
 // A trial runs the requested draw once on the other backend. For a plain
@@ -70,21 +99,6 @@ class DrawTrial {
     return this.probes === 0;
   }
 
-  /**
-   * A CPU draw during the CPU's hold. A long hold must not keep a CPU that has
-   * become much slower than the trial measured, the object's content grown:
-   * the hold ends and the streak starts again. Whether it ended.
-   */
-  slowed(ms: number): boolean {
-    if (!this.holding || this.wins >= 2 || ms <= this.cpuMs * 2) {
-      return false;
-    }
-
-    this.hold = 0;
-    this.streak.losses = 0;
-    return true;
-  }
-
   cpu(ms: number): void {
     // Use the fastest of three consecutive expensive CPU draws.
     this.cpuMs = this.slow ? Math.min(this.cpuMs, ms) : ms;
@@ -114,12 +128,19 @@ class DrawTrial {
       }
 
       // Revisit even a winning GPU when the object's content changes in place. A GPU that keeps
-      // losing is tried less and less often: each trial must read back, and where a read waits
-      // tens of milliseconds for the GPU's queue, as on some systems it does, the trial itself
-      // is the stall.
+      // losing is tried less and less often (Streak).
+      this.hold = HOLD;
       const streak = this.streak;
-      streak.losses = this.wins < 2 ? streak.losses + 1 : 0;
-      this.hold = HOLD << Math.min(Math.max(0, streak.losses - 1), MOST_BACKOFF);
+      if (this.wins < 2) {
+        streak.losses++;
+        // One loss leaves it to the trial's hold, which a draw of another size ends.
+        streak.wait = streak.losses > 1 ? HOLD << Math.min(streak.losses - 1, MOST_BACKOFF) : 0;
+        streak.cpuMs = this.cpuMs;
+      } else {
+        streak.losses = 0;
+        streak.wait = 0;
+      }
+      streak.slower = 0;
     }
   }
 }
@@ -132,10 +153,10 @@ function cpuTrial(
   storePixels = 0,
 ): DrawTrial | undefined {
   // A fast draw breaks the streak of expensive draws. Once the CPU has
-  // won, keep the decision until the hold expires or the size changes,
-  // or the CPU grows much slower than it was.
+  // won, keep the decision until the hold expires or the size changes.
+  // While lost trials' wait lasts, no trial starts, whatever its size.
   const current = trial?.similar(samples, storePixels) ? trial : undefined;
-  if (current?.holding && !current.slowed(ms)) {
+  if (waiting(streak, ms) || current?.holding) {
     return current;
   }
 
@@ -173,7 +194,8 @@ export class DrawChoice {
   private readonly snapshots = new WeakMap<DisplayObject, DrawTrial>();
   private readonly modes = new WeakMap<DisplayObject, Mode>();
   private readonly writes = new WeakMap<BitmapStore, Write>();
-  private readonly streaks = new WeakMap<DisplayObject, Streak>();
+  private readonly snapshotStreaks = new WeakMap<DisplayObject, Streak>();
+  private readonly storeStreaks = new WeakMap<DisplayObject, Streak>();
   private serial = 0;
   // The budget each of the last sixteen GPU results earned. An
   // unread upload also ages out a result, so even a stream of entirely
@@ -246,24 +268,26 @@ export class DrawChoice {
     return eligible && !mode.testing;
   }
 
-  private streakOf(o: DisplayObject): Streak {
-    let streak = this.streaks.get(o);
+  private streakOf(o: DisplayObject, streaks: WeakMap<DisplayObject, Streak>): Streak {
+    let streak = streaks.get(o);
     if (!streak) {
-      streak = { losses: 0 };
-      this.streaks.set(o, streak);
+      streak = { losses: 0, wait: 0, cpuMs: 0, slower: 0 };
+      streaks.set(o, streak);
     }
 
     return streak;
   }
 
   refusedSnapshot(o: DisplayObject): void {
+    // The CPU cannot draw it: what lost trials measured no longer stands.
     this.snapshots.delete(o);
+    this.snapshotStreaks.delete(o);
   }
 
   snapshotTime(o: DisplayObject, samples: number, cpu: boolean, ms: number): void {
     const trial = this.snapshots.get(o);
     if (cpu) {
-      const next = cpuTrial(trial, samples, ms, this.streakOf(o));
+      const next = cpuTrial(trial, samples, ms, this.streakOf(o, this.snapshotStreaks));
       if (next !== trial) {
         if (next) {
           this.snapshots.set(o, next);
@@ -309,7 +333,13 @@ export class DrawChoice {
     // The walk may have uploaded a fourth unread CPU result after prefers().
     mode.awaitingRead = !cpu && mode.testing && mode.cpu;
     if (cpu && samples) {
-      mode.trial = cpuTrial(mode.trial, samples, ms, this.streakOf(o), store.width * store.height);
+      mode.trial = cpuTrial(
+        mode.trial,
+        samples,
+        ms,
+        this.streakOf(o, this.storeStreaks),
+        store.width * store.height,
+      );
     } else if (!cpu && !mode.awaitingRead) {
       mode.trial = undefined;
     }
