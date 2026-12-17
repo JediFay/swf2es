@@ -25,6 +25,15 @@ function readBudget(ms: number): number {
   return Math.min(SAMPLE_BUDGET, Math.max(64 * 1024, (ms - 0.4) * 384 * 1024));
 }
 
+/**
+ * GPU trials an object lost in a row, each doubling the next hold. Kept by
+ * object, not by trial: a trial is made anew where the draw's size or time
+ * moves, and the streak must outlive it.
+ */
+interface Streak {
+  losses: number;
+}
+
 // A trial runs the requested draw once on the other backend. For a plain
 // GPU write the comparable time is available only if the result is read.
 class DrawTrial {
@@ -33,12 +42,11 @@ class DrawTrial {
   private probes = 0;
   private wins = 0;
   private hold = 0;
-  /** GPU trials lost in a row, each doubling the next hold. */
-  private losses = 0;
 
   constructor(
     private readonly samples: number,
     private readonly storePixels: number,
+    private readonly streak: Streak,
   ) {}
 
   similar(samples: number, storePixels = 0): boolean {
@@ -60,6 +68,21 @@ class DrawTrial {
     }
 
     return this.probes === 0;
+  }
+
+  /**
+   * A CPU draw during the CPU's hold. A long hold must not keep a CPU that has
+   * become much slower than the trial measured, the object's content grown:
+   * the hold ends and the streak starts again. Whether it ended.
+   */
+  slowed(ms: number): boolean {
+    if (!this.holding || this.wins >= 2 || ms <= this.cpuMs * 2) {
+      return false;
+    }
+
+    this.hold = 0;
+    this.streak.losses = 0;
+    return true;
   }
 
   cpu(ms: number): void {
@@ -94,8 +117,9 @@ class DrawTrial {
       // losing is tried less and less often: each trial must read back, and where a read waits
       // tens of milliseconds for the GPU's queue, as on some systems it does, the trial itself
       // is the stall.
-      this.losses = this.wins < 2 ? this.losses + 1 : 0;
-      this.hold = HOLD << Math.min(Math.max(0, this.losses - 1), MOST_BACKOFF);
+      const streak = this.streak;
+      streak.losses = this.wins < 2 ? streak.losses + 1 : 0;
+      this.hold = HOLD << Math.min(Math.max(0, streak.losses - 1), MOST_BACKOFF);
     }
   }
 }
@@ -104,12 +128,14 @@ function cpuTrial(
   trial: DrawTrial | undefined,
   samples: number,
   ms: number,
+  streak: Streak,
   storePixels = 0,
 ): DrawTrial | undefined {
   // A fast draw breaks the streak of expensive draws. Once the CPU has
-  // won, keep the decision until the hold expires or the size changes.
+  // won, keep the decision until the hold expires or the size changes,
+  // or the CPU grows much slower than it was.
   const current = trial?.similar(samples, storePixels) ? trial : undefined;
-  if (current?.holding) {
+  if (current?.holding && !current.slowed(ms)) {
     return current;
   }
 
@@ -117,7 +143,7 @@ function cpuTrial(
     return undefined;
   }
 
-  const next = current ?? new DrawTrial(samples, storePixels);
+  const next = current ?? new DrawTrial(samples, storePixels, streak);
   next.cpu(ms);
   return next;
 }
@@ -147,6 +173,7 @@ export class DrawChoice {
   private readonly snapshots = new WeakMap<DisplayObject, DrawTrial>();
   private readonly modes = new WeakMap<DisplayObject, Mode>();
   private readonly writes = new WeakMap<BitmapStore, Write>();
+  private readonly streaks = new WeakMap<DisplayObject, Streak>();
   private serial = 0;
   // The budget each of the last sixteen GPU results earned. An
   // unread upload also ages out a result, so even a stream of entirely
@@ -219,6 +246,16 @@ export class DrawChoice {
     return eligible && !mode.testing;
   }
 
+  private streakOf(o: DisplayObject): Streak {
+    let streak = this.streaks.get(o);
+    if (!streak) {
+      streak = { losses: 0 };
+      this.streaks.set(o, streak);
+    }
+
+    return streak;
+  }
+
   refusedSnapshot(o: DisplayObject): void {
     this.snapshots.delete(o);
   }
@@ -226,7 +263,7 @@ export class DrawChoice {
   snapshotTime(o: DisplayObject, samples: number, cpu: boolean, ms: number): void {
     const trial = this.snapshots.get(o);
     if (cpu) {
-      const next = cpuTrial(trial, samples, ms);
+      const next = cpuTrial(trial, samples, ms, this.streakOf(o));
       if (next !== trial) {
         if (next) {
           this.snapshots.set(o, next);
@@ -272,7 +309,7 @@ export class DrawChoice {
     // The walk may have uploaded a fourth unread CPU result after prefers().
     mode.awaitingRead = !cpu && mode.testing && mode.cpu;
     if (cpu && samples) {
-      mode.trial = cpuTrial(mode.trial, samples, ms, store.width * store.height);
+      mode.trial = cpuTrial(mode.trial, samples, ms, this.streakOf(o), store.width * store.height);
     } else if (!cpu && !mode.awaitingRead) {
       mode.trial = undefined;
     }

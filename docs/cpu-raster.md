@@ -234,7 +234,9 @@ counts as shown once the GPU takes the draw.
   some systems (ANGLE over Direct3D 11 among them) tens of milliseconds
   however small the draw, so a losing trial repeated is a repeated stall.
   Only the object's own trials count; another object's reads say nothing
-  about what this one's would cost.
+  about what this one's would cost. The streak is kept by object, so a
+  trial made anew for a new size keeps it, and a CPU draw more than twice
+  as slow as its trial measured ends the hold and the streak.
 - After **3 R** in a row the key can use the CPU within its budget.
   **4 U** in a row send it back to WebGL. A fallback or an over-budget
   draw starts a new GPU streak. A key can take a destination newer on

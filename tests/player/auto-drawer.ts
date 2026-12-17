@@ -172,6 +172,33 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       cycle(winning, 1);
       const after = cycle(winning, 30);
       assert(after <= holds[0] + 3, "a won trial kept the backoff: " + after + " against " + holds[0]);
+
+      // The streak is the object's: a draw of another size, which makes the trial anew, keeps it.
+      const dropped = object();
+      cycle(dropped, 30);
+      const first = cycle(dropped, 30);
+      choice.snapshotTime(dropped, 40, true, 3);
+      cycle(dropped, 30);
+      const kept = cycle(dropped, 30);
+      assert(kept > first * 1.8, "a new trial lost the streak: " + kept + " after " + first);
+
+      // A CPU much slower than its trial measured ends even a long hold, and the streak with it.
+      const grown = object();
+      for (let i = 0; i < 4; i++) {
+        cycle(grown, 30);
+      }
+      assert(choice.prefers(grown, null, 20), "no CPU hold to end");
+      choice.snapshotTime(grown, 20, true, 10);
+      let rearm = 0;
+      while (choice.prefers(grown, null, 20)) {
+        choice.snapshotTime(grown, 20, true, 10);
+        assert(++rearm < 10, "a slower CPU kept its hold");
+      }
+      choice.snapshotTime(grown, 20, false, 30);
+      choice.snapshotTime(grown, 20, false, 30);
+      choice.snapshotTime(grown, 20, true, 10);
+      const restarted = cycle(grown, 30);
+      assert(restarted <= holds[0] + 3, "a slower CPU kept the streak: " + restarted);
     } finally {
       direct.destroy();
     }
