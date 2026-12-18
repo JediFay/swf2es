@@ -422,10 +422,11 @@ of its own.
   `format`, `cli` on `format`, `codegen`, `runtime` and `player` (its libraries alone),
   `player` on `format`, `codegen`, `runtime`, `context3d`, `native` and `render`,
   `player-hosts` on `codegen` and `player`, `web` on `codegen`, `format`, `player`,
-  `player-hosts` and `context3d` (its WebGL backend, imported dynamically alone), and `swf2es`, the browser build, on `codegen`, `player-hosts` and `web`,
-  which it bundles. `codegen` never imports the runtime implementation. `native`, `format`,
-  `codegen`, `runtime`, `context3d`'s and `render`'s cores, and `render/cpu` load no DOM or
-  node types. Apps (`apps/*`) may use any package; no package may use an app.
+  `player-hosts` and `context3d` (its WebGL backend, imported dynamically alone), and
+  `swf2es`, the browser build, on `codegen`, `player-hosts` and `web`, which it bundles.
+  `codegen` never imports the runtime implementation. `native`, `format`, `codegen`,
+  `runtime`, `context3d`'s and `render`'s cores, and `render/cpu` load no DOM or node types.
+  Apps (`apps/*`) may use any package; no package may use an app.
   `tests/unit/boundaries.test.ts` checks this; change the table there only
   together with docs/architecture/overview.md.
 - **The Tamarin baseline is avmshell's behaviour**, failures included:

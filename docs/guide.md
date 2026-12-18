@@ -546,8 +546,8 @@ import { configure } from "https://unpkg.com/swf2es@0.1.62";
 configure({ stage3D: true });
 ```
 
-`true` uses the built-in WebGL 2 backend. It costs nothing until a SWF
-asks for it: the backend loads at the SWF's first `requestContext3D`, from
+`true` uses the built-in WebGL 2 backend, and loads no backend until a SWF
+asks for one: the backend loads at the SWF's first `requestContext3D`, from
 the same build and version as the element (a chunk of the browser build, or
 a dynamic import of `@swf2es/context3d` for a bundled `@swf2es/web`), and a
 SWF that never asks plays exactly as with Stage3D off. `false` or `null`
@@ -560,8 +560,9 @@ unavailable for that movie.
 
 To configure the canvases or the backend yourself, give `stage3D` a
 surface factory instead. It supplies a canvas and Context3D backend for
-each context; the player releases it on disposal or stop. For a bundled
-page, install the backend alongside the web package:
+each context; the player releases it on disposal or stop. A bundled page
+that writes its own factory installs the backend alongside the web package
+(`stage3D: true` needs only `@swf2es/web`, which depends on it):
 
 ```sh
 npm install @swf2es/web @swf2es/context3d
