@@ -32,6 +32,8 @@ export interface Avm1Movie {
   readonly root: Avm1Clip;
   /** After the movie's actions and timers, before drawing. */
   onFrame(listener: () => void): () => void;
+  /** Throws: hooks are for ActionScript 3's classes (ScriptedMovie.hook). */
+  hook(className: string, member: string, hook: (...args: never[]) => unknown): never;
 }
 
 function bindings(vm: Avm1, stage: Container) {
@@ -144,5 +146,11 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
     { once: true },
   );
 
-  return Object.freeze({ root: wrap(vm.root.avm1) as Avm1Clip, onFrame: frames.onFrame });
+  return Object.freeze({
+    root: wrap(vm.root.avm1) as Avm1Clip,
+    onFrame: frames.onFrame,
+    hook(): never {
+      throw new TypeError("swf2es: AVM1 movies cannot be hooked");
+    },
+  });
 }

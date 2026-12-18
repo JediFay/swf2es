@@ -35,6 +35,8 @@ Use `scripting(movie).getDefinitionNames()` to list the movie's definitions
 and `scripting(movie).describe(clip)` to inspect its public properties and methods.
 Listen for AS3 events with `const off = scripting(movie).on(clip, "click", fn)`.
 Call `off()` to unsubscribe.
+Wrap a class's own method with `scripting(movie).hook("game.Hero", "move", (call) => call.original(...call.args))`,
+and pass a JavaScript function to ActionScript as `scripting(movie).fn(fn)`.
 For an AS3 animation with no code, add `preloadas3="true"` to the element
 before loading. The SWF needs no access to the page.
 

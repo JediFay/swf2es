@@ -17,6 +17,8 @@ export type CountedMethod = Method & {
   $max?: number;
   $length?: number;
   $coerce?: TypeRef[];
+  /** On a hook's wrapper, the method it stands for (method-hooks.ts). */
+  $original?: Method;
 };
 
 /**
@@ -120,6 +122,11 @@ export function nativeFactory(rt: Runtime, name: string, required: number, max: 
   return factory;
 }
 
+/** Whether `factory` makes a native, not compiled code. */
+export function isNativeFactory(factory: Factory): boolean {
+  return natives.has(factory);
+}
+
 /**
  * `f`, a method `factory` made, installed in `traits`' prototype at dispatch id `d`,
  * with what a call the compiler did not bind needs to coerce its arguments
@@ -143,7 +150,7 @@ export function installMethod(
   const bound = (f as Method & { $bound?: Method }).$bound ?? f;
   proto[methodKey(d)] = f;
   proto[boundKey(d)] = bound;
-  rt.installed(f, bound, traits, d);
+  rt.installed(f, bound, traits, d, !natives.has(factory));
   const key = untypedSetKey(d);
   if (!natives.has(factory) || !params.some((t) => COERCED.has(t))) {
     if (key in proto) {

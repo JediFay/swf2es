@@ -1,5 +1,5 @@
 import { GlState, linkProgram } from "@swf2es/context3d/device";
-import type { Backend, Target } from "../backend.js";
+import { type Backend, type Target, type Tint, tintFits } from "../backend.js";
 import {
   CLEAR,
   COMPOSITE,
@@ -61,6 +61,9 @@ interface OverProgram {
   at: WebGLUniformLocation | null;
   from: WebGLUniformLocation | null;
   opaque: WebGLUniformLocation | null;
+  tinted: WebGLUniformLocation | null;
+  mul: WebGLUniformLocation | null;
+  add: WebGLUniformLocation | null;
 }
 
 /** A triangle over the viewport, of no attributes. */
@@ -70,7 +73,13 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-/** Flash's source over on whole bytes (WebGLBackend.compositeOver), both textures read at the pixel's own texel. */
+/**
+ * Flash's source over on whole bytes (WebGLBackend.compositeOver), both textures read at the
+ * pixel's own texel; tinted first where asked, as draw.zig's tint tints a drawn layer: each
+ * channel unpremultiplied, multiplied by mul / 256 rounded down, offset, clamped, and
+ * premultiplied again by the new alpha. Division rounds toward zero in GLSL, so a negative
+ * product is floored by hand.
+ */
 const OVER_FRAGMENT = `#version 300 es
 precision highp float;
 precision highp int;
@@ -79,10 +88,33 @@ uniform sampler2D uBelow;
 uniform ivec2 uAt;
 uniform ivec2 uFrom;
 uniform bool uOpaque;
+uniform bool uTinted;
+uniform ivec4 uMul;
+uniform ivec4 uAdd;
 out vec4 finalColor;
+ivec4 floor256(ivec4 v) {
+  return ivec4(
+    v.x >= 0 ? v.x / 256 : -((255 - v.x) / 256),
+    v.y >= 0 ? v.y / 256 : -((255 - v.y) / 256),
+    v.z >= 0 ? v.z / 256 : -((255 - v.z) / 256),
+    v.w >= 0 ? v.w / 256 : -((255 - v.w) / 256));
+}
+ivec4 tint(ivec4 s) {
+  if (s.a == 0) {
+    return ivec4(0);
+  }
+
+  ivec4 straight = ivec4(min(ivec3(255), (s.rgb * 255) / s.a), s.a);
+  ivec4 v = clamp(floor256(straight * uMul) + uAdd, 0, 255);
+  return v.a == 255 ? v : ivec4((v.rgb * (v.a + 1)) >> 8, v.a);
+}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy) - uAt;
   ivec4 s = ivec4(round(texelFetch(uSource, p + uFrom, 0) * 255.0));
+  if (uTinted) {
+    s = tint(s);
+  }
+
   ivec4 d = ivec4(round(texelFetch(uBelow, p, 0) * 255.0));
   ivec4 o = s.a == 255 ? s : s.a == 0 ? d : min(ivec4(255), s + ((d * (256 - s.a)) >> 8));
   if (uOpaque) {
@@ -766,7 +798,8 @@ export class WebGLBackend implements Backend {
    * it was drawn; not on a lost context or without the texture. With a
    * `margin`, the commands are drawn that much wider each way, as filters
    * near the edge of a tile of a larger draw read past it, and only what
-   * lies within the margin is composited.
+   * lies within the margin is composited. With a `tint`, the layer is
+   * tinted as it is composited (compositeOver).
    */
   drawIntoTexture(
     commands: Commands,
@@ -785,8 +818,9 @@ export class WebGLBackend implements Backend {
     y: number,
     opaque: boolean,
     margin = 0,
+    tint: Tint | null = null,
   ): boolean {
-    if (!this.live) {
+    if (!this.live || (tint !== null && !tintFits(tint))) {
       return false;
     }
 
@@ -815,6 +849,7 @@ export class WebGLBackend implements Backend {
           height - 2 * margin,
           opaque,
           margin,
+          tint,
         );
       }
 
@@ -833,7 +868,8 @@ export class WebGLBackend implements Backend {
    * alpha 255 put as it is and one of 0 leaving what was there; an opaque
    * store's alpha 255 after. GL's own blending rounds where Flash floors,
    * a level apart: the destination's rectangle is copied into a layer of
-   * its own first, and both read exactly.
+   * its own first, and both read exactly. A `tint` tints the layer's
+   * texels first, as draw.zig tints a drawn layer in the CPU's draw.
    */
   private compositeOver(
     layer: Layer,
@@ -844,6 +880,7 @@ export class WebGLBackend implements Backend {
     height: number,
     opaque: boolean,
     from = 0,
+    tint: Tint | null = null,
   ): void {
     const gl = this.gl;
     const state = this.state;
@@ -866,6 +903,11 @@ export class WebGLBackend implements Backend {
     gl.uniform2i(over.at, x, y);
     gl.uniform2i(over.from, from, from);
     gl.uniform1i(over.opaque, opaque ? 1 : 0);
+    gl.uniform1i(over.tinted, tint ? 1 : 0);
+    if (tint) {
+      gl.uniform4i(over.mul, tint[0], tint[1], tint[2], tint[3]);
+      gl.uniform4i(over.add, tint[4], tint[5], tint[6], tint[7]);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.pool.giveLayer(below);
   }
@@ -891,6 +933,9 @@ export class WebGLBackend implements Backend {
       at: gl.getUniformLocation(program, "uAt"),
       from: gl.getUniformLocation(program, "uFrom"),
       opaque: gl.getUniformLocation(program, "uOpaque"),
+      tinted: gl.getUniformLocation(program, "uTinted"),
+      mul: gl.getUniformLocation(program, "uMul"),
+      add: gl.getUniformLocation(program, "uAdd"),
     };
   }
 

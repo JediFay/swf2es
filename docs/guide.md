@@ -62,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.61"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.62"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -80,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.61";
+import { configure } from "https://unpkg.com/swf2es@0.1.62";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -109,7 +109,7 @@ For a page with Flash `<object>` or `<embed>` tags, use this in
 `player.js` instead of creating a player yourself:
 
 ```js title="player.js"
-import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.61";
+import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.62";
 
 configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
 
@@ -127,7 +127,7 @@ plug-in detection and other options.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.61`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.62`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -476,9 +476,14 @@ Right-click the player for **Show stats**, **Hide stats** or **Move stats**.
 The meter starts hidden. Menu choices persist for the origin; code changes
 affect that player without updating storage.
 
-The meter shows played fps, displayed fps, frame time, draw calls and
-memory. Displayed fps can fall below played fps when rendering falls
-behind or exceed it with [smooth animation](#smooth-animation-experimental).
+The meter shows played fps, displayed fps, frame time, draw calls,
+readbacks and memory. Displayed fps can fall below played fps when
+rendering falls behind or exceed it with
+[smooth animation](#smooth-animation-experimental). The readbacks figure
+counts the times the player read pixels back from the GPU since the meter
+appeared, their total wait and the longest one. Each read waits for the
+GPU to finish its queued work, which takes tens of milliseconds on some
+systems. A stutter that coincides with a new readback points there.
 It does no ongoing work while hidden.
 
 `performancemeter="false"` hides the menu controls and ignores stored
@@ -743,10 +748,10 @@ the page's scripts (`crossorigin` lets it load on a cross-origin isolated
 page whose policy is `require-corp`, too):
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.61/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.62/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.61";
+  import { watchFlash } from "https://unpkg.com/swf2es@0.1.62";
 
   watchFlash();
 </script>
@@ -876,8 +881,9 @@ An unknown class or an uncaught ActionScript exception throws a JavaScript
 Pass strings, numbers, booleans, `null`, `undefined` or references from the
 same load. For example, `group.getChildAt(0) === hero` after the code above.
 To pass an array, create it with `movie.create("Array")` and call `push`.
-The player rejects JavaScript objects and functions and references from
-other movies. The names `then` and `toJSON` are reserved for JavaScript.
+The player rejects JavaScript objects and references from other movies,
+and JavaScript functions unless [`movie.fn`](#pass-a-function-to-actionscript)
+wraps them. The names `then` and `toJSON` are reserved for JavaScript.
 
 In TypeScript, supply the public members you use as a type argument.
 
@@ -931,6 +937,85 @@ Call `off()` later to stop listening. A custom dispatcher can call your
 listener during registration, before `movie.on` returns. If removal
 throws, the callback stays silent and you can retry.
 
+### Hook a method
+
+`movie.hook(className, member, hook)` runs `hook` in place of one of a
+class's own methods. Every call from then on reaches it, however the
+SWF makes the call: typed or untyped, through an interface, or from the
+page. Call `call.original` to run the method, with the same or other
+arguments. What the hook returns becomes the method's result, converted to
+the method's return type.
+
+```js
+const unhook = movie.hook("game.Hero", "move", (call) => {
+  const [dx, dy] = call.args;
+  console.log(call.self.name, "moves by", dx, dy);
+  return call.original(dx * 2, dy); // twice as fast
+});
+// later
+unhook();
+```
+
+- `call.self` is the receiver, or `null` for a static method. `call.args`
+  holds the arguments as primitives or references, as elsewhere. A call
+  the compiler typed gives them converted to the parameters' types; an
+  untyped one (on a `*` or `Object` value) gives them as the caller passed
+  them, and the method converts them, and checks their count, when
+  `original` calls it.
+- Name a getter or setter as `"get score"` or `"set score"`, and a static
+  member with `"static "` in front: `"static create"`, `"static get count"`.
+- Public names are looked up as the SWF sees them. For a private, protected
+  or internal member, pass its namespace and name:
+  `{ namespace: "game:Hero", name: "heal" }`. ASC names a class's private
+  and protected namespaces `package:Class` (`Class` alone in the top-level
+  package) and its package's internal namespace by the package name. A name
+  that matches nothing, or more than one member, throws.
+- Several hooks on one method run in the order you added them. Each one's
+  `original` calls the next, and the last one's calls the method. Each
+  `unhook()` removes its own hook alone.
+- Hook a method on the class that declares it. A subclass that inherits it
+  runs the hook too. A subclass that overrides it runs its own method
+  instead, and reaches the hook only when it calls `super`.
+- A method closure, such as `hero.move` given to `addEventListener`, is
+  the same object hooked or not, so removing a listener works either way.
+  One the SWF took before the hook calls the hook once the method is read
+  from the same object again (by the SWF, or by the page through a
+  reference); until then, one it holds, such as a listener added in a
+  constructor, keeps calling the method without the hook. The same holds
+  the other way: after `unhook()`, a closure that went through the hook
+  calls the method directly again once the method is read from its
+  object; one held and never read again still passes through the hook's
+  empty wrapper, which costs a little on each call.
+- An exception the hook throws reaches ActionScript as an `Error` with its
+  message, unless it is one `original` threw, which ActionScript gets back
+  as it was. Throwing a reference throws its object.
+- Methods of the Flash library that run as native code, such as
+  `addChild`, the methods of `int`, `uint`, `Number`, `Boolean`, `String`
+  and `Namespace`, which compiled code calls directly on their values, and
+  AVM1 movies cannot be hooked.
+
+Until the first hook, the player runs as it does without the scripting
+API: nothing checks whether a method is hooked. While a hook is on, its
+method's calls pay for the hook. Installing or removing one empties the
+player's lookup caches, as loading a SWF's classes does, and in V8 a
+hook's calls can leave untyped calls and method closure reads in general,
+and the hooked method's own call sites, a little slower (a few percent, a few nanoseconds a call)
+until the page is reloaded.
+
+### Pass a function to ActionScript
+
+`movie.fn(fn)` makes an ActionScript `Function` that calls `fn` with its
+arguments as primitives or references, and returns its result to
+ActionScript. Pass it wherever ActionScript takes a function.
+
+```js
+const listener = movie.fn((event) => console.log(event.type));
+hero.addEventListener("click", listener);
+```
+
+Its `length` is the function's. An exception it throws reaches ActionScript
+as an `Error` with its message.
+
 ### Follow movie frames
 
 `movie.onFrame(fn)` calls `fn` once per movie tick after frame scripts
@@ -939,7 +1024,7 @@ and before drawing. Several ticks can share a draw. Extra frames from
 Call the returned function to unsubscribe.
 
 In both VMs, loading another SWF or calling `destroy()` removes the
-listeners and invalidates the old references. Get fresh controls after
+listeners and hooks and invalidates the old references. Get fresh controls after
 the next load. Asking before the movie is ready or for the wrong VM throws.
 
 ### ActionScript 1 and 2

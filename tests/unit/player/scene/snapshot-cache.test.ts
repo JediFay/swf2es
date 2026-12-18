@@ -125,8 +125,70 @@ test("external inputs and art which can change without an invalidation stay live
   leaf.stale = new StaleCache(leaf.shape, leaf);
   refused(root);
   leaf.stale = null;
-  leaf.drawing = new Drawing();
+  // A drawing with a bitmap's paint shows the bitmap's pixels as they are.
+  const bitmapInk = new Drawing();
+  bitmapInk.beginFill({ type: "image", image: store, matrix: m, repeat: false, smooth: true });
+  bitmapInk.drawRect(0, 0, 4, 3);
+  bitmapInk.endFill();
+  leaf.drawing = bitmapInk;
   refused(root);
+});
+
+test("a script's drawing is kept until it changes, whether or not its owner was marked", () => {
+  const cache = new SnapshotCache();
+  const ink = new Drawing();
+  ink.beginFill({ type: "solid", color: 0xffc04020 });
+  ink.drawRect(0, 0, 4, 3);
+  ink.endFill();
+  const root = new Container();
+  const art = new Container();
+  art.drawing = ink;
+  root.addChildAt(art, 0);
+  const get = () => cache.get(root, m, 4, 3, 4, "HIGH");
+  save(cache, root);
+  assert.ok(get());
+  // A sprite with its drawing alone, no children, as a game stamps a tile.
+  const tile = new Container();
+  tile.drawing = ink;
+  save(cache, tile);
+  assert.ok(cache.get(tile, m, 4, 3, 4, "HIGH"));
+  assert.equal(cache.keeps(new Container(), m, 12, pickWork.changes), false);
+
+  // Graphics marks the owner on each change; the drawing's own count holds without it.
+  ink.beginFill({ type: "solid", color: 0xff000000 });
+  ink.drawRect(1, 1, 1, 1);
+  ink.endFill();
+  assert.equal(get(), null);
+  save(cache, root);
+  assert.ok(get());
+  ink.clear();
+  assert.equal(get(), null);
+
+  // A script's Shape: a ShapeObject with a drawing and no shape of its own.
+  const shape = new ShapeObject(null, "script");
+  shape.drawing = new Drawing();
+  shape.drawing.beginFill({ type: "solid", color: 0xff102030 });
+  shape.drawing.drawRect(0, 0, 4, 3);
+  shape.drawing.endFill();
+  const holder = new Container();
+  holder.addChildAt(shape, 0);
+  save(cache, holder);
+  assert.ok(cache.get(holder, m, 4, 3, 4, "HIGH"));
+  shape.drawing.lineStyle({
+    width: 20,
+    color: 0xff000000,
+    startCap: 0,
+    endCap: 0,
+    join: 0,
+    miterLimit: 3,
+    noHScale: false,
+    noVScale: false,
+    pixelHinting: false,
+    noClose: false,
+    fill: null,
+  });
+  shape.drawing.lineTo(2, 2);
+  assert.equal(cache.get(holder, m, 4, 3, 4, "HIGH"), null);
 });
 
 test("the snapshot budget bounds both a view's pixels and the work to check a tree", () => {

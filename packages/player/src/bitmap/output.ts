@@ -1,5 +1,5 @@
 import { BitmapStore } from "./bitmap.js";
-import { drawBitmap } from "./composite.js";
+import { type ColorTransformValues, drawBitmap } from "./composite.js";
 
 /** A plain source-over draw. On a snapshot, use drawObject's usual
  * composition. The rasterizer can also do it while it owns the bands. */
@@ -57,14 +57,22 @@ export class BitmapOutput {
     return !this.store.transparent;
   }
 
-  complete(pixels: Uint32Array, width: number, height: number): void {
-    if (this.written === undefined) {
+  /** `pixels` drawn over the store, tinted by `ct` first where given, unless the drawer wrote them itself. */
+  complete(
+    pixels: Uint32Array,
+    width: number,
+    height: number,
+    ct: ColorTransformValues | null = null,
+  ): void {
+    if (this.written === undefined && !ct && this.fits(width, height)) {
+      this.over(pixels, width, height);
+    } else if (this.written === undefined) {
       const at = { a: 1, b: 0, c: 0, d: 1, tx: this.x, ty: this.y };
       drawBitmap(
         this.store,
         new BitmapStore(width, height, true, 0, pixels),
         at,
-        null,
+        ct,
         "normal",
         null,
         false,
@@ -73,6 +81,52 @@ export class BitmapOutput {
       );
     } else if (this.written) {
       this.store.changed();
+    }
+  }
+
+  /**
+   * `pixels` source over the store where they fit whole, as the rasterizer
+   * composites (pixels.zig's overOne): drawBitmap's placing and sampling
+   * is most of the cost of a small draw composited again from kept pixels.
+   */
+  private over(pixels: Uint32Array, width: number, height: number): void {
+    const { store } = this;
+    const stride = store.width;
+    // The store is asked for its pixels only once one is drawn, and as the
+    // draw kernel asks, readable then writable: an empty draw leaves a
+    // shared buffer shared.
+    let into: Uint32Array | null = null;
+    let from = 0;
+    for (let row = 0, at = this.offset; row < height; row++, at += stride) {
+      for (let i = at; i < at + width; i++) {
+        const s = pixels[from++];
+        const sa = s >>> 24;
+        if (sa === 0) {
+          continue;
+        }
+
+        if (!into) {
+          void store.readable;
+          into = store.pixels;
+        }
+
+        if (sa === 255) {
+          into[i] = s;
+          continue;
+        }
+
+        const d = into[i];
+        const k = 256 - sa;
+        const a = Math.min(255, sa + (((d >>> 24) * k) >> 8));
+        const r = Math.min(255, ((s >>> 16) & 255) + ((((d >>> 16) & 255) * k) >> 8));
+        const g = Math.min(255, ((s >>> 8) & 255) + ((((d >>> 8) & 255) * k) >> 8));
+        const b = Math.min(255, (s & 255) + (((d & 255) * k) >> 8));
+        into[i] = ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+      }
+    }
+
+    if (into) {
+      store.changed();
     }
   }
 }

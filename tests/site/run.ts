@@ -695,6 +695,18 @@ async function check(): Promise<void> {
               `[${figure("gl-calls")}, ${figure("sub-draws")}].map((dd) => Number(dd.textContent))`,
             );
             assert.ok(calls > 0 && calls <= draws, `${calls} GL calls for ${draws} draws`);
+            // It counts and times the context's readbacks since it showed, each a wait on the GPU.
+            assert.match(
+              await value<string>(`${figure("readbacks")}.textContent`),
+              /^(none|\d+, \d+ ms, max \d+\.\d)$/,
+            );
+            const reads = `Number.parseInt(${figure("readbacks")}.textContent) || 0`;
+            const before = await value<number>(reads);
+            await value(
+              `(() => { const g = ${gl}; g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(4)); return true; })()`,
+            );
+            // The SWF may read back meanwhile too.
+            await until(`${reads} > ${before}`);
             // While the context is lost, the context has its own functions back.
             assert.equal(await value<boolean>(wrapped), true);
             await value(
@@ -709,6 +721,7 @@ async function check(): Promise<void> {
             await value("(document.getElementById('meter-toggle').click(), true)");
             await until(meterHidden);
             await until(`!${wrapped}`);
+            assert.equal(await value<boolean>(`Object.hasOwn(${gl}, 'readPixels')`), false);
             assert.equal(await value<boolean>(hooked), false);
             assert.equal(
               await value<string | null>("localStorage.getItem('swf2es.performanceMeter')"),

@@ -92,14 +92,20 @@ function drawObject(
   const before = follows ? store.version : 0;
   const solid = follows ? store.solidPixel : null;
 
-  // A renderer can composite plain source over as part of the draw.
+  // A renderer can composite source over as part of the draw, tinted where it tints: the
+  // result then stays where it was drawn, a GPU's read back only if a script reads it.
+  const transform = c && !unchanging(c) ? c : null;
+  const width = x1 - x0;
+  const height = y1 - y0;
   if (
-    !c &&
     blend === "normal" &&
-    drawer.drawInto(store, d, placed, x0, y0, x1 - x0, y1 - y0, samples)
+    (transform
+      ? drawer.drawTinted?.(store, d, placed, x0, y0, width, height, samples, transform)
+      : drawer.drawInto(store, d, placed, x0, y0, width, height, samples))
   ) {
     if (follows) {
-      drawer.drawn?.(store, d, placed, x0, y0, x1 - x0, y1 - y0, samples, true, before, solid);
+      const plain = !transform;
+      drawer.drawn?.(store, d, placed, x0, y0, width, height, samples, plain, before, solid);
     }
 
     return;
@@ -108,14 +114,13 @@ function drawObject(
   // Erase and alpha go by where the object is, not how much of a pixel it covers: adl draws
   // them unsmoothed, as low quality draws.
   const grid = blend === "erase" || blend === "alpha" ? 1 : samples;
-  const drawn = new BitmapStore(x1 - x0, y1 - y0, true, 0);
-  drawn.pixels = drawer.snapshot(d, placed, x1 - x0, y1 - y0, grid);
+  const drawn = new BitmapStore(width, height, true, 0);
+  drawn.pixels = drawer.snapshot(d, placed, width, height, grid);
   const at = { a: 1, b: 0, c: 0, d: 1, tx: x0, ty: y0 };
-  const transform = c && !unchanging(c) ? c : null;
   drawBitmap(store, drawn, at, transform, blend, r, false, false, "drawing");
   if (follows) {
     const plain = blend === "normal" && !transform;
-    drawer.drawn?.(store, d, placed, x0, y0, x1 - x0, y1 - y0, samples, plain, before, solid);
+    drawer.drawn?.(store, d, placed, x0, y0, width, height, samples, plain, before, solid);
   }
 }
 
