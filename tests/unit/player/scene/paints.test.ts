@@ -7,6 +7,9 @@
 // on the GPU instead, with no pixels made or uploaded.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { BitmapStore, rgbaInto, rgbaOf } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { Paints, paintSampler } from "../../../../packages/player/dist/scene/paints.js";
 import {
@@ -17,6 +20,9 @@ import {
   REPEAT,
   Textures,
 } from "../../../../packages/render/dist/index.js";
+
+setFlagsFromString("--expose-gc");
+const gc: () => void = runInNewContext("gc");
 
 /** rgbaOf a byte at a time, as the texture reads it. */
 function bytewise(pixels: Uint32Array, opaque = false): number[] {
@@ -460,4 +466,50 @@ test("shared paints recover stores and ramps after upload, without a second pend
     textures.endReads();
   }
   assert.ok(ids.size < 20, "test missed slot reuse");
+});
+
+test("readAllBack reads drawn stores back, uncounted by the drawer's choice, and keeps no pin of a collected store", async () => {
+  const textures = new Textures();
+  let reads = 0;
+  const paints = new Paints(textures, {
+    fill: () => true,
+    copy: () => true,
+    read: () => {
+      reads++;
+      return Uint8Array.of(0x10, 0x20, 0x30, 0xff);
+    },
+  });
+  let counted = 0;
+  paints.choice = { read: () => counted++, source: () => {}, cache: new Map() } as never;
+  const kept = new BitmapStore(1, 1, true, 0);
+  paints.storeTexture(kept);
+  paints.drawn(kept);
+  assert.equal(kept.newerOnGpu, true);
+  paints.readAllBack();
+  assert.equal(reads, 1);
+  assert.equal(counted, 0, "a read no script asked for taught the automatic drawer");
+  assert.equal(kept.newerOnGpu, false);
+  assert.equal(kept.getPixel32(0, 0), 0xff102030);
+  assert.equal(paints.pinCount, 0, "a store read back is unpinned");
+
+  // Stores drawn and dropped undisposed: their textures and pins go as they are collected.
+  // In a function of its own, so that no binding of this one holds the last of them.
+  ((count: number) => {
+    for (let i = 0; i < count; i++) {
+      const store = new BitmapStore(1, 1, true, 0);
+      paints.storeTexture(store);
+      paints.drawn(store);
+    }
+  })(200);
+
+  paints.storeTexture(kept);
+  paints.drawn(kept);
+  assert.equal(paints.pinCount, 201);
+  for (let i = 0; i < 10 && paints.pinCount > 1; i++) {
+    await setImmediate();
+    gc();
+  }
+
+  assert.equal(paints.pinCount, 1, "pins of collected stores are let go of");
+  assert.equal(kept.disposed, false);
 });

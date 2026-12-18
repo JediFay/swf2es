@@ -87,7 +87,8 @@ class StoreCopy implements GpuCopy {
   ) {}
 
   read(): Uint32Array {
-    const choice = this.paints.choice;
+    // A read the view makes of its own (readAllBack) is no script's: the automatic drawer learns nothing from it.
+    const choice = this.paints.readingAllBack ? null : this.paints.choice;
     const start = choice ? performance.now() : 0;
     const bytes = this.paints.readStore(this.handle, this.store.width, this.store.height);
     // Gone with a lost context: what the CPU held before the draws.
@@ -126,6 +127,8 @@ export class Paints {
   private readonly stores = new WeakMap<BitmapStore, Kept>();
   /** The stores whose textures are pinned (drawn), weakly, which readAllBack brings back. */
   private readonly pins = new Set<WeakRef<BitmapStore>>();
+  /** Whether readAllBack is reading, which no script asked for. */
+  readingAllBack = false;
   /**
    * Each gradient's ramps, by the colour transform taken into its stops (null for none), the
    * latest used last.
@@ -139,8 +142,15 @@ export class Paints {
    */
   private readonly words = new WeakMap<Uint8Array, Uint32Array>();
 
-  /** A store's texture held for draws alone let go of if the store is collected undisposed. */
-  private readonly collected = new FinalizationRegistry<TextureHandle>((handle) => {
+  /**
+   * A store's texture held for draws alone let go of if the store is collected undisposed, and
+   * its pin with it.
+   */
+  private readonly collected = new FinalizationRegistry<{
+    handle: TextureHandle;
+    pin: WeakRef<BitmapStore>;
+  }>(({ handle, pin }) => {
+    this.pins.delete(pin);
     if (this.textures.alive(handle)) {
       this.textures.remove(handle.id);
     }
@@ -270,7 +280,7 @@ export class Paints {
       kept.pin = new WeakRef(store);
       this.pins.add(kept.pin);
       this.textures.idleFor(kept.handle.id, Number.POSITIVE_INFINITY);
-      this.collected.register(store, kept.handle, kept);
+      this.collected.register(store, { handle: kept.handle, pin: kept.pin }, kept);
     }
   }
 
@@ -297,14 +307,24 @@ export class Paints {
    * lost context does.
    */
   readAllBack(): void {
-    for (const pin of [...this.pins]) {
-      const store = pin.deref();
-      if (!store) {
-        this.pins.delete(pin);
-      } else if (!store.disposed && store.newerOnGpu) {
-        void store.readable;
+    this.readingAllBack = true;
+    try {
+      for (const pin of [...this.pins]) {
+        const store = pin.deref();
+        if (!store) {
+          this.pins.delete(pin);
+        } else if (!store.disposed && store.newerOnGpu) {
+          void store.readable;
+        }
       }
+    } finally {
+      this.readingAllBack = false;
     }
+  }
+
+  /** How many stores are pinned, for a test that they are let go of with their stores. */
+  get pinCount(): number {
+    return this.pins.size;
   }
 
   private unpin(kept: Kept): void {
