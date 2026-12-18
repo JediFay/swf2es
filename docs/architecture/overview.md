@@ -260,16 +260,19 @@ failed load gives that SWF's requests #3702. The web session's own module is
 imported alongside codegen and the libraries. The desktop's surface factory inherits the backend's
 independent per-type resource counts and AIR-backed buffer/texture byte limits.
 Composition, AS3 Stage layout, loss/recovery and teardown use the web host.
-The demo site also offers Stage3D as an option, unchecked by default. It loads
-the backend only when selected and uses the same resource limits as the desktop,
-Flash Player's own: lower budgets refused scenes that play in Flash, with Error
-#3691 on every frame. Changing the option restarts the current SWF; closing
-during the backend import invalidates that load. The site's build bundles the
-backend into a chunk of the page's script, loaded only then. That chunk has its
-own copy of `@swf2es/context3d`, as a page beside the browser build has, so the
-player tells the backend's errors by a brand under `Symbol.for("swf2es.context3d.error")`
-(`isContext3DError` and the others), never by `instanceof`, and they reach the
-SWF as Flash's errors whichever copy threw them.
+The demo site's player and its scripting playground turn Stage3D on by default
+with `stage3D: true`, beside Sharp Bitmaps and Smooth Animation, the three
+switches of `components/RenderSwitches.astro` whose choices
+`src/render-switches.ts` keeps for both pages. A switch turns it off, which
+restarts the SWF. The backend, the browser build's own chunk on the player
+page and part of the playground's one sandboxed script, uses the same resource
+limits as the desktop, Flash Player's own: lower budgets refused scenes that
+play in Flash, with Error #3691 on every frame. A page that gives its own
+backend has its own copy of `@swf2es/context3d` beside the browser build's,
+so the player tells the backend's errors by a brand under
+`Symbol.for("swf2es.context3d.error")` (`isContext3DError` and the others),
+never by `instanceof`, and they reach the SWF as Flash's errors whichever copy
+threw them.
 Its fullscreen button fits the composed Stage3D player to the screen with a
 CSS transform, preserving the SWF viewport and back-buffer sizes. The 2D overlay
 and input use the same presentation scale. Leaving fullscreen restores responsive

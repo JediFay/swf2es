@@ -75,7 +75,10 @@ export function fullscreenChecks(page: Page): [string, () => Promise<void>][] {
         ).get("SiteFullscreen") as Uint8Array;
         const file = `${out}fullscreen.swf`;
         writeFileSync(file, bare(abc, 1, "SiteFullscreen", 96, 96));
-        await value("document.getElementById('stage3d').click()");
+        // On, as it is by default, whatever an earlier check left kept.
+        await value(
+          "document.getElementById('stage3d').checked || document.getElementById('stage3d').click()",
+        );
         const { result } = await send<{ result: { objectId: string } }>("Runtime.evaluate", {
           expression: "document.getElementById('file')",
         });

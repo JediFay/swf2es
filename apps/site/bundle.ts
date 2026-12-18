@@ -1,6 +1,6 @@
 // The player page's script, src/main.ts as tsc wrote it in dist/js/, bundled by Rspack into
-// app/: one module, main.js, and Stage3D's backend as a chunk of its own, app/stage3d.js,
-// which loads only once Stage3D is ticked. @swf2es/web is not in it: the page imports it from
+// app/: one module, main.js. @swf2es/web is not in it, nor Stage3D's backend, which is the
+// browser build's own chunk (configure({ stage3D: true })): the page imports the element from
 // the browser build (packages/swf2es/dist/), which build.ts copies to player/, so the site
 // plays what a CDN serves, in a few files rather than every module of every package.
 import { type Compiler, rspack, type Stats } from "@rspack/core";
@@ -26,10 +26,6 @@ export async function bundleApp(here: string, out: string, player: string): Prom
     module: {
       // import.meta.url the module's at run time, from which new URL finds the site's root.
       parser: { javascript: { importMeta: false, url: false } },
-    },
-    optimization: {
-      // A chunk by the name its import gives it (webpackChunkName), as tests/site look for it.
-      chunkIds: "named",
     },
     devtool: false,
     performance: { hints: false },

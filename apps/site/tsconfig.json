@@ -10,9 +10,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
   "include": ["src"],
-  "references": [
-    { "path": "../../packages/context3d/tsconfig.webgl.json" },
-    { "path": "../../packages/format" },
-    { "path": "../../packages/web" }
-  ]
+  "references": [{ "path": "../../packages/format" }, { "path": "../../packages/web" }]
 }
