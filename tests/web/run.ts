@@ -3181,11 +3181,29 @@ check("the primary touch drives AVM1 mouse listeners and buttons", async (evalua
     evaluate,
     `window.taps = [], window.record = s => taps.push(s), touchPlayer("/web-test/touch-avm1.swf")`,
   );
-  const touch = (type: string, ...xs: number[]) =>
-    send("Input.dispatchTouchEvent", {
+  // Chrome may answer a dispatched touch before the page has its pointer events, as a loaded
+  // machine shows of a cancel, whose events then came after the log was read. So each touch
+  // waits for its first pointer event at a listener added after the player's, which has heard it.
+  const pointerEvents: Record<string, string> = {
+    touchStart: "pointerdown",
+    touchMove: "pointermove",
+    touchEnd: "pointerup",
+    touchCancel: "pointercancel",
+  };
+  const touch = async (type: string, ...xs: number[]) => {
+    await call(
+      evaluate,
+      `window.touched = new Promise((done) => {
+        addEventListener("${pointerEvents[type]}", () => done(true), { once: true });
+        setTimeout(() => done(false), 5000);
+      }), true`,
+    );
+    await send("Input.dispatchTouchEvent", {
       type,
       touchPoints: xs.map((x, id) => ({ x: left + x, y: top + 10, id })),
     });
+    assert.ok(await call<boolean>(evaluate, "touched"), `the page heard no ${pointerEvents[type]}`);
+  };
   const log = () => call<string[]>(evaluate, "taps.splice(0)");
 
   try {
@@ -3289,7 +3307,10 @@ check("the primary touch drives AVM1 mouse listeners and buttons", async (evalua
       [false, ["tap:move:25,10", "tap:over", "tap:down", "tap:press", "tap:up", "tap:release"]],
     ]);
   } finally {
-    await call(evaluate, "delete window.record, delete window.taps, touchDestroy()");
+    await call(
+      evaluate,
+      "delete window.record, delete window.taps, delete window.touched, touchDestroy()",
+    );
     await send("Emulation.setTouchEmulationEnabled", { enabled: false });
   }
 });
