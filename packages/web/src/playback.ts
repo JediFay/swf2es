@@ -114,6 +114,8 @@ export class Playback {
   private framed = Number.NEGATIVE_INFINITY;
   /** The timer that plays on while no animation frame comes. */
   private pump: ReturnType<typeof setTimeout> | undefined;
+  /** The pointer's binding to the canvas, made again with it (overlay). */
+  private unbindPointer: () => void;
 
   private constructor(
     private readonly box: HTMLElement,
@@ -127,9 +129,6 @@ export class Playback {
     const canvas = view.canvas;
     canvas.style.position = "absolute";
     canvas.style.display = "block";
-    if (stage3D) {
-      canvas.style.zIndex = "1";
-    }
     box.append(canvas);
     if (scripting) {
       scripting.drawer = view;
@@ -141,7 +140,8 @@ export class Playback {
       player.avm1.drawer = view;
     }
 
-    this.unbind.push(this.view.bindPointer(player));
+    this.unbindPointer = this.view.bindPointer(player);
+    this.unbind.push(() => this.unbindPointer());
     // The element's keys alone, as a plug-in had them only while focused.
     const host = (box.getRootNode() as ShadowRoot).host ?? box;
     this.unbind.push(bindKeyboard(player, host));
@@ -160,9 +160,10 @@ export class Playback {
   /**
    * A renderer for `player` in `box` (docs/renderer.md), which takes WebGL 2.
    * The canvas is not multisampled: the stage is drawn into buffers that
-   * are, but at low quality, which Flash draws aliased. It keeps alpha where
-   * it may ever be left clear, for a transparent wmode or Stage3D's layers
-   * below.
+   * are, but at low quality, which Flash draws aliased. It keeps alpha for a
+   * transparent wmode; Stage3D's layers below get a canvas that keeps it
+   * once the SWF's first context is made (overlay), so that a SWF that
+   * never asks for one draws on an opaque canvas, as with Stage3D off.
    */
   static async create(
     box: HTMLElement,
@@ -179,7 +180,7 @@ export class Playback {
       height: player.height,
       resolution: 1,
       background: player.background,
-      transparent: !!stage3D || look().wmode === "transparent",
+      transparent: look().wmode === "transparent",
       bitmapResolution: configuration().bitmapResolution,
       drawer: configuration().drawer,
     });
@@ -428,6 +429,10 @@ export class Playback {
     const color = look.bgcolor ?? this.player.background;
     const transparent = look.wmode === "transparent";
     const overlay = this.stage3D?.active ?? false;
+    if (overlay && !this.view.canvasAlpha) {
+      this.overlay();
+    }
+
     // A transparent clear must contain no RGB for the browser's premultiplied
     // compositor; the stage color belongs below the opaque Stage3D viewports.
     const background = overlay ? 0 : color;
@@ -451,6 +456,23 @@ export class Playback {
     }
 
     return false;
+  }
+
+  /**
+   * The SWF's first Stage3D context was made: the stage moves onto a canvas
+   * that keeps alpha, above the context's layer, as a context's attributes
+   * are fixed. Called as a frame draws, so that the new canvas takes the old
+   * one's place with this frame drawn on it, in one task: the browser
+   * composites neither the old canvas, whose context is lost, nor a blank one.
+   */
+  private overlay(): void {
+    const old = this.view.canvas;
+    this.unbindPointer();
+    const canvas = this.view.reopenCanvas(true);
+    canvas.style.cssText = old.style.cssText;
+    canvas.style.zIndex = "1";
+    old.replaceWith(canvas);
+    this.unbindPointer = this.view.bindPointer(this.player);
   }
 
   /**

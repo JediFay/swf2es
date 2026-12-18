@@ -120,7 +120,7 @@ over the builtins, then each conformance case (also compiled with asc's
 | `player`  | display list, timeline, playerglobal, and the view that drives `render` | format, codegen, context3d, native, render, runtime |
 | `cli`     | the `swf2es` command: a SWF's modules ahead of time, ABCs run as avmshell runs them | format, codegen, player (its libraries alone, `@swf2es/player/libraries`), runtime |
 | `player-hosts` | optional hosts for the player: Node TCP and TLS judged by socket policies, headless playback in node (`playInNode`), the cross-domain policy files the desktop shares, a WebSocket relay, an IndexedDB module cache, modules compiled ahead of time, Stage3D canvas layers, Web Worker and node threads for `flash.system.Worker` | codegen (for node playback, which compiles as the player does), player |
-| `web`     | the `<swf2es-player>` element, `replaceFlash`, the page's configuration | codegen, format, player, player-hosts |
+| `web`     | the `<swf2es-player>` element, `replaceFlash`, the page's configuration | codegen, format, player, player-hosts, context3d (its WebGL backend alone, `stage3D: true`'s, imported dynamically) |
 | `swf2es`  | the browser build: `web` and what it loads bundled by Rspack into ES modules, for a page's `<script>` tag from a CDN; it installs with no dependencies | codegen, player-hosts, web (at build time) |
 
 `native`, `format`, `codegen` and `runtime` load no DOM or node types, so they run in
@@ -220,12 +220,26 @@ The caller supplies the clipped stage container and puts the display-list canvas
 above Stage3D slots 0..3. A lost surface stays attached until restoration or
 teardown; removing it detaches its listeners. `tests/context3d` exercises these
 package entries against AIR references and repeated-load resource checks.
-`@swf2es/web` accepts `configure({ stage3D: surfaceFactory })`
-for subsequent loads. It lazily installs the optional bindings before libraries,
-owns each load's layers and closes them before destroying Scripting. Its display
-canvas supports transparency from creation and clears to transparent black while
-Stage3D contexts exist; the stage background sits below the opaque viewports.
-An isolated stack keeps different players' layers from interleaving. Viewport
+`@swf2es/web` accepts `configure({ stage3D: true })` for its built-in WebGL 2
+backend, or a surface factory or a loader of one, for subsequent loads. `true`
+is the only reason `web` depends on `context3d`: `stage3d-webgl.ts` alone
+imports `@swf2es/context3d/webgl`, and only `stage3d.ts`'s dynamic import
+reaches it, so the browser build makes it a chunk of its own, of the same build
+and version, that a page with one `<script>` tag loads at a SWF's first
+`requestContext3D` and never before (`tests/unit/boundaries.test.ts` holds the
+import to that path). The session lazily installs the optional bindings before
+libraries, owns each load's layers and closes them before destroying Scripting.
+It is dormant till the SWF's first context is made: no layer in the box, no
+`isolation` on it, and the display canvas as with Stage3D off, opaque unless
+the wmode is transparent. Then the layer goes in, and the display list moves
+onto a canvas that keeps alpha (`RenderView.reopenCanvas`, as a context's
+attributes are fixed): the bitmaps whose newest pixels only the GPU held are
+read back first, everything else is made again as after a lost context, and
+the new canvas replaces the old one within the frame that first draws on it,
+so the browser composites no frame between. It clears to transparent black
+while Stage3D contexts exist; the stage background sits below the opaque
+viewports. An isolated stack keeps different players' layers from
+interleaving. Viewport
 positions follow embedding scale/alignment, while configured buffer dimensions
 stay in pixels, as AIR's window capture verifies. Ordinary buffers keep their
 pixel dimensions when the viewport or device pixel ratio changes. An optional

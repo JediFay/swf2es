@@ -8,12 +8,14 @@
 // Web Workers start on the CDN's worker.js through a blob: module of the
 // page's. An old page's Flash detection, run as its script loads, finds
 // the plug-in that the bundle's classic plugin.js lists, and the <object>
-// it writes plays. Nothing is reported as an error, and nothing asked of
-// the CDN is missing. Run after `pnpm build`, which builds the bundle.
+// it writes plays. With configure({ stage3D: true }), a SWF that asks for
+// a context gets one from the build's own backend chunk, which a SWF that
+// does not ask never fetches. Nothing is reported as an error, and nothing
+// asked of the CDN is missing. Run after `pnpm build`, which builds the bundle.
 //
 //   node tests/web/cdn.ts
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -216,6 +218,56 @@ if (!captureAbc) {
 writeFileSync(`${site}capture.swf`, bare(captureAbc, 1, "CaptureCdn"));
 writeFileSync(`${site}capture.html`, page(`${origin}/${VERSION}`, ["capture.swf"]));
 
+// A SWF that asks for a context and clears it, and the pages that turn Stage3D on by its simple
+// form: one plays only it, the other only a SWF that never asks.
+const stage3DLine = "stage3d from the cdn";
+const stage3DAbc = compileScripts(
+  [
+    {
+      name: "Stage3DCdn",
+      source: `package {
+  import flash.display.Sprite;
+  import flash.display.Stage3D;
+  import flash.events.ErrorEvent;
+  import flash.events.Event;
+  public class Stage3DCdn extends Sprite {
+    public function Stage3DCdn() {
+      var slot:Stage3D = stage.stage3Ds[0];
+      slot.addEventListener(ErrorEvent.ERROR, function(e:ErrorEvent):void { trace("stage3d error " + e.errorID); });
+      slot.addEventListener(Event.CONTEXT3D_CREATE, function(e:Event):void {
+        slot.context3D.configureBackBuffer(32, 32, 0, false);
+        slot.context3D.clear(0, 1, 0, 1);
+        slot.context3D.present();
+        trace("${stage3DLine}");
+      });
+      slot.requestContext3D();
+    }
+  }
+}`,
+    },
+  ],
+  out,
+).get("Stage3DCdn");
+if (!stage3DAbc) {
+  throw new Error("missing Stage3D ABC");
+}
+writeFileSync(`${site}stage3d.swf`, bare(stage3DAbc, 1, "Stage3DCdn"));
+writeFileSync(
+  `${site}stage3d.js`,
+  `import { configure } from "${origin}/${VERSION}/dist/swf2es.js";\nconfigure({ stage3D: true });\n`,
+);
+writeFileSync(`${site}stage3d.html`, page("stage3d.js", ["stage3d.swf"]));
+writeFileSync(`${site}stage3d-unasked.html`, page("stage3d.js", ["as3.swf"]));
+/** The build's chunk of Stage3D's WebGL backend, by the message only its factory throws. */
+const backendChunk = (() => {
+  const chunks = readdirSync(`${dist}chunks/`).filter((file) => file.endsWith(".js"));
+  const found = chunks.filter((file) =>
+    readFileSync(`${dist}chunks/${file}`, "utf8").includes("WebGL2 is unavailable"),
+  );
+  assert.equal(found.length, 1, `the backend's chunk among ${chunks.join(" ")}`);
+  return `/${VERSION}/dist/chunks/${found[0]}`;
+})();
+
 /**
  * Load the page again, with the console and exceptions listened to from
  * its start, until `done` holds of its traces; its traces and errors.
@@ -405,6 +457,43 @@ await check("microphone worklet loads from the CDN under the documented CSP", ()
         "--autoplay-policy=no-user-gesture-required",
       ],
     },
+  ),
+);
+
+asked.length = 0;
+await check("stage3D: true leaves the backend's chunk unfetched for a SWF that never asks", () =>
+  withPage(
+    ready,
+    async (evaluate, send, fresh, listen) => {
+      const { traces, errors } = await play(fresh, listen, send, (t) => t.includes(as3Line));
+      assert.deepEqual(errors, []);
+      assert.deepEqual(traces, [as3Line]);
+      assert.ok(!asked.includes(backendChunk), asked.join(" "));
+      // Nothing of Stage3D in the box: the stage's canvas alone, opaque.
+      const look = await evaluate<[number, boolean]>(`(() => {
+        const root = document.querySelector("swf2es-player").shadowRoot;
+        const canvas = root.querySelector(".box > canvas");
+        return [root.querySelectorAll("canvas").length, canvas.getContext("webgl2").getContextAttributes().alpha];
+      })()`);
+      assert.deepEqual(look.value, [1, false]);
+    },
+    false,
+    { page: "cdn-test/stage3d-unasked.html", mounts, isolated: false },
+  ),
+);
+
+asked.length = 0;
+await check("stage3D: true gives a SWF that asks a context, from the build's own chunk", () =>
+  withPage(
+    ready,
+    async (_evaluate, send, fresh, listen) => {
+      const { traces, errors } = await play(fresh, listen, send, (t) => t.includes(stage3DLine));
+      assert.deepEqual(errors, []);
+      assert.deepEqual(traces, [stage3DLine]);
+      assert.ok(asked.includes(backendChunk), asked.join(" "));
+    },
+    false,
+    { page: "cdn-test/stage3d.html", mounts, isolated: false },
   ),
 );
 

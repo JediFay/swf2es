@@ -21,6 +21,7 @@ const scripts = compileScripts(
     "ProfileFallback",
     "StageWorkerLive",
     "Sharpness",
+    "Dormant",
   ].map((name) => ({
     name,
     source: fixtureSource(name),
@@ -34,6 +35,7 @@ for (const name of [
   "ProfileFallback",
   "StageWorkerLive",
   "Sharpness",
+  "Dormant",
 ]) {
   const abc = scripts.get(name);
   assert.ok(abc);
@@ -120,6 +122,76 @@ await withPage(
       readFileSync(`${here}composition-reference.json`, "utf8"),
     );
     const viewport: Viewport = JSON.parse(readFileSync(`${here}viewport-reference.json`, "utf8"));
+    // Configured, Stage3D is dormant till a SWF asks for a context: a SWF that never asks plays
+    // as with it off, its canvas opaque, nothing added to the box, the same pixels, and the
+    // element's backend not fetched. Asked mid-play, the stage moves onto a canvas that keeps
+    // alpha above the context's layer, its pixels, a bitmap drawn on the GPU's among them, as
+    // they were: through `stage3D: true`, first, a factory and a loader.
+    const screen = async (name: string) => {
+      const shot = await send<{ data: string }>("Page.captureScreenshot", {
+        format: "png",
+        clip: { x: 0, y: 0, width: 96, height: 96, scale: 1 },
+      });
+      const png = Buffer.from(shot.data, "base64");
+      writeFileSync(`${out}host-${name}.png`, png);
+      return decodePng(png).data;
+    };
+    await call("open", false, true, "Dormant");
+    const offLook = await call<object>("look");
+    assert.deepEqual(offLook, {
+      alpha: false,
+      zIndex: "",
+      isolation: "",
+      layers: 0,
+      canvases: 1,
+    });
+    const off = await screen("dormant-off");
+    await call("close");
+    await collect();
+    for (const mode of ["builtin", true, "loader"]) {
+      await call("open", mode, true, "Dormant");
+      try {
+        assert.deepEqual(await call("look"), offLook, `dormant with ${mode}`);
+        assert.ok(Buffer.from(await screen(`dormant-${mode}`)).equals(Buffer.from(off)), `${mode}`);
+        // The element's backend is fetched once a page: the first run, `true`'s, tells.
+        const builtin = mode === "builtin";
+        if (builtin) {
+          assert.equal(await call("backendFetched"), false, "a SWF not asking fetched the backend");
+        }
+
+        await call("request");
+        assert.deepEqual((await call<Status>("status")).errors, []);
+        assert.deepEqual(await call("look"), {
+          alpha: true,
+          zIndex: "1",
+          isolation: "isolate",
+          layers: 1,
+          canvases: 2,
+        });
+        if (builtin) {
+          assert.equal(await call("backendFetched"), true);
+        }
+        const shown = await screen(`overlay-${mode}`);
+        let moved = 0;
+        for (let y = 0; y < 96; y++) {
+          for (let x = 0; x < 96; x++) {
+            const at = (y * 96 + x) * 4;
+            const inside = x < 32 && y >= 56 && y < 88;
+            for (let c = 0; c < 4; c++) {
+              const expected = inside ? [0, 255, 0, 255][c] : off[at + c];
+              if (Math.abs(shown[at + c] - expected) > 1) {
+                moved++;
+              }
+            }
+          }
+        }
+        assert.equal(moved, 0, `${mode}: the overlay moved ${moved} channels`);
+      } finally {
+        await call("close");
+      }
+      await collect();
+    }
+
     await call("open", false);
     const unavailable = await call<Status>("status");
     assert.equal(unavailable.ready, false);

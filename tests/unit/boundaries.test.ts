@@ -18,7 +18,8 @@ const allowed: Record<string, string[]> = {
   render: ["context3d", "native"],
   player: ["codegen", "context3d", "format", "native", "render", "runtime"],
   "player-hosts": ["codegen", "player"],
-  web: ["codegen", "format", "player", "player-hosts"],
+  // context3d for its WebGL backend alone, imported as a SWF first asks for a context (below).
+  web: ["codegen", "context3d", "format", "player", "player-hosts"],
   cli: ["codegen", "format", "player", "runtime"],
   // The browser build: it bundles them, so at build time alone.
   swf2es: ["codegen", "player-hosts", "web"],
@@ -131,6 +132,30 @@ for (const [name, config] of [
     assert.deepEqual(compilerOptions.lib, ["ES2022"]);
   });
 }
+
+// web depends on context3d for the WebGL backend `configure({ stage3D: true })` loads alone: one
+// file imports it, and only a dynamic import reaches that file, so that the browser build's first
+// load, and a SWF that never asks for a context, carry none of it.
+test("only web's stage3d-webgl.ts imports context3d, reached by a dynamic import alone", () => {
+  const src = fileURLToPath(new URL("web/src/", root));
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".ts"));
+  const source = (file: string) => readFileSync(join(src, file), "utf8");
+
+  assert.deepEqual(
+    files.filter((file) => /(?:from|import)\s*\(?\s*"@swf2es\/context3d[/"]/.test(source(file))),
+    ["stage3d-webgl.ts"],
+  );
+  assert.deepEqual(
+    files.filter((file) => /from\s*"\.\/stage3d-webgl\.js"/.test(source(file))),
+    [],
+  );
+  assert.deepEqual(
+    files.filter((file) => /import\(\s*"\.\/stage3d-webgl\.js"\s*\)/.test(source(file))),
+    ["stage3d.ts"],
+  );
+});
 
 // render depends on native for its CPU backend alone, so that a page that never draws on the
 // CPU pulls nothing of native in through render's core or its WebGL backend.
