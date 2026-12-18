@@ -151,8 +151,11 @@ export async function playground({
     const scale = Math.min(r.width / 480, r.height / 270);
     return [r.left + r.width / 2, r.top + r.height / 2 - 15 * scale];
   })()`);
+  // The hero's own click handler calls showChatBubble("Hello"), which the sample hooks.
   await click(x, y);
   await until(has("Glow on"));
+  await until(has("The hero says: Hello from hook!"));
+  assert.ok(await value(has("Intercepting showChatBubble")));
   await click(x, y);
   await until(has("Glow off"));
 
