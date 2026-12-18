@@ -62,6 +62,8 @@ interface Kept {
   copy: StoreCopy | null;
   /** Whether it is kept however long it goes undrawn, as it holds what was drawn alone. */
   pinned: boolean;
+  /** The store, weakly, in `Paints.pins` while pinned. */
+  pin: WeakRef<BitmapStore> | null;
 }
 
 /** What a store's GPU copy asks of the renderer, on textures by id; each null or false where it cannot. */
@@ -122,6 +124,8 @@ export class Paints {
   /** Only a WebGL view with the automatic drawer learns from reads and uploads. */
   choice: DrawChoice | null = null;
   private readonly stores = new WeakMap<BitmapStore, Kept>();
+  /** The stores whose textures are pinned (drawn), weakly, which readAllBack brings back. */
+  private readonly pins = new Set<WeakRef<BitmapStore>>();
   /**
    * Each gradient's ramps, by the colour transform taken into its stops (null for none), the
    * latest used last.
@@ -217,6 +221,7 @@ export class Paints {
     }
 
     if (kept) {
+      this.unpin(kept);
       this.collected.unregister(kept);
     }
 
@@ -231,7 +236,13 @@ export class Paints {
 
     // The texture holds the pixels now: a library bitmap's go till they are read, made again then.
     store.uploaded();
-    this.stores.set(store, { handle, version: store.version, copy: null, pinned: false });
+    this.stores.set(store, {
+      handle,
+      version: store.version,
+      copy: null,
+      pinned: false,
+      pin: null,
+    });
     return handle;
   }
 
@@ -256,6 +267,8 @@ export class Paints {
     kept.version = store.version;
     if (!kept.pinned) {
       kept.pinned = true;
+      kept.pin = new WeakRef(store);
+      this.pins.add(kept.pin);
       this.textures.idleFor(kept.handle.id, Number.POSITIVE_INFINITY);
       this.collected.register(store, kept.handle, kept);
     }
@@ -269,10 +282,35 @@ export class Paints {
     const kept = this.stores.get(store);
     if (kept?.pinned) {
       kept.pinned = false;
+      this.unpin(kept);
       this.collected.unregister(kept);
       if (this.textures.alive(kept.handle)) {
         this.textures.idleFor(kept.handle.id, IDLE_FRAMES);
       }
+    }
+  }
+
+  /**
+   * Every store whose newest pixels only its texture holds read back, as a
+   * script reading it would: before the view lets go of its context for
+   * another (RenderView.reopenCanvas), which would otherwise lose them as a
+   * lost context does.
+   */
+  readAllBack(): void {
+    for (const pin of [...this.pins]) {
+      const store = pin.deref();
+      if (!store) {
+        this.pins.delete(pin);
+      } else if (!store.disposed && store.newerOnGpu) {
+        void store.readable;
+      }
+    }
+  }
+
+  private unpin(kept: Kept): void {
+    if (kept.pin) {
+      this.pins.delete(kept.pin);
+      kept.pin = null;
     }
   }
 
@@ -322,6 +360,7 @@ export class Paints {
     const kept = this.stores.get(store);
     if (kept?.handle === handle) {
       this.stores.delete(store);
+      this.unpin(kept);
       this.collected.unregister(kept);
     }
 

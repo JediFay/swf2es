@@ -262,7 +262,7 @@ export class RenderView implements Drawer {
   private width: number;
   private height: number;
   private stageQuality = "HIGH";
-  private readonly backend: Backend;
+  private backend: Backend;
   private companion: BitmapBackend | null = null;
   /**
    * For an automatic WebGL view, resolves when the CPU drawer is installed.
@@ -273,7 +273,11 @@ export class RenderView implements Drawer {
   /** A frame played, to let an idle CPU backend give its memory back. */
   frame?: () => void;
   /** The backend where it is WebGL's on a canvas, as by default; null for another. */
-  private readonly webgl: WebGLBackend | null;
+  private webgl: WebGLBackend | null;
+  /** The context's attributes, for a canvas made again with another alpha (reopenCanvas). */
+  private attributes: WebGLContextAttributes;
+  /** Whether the view made its canvas, which reopenCanvas may then replace. */
+  private readonly ownCanvas: boolean;
   /** The size the canvas, or another backend's target, was asked to be (resize). */
   private askedWidth = 0;
   private askedHeight = 0;
@@ -462,16 +466,16 @@ export class RenderView implements Drawer {
         : null;
     this.background = options.background ?? 0xffffff;
     this.transparent = options.transparent ?? false;
-    this.backend =
-      options.backend ??
-      WebGLBackend.onCanvas(options.canvas, {
-        alpha: this.transparent,
-        antialias: false,
-        depth: false,
-        premultipliedAlpha: true,
-        preserveDrawingBuffer: options.preserveDrawingBuffer ?? false,
-        stencil: true,
-      });
+    this.attributes = {
+      alpha: this.transparent,
+      antialias: false,
+      depth: false,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: options.preserveDrawingBuffer ?? false,
+      stencil: true,
+    };
+    this.ownCanvas = !options.backend && !options.canvas;
+    this.backend = options.backend ?? WebGLBackend.onCanvas(options.canvas, this.attributes);
     this.webgl = this.backend instanceof WebGLBackend ? this.backend : null;
     // A backend made here and left behind would keep its listeners on the canvas and its context.
     try {
@@ -573,14 +577,59 @@ export class RenderView implements Drawer {
 
   /** The context came back: the backend made again, and every texture added again as it is drawn. */
   private readonly restored = () => {
-    this.paints.choice?.cache.clear();
-    this.displayBitmaps?.contextLost();
-    this.drawnRoot = null;
-    this.spans.drop();
+    this.forgetContext();
     this.backend.restore(this.geometries);
     this.textures.lost();
     this.keeps.lost();
   };
+
+  /** What names the context's objects let go of, as its owners make them again on the next draw. */
+  private forgetContext(): void {
+    this.paints.choice?.cache.clear();
+    this.displayBitmaps?.contextLost();
+    this.drawnRoot = null;
+    this.spans.drop();
+  }
+
+  /** Whether the canvas's context keeps alpha, as `transparent` needs to show what is below. */
+  get canvasAlpha(): boolean {
+    return this.attributes.alpha === true;
+  }
+
+  /**
+   * The view moved onto a canvas of its own whose context keeps alpha or
+   * not, as a context's attributes are fixed once it is made: for a host
+   * that shows layers below a stage it first drew opaque (Stage3D's). The
+   * old context is lost with its backend, so the old canvas shows nothing
+   * once the browser next composites: the host puts the new one in its
+   * place and draws into it within the same task, and no frame shows
+   * neither. A bitmap whose newest pixels only the GPU held is read back
+   * first; everything else is made again as after a lost context. The
+   * new canvas is returned; a view given its canvas or a backend has none
+   * to replace, and throws.
+   */
+  reopenCanvas(alpha: boolean): HTMLCanvasElement {
+    if (!this.ownCanvas || !this.webgl) {
+      throw new Error("only a view that made its own canvas can make it again");
+    }
+
+    this.paints.readAllBack();
+    const old = this.webgl;
+    const attributes = { ...this.attributes, alpha };
+    const backend = WebGLBackend.onCanvas(undefined, attributes);
+    this.attributes = attributes;
+    old.destroy();
+    this.backend = this.webgl = backend;
+    backend.onRestore(this.restored);
+    this.forgetContext();
+    this.geometries.lost();
+    this.textures.lost();
+    this.keeps.lost();
+    this.backend.resize(this.askedWidth, this.askedHeight);
+    this.samples = this.wantedSamples;
+
+    return backend.gl.canvas as HTMLCanvasElement;
+  }
 
   /**
    * Whether bitmaps that ask to be are smoothed: not at the stage's low
