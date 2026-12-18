@@ -315,6 +315,42 @@ await withPage(
       assert.equal(await call("scriptState"), "noScale|TL|192|144|192,144,false,false,2,true;");
       assert.equal((await call<Status>("status")).overlayWidth, 192);
       await capture("stage-layout-display-only", 192, 144, [[124, 104]], ["00ffffff"]);
+      // An alignment naming both opposite edges is held by the top or left one without Stage3D
+      // too: adl's pixels for the display list alone (README, "Live Stage").
+      const both: [string, number[][], string[]][] = [
+        [
+          "TBLR",
+          [
+            [34, 34],
+            [124, 104],
+            [82, 58],
+          ],
+          ["ffffffff", "00ffffff", "112233ff"],
+        ],
+        [
+          "LR",
+          [
+            [34, 58],
+            [124, 128],
+            [34, 34],
+          ],
+          ["ffffffff", "00ffffff", "112233ff"],
+        ],
+        [
+          "TB",
+          [
+            [82, 34],
+            [172, 104],
+            [34, 34],
+          ],
+          ["ffffffff", "00ffffff", "112233ff"],
+        ],
+      ];
+      for (const [align, points, samples] of both) {
+        await call("scriptLayout", "noScale", align);
+        await call("idle");
+        await capture(`stage-layout-display-only-${align}`, 192, 144, points, samples);
+      }
     } finally {
       await call("close");
     }

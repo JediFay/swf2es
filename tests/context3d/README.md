@@ -1040,8 +1040,12 @@ ErrorEvent #3702, and a page reload must allow the backend to load successfully.
 Live Stage getters, setter validation and resize events hold without the
 Context3D opt-in too: the host loads the same StageLayout fixture without a
 surface factory and checks noScale's 192×144 Stage in a 192×144 embed, its one
-RESIZE, and the artwork past the stage in the margin. Only leading-edge
-alignment is the opt-in's: ordinary AS3 and AVM1 loads keep the LR/TB centering.
+RESIZE, and the artwork past the stage in the margin. An alignment naming both
+opposite edges is held by the top or left one there too: adl places the
+display list alone so (StageLayout without its contexts, captured as
+`stage-layout-oracle.ts` captures it), and the host checks TBLR, LR and TB
+without the opt-in against those pixels. Every load, AVM1's included, follows
+that rule, as Ruffle's does.
 
 Pointer, touch and context-menu picking use the translated viewport rectangle.
 The host test clicks the visible negative-coordinate artwork under bottom-right

@@ -265,9 +265,9 @@ the device pixel ratio.
 
 An AS3 SWF's Stage scale and alignment settings are live: the web host shares
 them with player natives through Scripting's synchronous `onStageLayout`
-callback, with or without Context3D. Only the opt-in gives AIR's top and left
-edges precedence when an alignment names both opposite edges; other loads,
-and AVM1's, centre between them. It resizes the display
+callback, with or without Context3D. An alignment that names both opposite
+edges is held by the top or left one, as adl places it with Stage3D and
+without, for every load. It resizes the display
 viewport before `resizeStage` dispatches a Stage-only RESIZE event in noScale;
 other scale modes retain the SWF's authored dimensions. RenderView's viewport
 (`setViewport`) keeps the display list's translation and pointer coordinates

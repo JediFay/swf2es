@@ -503,8 +503,6 @@ export class Playback {
       mode,
       align,
       this.dpr,
-      // AIR's top and left edges win where both are named; checked with Stage3D only.
-      !!this.stage3D,
     );
     const view = rect
       ? sourceViewport(rect, this.box.clientWidth, this.box.clientHeight, this.dpr)
