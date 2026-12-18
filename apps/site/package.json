@@ -10,7 +10,6 @@
     "dev": "node build.ts --dev"
   },
   "dependencies": {
-    "@swf2es/context3d": "workspace:*",
     "@swf2es/format": "workspace:*",
     "@swf2es/web": "workspace:*"
   },

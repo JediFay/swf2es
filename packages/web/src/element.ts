@@ -327,7 +327,8 @@ export class Swf2esPlayerElement extends ElementBase {
   /**
    * The WebGL context the player draws with, for a host that measures it (the demo site counts its
    * draw calls); null before a load and after destroy. A lost context comes back as the same
-   * object, its extensions anew.
+   * object, its extensions anew. With Stage3D configured, the SWF's first context moves the stage
+   * onto a new canvas and context, which this gives from then on: read it again rather than keep it.
    */
   get gl(): WebGL2RenderingContext | null {
     return this.#session?.playback?.gl ?? null;
@@ -943,6 +944,7 @@ export class Swf2esPlayerElement extends ElementBase {
 
       session.playback = playback;
       playback.onFrame = this.#frameHook();
+      playback.onContext = () => this.#meter?.context(playback.gl);
       if (this.#meterShown) {
         this.#meter?.attach(playback.gl, true);
       }

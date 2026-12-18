@@ -2,12 +2,20 @@
 // movie, its JS callbacks and any changes to globals all go away together.
 import { readDoAbc, tags } from "@swf2es/format";
 import { configure, type Swf2esPlayerElement, scripting } from "@swf2es/web";
+import { type RenderChoices, renderConfiguration } from "../render-switches.js";
 
 export interface Preview {
   swf: Blob;
   codegen: Blob;
   declarations: boolean;
   script?: string;
+  /** The page's switches as the run starts. */
+  choices: RenderChoices;
+}
+
+/** What the page tells a running preview: Smooth Animation turned, which takes effect at once. */
+export interface Control {
+  interpolate: boolean;
 }
 
 export interface Definitions {
@@ -34,11 +42,16 @@ function format(value: unknown): string {
 }
 
 async function start(
-  { swf, codegen, script, declarations }: Preview,
+  { swf, codegen, script, declarations, choices }: Preview,
   port: MessagePort,
 ): Promise<void> {
   const post: (message: Output) => void = port.postMessage.bind(port);
   post({ kind: "starting" });
+  port.onmessage = ({ data }: MessageEvent<Control>) => {
+    if (typeof data?.interpolate === "boolean") {
+      configure({ interpolate: data.interpolate });
+    }
+  };
 
   // A trace in a tight loop should not queue a message per call forever.
   let lines = 0;
@@ -69,6 +82,8 @@ async function start(
       workers: false,
       allowCapture: false,
       autoAirWebSockets: false,
+      // Stage3D's backend is in this one script, as the sandbox loads no other.
+      ...renderConfiguration(choices),
     });
     const element = document.createElement("swf2es-player") as Swf2esPlayerElement;
     element.setAttribute("preloadas3", "true");

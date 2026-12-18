@@ -40,9 +40,9 @@ test("salign holds the edges it names, in any order and case", () => {
   assert.deepEqual(at("rb"), [200, 100]);
   assert.deepEqual(at("T"), [100, 0]);
   assert.deepEqual(at("R"), [200, 50]);
-  assert.deepEqual(at("LR"), [100, 50]);
-  assert.deepEqual(at("TB"), [100, 50]);
-  assert.deepEqual(at("TBLR"), [100, 50]);
+  assert.deepEqual(at("LR"), [0, 50]);
+  assert.deepEqual(at("TB"), [100, 0]);
+  assert.deepEqual(at("TBLR"), [0, 0]);
 });
 
 test("noBorder fills the box and crops; exactFit stretches at its finer axis's resolution", () => {
@@ -68,9 +68,9 @@ test("the canvas stays within MAX_SIDE device pixels, and has a size when the bo
   assert.ok(place(100, 100, 0, 0, "showAll", null, 1).resolution > 0);
 });
 
-test("opt-in Stage3D layout gives AIR's top and left edges precedence", () => {
+test("an alignment naming both opposite edges is held by the top or left one, as in adl", () => {
   for (const salign of ["LR", "TB", "TBLR"]) {
-    const at = place(100, 100, 300, 200, "noScale", salign, 1, true);
+    const at = place(100, 100, 300, 200, "noScale", salign, 1);
     assert.equal(at.x, salign.includes("L") ? 0 : 100);
     assert.equal(at.y, salign.includes("T") ? 0 : 50);
   }

@@ -89,7 +89,8 @@ the stage's size stretched by CSS. `layout.ts` places it as Flash's plug-in did:
 showAll fits the stage whole, noBorder fills the element and crops,
 exactFit stretches it, noScale leaves it its size, and `salign`'s T, B,
 L and R hold the edges they name, the stage centred along an axis that
-names neither. A SWF whose header's frame does not start at (0, 0) is
+names neither; one that names both is held by its top or left edge, as
+adl holds it with Stage3D and without (and as Ruffle does). A SWF whose header's frame does not start at (0, 0) is
 placed by its frame all the same, as the projector and adl place it in
 every mode and alignment: the stage's size is the frame's, its coordinates
 stay the SWF's, the root at (0, 0), and the viewport is moved by the

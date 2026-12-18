@@ -10,6 +10,7 @@
   "references": [
     { "path": "../format" },
     { "path": "../codegen" },
+    { "path": "../context3d/tsconfig.webgl.json" },
     { "path": "../player" },
     { "path": "../player-hosts" }
   ]

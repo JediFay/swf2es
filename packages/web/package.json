@@ -37,6 +37,7 @@
   ],
   "dependencies": {
     "@swf2es/codegen": "workspace:*",
+    "@swf2es/context3d": "workspace:*",
     "@swf2es/format": "workspace:*",
     "@swf2es/player": "workspace:*",
     "@swf2es/player-hosts": "workspace:*"

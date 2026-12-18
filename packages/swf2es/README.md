@@ -79,8 +79,9 @@ whatever version the range names by then.
 
 `swf2es.js` defines the element. The first player loads the compiler
 (`codegen.wasm`), rendering modules and the worker host. A SWF that
-starts a worker loads `worker.js`. An opt-in Stage3D backend loads as
-configured by the page.
+starts a worker loads `worker.js`. With `configure({ stage3D: true })`,
+Stage3D's WebGL 2 backend is a chunk of this build, loaded only once a
+SWF first calls `requestContext3D`.
 
 ## Content-Security-Policy
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { bare } from "../player/cases.ts";
 import { decodePng } from "../player/image.ts";
 import { compileScripts } from "../player/scripts.ts";
@@ -13,15 +13,34 @@ interface Page {
   site: string;
 }
 
+/** The browser build's chunk of Stage3D's WebGL backend in the built site, by the message only its factory throws. */
+function backendChunk(site: string): string {
+  const chunks = readdirSync(`${site}player/chunks/`).filter((file) => file.endsWith(".js"));
+  const found = chunks.filter((file) =>
+    readFileSync(`${site}player/chunks/${file}`, "utf8").includes("WebGL2 is unavailable"),
+  );
+  assert.equal(found.length, 1, `the backend's chunk among ${chunks.join(" ")}`);
+  return found[0];
+}
+
 export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
   const { value, send, until, navigate, out, site } = page;
   const logHas = (text: string) =>
     `document.getElementById('log').innerText.includes(${JSON.stringify(text)})`;
-  const backendRequests =
-    "performance.getEntriesByType('resource').filter(e => /\\/app\\/stage3d\\.js$/.test(e.name)).length";
+  const backend = () => backendChunk(site);
+  const backendRequests = () =>
+    value<number>(
+      `performance.getEntriesByType('resource').filter(e => e.name.endsWith(${JSON.stringify(`/player/chunks/${backend()}`)})).length`,
+    );
   const clear = () => value("document.getElementById('log').replaceChildren()");
   const click = (id: string) => value(`document.getElementById('${id}').click()`);
   const ready = () => until(logHas("site-stage3d ready"));
+  /** The play page as a first visit finds it: the switches' kept choices forgotten. */
+  const firstVisit = async () => {
+    await navigate("play/");
+    await value("(localStorage.clear(), true)");
+    await navigate("play/");
+  };
   const remember = () =>
     value(`(() => {
       globalThis.siteStage3DCanvas = [...document.getElementById('player').shadowRoot.querySelectorAll('canvas')]
@@ -37,7 +56,10 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
     );
     await value("delete globalThis.siteStage3DCanvas");
   };
-  const open = async () => {
+  const canvases = () =>
+    value<number>("document.getElementById('player').shadowRoot.querySelectorAll('canvas').length");
+  /** The Stage3D fixture given to the page's file input. */
+  const load = async () => {
     const abc = compileScripts(
       [
         {
@@ -53,38 +75,51 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
       expression: "document.getElementById('file')",
     });
     await send("DOM.setFileInputFiles", { objectId: result.objectId, files: [file] });
-    await until(logHas("site-stage3d worker replied"));
-    await until(logHas("site-stage3d unavailable 3702"));
+  };
+  /** The Stage3D fixture opened, settled with a context or with #3702, as the switch says. */
+  const open = async (stage3D: boolean) => {
+    await load();
+    if (stage3D) {
+      await ready();
+    } else {
+      await until(logHas("site-stage3d worker replied"));
+      await until(logHas("site-stage3d unavailable 3702"));
+    }
   };
 
   return [
     [
-      "closing during the optional Stage3D import cannot restart the SWF",
+      "closing while a SWF waits for Stage3D's backend cannot restart it",
       async () => {
         await send("Page.addScriptToEvaluateOnNewDocument", {
           source: "performance.setResourceTimingBufferSize(5000)",
         });
-        await navigate("play/");
-        await open();
-        assert.equal(await value(backendRequests), 0, "default playback fetched the backend");
-        const path = `${site}app/stage3d.js`;
+        await firstVisit();
+        const path = `${site}player/chunks/${backend()}`;
         const source = readFileSync(path, "utf8");
-        const original = `${site}app/stage3d-original.js`;
+        const original = path.replace(/\.js$/, "-original.js");
+        const originalName = original.slice(original.lastIndexOf("/") + 1);
         writeFileSync(original, source);
         writeFileSync(
           path,
           `
-          export * from "./stage3d-original.js";
+          export * from "./${originalName}";
           await new Promise(resolve => { globalThis.releaseSiteStage3D = resolve; });
         `,
         );
         try {
-          await click("stage3d");
+          // On by default: the SWF's requestContext3D imports the backend, which waits.
+          await load();
           await until("typeof globalThis.releaseSiteStage3D === 'function'");
           await click("close");
           await value("releaseSiteStage3D()");
-          // Await the same import so its late completion can resume play().
-          await value("import(new URL('../app/stage3d.js', location.href).href).then(() => true)");
+          // Await the same import so its late completion can make its context.
+          await value(
+            `import(new URL(${JSON.stringify(`../player/chunks/${backend()}`)}, location.href).href).then(() => true)`,
+          );
+          await value(
+            "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))",
+          );
         } finally {
           writeFileSync(path, source);
           rmSync(original);
@@ -93,28 +128,24 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
         assert.equal(await value("document.getElementById('status').textContent"), "Closed.");
         assert.equal(await value("document.getElementById('player').hidden"), true);
         assert.equal(await value("document.getElementById('player').player === null"), true);
+        assert.equal(await canvases(), 0);
+        assert.equal(await value<boolean>(logHas("site-stage3d ready")), false);
       },
     ],
     [
-      "Stage3D opts in, draws beside a real Worker, restarts and releases its contexts",
+      "Stage3D is on by default, draws beside a real Worker, restarts and releases its contexts",
       async () => {
-        await navigate("play/");
-        assert.equal(await value("document.getElementById('stage3d').checked"), false);
-        await open();
-        assert.equal(await value(backendRequests), 0, "default playback fetched the backend");
+        await firstVisit();
+        assert.equal(await value("document.getElementById('stage3d').checked"), true);
+        assert.equal(await backendRequests(), 0, "a fresh page eagerly fetched the backend");
         await clear();
-        await click("stage3d");
-        await ready();
-        assert.ok((await value<number>(backendRequests)) > 0);
-        // The backend is the page's own copy of @swf2es/context3d, not the player's: its errors
-        // are still Flash's, a program too short for AGAL #3615 to the SWF's catch.
+        await open(true);
+        await until(logHas("site-stage3d worker replied"));
+        assert.ok((await backendRequests()) > 0);
+        // The backend is the browser build's own copy of @swf2es/context3d: its errors are
+        // Flash's, a program too short for AGAL #3615 to the SWF's catch.
         assert.equal(await value<boolean>(logHas("site-stage3d caught 3615")), true);
-        assert.equal(
-          await value(
-            "document.getElementById('player').shadowRoot.querySelectorAll('canvas').length",
-          ),
-          2,
-        );
+        assert.equal(await canvases(), 2);
         await remember();
         const box = await value<number[]>(`(() => {
           const rect = siteStage3DCanvas.getBoundingClientRect();
@@ -184,16 +215,17 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
         await retired();
         await remember();
         await clear();
+        // Off: the SWF restarts without a context, and the choice is kept for the next visit.
         await click("stage3d");
         await until(logHas("site-stage3d unavailable 3702"));
         await until(logHas("site-stage3d worker replied"));
         await retired();
-        assert.equal(
-          await value(
-            "document.getElementById('player').shadowRoot.querySelectorAll('canvas').length",
-          ),
-          1,
-        );
+        assert.equal(await canvases(), 1);
+        await navigate("play/");
+        assert.equal(await value("document.getElementById('stage3d').checked"), false);
+        await clear();
+        await open(false);
+        assert.equal(await canvases(), 1);
         await clear();
         await click("stage3d");
         await ready();
@@ -202,35 +234,38 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
         await retired();
         assert.equal(await value("document.getElementById('status').textContent"), "Closed.");
         await navigate("play/");
-        assert.equal(await value("document.getElementById('stage3d').checked"), false);
-        assert.equal(await value(backendRequests), 0, "a fresh page eagerly fetched the backend");
+        assert.equal(await value("document.getElementById('stage3d').checked"), true);
       },
     ],
     [
       "Sharp Bitmaps switches the running renderer independently of Stage3D",
       async () => {
-        await navigate("play/");
+        await firstVisit();
         assert.deepEqual(
           await value(
             "[...document.querySelectorAll('.controls [role=switch]')].map(e => [e.labels[0].textContent.trim(), e.checked])",
           ),
           [
-            ["Enable Stage3D", false],
+            ["Enable Stage3D", true],
             ["Sharp Bitmaps", false],
             ["Smooth Animation (2×)", false],
           ],
         );
         await click("sharp-bitmaps");
-        await open();
+        await open(true);
         const displayDraws =
           "document.getElementById('player').player.scripting.drawer.displayDraws";
         assert.equal(await value(displayDraws), true);
-        assert.equal(await value(backendRequests), 0);
+        await clear();
         await click("stage3d");
-        await ready();
+        await until(logHas("site-stage3d unavailable 3702"));
         assert.equal(await value(displayDraws), true);
         await clear();
         await click("sharp-bitmaps");
+        await until(logHas("site-stage3d unavailable 3702"));
+        assert.equal(await value(displayDraws), false);
+        await clear();
+        await click("stage3d");
         await ready();
         assert.equal(await value(displayDraws), false);
       },
@@ -238,7 +273,7 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
     [
       "a SWF asking for noScale is shown at its own size, with Stage3D and without",
       async () => {
-        await navigate("play/");
+        await firstVisit();
         const abc = compileScripts(
           [
             {
@@ -262,15 +297,18 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
           await until(authored);
           assert.ok(Math.abs((await width()) - 96) <= 2, `the box is ${await width()} wide ${how}`);
         };
+        await ownSize("with Stage3D");
+        // It never asks for a context: Stage3D on leaves it as with Stage3D off.
+        assert.equal(await canvases(), 1);
+        assert.equal(await backendRequests(), 0, "a SWF that never asks fetched the backend");
+
+        await clear();
+        await click("stage3d");
         await ownSize("without Stage3D");
 
         await clear();
         await click("stage3d");
-        await ownSize("with Stage3D");
-
-        await clear();
-        await click("stage3d");
-        await ownSize("without Stage3D again");
+        await ownSize("with Stage3D again");
       },
     ],
   ];

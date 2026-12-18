@@ -1,0 +1,11 @@
+---
+// The player's switches, the play page's and the playground's: their ids are what
+// src/render-switches.ts binds and tests/site/run.ts looks for. Each starts off and
+// takes its default or the viewer's kept choice as the page's script binds it.
+import "../styles/switches.css";
+---
+<div class="render-switches">
+  <label title="Enables GPU 3D for SWFs that use Stage3D. Changing this restarts the SWF."><input id="stage3d" type="checkbox" role="switch"> Enable Stage3D</label>
+  <label title="Renders vector art drawn into bitmaps at display resolution. Changing this restarts the SWF."><input id="sharp-bitmaps" type="checkbox" role="switch"> Sharp Bitmaps</label>
+  <label title="Generates intermediate frames for smoother motion without changing the original playback speed. Frame-by-frame artwork remains unchanged."><input id="interpolate" type="checkbox" role="switch"> Smooth Animation (2×)</label>
+</div>

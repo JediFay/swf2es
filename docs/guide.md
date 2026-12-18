@@ -101,7 +101,7 @@ and call `load()` after configuration, as in the
 use `cache="false"` on the element.
 
 See [page-wide configuration](#page-wide-configuration) for more options,
-and [Stage3D](#stage3d) for its surface factory and CDN backend import.
+and [Stage3D](#stage3d) to give SWFs a Context3D.
 
 ### Replace existing Flash embeds
 
@@ -131,7 +131,8 @@ files then load together); on jsDelivr the exact one
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
-workers, and Stage3D's code only on a page that configures it.
+workers, and Stage3D's code only on a page that configures it, its backend
+only once a SWF asks for a context.
 
 ### Content-Security-Policy
 
@@ -527,18 +528,41 @@ movie.frameListener = (stats) => {
 ```
 
 `movie.wasmMemory` reports compiler/native Wasm memory, and `movie.gl`
-exposes the rendering context. See the [web embedding reference](architecture/web.md#frame-statistics)
+exposes the rendering context. With Stage3D on, a SWF's first context moves
+the stage onto a new canvas and context, so read `movie.gl` again rather
+than keep it. See the [web embedding reference](architecture/web.md#frame-statistics)
 for timing and memory accounting details.
 
 ### Stage3D
 
-Stage3D needs a surface factory or lazy loader. The factory supplies a
-canvas and Context3D backend for each context; the player releases it on
-disposal or stop. Without one, `requestContext3D` reports ErrorEvent #3702.
+SWFs get no Context3D unless the page turns Stage3D on: without it,
+`requestContext3D` reports ErrorEvent #3702, as Flash did without a GPU.
+
+#### Turn it on
+
+```js
+import { configure } from "https://unpkg.com/swf2es@0.1.62";
+
+configure({ stage3D: true });
+```
+
+`true` uses the built-in WebGL 2 backend, and loads no backend until a SWF
+asks for one: the backend loads at the SWF's first `requestContext3D`, from
+the same build and version as the element (a chunk of the browser build, or
+a dynamic import of `@swf2es/context3d` for a bundled `@swf2es/web`), and a
+SWF that never asks plays exactly as with Stage3D off. `false` or `null`
+turns it off again for the SWFs loaded after.
+
+Stage3D needs WebGL 2. A backend that fails to load leaves Stage3D
+unavailable for that movie.
 
 #### Create the WebGL2 backend
 
-For a bundled page, install the optional backend alongside the web package:
+To configure the canvases or the backend yourself, give `stage3D` a
+surface factory instead. It supplies a canvas and Context3D backend for
+each context; the player releases it on disposal or stop. A bundled page
+that writes its own factory installs the backend alongside the web package
+(`stage3D: true` needs only `@swf2es/web`, which depends on it):
 
 ```sh
 npm install @swf2es/web @swf2es/context3d
@@ -576,14 +600,16 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.61/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.62/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
 
-Configure the loader before loading the SWF. This example uses a bundler;
-for the CDN build, import `configure` from the pinned browser-build URL
-shown [above](#configure-before-loading).
+A factory given directly is imported with the page. A loader, `{ load }`,
+imports it at a SWF's first Context3D request instead, as `true` does its
+own. Configure it before loading the SWF. This example uses a bundler; for
+the CDN build, import `configure` from the pinned browser-build URL shown
+[above](#configure-before-loading).
 
 ```html
 <swf2es-player id="movie" width="800" height="600"></swf2es-player>
@@ -606,7 +632,6 @@ shown [above](#configure-before-loading).
 </script>
 ```
 
-The backend loads on the first Context3D request and requires WebGL 2.
 A failed load leaves Stage3D unavailable for that movie. Set `stage3D: null`
 before loading another movie to disable it.
 
@@ -660,7 +685,7 @@ interface Configuration {
   relativeUrls?: RelativeUrls;
   cache?: boolean | { maxBytes?: number };
   apiVersion?: ApiVersionOption;
-  stage3D?: Stage3DSurfaceFactory | Stage3DSurfaceLoader | null;
+  stage3D?: boolean | Stage3DSurfaceFactory | Stage3DSurfaceLoader | null;
   workers?: boolean;
   workerUrl?: string | URL;
   unmutePrompt?: boolean;

@@ -406,6 +406,11 @@ export class PerformanceMeter {
     this.tick();
   }
 
+  /** The player moved onto another context, `gl` (Stage3D's overlay): its draws counted on. */
+  context(gl: GL | null): void {
+    this.counter.attach(gl);
+  }
+
   /** A player begun, drawing with `gl`, or none playing: what was counted before is let go. */
   attach(gl: GL | null, playing: boolean): void {
     this.counter.attach(gl);

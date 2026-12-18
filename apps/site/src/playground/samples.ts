@@ -1,4 +1,11 @@
-export const hero = `// Create a character from the SWF's AS3 class.
+export const hero = `// The hero's AS3 calls showChatBubble("Hello") when it is clicked.
+// Hook the method: every call from now on runs this in its place.
+movie.hook("demo.Hero", "showChatBubble", (call) => {
+  console.log("Intercepting showChatBubble");
+  return call.original(\`\${call.args[0]} from hook!\`);
+});
+
+// Create a character from the SWF's AS3 class.
 const hero = movie.create("demo.Hero", 240, 120);
 hero.buttonMode = true;
 movie.root.addChild(hero);
@@ -29,7 +36,7 @@ movie.on(hero, "click", () => {
   console.log("Glow", glowing ? "on" : "off");
 });
 
-console.log("Move your mouse. Click the hero to toggle the glow.");
+console.log("Move your mouse. Click the hero to say hello through the hook and toggle the glow.");
 `;
 
 export const saucer = `// Find a named clip on the AS2 timeline.

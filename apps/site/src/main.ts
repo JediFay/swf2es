@@ -14,6 +14,7 @@ import {
 import { HANDOFF_QUERY, takeFile } from "./handoff.js";
 import { isolate } from "./isolation.js";
 import { bindFullscreen } from "./presentation.js";
+import { bindRenderSwitches, type RenderChoices, renderConfiguration } from "./render-switches.js";
 import { reportUrl, type SwfFacts } from "./report.js";
 import { bindMeter } from "./stats.js";
 
@@ -54,9 +55,15 @@ const urlInput = byId<HTMLInputElement>("url");
 const demoList = byId<HTMLElement>("demos");
 const quality = byId<HTMLSelectElement>("quality");
 const scale = byId<HTMLSelectElement>("scale");
-const stage3D = byId<HTMLInputElement>("stage3d");
-const sharpBitmaps = byId<HTMLInputElement>("sharp-bitmaps");
-const interpolate = byId<HTMLInputElement>("interpolate");
+// Stage3D and Sharp Bitmaps take effect as a SWF loads, so changing either restarts it; Smooth
+// Animation takes effect as the player draws its next frames.
+const switches = bindRenderSwitches((choice) => {
+  if (choice === "interpolate") {
+    configure({ interpolate: switches.choices().interpolate });
+  } else {
+    restart();
+  }
+});
 const reload = byId<HTMLButtonElement>("reload");
 const close = byId<HTMLButtonElement>("close");
 const fullscreen = byId<HTMLButtonElement>("fullscreen");
@@ -78,7 +85,7 @@ configure({
   build: build === "unknown" ? undefined : build,
   // A SWF from elsewhere, not this page's: its relative URLs against its own.
   relativeUrls: "movie",
-  interpolate: interpolate.checked,
+  interpolate: switches.choices().interpolate,
 });
 
 // --- The console panel --------------------------------------------------
@@ -177,8 +184,8 @@ let current: {
   name: string;
   facts: SwfFacts;
   base: string | null;
-  stage3D: boolean;
-  sharpBitmaps: boolean;
+  /** The switches it was loaded with. */
+  choices: RenderChoices;
   /** The AIR application `bytes` is the content SWF of; null for a SWF. */
   air: AirApp | null;
 } | null = null;
@@ -285,14 +292,13 @@ async function play(
   }
 
   const generation = ++loadGeneration;
-  const enabled = stage3D.checked;
+  const choices = switches.choices();
   current = {
     bytes,
     name,
     facts: f,
     base,
-    stage3D: enabled,
-    sharpBitmaps: sharpBitmaps.checked,
+    choices,
     air,
   };
   close.disabled = false;
@@ -319,14 +325,8 @@ async function play(
   showStatus(`Starting ${name}…`);
   showLoading(`Starting ${name}…`);
   try {
-    const factory = enabled
-      ? (await import(/* webpackChunkName: "stage3d" */ "./stage3d.js")).createStage3D
-      : null;
-    if (generation !== loadGeneration) {
-      return;
-    }
-
-    configure({ stage3D: factory, bitmapResolution: current.sharpBitmaps ? "display" : "stage" });
+    // Stage3D's backend, the browser build's own, loads only as a SWF asks for a context.
+    configure(renderConfiguration(choices));
     await (air ? player.loadAir(air) : player.load(bytes));
     if (generation !== loadGeneration) {
       return;
@@ -627,9 +627,6 @@ function restart(): void {
   }
 }
 
-stage3D.addEventListener("change", restart);
-sharpBitmaps.addEventListener("change", restart);
-interpolate.addEventListener("change", () => configure({ interpolate: interpolate.checked }));
 reload.addEventListener("click", restart);
 
 close.addEventListener("click", () => {
@@ -648,7 +645,8 @@ bindFullscreen(
   stage,
   player,
   fullscreen,
-  () => current?.stage3D === true && !player.hidden,
+  // Composed where the SWF made a context: its Stage3D layers' canvases beside the stage's.
+  () => !player.hidden && (player.shadowRoot?.querySelectorAll("canvas").length ?? 0) > 1,
   () => showStatus("Full screen was refused.", true),
 );
 
@@ -683,9 +681,9 @@ function updateReport(): void {
     renderer: current ? renderer() : "none yet",
     quality: quality.value,
     scale: scale.value,
-    stage3D: current?.stage3D ?? stage3D.checked,
-    sharpBitmaps: current?.sharpBitmaps ?? sharpBitmaps.checked,
-    interpolate: interpolate.checked,
+    stage3D: (current?.choices ?? switches.choices()).stage3D,
+    sharpBitmaps: (current?.choices ?? switches.choices()).sharpBitmaps,
+    interpolate: switches.choices().interpolate,
     swf: current?.facts ?? null,
     errors: errors.map(scrub),
   });
