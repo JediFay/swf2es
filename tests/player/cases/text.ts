@@ -892,6 +892,23 @@ function textAdvancedDraw(abc: Uint8Array): Uint8Array {
   });
 }
 
+function textSizeOverflow(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    width: 400,
+    height: 260,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      stemFont(1),
+      w.doAbc(abc, "TextSizeOverflow"),
+      w.symbolClass([[0, "TextSizeOverflow"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 function textAdvancedMirrored(abc: Uint8Array): Uint8Array {
   return w.swf({
     width: 360,
@@ -1511,6 +1528,17 @@ export const textCases: PlayerCase[] = [
     name: "text-advanced-layout",
     swf: textAdvanced,
     script: "TextAdvanced",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    // A width or height past int's range is int's least in twips, and the room inside it, taken
+    // in int's arithmetic, holds any line: Starling's fields are measured at int's greatest.
+    name: "text-size-overflow",
+    swf: textSizeOverflow,
+    script: "TextSizeOverflow",
     frames: 1,
     capture: [],
     tolerance: 0,
