@@ -1268,7 +1268,7 @@ async function check(): Promise<void> {
         ...fullscreenChecks({ value, send, until, navigate, out }),
         [
           "the scripting playground runs TypeScript for either VM and opens a dropped SWF",
-          () => playground({ value, send, until, redirected, base }),
+          () => playground({ value, send, listen, until, redirected, base }),
         ],
         [
           "the file picker filters SWFs, but on iOS takes any file, where a filter greys SWFs out",

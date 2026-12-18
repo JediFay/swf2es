@@ -43,11 +43,19 @@ interface Page {
   value<T>(expression: string): Promise<T>;
   send<T>(method: string, params?: object): Promise<T>;
   until(expression: string): Promise<void>;
+  listen(method: string, listener: (params: Record<string, unknown>) => void): void;
   redirected(path: string, pathname: string): Promise<void>;
   base: string;
 }
 
-export async function playground({ value, send, until, redirected, base }: Page): Promise<void> {
+export async function playground({
+  value,
+  send,
+  listen,
+  until,
+  redirected,
+  base,
+}: Page): Promise<void> {
   const has = (text: string) =>
     `document.getElementById('output').innerText.includes(${JSON.stringify(text)})`;
   const key = async (key: string, code: string, windowsVirtualKeyCode: number, modifiers = 0) => {
@@ -85,8 +93,38 @@ export async function playground({ value, send, until, redirected, base }: Page)
     await key("Escape", "Escape", 27);
   };
 
+  // A first visit: no switch kept from /play, whose choices the playground shares. Wide enough
+  // for the switches and the picker to share the title's row, whatever an earlier check left.
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1000,
+    height: 1100,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await value("(localStorage.clear(), true)");
   await redirected("playground/", new URL("playground/", base).pathname);
   await until(has("Click the hero"));
+  assert.deepEqual(
+    await value(`(() => {
+      const tools = document.querySelector(".tools");
+      const switches = [...tools.querySelectorAll("[role=switch]")];
+      const sample = document.getElementById("sample");
+      return {
+        switches: switches.map(e => [e.labels[0].textContent.trim(), e.checked]),
+        before: switches.every(e => e.compareDocumentPosition(sample) & Node.DOCUMENT_POSITION_FOLLOWING),
+        row: switches.every(e => Math.abs(e.getBoundingClientRect().top - sample.getBoundingClientRect().top) < sample.offsetHeight),
+      };
+    })()`),
+    {
+      switches: [
+        ["Enable Stage3D", true],
+        ["Sharp Bitmaps", false],
+        ["Smooth Animation (2×)", false],
+      ],
+      before: true,
+      row: true,
+    },
+  );
   assert.equal(await value("document.getElementById('vm').textContent"), "AVM2");
   assert.ok(await value("document.querySelector('#preview iframe').contentDocument === null"));
   const download = "document.getElementById('download-types')";
@@ -230,4 +268,136 @@ export async function playground({ value, send, until, redirected, base }: Page)
   await until(has("Root: Scene"));
   await value("document.getElementById('clear-output').click()");
   assert.equal(await value(has("Root: Scene")), false);
+
+  await renderSwitches({ value, send, listen, until, has, edit, key });
+}
+
+/**
+ * The playground's switches change the player in its preview: Stage3D and Sharp Bitmaps by
+ * running the SWF and the script again, Smooth Animation in the running one.
+ */
+async function renderSwitches({
+  value,
+  send,
+  listen,
+  until,
+  has,
+  edit,
+  key,
+}: {
+  value: Page["value"];
+  send: Page["send"];
+  listen: Page["listen"];
+  until: Page["until"];
+  has: (text: string) => string;
+  edit: (text: string) => Promise<void>;
+  key: (key: string, code: string, code2: number, modifiers?: number) => Promise<void>;
+}): Promise<void> {
+  // The preview's frame, of an opaque origin, is a target of its own: its document is reached
+  // through a session on it, attached anew for each question as a restart makes another frame.
+  const replies = new Map<number, (reply: { result?: { result: { value: unknown } } }) => void>();
+  listen("Target.receivedMessageFromTarget", (params) => {
+    const reply = JSON.parse(params.message as string);
+    replies.get(reply.id)?.(reply);
+    replies.delete(reply.id);
+  });
+  let asked = 0;
+  /** `body` of `element`, the preview's player, in the preview frame; undefined while there is none. */
+  const inPreview = async <T>(body: string): Promise<T | undefined> => {
+    const { targetInfos } = await send<{ targetInfos: { type: string; targetId: string }[] }>(
+      "Target.getTargets",
+    );
+    const frame = targetInfos.find((target) => target.type === "iframe");
+    if (!frame) {
+      return undefined;
+    }
+
+    try {
+      const { sessionId } = await send<{ sessionId: string }>("Target.attachToTarget", {
+        targetId: frame.targetId,
+        flatten: false,
+      });
+      const id = ++asked;
+      const reply = new Promise<{ result?: { result: { value: unknown } } }>((resolve) => {
+        replies.set(id, resolve);
+      });
+      const expression = `(() => {
+        const element = document.querySelector("swf2es-player");
+        return element && element.player ? (${body}) : undefined;
+      })()`;
+      await send("Target.sendMessageToTarget", {
+        sessionId,
+        message: JSON.stringify({
+          id,
+          method: "Runtime.evaluate",
+          params: { expression, returnByValue: true, awaitPromise: true },
+        }),
+      });
+      const answer = await Promise.race([
+        reply,
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 5000)),
+      ]);
+      await send("Target.detachFromTarget", { sessionId }).catch(() => {});
+      return answer?.result?.result.value as T | undefined;
+    } catch {
+      // The frame went as the run restarted.
+      return undefined;
+    }
+  };
+  const untilPreview = async (body: string) => {
+    const start = Date.now();
+    while (!(await inPreview<boolean>(body))) {
+      assert.ok(Date.now() - start < 30_000, `timed out waiting for ${body} in the preview`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+  const flip = (id: string) => value(`document.getElementById('${id}').click()`);
+  const clear = () => value("document.getElementById('clear-output').click()");
+  const kept = (id: string) => value(`localStorage.getItem("swf2es.site.${id}")`);
+
+  // Stage3D, on by default: the script's request gets a context; off, Flash's #3702.
+  await edit(`const slot = movie.root.stage.stage3Ds[0];
+    slot.addEventListener("context3DCreate", movie.fn(() => console.log("Stage3D created")));
+    slot.addEventListener("error", movie.fn((event: { errorID: number }) => console.log("Stage3D error " + event.errorID)));
+    slot.requestContext3D();`);
+  await key("Enter", "Enter", 13, 2);
+  await until(has("Stage3D created"));
+  await clear();
+  await flip("stage3d");
+  await until(has("Stage3D error 3702"));
+  assert.equal(await kept("stage3D"), "0");
+  await clear();
+  await flip("stage3d");
+  await until(has("Stage3D created"));
+  assert.equal(await kept("stage3D"), "1");
+
+  // Sharp Bitmaps: the run starts again drawing bitmaps at the display's resolution.
+  const sharp = "element.player.scripting.drawer.displayDraws";
+  await untilPreview(`${sharp} === false`);
+  await flip("sharp-bitmaps");
+  await untilPreview(`${sharp} === true`);
+  await flip("sharp-bitmaps");
+  await untilPreview(`${sharp} === false`);
+
+  // Smooth Animation: the same run, moving each frame, presents moves twice from then on.
+  await clear();
+  await edit(
+    'movie.onFrame(() => { movie.root.x = (movie.root.x + 7) % 70; }); console.log("moving");',
+  );
+  await key("Enter", "Enter", 13, 2);
+  await until(has("moving"));
+  await untilPreview(`(() => {
+    globalThis.sameRun = true;
+    globalThis.extraFrames = 0;
+    element.frameListener = (stats) => { if (stats.extraFrame) globalThis.extraFrames++; };
+    return true;
+  })()`);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(await inPreview("globalThis.extraFrames"), 0);
+  await flip("interpolate");
+  await untilPreview("globalThis.extraFrames > 2");
+  assert.equal(await inPreview("globalThis.sameRun === true"), true);
+  await flip("interpolate");
+  assert.equal(await inPreview("globalThis.sameRun === true"), true);
+  assert.equal(await kept("interpolate"), "0");
 }

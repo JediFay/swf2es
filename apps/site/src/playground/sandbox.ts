@@ -1,9 +1,15 @@
-import type { Definitions, Output, Preview } from "./preview.js";
+import type { Control, Definitions, Output, Preview } from "./preview.js";
 
 interface Listener {
   loaded(vm: "avm1" | "avm2", definitions?: Definitions): void;
   failed(message: string): void;
   log(message: string, error: boolean): void;
+}
+
+/** A run's frame: closed with it, and told of what changes as it runs. */
+export interface Sandbox {
+  close(): void;
+  control(message: Control): void;
 }
 
 /** One opaque origin and private channel per run. Neither the file name
@@ -13,7 +19,7 @@ export function sandbox(
   base: string,
   preview: Preview,
   listener: Listener,
-): () => void {
+): Sandbox {
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-scripts");
   frame.title = "SWF preview";
@@ -95,5 +101,13 @@ export function sandbox(
   );
   stage.replaceChildren(frame);
 
-  return close;
+  return {
+    close,
+    // Queued on the channel till the frame takes its end, so none is lost as it starts.
+    control: (message) => {
+      if (active) {
+        port1.postMessage(message);
+      }
+    },
+  };
 }
