@@ -528,7 +528,9 @@ movie.frameListener = (stats) => {
 ```
 
 `movie.wasmMemory` reports compiler/native Wasm memory, and `movie.gl`
-exposes the rendering context. See the [web embedding reference](architecture/web.md#frame-statistics)
+exposes the rendering context. With Stage3D on, a SWF's first context moves
+the stage onto a new canvas and context, so read `movie.gl` again rather
+than keep it. See the [web embedding reference](architecture/web.md#frame-statistics)
 for timing and memory accounting details.
 
 ### Stage3D

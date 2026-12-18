@@ -74,6 +74,8 @@ export class Playback {
    * not the player's: the frames' pacing counts only the frames' own.
    */
   onFrame: FrameListener | null = null;
+  /** Told when the stage moved onto a new canvas and context (overlay), for what watches `gl`. */
+  onContext: (() => void) | null = null;
   /** What onFrame hears, filled anew for each call. */
   private readonly stats: FrameStats = {
     time: 0,
@@ -116,6 +118,8 @@ export class Playback {
   private pump: ReturnType<typeof setTimeout> | undefined;
   /** The pointer's binding to the canvas, made again with it (overlay). */
   private unbindPointer: () => void;
+  /** Whether the browser refused the overlay's canvas: the stage draws on opaque, as before. */
+  private overlayRefused = false;
 
   private constructor(
     private readonly box: HTMLElement,
@@ -428,10 +432,13 @@ export class Playback {
     // A script may set Stage.color, which moves `changes`: read it as it draws.
     const color = look.bgcolor ?? this.player.background;
     const transparent = look.wmode === "transparent";
-    const overlay = this.stage3D?.active ?? false;
-    if (overlay && !this.view.canvasAlpha) {
+    let overlay = this.stage3D?.active ?? false;
+    if (overlay && !this.view.canvasAlpha && !this.overlayRefused) {
       this.overlay();
     }
+
+    // Without a canvas that keeps alpha, the stage is drawn opaque over Stage3D's layer.
+    overlay &&= this.view.canvasAlpha;
 
     // A transparent clear must contain no RGB for the browser's premultiplied
     // compositor; the stage color belongs below the opaque Stage3D viewports.
@@ -467,12 +474,22 @@ export class Playback {
    */
   private overlay(): void {
     const old = this.view.canvas;
+    let canvas: HTMLCanvasElement;
+    try {
+      canvas = this.view.reopenCanvas(true);
+    } catch (error) {
+      // No new context: the view and its canvas are as they were, the pointer still bound to it.
+      this.overlayRefused = true;
+      this.report(error);
+      return;
+    }
+
     this.unbindPointer();
-    const canvas = this.view.reopenCanvas(true);
     canvas.style.cssText = old.style.cssText;
     canvas.style.zIndex = "1";
     old.replaceWith(canvas);
     this.unbindPointer = this.view.bindPointer(this.player);
+    this.onContext?.();
   }
 
   /**

@@ -43,6 +43,38 @@ package
 			ready = true;
 		}
 
+		// The same art drawn into a bitmap shown twice its size, which Sharp Bitmaps
+		// (bitmapResolution "display") draws again at the display's resolution.
+		public function sharpen():void
+		{
+			var art:Shape = new Shape();
+			art.graphics.beginFill(0x3366ff);
+			art.graphics.drawCircle(8, 8, 7.5);
+			art.graphics.endFill();
+			var drawn:BitmapData = new BitmapData(16, 16, true, 0);
+			drawn.draw(art, new Matrix());
+			var shown:Bitmap = new Bitmap(drawn);
+			shown.x = 64;
+			shown.y = 0;
+			shown.scaleX = 2;
+			shown.scaleY = 2;
+			addChild(shown);
+		}
+
+		// A square moved every frame, so that the stage draws every frame.
+		public function animate():void
+		{
+			var moving:Shape = new Shape();
+			moving.graphics.beginFill(0x00ffff);
+			moving.graphics.drawRect(0, 0, 8, 8);
+			moving.graphics.endFill();
+			addChild(moving);
+			addEventListener(Event.ENTER_FRAME, function(e:Event):void
+				{
+					moving.x = (moving.x + 1) % 24;
+				});
+		}
+
 		public function request():void
 		{
 			slot = stage.stage3Ds[0];

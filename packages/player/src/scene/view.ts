@@ -577,6 +577,7 @@ export class RenderView implements Drawer {
 
   /** The context came back: the backend made again, and every texture added again as it is drawn. */
   private readonly restored = () => {
+    this.displayBitmaps?.contextLost();
     this.forgetContext();
     this.backend.restore(this.geometries);
     this.textures.lost();
@@ -586,7 +587,6 @@ export class RenderView implements Drawer {
   /** What names the context's objects let go of, as its owners make them again on the next draw. */
   private forgetContext(): void {
     this.paints.choice?.cache.clear();
-    this.displayBitmaps?.contextLost();
     this.drawnRoot = null;
     this.spans.drop();
   }
@@ -627,6 +627,8 @@ export class RenderView implements Drawer {
     this.keeps.lost();
     this.backend.resize(this.askedWidth, this.askedHeight);
     this.samples = this.wantedSamples;
+    // Nothing the CPU held was lost: stores shown at the display's resolution keep their records.
+    this.displayBitmaps?.contextReplaced();
 
     return backend.gl.canvas as HTMLCanvasElement;
   }

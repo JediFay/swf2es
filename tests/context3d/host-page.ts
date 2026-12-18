@@ -196,6 +196,7 @@ export async function open(
   enabled: Stage3DMode = true,
   settle = true,
   fixture = "Composition",
+  bitmapResolution: "stage" | "display" = "stage",
 ): Promise<void> {
   check(!element, "previous element not removed");
   errors.length = 0;
@@ -214,6 +215,7 @@ export async function open(
             : null,
     // BitmapData's draws on the GPU, whose pixels a context's overlay must keep.
     drawer: fixture === "Dormant" ? "gpu" : undefined,
+    bitmapResolution,
   });
   element = document.createElement("swf2es-player") as Swf2esPlayerElement;
   element.style.cssText = "position:fixed;left:0;top:0;width:96px;height:96px";
@@ -457,6 +459,40 @@ const fetches = new PerformanceObserver((list) => {
 fetches.observe({ type: "resource" });
 
 /** The Dormant fixture asks for its context, and the frame it is shown in passes. */
+/** The root's method `name` called, with no arguments. */
+export function callRoot(name: string): void {
+  const { scripting, object } = root();
+  scripting.rt.callValue(
+    scripting.rt.getProperty(object, scripting.rt.publicName(name)),
+    object,
+    [],
+    null,
+  );
+}
+
+/** The performance meter shown or hidden. */
+export function meter(show: boolean): void {
+  check(element, "no element");
+  element.performanceMeter = show;
+}
+
+/**
+ * The GL calls a frame the meter shows next, or NaN if it shows none in 3 s: what it showed is
+ * cleared first, as a meter that hears no calls leaves its last figure as it was.
+ */
+export async function meterCalls(): Promise<number> {
+  const dd = element?.shadowRoot?.querySelector('[data-figure="gl-calls"]');
+  check(dd, "no meter");
+  dd.textContent = "";
+  const figure = () => Number(dd.textContent || Number.NaN);
+  const deadline = performance.now() + 3000;
+  while (!(figure() > 0) && performance.now() < deadline) {
+    await idle();
+  }
+
+  return figure();
+}
+
 export async function request(): Promise<void> {
   const { scripting, object } = root();
   scripting.rt.callValue(
@@ -585,4 +621,11 @@ export async function failed(): Promise<void> {
 
 export function collected(): boolean {
   return retired.every((ref) => !ref.deref());
+}
+
+/** `n` animation frames waited out, two at a time. */
+export async function frames(n: number): Promise<void> {
+  for (let i = 0; i < n; i += 2) {
+    await idle();
+  }
 }

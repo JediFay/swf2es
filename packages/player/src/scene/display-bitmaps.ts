@@ -205,6 +205,29 @@ export class DisplayBitmaps {
     this.generation++;
   }
 
+  /**
+   * The view took a new context of its own accord (RenderView's reopenCanvas): it read the
+   * stores' newest pixels back first, so each record still stands for its store, and only the
+   * textures went with the old context. Each is drawn again from its record at the scale it was
+   * shown at, now, so that the frame drawn on the new context shows them as the one before did.
+   */
+  contextReplaced(): void {
+    for (const entry of this.entries) {
+      const shown = entry.shown;
+      if (!shown) {
+        continue;
+      }
+
+      entry.shown = null;
+      this.bytes -= shown.bytes;
+      const store = entry.store.deref();
+      const record = store ? this.records.get(store) : undefined;
+      if (store && record?.entry === entry && record.version === store.version) {
+        this.make(store, record, entry, shown.zoom);
+      }
+    }
+  }
+
   /** Its textures let go of, and stores' fills no longer followed, as the view goes. */
   destroy(): void {
     followers.delete(this);

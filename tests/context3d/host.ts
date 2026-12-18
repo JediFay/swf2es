@@ -192,6 +192,53 @@ await withPage(
       await collect();
     }
 
+    // Sharp Bitmaps: a bitmap shown at the display's resolution before the first context shows
+    // the same after the stage moves onto its overlay, drawn again from what it was drawn of.
+    await call("open", "builtin", true, "Dormant", "display");
+    try {
+      await call("callRoot", "sharpen");
+      await call("frames", 20);
+      const sharp = await screen("sharp-before");
+      await call("request");
+      assert.deepEqual((await call<Status>("status")).errors, []);
+      await call("frames", 2);
+      const after = await screen("sharp-after");
+      let moved = 0;
+      for (let y = 0; y < 96; y++) {
+        for (let x = 0; x < 96; x++) {
+          if (x < 32 && y >= 56 && y < 88) {
+            continue;
+          }
+
+          for (let c = 0; c < 4; c++) {
+            const at = (y * 96 + x) * 4 + c;
+            if (Math.abs(sharp[at] - after[at]) > 1) {
+              moved++;
+            }
+          }
+        }
+      }
+      assert.equal(moved, 0, `display-resolution bitmaps moved ${moved} channels at the switch`);
+    } finally {
+      await call("close");
+    }
+    await collect();
+
+    // The performance meter shown before the first context counts the new context's GL calls.
+    await call("open", "builtin", true, "Dormant");
+    try {
+      await call("meter", true);
+      await call("callRoot", "animate");
+      assert.ok((await call<number>("meterCalls")) > 0, "the meter counted no calls before");
+      await call("request");
+      // The meter's next update may still count frames drawn before the switch: wait it out.
+      await new Promise((done) => setTimeout(done, 1200));
+      assert.ok((await call<number>("meterCalls")) > 0, "the meter counted no calls after");
+    } finally {
+      await call("close");
+    }
+    await collect();
+
     await call("open", false);
     const unavailable = await call<Status>("status");
     assert.equal(unavailable.ready, false);
