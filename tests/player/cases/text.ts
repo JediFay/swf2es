@@ -892,6 +892,24 @@ function textAdvancedDraw(abc: Uint8Array): Uint8Array {
   });
 }
 
+function textDrawnBounds(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    width: 400,
+    height: 260,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0x223355),
+      stemFont(1),
+      w.doAbc(abc, "TextDrawnBounds"),
+      w.symbolClass([[0, "TextDrawnBounds"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 function textSizeOverflow(abc: Uint8Array): Uint8Array {
   return w.swf({
     width: 400,
@@ -1542,6 +1560,17 @@ export const textCases: PlayerCase[] = [
     frames: 1,
     capture: [],
     tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    // Starling's text: a field measured at int's greatest size, then sized to its text and
+    // drawn into a bitmap of that size, none of it cropped.
+    name: "text-drawn-bounds",
+    swf: textDrawnBounds,
+    script: "TextDrawnBounds",
+    frames: 1,
+    capture: [1],
+    tolerance: 8,
     maxOutliers: 0,
   },
   {
