@@ -12,7 +12,7 @@ import { As3Capture } from "../../../media/capture-client.js";
 import { captureDeviceName, captureDeviceNames } from "../../../media/capture-devices.js";
 import { capturePermission, requestCapturePermission } from "../../../media/capture-permission.js";
 import type { Scripting } from "../../../scripting.js";
-import { storeOf } from "../display/BitmapData.js";
+import { storeOf } from "../display/bitmap-stores.js";
 
 type Value = avm2.Value;
 

@@ -13,7 +13,7 @@ import {
 import { avm2 } from "@swf2es/runtime";
 import { OUT_COORD, type ShaderImage, type ShaderUse } from "../../../bitmap/pixel-bender.js";
 import type { Scripting } from "../../../scripting.js";
-import { storeOf } from "./BitmapData.js";
+import { storeOf } from "./bitmap-stores.js";
 import { programOf } from "./ShaderData.js";
 import { shaderClasses } from "./ShaderInput.js";
 
