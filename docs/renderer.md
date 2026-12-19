@@ -28,7 +28,7 @@ Each layer can be tested alone. Only the backend calls the GPU.
 ### The view
 
 `RenderView` walks the display list each frame and writes the scene
-list. The walk is in `view.ts`, the per-object hot path; what it asks
+list. The walk is in `walk.ts`, the per-object hot path; what it asks
 of each kind of object is in modules of its own under
 `packages/player/src/scene/`:
 
@@ -137,7 +137,7 @@ have changed:
   scale;
 - every geometry and texture it names still kept, of the generation it
   had (`Registry.generation`), not let go of and handed out again;
-- nothing in it that draws by more than that (`plain` in `view.ts`): it is
+- nothing in it that draws by more than that (`plain` in `span-walk.ts`): it is
   all containers, shapes and bitmaps, with no filter, blend, mask, scroll
   rectangle, 9-slice grid, 3D transform, bitmap cache, stale shape, clip
   layer or mask's part, and no paint still to come, shader fill or line

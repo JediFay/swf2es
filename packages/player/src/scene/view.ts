@@ -1,7 +1,10 @@
 // The renderer as the player drives it (docs/renderer.md): a view that
 // walks the display list into a scene list and its rows, and has
 // @swf2es/render plan it and a backend draw it: WebGL 2 on a canvas of the
-// view's, unless it is given another.
+// view's, unless it is given another. Here are its state, its frame and
+// its context; the walk and BitmapData's draws are in modules beside it
+// (walk.ts, snapshots.ts and the rest), free functions of the view, so
+// that the class keeps one shape however it is split.
 import { type ColorTransform, IDENTITY, type Matrix } from "@swf2es/format";
 import { Tessellator } from "@swf2es/native/render";
 import {

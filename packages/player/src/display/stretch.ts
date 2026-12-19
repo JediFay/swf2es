@@ -2,7 +2,7 @@
 // that a line scaled both ways is as wide through as through the whole,
 // settled on a grid, so that lines stroked through it are shared by every
 // angle and instance and taken back through its inverse. The renderer
-// strokes lines so (scene/view.ts).
+// strokes lines so (scene/walk.ts).
 import type { ShapeLayer } from "./shapes.js";
 
 /** The linear part of a matrix, [a, b, c, d]: all a stroke's width depends on. */

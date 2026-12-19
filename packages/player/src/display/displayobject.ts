@@ -554,7 +554,7 @@ export class DisplayObject {
    * mode other than normal and layer (blendsBelow), kept as modes change
    * and children come and go: a clip cached as a bitmap that holds one is
    * drawn as a layer, which they blend with as Flash blends them with its
-   * bitmap (scene/view.ts).
+   * bitmap (scene/walk.ts).
    */
   blendsWithin = 0;
   /**
