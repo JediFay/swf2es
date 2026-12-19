@@ -26,7 +26,7 @@ const COLOR_DEPTH = 32;
  * too. A screen of fewer colours, 16 bits or 8, is the same count to
  * both; so is one past 32.
  */
-export function airColorDepth(bits: number): number {
+function airColorDepth(bits: number): number {
   const depth = bits | 0;
   return depth >= 24 && depth < 32 ? 32 : depth;
 }

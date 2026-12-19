@@ -101,7 +101,7 @@ export function relativeUrls(
 }
 
 /** Whether `url` has a path a relative URL can go under (http:, file:, app:), not blob:, data: or about:. */
-export function hierarchical(url: string): boolean {
+function hierarchical(url: string): boolean {
   return /^[a-z][a-z0-9+.-]*:\//i.test(url);
 }
 

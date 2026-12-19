@@ -5,7 +5,6 @@
 // A fill's gradient or bitmap goes with its fill. Its sprites, texts and
 // bitmaps scale as ever, as do its bounds.
 import type { Matrix } from "@swf2es/format";
-import { ownBounds } from "./bounds.js";
 import {
   Container,
   type DisplayObject,
@@ -14,6 +13,7 @@ import {
   TextObject,
 } from "./display.js";
 import { apply, concat, invert, type Rect, union } from "./geometry.js";
+import { ownBounds } from "./own-bounds.js";
 import { type LinePaint, MOVE, type Paint, pointsOf, type ShapeLayer } from "./shapes.js";
 import { makeRoom, moveLast, same } from "./value-lists.js";
 

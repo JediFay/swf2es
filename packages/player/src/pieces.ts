@@ -9,7 +9,7 @@ import type { FetchProgress, FetchResult } from "./hosts.js";
  * most: adl and Flash Player 32's projector alike, a 64 KB piece as 8
  * PROGRESS events in the same millisecond.
  */
-export const READ_SIZE = 8192;
+const READ_SIZE = 8192;
 
 /** What a load hears: the response's head, then each read with the bytes so far and in all. */
 export interface Pieces {

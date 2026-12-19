@@ -13,7 +13,7 @@ import {
   notIsolated,
   type SharedBytesMemory,
   sharedObjectsOf,
-} from "./shared-bytes.js";
+} from "./shared-memory.js";
 
 const kGrowthIncr = 4096;
 const kHugeGrowthThreshold = 24 * 1024 * 1024;

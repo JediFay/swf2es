@@ -6,7 +6,6 @@ import {
   hidden3D,
   hitsOwnLocal,
   hitsPoint,
-  ownBounds,
   type Probe,
   toStage,
 } from "../display/bounds.js";
@@ -30,6 +29,7 @@ import {
   type Projective,
   type Rect,
 } from "../display/geometry.js";
+import { ownBounds } from "../display/own-bounds.js";
 
 /**
  * What a pick finds: an interactive object hit, a hit that goes up to the

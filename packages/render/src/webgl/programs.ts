@@ -208,6 +208,7 @@ const RAMP_TEXELS = 256;
  * of its two forms subtracts nothing, as a float's few digits would lose a
  * focus near the circle's. A point so far out that its square overflows,
  * as a matrix all but collapsed puts one, is as far out as it is across.
+ * @public tests/player/radial-place.ts imports it into Chrome by name.
  */
 export const radialPlace = `float radialPlace(vec2 p, float f) {
   vec2 d = vec2(p.x - f, p.y);

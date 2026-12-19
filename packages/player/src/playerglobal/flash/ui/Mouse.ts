@@ -5,7 +5,7 @@ import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import { encodePng } from "../../../bitmap/png.js";
 import type { Scripting } from "../../../scripting.js";
-import { storeOf } from "../display/BitmapData.js";
+import { storeOf } from "../display/bitmap-stores.js";
 
 type Value = avm2.Value;
 type AsObject = avm2.AsObject;

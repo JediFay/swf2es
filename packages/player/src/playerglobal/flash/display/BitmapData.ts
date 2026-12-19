@@ -45,7 +45,8 @@ import { geomSlots } from "../../../scripting/geom-slots.js";
 import type { Scripting } from "../../../scripting.js";
 import { filterKindOf, recordOf } from "../filters/BitmapFilter.js";
 import { colorOf } from "../geom/Transform.js";
-import { blendModeOf } from "./DisplayObject.js";
+import { sizeOf, storeOf } from "./bitmap-stores.js";
+import { blendModeOf } from "./blend-modes.js";
 import { programOf } from "./ShaderData.js";
 import { kernelOfShader, READ, shaderUse } from "./shaders.js";
 
@@ -57,17 +58,6 @@ const MAX_PIXELS = 536625144;
 
 type Value = avm2.Value;
 type AsObject = avm2.AsObject;
-
-/** The store of a BitmapData object, or ArgumentError 2015 where it was disposed or never made. */
-export function storeOf(s: Scripting, o: AsObject): BitmapStore {
-  const store = sizeOf(s, o);
-  // A bitmap of 0 by 0 is one Flash could not read from the SWF: it has a size and nothing else.
-  if (store.width === 0) {
-    throw s.rt.error("ArgumentError", 2015);
-  }
-
-  return store;
-}
 
 /**
  * The rect of `store`, clipped to it, written into `bytes` at its position
@@ -81,16 +71,6 @@ function writeWords(store: BitmapStore, rect: PixelRect, bytes: avm2.Bytes): voi
   if (c) {
     store.getWords(c, bytes.buffer, at, bytes.littleEndian);
   }
-}
-
-/** The store for reading its size: one Flash could not read has it, a disposed one not. */
-function sizeOf(s: Scripting, o: AsObject): BitmapStore {
-  const store: BitmapStore | null | undefined = o.$store;
-  if (!store || store.disposed) {
-    throw s.rt.error("ArgumentError", 2015);
-  }
-
-  return store;
 }
 
 /**

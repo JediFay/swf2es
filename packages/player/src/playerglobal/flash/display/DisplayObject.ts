@@ -38,6 +38,7 @@ import type { Scripting } from "../../../scripting.js";
 import { filterClassName, filterKindOf, recordOf } from "../filters/BitmapFilter.js";
 import { copyMap } from "../filters/DisplacementMapFilter.js";
 import { colorOf, matrixOf } from "../geom/Transform.js";
+import { blendModeOf } from "./blend-modes.js";
 import { kernelOfShader, shaderUse } from "./shaders.js";
 
 type AsObject = avm2.AsObject;
@@ -45,35 +46,6 @@ type Value = avm2.Value;
 
 const MATRIX_NAME = avm2.qname(avm2.publicNs, "matrix");
 const COLOR_NAME = avm2.qname(avm2.publicNs, "colorTransform");
-
-/** The blend modes Flash accepts; another is ArgumentError #2008. */
-const BLEND_MODES = new Set([
-  "normal",
-  "layer",
-  "multiply",
-  "screen",
-  "lighten",
-  "darken",
-  "difference",
-  "add",
-  "subtract",
-  "invert",
-  "alpha",
-  "erase",
-  "overlay",
-  "hardlight",
-  "shader",
-]);
-
-/** The same blend-mode names on display objects and BitmapData draws. */
-export function blendModeOf(s: Scripting, v: Value): string {
-  const mode = s.rt.toString(v);
-  if (!BLEND_MODES.has(mode)) {
-    throw s.rt.error("ArgumentError", 2008, "blendMode");
-  }
-
-  return mode;
-}
 
 function point(s: Scripting, x: number, y: number): Value {
   return s.rt.construct(s.rt.classNamed("flash.geom::Point"), x, y);
@@ -282,7 +254,7 @@ function transform(d: DisplayObject, change: (m: Matrix) => void): void {
 const IDENTITY_COLOR = { rMul: 1, gMul: 1, bMul: 1, aMul: 1, rAdd: 0, gAdd: 0, bAdd: 0, aAdd: 0 };
 
 /** Whether `d` is on the display list: under the stage. */
-export function onStage(s: Scripting, d: DisplayObject): boolean {
+function onStage(s: Scripting, d: DisplayObject): boolean {
   for (let o: DisplayObject | null = d; o; o = o.parent) {
     if (o === s.stage) {
       return true;
