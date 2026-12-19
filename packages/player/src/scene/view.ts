@@ -15,7 +15,6 @@ import {
   DRAW,
   FILL_SHADER,
   Filters,
-  firstDifference,
   Geometries,
   KERNEL,
   type KeepHandle,
@@ -31,8 +30,6 @@ import {
   SceneList,
   SHADED,
   SMOOTH,
-  type Span,
-  spanDifference,
   Textures,
   type Tint,
   WHOLE_ALIASED,
@@ -88,7 +85,17 @@ import { Planes, planeUnchanged } from "./planes.js";
 import { bindCanvasPointer } from "./pointer.js";
 import { Positions } from "./positions.js";
 import { type PartPaint, unsupported } from "./shapes.js";
-import { type Context, clean, type ObjectSpan, Spans } from "./spans.js";
+import {
+  contextAt,
+  movableLayer,
+  plainParents,
+  STANDING,
+  spanBegun,
+  spanContext,
+  TAKEN,
+  takeSpan,
+} from "./span-walk.js";
+import { type Context, type ObjectSpan, Spans } from "./spans.js";
 import { StaleShapes } from "./stale-shapes.js";
 import {
   clearOmissions,
@@ -198,10 +205,6 @@ function displayBudget(): number {
   return touchOnly ? Math.min(budget, 128 * MB) : budget;
 }
 
-/** What an object's span is as its walk begins (RenderView.spanBegun). */
-const STANDING = 1;
-const TAKEN = 2;
-
 /** No transform, where a walk starts. */
 const UNIT_PLACE = [1, 0, 0, 1, 0, 0];
 
@@ -286,10 +289,14 @@ export class RenderView implements Drawer {
   private readonly tessellator: FillTessellator;
   /** The tessellator the view made, which it disposes of with itself; none if it was given one. */
   private readonly ownTessellator: Tessellator | null;
-  private scene = new SceneList();
-  private rows = new Rows();
-  private readonly geometries = new Geometries();
-  private readonly textures = new Textures();
+  /** @internal */
+  scene = new SceneList();
+  /** @internal */
+  rows = new Rows();
+  /** @internal */
+  readonly geometries = new Geometries();
+  /** @internal */
+  readonly textures = new Textures();
   private readonly videos = new Videos(this.textures);
   private commands = new Commands();
   private filters = new Filters();
@@ -310,8 +317,8 @@ export class RenderView implements Drawer {
   private readonly planes: Planes;
   /** The outlines' store kept while the view is (text/saffron.ts, holdSegments), let go of with it. */
   private readonly releaseOutlines = holdSegments();
-  /** The walk's depth, and a colour transform a depth, which a concatenation there is made in. */
-  private walkDepth = 0;
+  /** @internal The walk's depth, and a colour transform a depth, which a concatenation there is made in. */
+  walkDepth = 0;
   /** Each depth's transform on the stage, a b c d tx ty, which its children are placed under. */
   private places = new Float64Array(6 * 64);
   /** A Bitmap's placement moved onto whole pixels (wholePixels). */
@@ -328,16 +335,17 @@ export class RenderView implements Drawer {
     clipTo: 0,
   };
   private readonly colorSlots: ColorTransform[] = [];
-  /** The sliced owner whose children are walked now, its slice, and its parent's linear transform. */
-  private sliceOwner: DisplayObject | null = null;
+  /** @internal The sliced owner whose children are walked now, its slice, and its parent's linear transform. */
+  sliceOwner: DisplayObject | null = null;
   private ownerSlice: Slice | null = null;
   private ownerParent: number[] = [1, 0, 0, 1];
   /**
    * The object the blend layer being walked holds alone, at the end of its
    * chain of only children (soleChild): a part of several fills it draws
    * may be drawn without the layer, as if the blend were its own.
+   * @internal
    */
-  private soleBlended: DisplayObject | null = null;
+  soleBlended: DisplayObject | null = null;
   /** The outputs kept: filtered objects' (FilterLayers) and 3D objects' bitmaps (Planes). */
   private readonly keeps = new Keeps();
   /** Moves on as what every kept output was made at changes: the scale, the stage's quality. */
@@ -362,8 +370,9 @@ export class RenderView implements Drawer {
   /**
    * What BitmapData.draw draws alone, while it is drawn (snapshot), and the
    * matrix it is drawn through, after its scroll's shift.
+   * @internal
    */
-  private drawRoot: DisplayObject | null = null;
+  drawRoot: DisplayObject | null = null;
   /**
    * Whether the walk is BitmapData.draw's, which leaves the objects' flags
    * for the stage's frame; a 3D object's pass in the frame clears them, as
@@ -390,8 +399,9 @@ export class RenderView implements Drawer {
    * Whether an alpha mask's objects are walked, whose flags their own place
    * on the list may have cleared first: their filters run anew, keeping no
    * output, as nothing would say when one changed.
+   * @internal
    */
-  private inAlphaMask = false;
+  inAlphaMask = false;
   /** An object's transform's linear part, made its stretch in place (stretchOf). */
   private readonly stretchScratch: Linear = [0, 0, 0, 0];
   /**
@@ -407,15 +417,16 @@ export class RenderView implements Drawer {
   /** What BitmapData.draw's passes write (drawAlone), apart from the stage's. */
   private readonly drawScene = new SceneList();
   private readonly drawRows = new Rows();
-  /** The stage's objects' spans of the scene list, which a frame takes unchanged subtrees' from. */
-  private readonly spans = new Spans();
-  /** Whether each span taken is checked against a walk of its object (`checked`). */
-  private readonly checked: boolean;
+  /** @internal The stage's objects' spans of the scene list, which a frame takes unchanged subtrees' from. */
+  readonly spans = new Spans();
+  /** @internal Whether each span taken is checked against a walk of its object (`checked`). */
+  readonly checked: boolean;
   /**
    * What the walk met that a span does not follow, counted as it is met: an
    * object's span stands for it only where its walk counted none (plain).
+   * @internal
    */
-  private unkept = 0;
+  unkept = 0;
   /** The last draw into a store, which a plain draw repeating it keeps (drawStore). */
   private readonly lastDraw = {
     serial: -1,
@@ -432,17 +443,20 @@ export class RenderView implements Drawer {
   /**
    * Where the spans of the children of the object walked at each depth lie
    * (Spans.under), the root's first, read by each child.
+   * @internal
    */
-  private readonly contexts: Context[] = [];
-  /** The walks of objects whose spans were taken under way, which check them (copySpan). */
-  private checking = 0;
+  readonly contexts: Context[] = [];
+  /** @internal The walks of objects whose spans were taken under way, which check them (copySpan). */
+  checking = 0;
   /**
    * The objects such a walk walked, in order, and the entry and row each
    * began at: the first difference is told as the deepest object's whose
    * own draws or rows it is in.
+   * @internal
    */
-  private readonly checkedObjects: DisplayObject[] = [];
-  private readonly checkedFirsts: number[] = [];
+  readonly checkedObjects: DisplayObject[] = [];
+  /** @internal */
+  readonly checkedFirsts: number[] = [];
 
   constructor(options: RenderViewOptions) {
     // First, so that a page that cannot run the render module throws before a context is made.
@@ -1011,8 +1025,9 @@ export class RenderView implements Drawer {
    * c d tx ty) and colour transform. Masks are walked but not drawn, nor
    * what is hidden; every object's flags are cleared, as the player
    * expects of a renderer.
+   * @internal
    */
-  private walk(o: DisplayObject, tint: ColorTransform | null, hidden: boolean): void {
+  walk(o: DisplayObject, tint: ColorTransform | null, hidden: boolean): void {
     if (hidden) {
       syncHidden(o, this.snapshotting);
       return;
@@ -1028,7 +1043,7 @@ export class RenderView implements Drawer {
     const first = this.scene.length;
     const rowsFirst = this.rows.count;
     const unkept = this.unkept;
-    const standing = this.spanBegun(o, tint, isContainer, isShape, first, rowsFirst);
+    const standing = spanBegun(this, o, tint, isContainer, isShape, first, rowsFirst);
     if (standing === TAKEN) {
       return;
     }
@@ -1054,7 +1069,7 @@ export class RenderView implements Drawer {
     if (
       this.positions &&
       o.visible &&
-      this.spanContext() &&
+      spanContext(this) &&
       (this.unkept === unkept || movableLayer(o, isShape))
     ) {
       const midpoint = this.positions.sample(o, pa, pb, pc, pd);
@@ -1792,8 +1807,8 @@ export class RenderView implements Drawer {
 
       // Where its children's spans lie, if they stand under what they did the frame before
       // (Spans.under); none for children walked hidden, which draw nothing.
-      const childContext = this.contextAt(depth + 1);
-      if (!hidden && this.spanContext()) {
+      const childContext = contextAt(this, depth + 1);
+      if (!hidden && spanContext(this)) {
         this.spans.under(
           o,
           first,
@@ -1801,7 +1816,7 @@ export class RenderView implements Drawer {
           this.places,
           at + 6,
           color,
-          this.contextAt(depth),
+          contextAt(this, depth),
           childContext,
         );
       } else {
@@ -1932,190 +1947,6 @@ export class RenderView implements Drawer {
   }
 
   /**
-   * `o`'s span, as its walk begins at entry `first` and row `rowsFirst` in
-   * the colour `tint`: TAKEN where its span of the frame before was taken
-   * in its stead (copySpan); STANDING where it stands under what it did the
-   * frame before, where alone a span written for it may be taken, so that
-   * one under a parent that moves each frame is not written; else none, 0.
-   * An object that is not plain is counted unkept (plain).
-   */
-  private spanBegun(
-    o: DisplayObject,
-    tint: ColorTransform | null,
-    isContainer: boolean,
-    isShape: boolean,
-    first: number,
-    rowsFirst: number,
-  ): number {
-    const context = this.spanContext() ? this.contexts[this.walkDepth] : null;
-    if (this.checking > 0) {
-      // Not of a hidden object, which draws nothing, as the comparison sees: a video's new picture
-      // flags its object and ancestors up to the first hidden one only (VideoObject), so that a
-      // hidden video playing does not wake the stage.
-      if (o.visible && !clean(o)) {
-        throw new Error(
-          `the span of an object above ${describe(o)} was taken as unchanged, but it changed`,
-        );
-      }
-
-      this.checkedObjects.push(o);
-      this.checkedFirsts.push(first, rowsFirst);
-    }
-
-    // Plain now, as well as when its span was written: a mask walked before its place on the list
-    // had its flags cleared there (Masks.walkMask), and becomes no plain object unflagged.
-    if (!plain(o, isContainer, isShape)) {
-      this.unkept++;
-      return 0;
-    }
-
-    if (context === null || context.frame < 0) {
-      return 0;
-    }
-
-    if (o.dirty === CLEAN && !(isContainer && (o as Container).descendantsDirty)) {
-      const s = this.spans.kept(o, context, this.geometries, this.textures);
-      if (s) {
-        this.copySpan(o, s, tint);
-        return TAKEN;
-      }
-    }
-
-    return STANDING;
-  }
-
-  /** The context of the children of the object walked at `depth` - 1 (contexts), made if new. */
-  private contextAt(depth: number): Context {
-    const contexts = this.contexts;
-    while (contexts.length <= depth) {
-      contexts.push({ frame: -1, entries: 0, rows: 0 });
-    }
-
-    return contexts[depth];
-  }
-
-  /**
-   * Whether the walk is where spans are kept: the stage's, and not inside an
-   * alpha mask, a sliced owner or a blend's only child, whose objects draw
-   * by more than their own flags and transform.
-   */
-  private spanContext(): boolean {
-    return (
-      this.checking === 0 &&
-      this.drawRoot === null &&
-      !this.inAlphaMask &&
-      this.sliceOwner === null &&
-      this.soleBlended === null
-    );
-  }
-
-  /**
-   * `o`'s span `s` of the frame before taken in place of its walk: its draws
-   * and rows written after what this frame's walk wrote, the rows moved to
-   * where they land, every geometry and texture they name used, as a walk
-   * would use them, and the span noted where it now lies. Checked
-   * (`checked`), `o` is walked in full after it as well, its flags all clear
-   * or the walk throws, the two compared and the walk taken off again.
-   */
-  private copySpan(o: DisplayObject, s: ObjectSpan, tint: ColorTransform | null): void {
-    const spans = this.spans;
-    const scene = this.scene;
-    const rows = this.rows;
-    const first = scene.length;
-    const from = spans.from;
-    const rowsFrom = spans.rowsFrom;
-    const rowsFirst = rows.append(spans.rows, rowsFrom, rowsFrom + s.rowsEnd - s.rowsFirst);
-    scene.appendDraws(spans.scene, from, from + s.end - s.first, rowsFirst - rowsFrom);
-    const end = scene.length;
-    const rowsEnd = rows.count;
-    const geometry = scene.geometry;
-    const texture = scene.texture;
-    for (let e = first; e < end; e++) {
-      this.geometries.use(geometry[e]);
-      if (texture[e] >= 0) {
-        this.textures.use(texture[e]);
-      }
-    }
-
-    if (this.checked) {
-      // The copy's own uses, before the walk below makes them too and would hide one left out.
-      for (let e = first; e < end; e++) {
-        const t = texture[e];
-        if (
-          this.geometries.usedIn(geometry[e]) !== this.geometries.frame ||
-          (t >= 0 && this.textures.usedIn(t) !== this.textures.frame)
-        ) {
-          throw new Error(`the span of ${describe(o)} names entry ${e - first} unused`);
-        }
-      }
-
-      // Walked where no span is taken nor written, as the frame would walk it without spans.
-      const unkept = this.unkept;
-      this.checking++;
-      this.checkedObjects.length = 0;
-      this.checkedFirsts.length = 0;
-      try {
-        this.walk(o, tint, false);
-      } finally {
-        this.checking--;
-        this.unkept = unkept;
-      }
-
-      const copied: Span = { first, end, rowsFirst, rowsEnd };
-      const walked: Span = {
-        first: end,
-        end: scene.length,
-        rowsFirst: rowsEnd,
-        rowsEnd: rows.count,
-      };
-      const difference = spanDifference(
-        "the span kept from the frame before",
-        scene,
-        rows,
-        copied,
-        "the walk",
-        scene,
-        rows,
-        walked,
-      );
-      if (difference) {
-        const at = firstDifference(scene, rows, copied, scene, rows, walked);
-        throw new Error(
-          `the span of ${describe(o)} is stale, first at ${describe(this.checkedAt(at.entry < 0 ? -1 : end + at.entry, at.row < 0 ? -1 : rowsEnd + at.row))}: ${difference}`,
-        );
-      }
-
-      scene.truncate(end);
-      rows.truncate(rowsEnd);
-      this.checkedObjects.length = 0;
-      this.checkedFirsts.length = 0;
-    }
-
-    spans.moved(s, first, end, rowsFirst, rowsEnd);
-  }
-
-  /**
-   * The deepest object the last check's walk walked whose own draws hold
-   * entry `entry`, or else whose rows hold row `row` (-1 for neither): the
-   * last to begin at or before it, as an object draws its own before its
-   * children.
-   */
-  private checkedAt(entry: number, row: number): DisplayObject {
-    const objects = this.checkedObjects;
-    const firsts = this.checkedFirsts;
-    const by = entry >= 0 ? 0 : 1;
-    const at = entry >= 0 ? entry : row;
-    let found = objects[0];
-    for (let k = 0; k < objects.length; k++) {
-      if (firsts[k * 2 + by] <= at) {
-        found = objects[k];
-      }
-    }
-
-    return found;
-  }
-
-  /**
    * `mask`, an alpha mask, drawn into a layer of its own as it would be
    * drawn where it stands on the stage, though it is a mask: in its own
    * colour but not its ancestors', as adl draws it, its filters run, from
@@ -2168,15 +1999,23 @@ export class RenderView implements Drawer {
     ];
   }
 
+  /**
+   * @internal `o`'s span `s` of the frame before taken in place of its walk
+   * (span-walk.ts, takeSpan): a method, as tests count its calls.
+   */
+  copySpan(o: DisplayObject, s: ObjectSpan, tint: ColorTransform | null): void {
+    takeSpan(this, o, s, tint);
+  }
+
   /** `o` walked from the stage's origin, untinted; the stage's, moved by its viewport. */
   private walkFrom(o: DisplayObject): void {
     this.walkDepth = 0;
     this.places.set(UNIT_PLACE);
-    this.contextAt(0).frame = -1;
+    contextAt(this, 0).frame = -1;
     if (!this.drawRoot) {
       this.places[4] = -this.viewX;
       this.places[5] = -this.viewY;
-      this.spans.root(this.viewX, this.viewY, this.contextAt(0));
+      this.spans.root(this.viewX, this.viewY, contextAt(this, 0));
     }
 
     this.walk(o, null, false);
@@ -3214,78 +3053,6 @@ export class RenderView implements Drawer {
     this.releaseOutlines();
     this.ownTessellator?.dispose();
   }
-}
-
-/**
- * Whether what `o` draws of its own follows its flags, its transform and
- * its colour alone, which its span keeps (Spans): a container, a shape or a
- * bitmap, with no filter, blend, mask, scroll rectangle, 9-slice grid, 3D
- * transform, bitmap cache, clip depth, nor a mask's part to play. Text,
- * video and the rest draw by more, and are walked. `isContainer` and
- * `isShape` are what the walk found it is.
- */
-function plain(o: DisplayObject, isContainer: boolean, isShape: boolean): boolean {
-  return (
-    (isShape ? (o as ShapeObject).stale === null : isContainer || o instanceof BitmapObject) &&
-    o.filters.length === 0 &&
-    o.blendMode === "normal" &&
-    plainPlacement(o) &&
-    !(o instanceof TextLineObject)
-  );
-}
-
-/** A glow or an additive blend travels with its shape or bitmap. Its
- * layer uses the stage walk's placement, including when kept and reused.
- * Keep masks, cached parents and effects with other inputs out of this. */
-function movableLayer(o: DisplayObject, isShape: boolean): boolean {
-  if (isShape ? (o as ShapeObject).stale !== null : !(o instanceof BitmapObject)) {
-    return false;
-  }
-
-  if ((o.blendMode !== "normal" && o.blendMode !== "add") || !plainPlacement(o)) {
-    return false;
-  }
-
-  for (const filter of o.filters) {
-    if (filter.kind !== "glow" && filter.kind !== "blur" && filter.kind !== "dropShadow") {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function plainPlacement(o: DisplayObject): boolean {
-  return (
-    o.mask === null &&
-    o.maskOf === null &&
-    o.scroll === null &&
-    o.scale9Grid === null &&
-    o.space === null &&
-    o.clipDepth === 0 &&
-    !o.cachedAsBitmap
-  );
-}
-
-/** Cached layers, masks and projections need the exact placements of their contents. */
-function plainParents(o: DisplayObject): boolean {
-  for (let p = o.parent; p; p = p.parent) {
-    if (!plain(p, true, false)) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-/** `o` as an error names it: the names, or else the indices, of it and its ancestors. */
-function describe(o: DisplayObject): string {
-  const path: string[] = [];
-  for (let p: DisplayObject | null = o; p; p = p.parent) {
-    path.push(p.name || (p.parent ? `[${p.parent.children.indexOf(p)}]` : "root"));
-  }
-
-  return `${path.reverse().join(".")} (${o.constructor.name})`;
 }
 
 /** Count what `o` asks of the renderer that it does not draw yet (shapes.ts, unsupported). */
