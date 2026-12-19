@@ -234,21 +234,28 @@ test("a channel's sender is closed once its receiver has taken what was queued",
   ]);
 });
 
+// b starts once a has closed: started together, b's thread may take the first
+// message before a's thread has reached its close, and see the channel open,
+// in Flash too. adl dispatches what was queued before b started as it
+// dispatches the rest, so these lines are Flash's either way.
 test("a channel between two background workers closes on the primordial too", {
   skip,
 }, async () => {
   const { lines, uncaught } = await play(
     "CloseBetween",
     `      var a:Worker = WorkerDomain.current.createWorker(loaderInfo.bytes);
-      var b:Worker = WorkerDomain.current.createWorker(loaderInfo.bytes);
-      ch = a.createMessageChannel(b);
+      w = WorkerDomain.current.createWorker(loaderInfo.bytes);
+      ch = a.createMessageChannel(w);
       a.setSharedProperty("role", "a");
-      b.setSharedProperty("role", "b");
+      w.setSharedProperty("role", "b");
       a.setSharedProperty("ch", ch);
-      b.setSharedProperty("ch", ch);
+      w.setSharedProperty("ch", ch);
       a.start();
-      b.start();
       addEventListener(Event.ENTER_FRAME, function(e:Event):void {
+        if (ch.state != MessageChannelState.OPEN && w.state == WorkerState.NEW) {
+          w.start();
+        }
+
         if (++n == 30) {
           trace("primordial " + ch.state);
         }
