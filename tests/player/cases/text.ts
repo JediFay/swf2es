@@ -892,6 +892,41 @@ function textAdvancedDraw(abc: Uint8Array): Uint8Array {
   });
 }
 
+function textDrawnBounds(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    width: 400,
+    height: 260,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0x223355),
+      stemFont(1),
+      w.doAbc(abc, "TextDrawnBounds"),
+      w.symbolClass([[0, "TextDrawnBounds"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+function textSizeOverflow(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    width: 400,
+    height: 260,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      stemFont(1),
+      w.doAbc(abc, "TextSizeOverflow"),
+      w.symbolClass([[0, "TextSizeOverflow"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 function textAdvancedMirrored(abc: Uint8Array): Uint8Array {
   return w.swf({
     width: 360,
@@ -1514,6 +1549,28 @@ export const textCases: PlayerCase[] = [
     frames: 1,
     capture: [],
     tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    // A width or height past int's range is int's least in twips, and the room inside it, taken
+    // in int's arithmetic, holds any line: Starling's fields are measured at int's greatest.
+    name: "text-size-overflow",
+    swf: textSizeOverflow,
+    script: "TextSizeOverflow",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    // Starling's text: a field measured at int's greatest size, then sized to its text and
+    // drawn into a bitmap of that size, none of it cropped.
+    name: "text-drawn-bounds",
+    swf: textDrawnBounds,
+    script: "TextDrawnBounds",
+    frames: 1,
+    capture: [1],
+    tolerance: 8,
     maxOutliers: 0,
   },
   {

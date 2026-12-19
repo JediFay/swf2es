@@ -281,11 +281,14 @@ export function layoutText(field: LayoutField): TextLayout {
     // The paragraph's lines: [from, to) of its characters each.
     // A bullet's paragraph is set in 36 pixels, as adl sets it.
     const bullet = format.bullet ? BULLET : 0;
+    // Taken in int's arithmetic, as Flash's: a field as wide as int's least, which a width past
+    // int's range sets, has room for any line (adl).
     const room =
-      Math.trunc(field.width * TWIPS) -
-      2 * GUTTER -
-      bullet -
-      Math.trunc((format.leftMargin + format.rightMargin + format.blockIndent) * TWIPS);
+      (Math.trunc(field.width * TWIPS) -
+        2 * GUTTER -
+        bullet -
+        Math.trunc((format.leftMargin + format.rightMargin + format.blockIndent) * TWIPS)) |
+      0;
     // A negative indent, a hanging one, moves the first line left, as far
     // as the gutter, and gives it no more room, as adl lays it out.
     const indent = Math.trunc(format.indent * TWIPS);
@@ -659,7 +662,7 @@ export function lineOf(layout: TextLayout, index: number): number {
 /** The lines of a field's layout that fit its height from line `first`: one at least. */
 export function shownLines(field: { layout: TextLayout; height: number }, first: number): number {
   const lines = field.layout.lines;
-  const room = field.height * TWIPS - 2 * GUTTER;
+  const room = roomV(field);
   let n = 0;
   let used = 0;
   for (let i = first; i < lines.length; i++) {
@@ -675,9 +678,20 @@ export function shownLines(field: { layout: TextLayout; height: number }, first:
   return Math.max(1, n);
 }
 
-/** The room for text across a field, inside its gutters, in twips; none where it is narrower. */
+/**
+ * The room for text across a field, inside its gutters, in twips; none where it is narrower.
+ * Taken in int's arithmetic, as the paragraphs' room.
+ */
 export function roomH(field: { width: number }): number {
-  return Math.max(0, Math.round(field.width * TWIPS) - 2 * GUTTER);
+  return Math.max(0, (Math.round(field.width * TWIPS) - 2 * GUTTER) | 0);
+}
+
+/**
+ * The room for lines down a field, inside its gutters, in twips: in int's arithmetic, so that
+ * a field as tall as int's least, which a height past int's range sets, shows every line (adl).
+ */
+function roomV(field: { height: number }): number {
+  return (field.height * TWIPS - 2 * GUTTER) | 0;
 }
 
 /**
@@ -720,7 +734,7 @@ export function maxScrollV(field: { layout: TextLayout; height: number }): numbe
     return 1;
   }
 
-  const room = field.height * TWIPS - 2 * GUTTER;
+  const room = roomV(field);
   const top = lines[0].y + field.layout.height - room;
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].y >= top) {
