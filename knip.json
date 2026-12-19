@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "ignore": ["oracle/avmplus/**"],
-  "ignoreBinaries": ["import", "openssl", "wine", "zig"],
+  "ignoreBinaries": ["import", "magick", "openssl", "prlimit", "wine", "zig"],
   "ignoreExportsUsedInFile": {
     "interface": true,
     "type": true
@@ -12,10 +12,17 @@
     },
     "apps/desktop": {
       "entry": ["src/renderer/index.ts", "src/renderer/open-url.ts"],
-      "ignoreDependencies": ["@swf2es/codegen", "@swf2es/player-hosts"]
+      "ignoreDependencies": ["@swf2es/codegen"]
     },
     "apps/site": {
-      "entry": ["src/main.ts", "src/service-worker.ts"]
+      "entry": [
+        "src/main.ts",
+        "src/service-worker.ts",
+        "src/playground/main.ts",
+        "src/playground/preview.ts",
+        "movie-types.ts"
+      ],
+      "ignoreDependencies": ["@fontsource-variable/geist", "@fontsource-variable/geist-mono"]
     },
     "packages/codegen": {
       "entry": ["stamp.ts"]
@@ -37,14 +44,16 @@
       "ignoreDependencies": ["@swf2es/desktop"]
     },
     "tests/player": {
-      "entry": ["*.ts", "corpus/*.ts", "render-bench/*.ts"],
-      "ignoreDependencies": ["@swf2es/runtime"]
+      "entry": ["*.ts", "corpus/*.ts", "render-bench/*.ts"]
     },
     "tests/programs": {
       "entry": ["*.ts"]
     },
     "tests/tamarin": {
       "entry": ["*.ts"]
+    },
+    "tests/unit": {
+      "entry": ["native-image/make.ts"]
     },
     "tests/web": {
       "entry": ["*.ts"]
