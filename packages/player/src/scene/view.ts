@@ -22,7 +22,6 @@ import {
   measureLayers,
   NO_WHOLE,
   NORMAL,
-  PLANE,
   plan,
   RADIAL_FILL,
   Rows,
@@ -39,7 +38,7 @@ import { argbOf, type BitmapStore, noticesRead } from "../bitmap/bitmap.js";
 import type { ColorTransformValues } from "../bitmap/composite.js";
 import type { BitmapOutput } from "../bitmap/output.js";
 import { BitmapObject } from "../display/bitmapobject.js";
-import { concatColorInto, IDENTITY_COLOR, sameColor } from "../display/color.js";
+import { concatColorInto, IDENTITY_COLOR } from "../display/color.js";
 import { Container } from "../display/container.js";
 import {
   blendsBelow,
@@ -50,7 +49,6 @@ import {
 } from "../display/displayobject.js";
 import { shifted } from "../display/geometry.js";
 import { leastEntry, transformsStops } from "../display/gradients.js";
-import { bitmapScale, drawnRect, placeQuad } from "../display/plane.js";
 import { type Slice, sliceDrawn, sliceLayers } from "../display/scale9.js";
 import { cached, framePassed, ShapeObject } from "../display/shapeobject.js";
 import { facing, type GradientFill } from "../display/shapes.js";
@@ -81,7 +79,8 @@ import { drawAlphaMask, placedMask, pushMask } from "./mask-walk.js";
 import { Masks } from "./masks.js";
 import { Paints, paintSampler } from "./paints.js";
 import { Parts } from "./parts.js";
-import { Planes, planeUnchanged } from "./planes.js";
+import { drawPlane, UNIT_PLACE } from "./plane-pass.js";
+import { Planes } from "./planes.js";
 import { bindCanvasPointer } from "./pointer.js";
 import { Positions } from "./positions.js";
 import { type PartPaint, unsupported } from "./shapes.js";
@@ -205,9 +204,6 @@ function displayBudget(): number {
   return touchOnly ? Math.min(budget, 128 * MB) : budget;
 }
 
-/** No transform, where a walk starts. */
-const UNIT_PLACE = [1, 0, 0, 1, 0, 0];
-
 /** The numbers a render draws from besides its root and quality (RenderView.inputsInto). */
 const INPUTS = 18;
 
@@ -263,11 +259,13 @@ export class RenderView implements Drawer {
   transparent: boolean;
   /** Lines stroked anew and lines found stroked already (LineCache.counts). */
   readonly counts: LineCache["counts"];
-  private resolution: number;
+  /** @internal */
+  resolution: number;
   private width: number;
   private height: number;
   private stageQuality = "HIGH";
-  private backend: Backend;
+  /** @internal */
+  backend: Backend;
   private companion: BitmapBackend | null = null;
   /**
    * For an automatic WebGL view, resolves when the CPU drawer is installed.
@@ -298,8 +296,10 @@ export class RenderView implements Drawer {
   /** @internal */
   readonly textures = new Textures();
   private readonly videos = new Videos(this.textures);
-  private commands = new Commands();
-  private filters = new Filters();
+  /** @internal */
+  commands = new Commands();
+  /** @internal */
+  filters = new Filters();
   private readonly lineCache: LineCache;
   private readonly parts: Parts;
   private readonly paints = new Paints(this.textures, {
@@ -310,7 +310,8 @@ export class RenderView implements Drawer {
       this.backend.copyTexture(this.textures, from, r.x, r.y, r.width, r.height, to, dx, dy),
   });
   private readonly staleShapes = new StaleShapes();
-  private readonly textItems: TextItems;
+  /** @internal */
+  readonly textItems: TextItems;
   private readonly advancedTexts: AdvancedTexts;
   /** @internal */
   readonly masks: Masks;
@@ -339,7 +340,8 @@ export class RenderView implements Drawer {
   private readonly colorSlots: ColorTransform[] = [];
   /** @internal The sliced owner whose children are walked now, its slice, and its parent's linear transform. */
   sliceOwner: DisplayObject | null = null;
-  private ownerSlice: Slice | null = null;
+  /** @internal */
+  ownerSlice: Slice | null = null;
   private ownerParent: number[] = [1, 0, 0, 1];
   /**
    * The object the blend layer being walked holds alone, at the end of its
@@ -348,18 +350,19 @@ export class RenderView implements Drawer {
    * @internal
    */
   soleBlended: DisplayObject | null = null;
-  /** The outputs kept: filtered objects' (FilterLayers) and 3D objects' bitmaps (Planes). */
-  private readonly keeps = new Keeps();
-  /** Moves on as what every kept output was made at changes: the scale, the stage's quality. */
-  private keptGeneration = 0;
-  private keptUndrawn = 0;
+  /** @internal The outputs kept: filtered objects' (FilterLayers) and 3D objects' bitmaps (Planes). */
+  readonly keeps = new Keeps();
+  /** @internal Moves on as what every kept output was made at changes: the scale, the stage's quality. */
+  keptGeneration = 0;
+  /** @internal */
+  keptUndrawn = 0;
   private keptScale = 0;
   private keptQuality = "";
   private keptScreen: number | null = null;
-  /** The stage's frames drawn. */
-  private frames = 0;
-  /** Where a frame is drawn, filled in as it is. */
-  private target = {
+  /** @internal The stage's frames drawn. */
+  frames = 0;
+  /** @internal Where a frame is drawn, filled in as it is. */
+  target = {
     width: 0,
     height: 0,
     scale: 1,
@@ -390,8 +393,9 @@ export class RenderView implements Drawer {
    * The filters' units a pixel of what they run on, where not the scale: a
    * 3D object's bitmap's texels, and 1 in a draw into a bitmap at a texel a
    * pixel, whose filters run at the bitmap's pixels (drawAlone).
+   * @internal
    */
-  private filterUnits: number | null = null;
+  filterUnits: number | null = null;
   /** @internal */
   drawMatrix: Matrix = IDENTITY;
   /**
@@ -1332,7 +1336,7 @@ export class RenderView implements Drawer {
     // what is below a blend around it (soleBlended).
     const sole = this.soleBlended;
     this.soleBlended = plane ? null : sole;
-    const passed = plane && this.drawPlane(o, full, pa, pb, pc, pd, ptx, pty);
+    const passed = plane && drawPlane(this, o, full, pa, pb, pc, pd, ptx, pty);
     this.soleBlended = sole;
     hidden ||= plane;
 
@@ -2031,224 +2035,8 @@ export class RenderView implements Drawer {
     return concatColorInto(slot, parent, child);
   }
 
-  /**
-   * A 3D object drawn as Flash draws it (display/plane.ts): what it and its
-   * children draw, in its own space, a texel a pixel at `samples` a side
-   * and averaged down, into a bitmap kept as a kept output, in a pass of
-   * its own before the frame's (drawPlaneContent), in its colour `full`,
-   * filtered; then the bitmap's quad, placed by its plane in its parent's
-   * space (a b c d tx ty on the stage), smoothed at each pixel of Flash's.
-   * The bitmap is kept while nothing it holds changes (unchanged). Nothing
-   * where its quad has a corner behind the eye, or it draws nothing, or a
-   * 3D object masks it, which leaves nothing of it in Flash. Whether all in
-   * it was walked, or needs no walk, its flags clear.
-   */
-  private drawPlane(
-    o: DisplayObject,
-    full: ColorTransform | null,
-    a: number,
-    b: number,
-    c: number,
-    d: number,
-    tx: number,
-    ty: number,
-  ): boolean {
-    if (o.mask?.space) {
-      return false;
-    }
-
-    // Counted in another's bitmap, placed by what moves with all above it.
-    this.planes.place();
-
-    // What it draws, measured again only where something in it may have changed.
-    const k = this.planes.state(o);
-    const unchanged = planeUnchanged(o, k, this.frames, this.snapshotting);
-    const rect = unchanged && k.rect ? k.rect : drawnRect(o);
-    const quad = this.planes.quad;
-    if (
-      !rect ||
-      !placeQuad(o.placed, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height, quad)
-    ) {
-      return false;
-    }
-
-    const { samples, texels } = bitmapScale(quad.width, quad.height, this.backend.textureLimit);
-    const width = Math.max(1, Math.ceil(quad.width * texels));
-    const height = Math.max(1, Math.ceil(quad.height * texels));
-    // Let go of on the first frame it is not drawn: one not drawn on the frame before is drawn
-    // anew, and a timeline makes 3D objects anew as it plays. BitmapData.draw's apart, in its
-    // colour and at its quality, which the stage's bitmap must not take.
-    let keep = this.snapshotting ? undefined : this.planes.keptBitmaps.get(o);
-    const alive = keep !== undefined && this.keeps.alive(keep);
-    if (!keep || !alive) {
-      keep = this.keeps.add(0);
-      if (this.snapshotting) {
-        this.planes.drawnBitmaps.push(keep.id);
-      } else {
-        this.planes.keptBitmaps.set(o, keep);
-      }
-    }
-
-    this.keeps.use(keep.id);
-
-    // Its quad, made before its content's pass, in which a 3D object inside it works out its own in
-    // `quad`.
-    const handle = this.planes.quadGeometry(o, width, height);
-    this.geometries.use(handle.id);
-    const row = this.rows.add(a, b, c, d, tx, ty, null);
-    const left = quad.x;
-    const top = quad.y;
-    // Its bitmap kept where it holds what it would draw now: nothing in it has a flag to clear.
-    const same =
-      alive &&
-      unchanged &&
-      k.generation === this.keptGeneration &&
-      k.mask === o.mask &&
-      (!o.mask || o.encloses(o.mask)) &&
-      k.left === left &&
-      k.top === top &&
-      k.texels === texels &&
-      k.samples === samples &&
-      k.width === width &&
-      k.height === height &&
-      (full ? k.colored && sameColor(k.color, full) : !k.colored);
-    if (same) {
-      this.keptUndrawn += k.undrawnTexts;
-    } else {
-      const before = this.undrawnTexts;
-      const unkeepable = this.drawPlaneContent(
-        o,
-        full,
-        left,
-        top,
-        texels,
-        samples,
-        width,
-        height,
-        keep.id,
-      );
-      if (!this.snapshotting) {
-        k.undrawnTexts = this.undrawnTexts - before;
-        k.unkeepable = unkeepable || this.textItems.retryMissing(k.undrawnTexts);
-      }
-    }
-
-    if (!this.snapshotting) {
-      k.seenAt = this.frames;
-      k.generation = this.keptGeneration;
-      k.rect = rect;
-      k.scrolled = o.scroll !== null;
-      k.filters = o.filters;
-      k.mask = o.mask;
-      k.left = left;
-      k.top = top;
-      k.texels = texels;
-      k.samples = samples;
-      k.width = width;
-      k.height = height;
-      k.colored = full !== null;
-      if (full) {
-        Object.assign(k.color, full);
-      }
-    }
-
-    this.scene.draw(handle.id, row, NORMAL, keep.id, PLANE);
-    return true;
-  }
-
-  /**
-   * A 3D object's content drawn into its bitmap, kept as kept output `keep`:
-   * walked with the object as the root of a pass of its own, as
-   * BitmapData.draw walks its object, placed by its own space's pixels from
-   * the bitmap's corner (left, top) at `texels` a pixel, at `samples` target pixels
-   * each, with lists of its own, which a 3D object in it nests in again.
-   */
-  private drawPlaneContent(
-    o: DisplayObject,
-    full: ColorTransform | null,
-    left: number,
-    top: number,
-    texels: number,
-    samples: number,
-    width: number,
-    height: number,
-    keep: number,
-  ): boolean {
-    const pass = this.planes.enter();
-
-    const outer = this.passState();
-    const target = {
-      width: width * samples,
-      height: height * samples,
-      scale: samples,
-      x: 0,
-      y: 0,
-      resolution: 1,
-      pixel: samples,
-      filterPixel: 1,
-      planeUnits: samples * texels,
-    };
-    this.scene = pass.scene;
-    this.rows = pass.rows;
-    this.filters = pass.filters;
-    this.commands = pass.commands;
-    this.target = target;
-    this.scale = samples;
-    // Filters at the bitmap's units of the object's pixels, which a large object has fewer of.
-    this.filterUnits = target.planeUnits;
-    this.resolution = 1;
-    this.screenScale = 1;
-    this.drawRoot = o;
-    // Its scroll's rectangle at its bitmap's origin, as its bounds have it.
-    const m = { a: texels, b: 0, c: 0, d: texels, tx: -left * texels, ty: -top * texels };
-    this.drawMatrix = o.scroll ? shifted(m, o.scroll) : m;
-    this.sliceOwner = null;
-    this.ownerSlice = null;
-    let placed = false;
-    try {
-      this.scene.reset();
-      this.rows.reset();
-      this.filters.reset();
-      // A walk from a slot of its own above the object's own in the frame's, as from the stage's
-      // origin.
-      const at = this.walkDepth + 1;
-      this.walkDepth = at;
-      if ((at + 2) * 6 > this.places.length) {
-        const grown = new Float64Array(this.places.length * 2);
-        grown.set(this.places);
-        this.places = grown;
-      }
-
-      this.places.set(UNIT_PLACE, at * 6);
-      this.walk(o, full, false);
-      measureLayers(this.scene, this.rows, this.geometries, target);
-      plan(this.scene, 0, this.commands);
-      // This pass runs before the outer frame uploads its outlines.
-      this.uploadOutlines();
-      this.backend.drawPlane(
-        keep,
-        this.commands,
-        this.scene,
-        this.rows,
-        this.geometries,
-        this.textures,
-        this.filters,
-        this.keeps,
-        target,
-        width,
-        height,
-        samples,
-      );
-    } finally {
-      placed = this.planes.leave();
-      this.restorePass(outer);
-    }
-
-    return placed;
-  }
-
-  /** What advanced text's quads name of the outlines' store, uploaded. */
-  private uploadOutlines(): void {
+  /** @internal What advanced text's quads name of the outlines' store, uploaded. */
+  uploadOutlines(): void {
     this.backend.uploadOutlines(saffronStore.data, saffronStore.used, saffronStore.epoch);
   }
 
@@ -2885,8 +2673,9 @@ export class RenderView implements Drawer {
   /**
    * What a pass of its own, BitmapData.draw's or a 3D object's bitmap's,
    * swaps out of the walk, for it to be put back (restorePass).
+   * @internal
    */
-  private passState(): PassState {
+  passState(): PassState {
     return {
       scene: this.scene,
       rows: this.rows,
@@ -2906,7 +2695,8 @@ export class RenderView implements Drawer {
     };
   }
 
-  private restorePass(s: PassState): void {
+  /** @internal */
+  restorePass(s: PassState): void {
     this.scene = s.scene;
     this.rows = s.rows;
     this.filters = s.filters;
