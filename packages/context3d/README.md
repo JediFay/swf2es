@@ -16,7 +16,9 @@ render-state constants live beside those modules. These are internal splits, the
 moved parts functions over the context: the package entries and ownership contracts
 stay the same.
 
-This package does not enable Stage3D playback. The separate
+This package does not enable Stage3D playback; a page turns it on with
+`@swf2es/web`'s `configure({ stage3D: true })`, which loads this package's
+WebGL 2 backend as a SWF first asks for a context. Underneath, the separate
 `@swf2es/player/context3d` entry installs the Flash bindings, and
 `@swf2es/player-hosts/stage3d` places canvases and attaches browser loss/restoration
 listeners. Install the bindings before loading playerglobal, and call their

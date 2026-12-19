@@ -71,6 +71,15 @@ ship with the packages. The packages are ES modules: serve them through a
 bundler or an import map. The page must let them compile WebAssembly
 (`'wasm-unsafe-eval'` under a CSP).
 
+For SWFs that use Stage3D, `configure({ stage3D: true })` gives them a
+Context3D on the built-in WebGL 2 backend (`@swf2es/context3d`, a
+dependency). It is loaded by a dynamic import at a SWF's first
+`requestContext3D`, so a page whose SWFs never ask carries none of it, and
+such a SWF plays exactly as with Stage3D off. A page can give its own
+surface factory, or a loader of one, in place of `true`; `false` or `null`
+turns Stage3D off, the default, where `requestContext3D` reports
+ErrorEvent #3702.
+
 Where the browser holds a page's sound until the user's first click, the
 element shows a "Click to unmute" button over the SWF and fires
 `audioblocked`, then `audiounblocked` once the sound plays;

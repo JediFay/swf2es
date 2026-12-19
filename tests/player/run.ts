@@ -136,6 +136,7 @@ const CPU_CASES = [
   // Advanced anti-aliased glyphs from embedded fonts.
   "short-text-field",
   "text-advanced-draw",
+  "text-drawn-bounds",
   // Perspective bitmap meshes.
   "draw-triangles",
   "draw-triangles-culling",
@@ -181,6 +182,7 @@ const CHECK_CASES = [
   "short-text-field",
   "text-advanced-draw",
   "text-direction",
+  "text-drawn-bounds",
   "text-line",
   "text-line-reuse",
   "text-spacing",

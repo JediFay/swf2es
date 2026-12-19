@@ -5,6 +5,7 @@
 // main.ts and tests/site/run.ts look for.
 
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import RenderSwitches from "../components/RenderSwitches.astro";
 import { base, facts } from "../site.ts";
 import "../styles/player.css";
 
@@ -123,11 +124,7 @@ const failure = `(() => {
           </select>
         </label>
       </div>
-      <div class="render-switches">
-        <label title="Enables GPU 3D for SWFs that use Stage3D. Changing this restarts the SWF."><input id="stage3d" type="checkbox" role="switch"> Enable Stage3D</label>
-        <label title="Renders vector art drawn into bitmaps at display resolution. Changing this restarts the SWF."><input id="sharp-bitmaps" type="checkbox" role="switch"> Sharp Bitmaps</label>
-        <label title="Generates intermediate frames for smoother motion without changing the original playback speed. Frame-by-frame artwork remains unchanged."><input id="interpolate" type="checkbox" role="switch"> Smooth Animation (2×)</label>
-      </div>
+      <RenderSwitches />
       <div class="playback-controls">
         <button id="reload" type="button" title="Plays the SWF again from the start" disabled>Restart</button>
         <button id="close" type="button" title="Stops and closes the SWF" disabled>Close</button>
@@ -164,7 +161,7 @@ const failure = `(() => {
       <h2 id="about-title">What to expect</h2>
       <ul>
         <li><strong>ActionScript 1, 2 and 3</strong> run. Compatibility varies by SWF. See <a href={`${base}compatibility/`}>current coverage</a>.</li>
-        <li><strong>Stage3D</strong> requires WebGL 2. Changing Stage3D or Sharp Bitmaps restarts the SWF.</li>
+        <li><strong>Stage3D</strong> is on by default and requires WebGL 2. A SWF that never asks for it plays as with it off. Changing Stage3D or Sharp Bitmaps restarts the SWF.</li>
         <li><strong>Smooth Animation</strong> uses interpolation to draw an extra frame halfway through small 2D moves, turns and changes in scale. Smoothing pauses above 30 fps or while Stage3D is active.</li>
         <li><strong>SWFs that load other files</strong>, open their hosted URL so relative asset URLs resolve correctly. The server must allow cross-origin access (CORS).</li>
         <li><strong>Sockets</strong> work through configured WebSocket relays. This demo has no relay configured. See <a href={`${base}docs/sockets-and-files/`}>socket setup</a>.</li>

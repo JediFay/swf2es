@@ -1,7 +1,8 @@
+import { bindRenderSwitches } from "../render-switches.js";
 import { scriptEditor } from "./editor.js";
 import type { Definitions } from "./preview.js";
 import { hero, saucer, starter } from "./samples.js";
-import { sandbox } from "./sandbox.js";
+import { type Sandbox, sandbox } from "./sandbox.js";
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -19,13 +20,24 @@ const output = byId("output");
 const status = byId("status");
 const download = byId<HTMLAnchorElement>("download-types");
 const editor = scriptEditor(byId("editor"), `${base}app/`, () => void execute());
+// Stage3D and Sharp Bitmaps take effect as a movie loads, so changing either runs the movie
+// again with the script it last ran; Smooth Animation is told to the one running.
+const switches = bindRenderSwitches((choice) => {
+  if (choice === "interpolate") {
+    running?.control({ interpolate: switches.choices().interpolate });
+  } else {
+    void restart();
+  }
+});
 
-let close: (() => void) | undefined;
+let running: Sandbox | undefined;
 let clearTypes: (() => void) | undefined;
 let needsTypes = false;
 let current: Blob | undefined;
 let original = "";
 let localVersion: number | undefined;
+/** The script the movie last ran with, which a switch's restart runs again. */
+let lastScript: string | undefined;
 let generation = 0;
 let flush = 0;
 const pending: HTMLElement[] = [];
@@ -82,8 +94,8 @@ function clearLog(): void {
 }
 
 function clear(): void {
-  close?.();
-  close = undefined;
+  running?.close();
+  running = undefined;
   clearLog();
 }
 
@@ -138,12 +150,20 @@ async function preview(id: number, swf: Blob, script?: string): Promise<void> {
     codegen = undefined;
     throw error;
   });
-  const data = { swf, codegen: await codegen, script, declarations: needsTypes };
+  const codegenBlob = await codegen;
   if (id !== generation) {
     return;
   }
 
-  close = sandbox(stage, base, data, {
+  const data = {
+    swf,
+    codegen: codegenBlob,
+    script,
+    declarations: needsTypes,
+    choices: switches.choices(),
+  };
+  lastScript = script;
+  running = sandbox(stage, base, data, {
     log,
     failed(message) {
       busy(false);
@@ -201,6 +221,26 @@ async function execute(): Promise<void> {
 
     status.textContent = "Loading…";
     await preview(id, current, code);
+  } catch (error) {
+    if (id === generation) {
+      busy(false);
+      fail(error);
+    }
+  }
+}
+
+async function restart(): Promise<void> {
+  // A movie still being fetched reads the switches as it starts.
+  if (!current) {
+    return;
+  }
+
+  const id = ++generation;
+  busy(true);
+  status.textContent = "Loading…";
+  clear();
+  try {
+    await preview(id, current, lastScript);
   } catch (error) {
     if (id === generation) {
       busy(false);

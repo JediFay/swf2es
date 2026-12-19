@@ -21,6 +21,7 @@ const scripts = compileScripts(
     "ProfileFallback",
     "StageWorkerLive",
     "Sharpness",
+    "Dormant",
   ].map((name) => ({
     name,
     source: fixtureSource(name),
@@ -34,6 +35,7 @@ for (const name of [
   "ProfileFallback",
   "StageWorkerLive",
   "Sharpness",
+  "Dormant",
 ]) {
   const abc = scripts.get(name);
   assert.ok(abc);
@@ -120,6 +122,123 @@ await withPage(
       readFileSync(`${here}composition-reference.json`, "utf8"),
     );
     const viewport: Viewport = JSON.parse(readFileSync(`${here}viewport-reference.json`, "utf8"));
+    // Configured, Stage3D is dormant till a SWF asks for a context: a SWF that never asks plays
+    // as with it off, its canvas opaque, nothing added to the box, the same pixels, and the
+    // element's backend not fetched. Asked mid-play, the stage moves onto a canvas that keeps
+    // alpha above the context's layer, its pixels, a bitmap drawn on the GPU's among them, as
+    // they were: through `stage3D: true`, first, a factory and a loader.
+    const screen = async (name: string) => {
+      const shot = await send<{ data: string }>("Page.captureScreenshot", {
+        format: "png",
+        clip: { x: 0, y: 0, width: 96, height: 96, scale: 1 },
+      });
+      const png = Buffer.from(shot.data, "base64");
+      writeFileSync(`${out}host-${name}.png`, png);
+      return decodePng(png).data;
+    };
+    await call("open", false, true, "Dormant");
+    const offLook = await call<object>("look");
+    assert.deepEqual(offLook, {
+      alpha: false,
+      zIndex: "",
+      isolation: "",
+      layers: 0,
+      canvases: 1,
+    });
+    const off = await screen("dormant-off");
+    await call("close");
+    await collect();
+    for (const mode of ["builtin", true, "loader"]) {
+      await call("open", mode, true, "Dormant");
+      try {
+        assert.deepEqual(await call("look"), offLook, `dormant with ${mode}`);
+        assert.ok(Buffer.from(await screen(`dormant-${mode}`)).equals(Buffer.from(off)), `${mode}`);
+        // The element's backend is fetched once a page: the first run, `true`'s, tells.
+        const builtin = mode === "builtin";
+        if (builtin) {
+          assert.equal(await call("backendFetched"), false, "a SWF not asking fetched the backend");
+        }
+
+        await call("request");
+        assert.deepEqual((await call<Status>("status")).errors, []);
+        assert.deepEqual(await call("look"), {
+          alpha: true,
+          zIndex: "1",
+          isolation: "isolate",
+          layers: 1,
+          canvases: 2,
+        });
+        if (builtin) {
+          assert.equal(await call("backendFetched"), true);
+        }
+        const shown = await screen(`overlay-${mode}`);
+        let moved = 0;
+        for (let y = 0; y < 96; y++) {
+          for (let x = 0; x < 96; x++) {
+            const at = (y * 96 + x) * 4;
+            const inside = x < 32 && y >= 56 && y < 88;
+            for (let c = 0; c < 4; c++) {
+              const expected = inside ? [0, 255, 0, 255][c] : off[at + c];
+              if (Math.abs(shown[at + c] - expected) > 1) {
+                moved++;
+              }
+            }
+          }
+        }
+        assert.equal(moved, 0, `${mode}: the overlay moved ${moved} channels`);
+      } finally {
+        await call("close");
+      }
+      await collect();
+    }
+
+    // Sharp Bitmaps: a bitmap shown at the display's resolution before the first context shows
+    // the same after the stage moves onto its overlay, drawn again from what it was drawn of.
+    await call("open", "builtin", true, "Dormant", "display");
+    try {
+      await call("callRoot", "sharpen");
+      await call("frames", 20);
+      const sharp = await screen("sharp-before");
+      await call("request");
+      assert.deepEqual((await call<Status>("status")).errors, []);
+      await call("frames", 2);
+      const after = await screen("sharp-after");
+      let moved = 0;
+      for (let y = 0; y < 96; y++) {
+        for (let x = 0; x < 96; x++) {
+          if (x < 32 && y >= 56 && y < 88) {
+            continue;
+          }
+
+          for (let c = 0; c < 4; c++) {
+            const at = (y * 96 + x) * 4 + c;
+            if (Math.abs(sharp[at] - after[at]) > 1) {
+              moved++;
+            }
+          }
+        }
+      }
+      assert.equal(moved, 0, `display-resolution bitmaps moved ${moved} channels at the switch`);
+    } finally {
+      await call("close");
+    }
+    await collect();
+
+    // The performance meter shown before the first context counts the new context's GL calls.
+    await call("open", "builtin", true, "Dormant");
+    try {
+      await call("meter", true);
+      await call("callRoot", "animate");
+      assert.ok((await call<number>("meterCalls")) > 0, "the meter counted no calls before");
+      await call("request");
+      // The meter's next update may still count frames drawn before the switch: wait it out.
+      await new Promise((done) => setTimeout(done, 1200));
+      assert.ok((await call<number>("meterCalls")) > 0, "the meter counted no calls after");
+    } finally {
+      await call("close");
+    }
+    await collect();
+
     await call("open", false);
     const unavailable = await call<Status>("status");
     assert.equal(unavailable.ready, false);
@@ -315,6 +434,42 @@ await withPage(
       assert.equal(await call("scriptState"), "noScale|TL|192|144|192,144,false,false,2,true;");
       assert.equal((await call<Status>("status")).overlayWidth, 192);
       await capture("stage-layout-display-only", 192, 144, [[124, 104]], ["00ffffff"]);
+      // An alignment naming both opposite edges is held by the top or left one without Stage3D
+      // too: adl's pixels for the display list alone (README, "Live Stage").
+      const both: [string, number[][], string[]][] = [
+        [
+          "TBLR",
+          [
+            [34, 34],
+            [124, 104],
+            [82, 58],
+          ],
+          ["ffffffff", "00ffffff", "112233ff"],
+        ],
+        [
+          "LR",
+          [
+            [34, 58],
+            [124, 128],
+            [34, 34],
+          ],
+          ["ffffffff", "00ffffff", "112233ff"],
+        ],
+        [
+          "TB",
+          [
+            [82, 34],
+            [172, 104],
+            [34, 34],
+          ],
+          ["ffffffff", "00ffffff", "112233ff"],
+        ],
+      ];
+      for (const [align, points, samples] of both) {
+        await call("scriptLayout", "noScale", align);
+        await call("idle");
+        await capture(`stage-layout-display-only-${align}`, 192, 144, points, samples);
+      }
     } finally {
       await call("close");
     }

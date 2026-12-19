@@ -186,7 +186,18 @@ function factory(slot: number) {
   };
 }
 
-export async function open(enabled = true, settle = true, fixture = "Composition"): Promise<void> {
+/**
+ * How a test configures Stage3D: true, the page's own factory; "loader", that factory behind
+ * a loader; "builtin", `stage3D: true`, the element's own backend; false, none.
+ */
+type Stage3DMode = boolean | "loader" | "builtin";
+
+export async function open(
+  enabled: Stage3DMode = true,
+  settle = true,
+  fixture = "Composition",
+  bitmapResolution: "stage" | "display" = "stage",
+): Promise<void> {
   check(!element, "previous element not removed");
   errors.length = 0;
   configure({
@@ -194,7 +205,17 @@ export async function open(enabled = true, settle = true, fixture = "Composition
       builtin: "/libraries/builtin.abc",
       playerglobal: "/libraries/playerglobal-swf2es.abc",
     },
-    stage3D: enabled ? factory : null,
+    stage3D:
+      enabled === "builtin"
+        ? true
+        : enabled === "loader"
+          ? { load: async () => factory }
+          : enabled
+            ? factory
+            : null,
+    // BitmapData's draws on the GPU, whose pixels a context's overlay must keep.
+    drawer: fixture === "Dormant" ? "gpu" : undefined,
+    bitmapResolution,
   });
   element = document.createElement("swf2es-player") as Swf2esPlayerElement;
   element.style.cssText = "position:fixed;left:0;top:0;width:96px;height:96px";
@@ -396,6 +417,93 @@ export function surfaceStyle(): string {
   return `${surface.owned.canvas.style.width},${surface.owned.canvas.style.height}`;
 }
 
+/**
+ * What a dormant Stage3D session must leave as Stage3D off does: the stage's canvas, opaque
+ * or not, above what, the box's isolation, and what else is in the box.
+ */
+export function look() {
+  check(element, "no player element");
+  const box = element.shadowRoot?.querySelector<HTMLElement>(".box");
+  const canvas = box?.querySelector<HTMLCanvasElement>(":scope > canvas");
+  check(box && canvas, "no stage canvas");
+  return {
+    alpha: canvas.getContext("webgl2")?.getContextAttributes()?.alpha ?? null,
+    zIndex: canvas.style.zIndex,
+    isolation: box.style.isolation,
+    layers: box.querySelectorAll(":scope > div").length,
+    canvases: element.shadowRoot?.querySelectorAll("canvas").length ?? 0,
+  };
+}
+
+/**
+ * Whether the page fetched the element's built-in Stage3D backend, `stage3D: true`'s. The page's
+ * own factory imports @swf2es/context3d/webgl with the page, so the element's module is the one
+ * that tells.
+ */
+export function backendFetched(): boolean {
+  // Its callback comes when the page is idle: what it has not been told yet is taken now.
+  for (const entry of fetches.takeRecords()) {
+    fetched.push(entry.name);
+  }
+
+  return fetched.some((name) => name.endsWith("/stage3d-webgl.js"));
+}
+
+/** What the page fetched since this module loaded, which the full timing buffer would drop. */
+const fetched: string[] = [];
+const fetches = new PerformanceObserver((list) => {
+  for (const entry of list.getEntries()) {
+    fetched.push(entry.name);
+  }
+});
+fetches.observe({ type: "resource" });
+
+/** The Dormant fixture asks for its context, and the frame it is shown in passes. */
+/** The root's method `name` called, with no arguments. */
+export function callRoot(name: string): void {
+  const { scripting, object } = root();
+  scripting.rt.callValue(
+    scripting.rt.getProperty(object, scripting.rt.publicName(name)),
+    object,
+    [],
+    null,
+  );
+}
+
+/** The performance meter shown or hidden. */
+export function meter(show: boolean): void {
+  check(element, "no element");
+  element.performanceMeter = show;
+}
+
+/**
+ * The GL calls a frame the meter shows next, or NaN if it shows none in 3 s: what it showed is
+ * cleared first, as a meter that hears no calls leaves its last figure as it was.
+ */
+export async function meterCalls(): Promise<number> {
+  const dd = element?.shadowRoot?.querySelector('[data-figure="gl-calls"]');
+  check(dd, "no meter");
+  dd.textContent = "";
+  const figure = () => Number(dd.textContent || Number.NaN);
+  const deadline = performance.now() + 3000;
+  while (!(figure() > 0) && performance.now() < deadline) {
+    await idle();
+  }
+
+  return figure();
+}
+
+export async function request(): Promise<void> {
+  const { scripting, object } = root();
+  scripting.rt.callValue(
+    scripting.rt.getProperty(object, scripting.rt.publicName("request")),
+    object,
+    [],
+    null,
+  );
+  await until(() => rootProperty("created") === true || errors.length !== 0);
+}
+
 export function status() {
   return {
     ready: element?.player ? ready() : false,
@@ -487,7 +595,9 @@ export async function cancelled(): Promise<void> {
   );
   try {
     await reached;
-    check(element?.shadowRoot?.querySelector(".box > div"), "no startup layer");
+    // The session is made, dormant till a context is: no layer in the box yet.
+    check(element?.shadowRoot?.querySelector(".box"), "no startup box");
+    check(!element?.shadowRoot?.querySelector(".box > div"), "a dormant session added its layer");
     await close();
     resume();
     check(await loading, "cancelled startup resolved");
@@ -511,4 +621,11 @@ export async function failed(): Promise<void> {
 
 export function collected(): boolean {
   return retired.every((ref) => !ref.deref());
+}
+
+/** `n` animation frames waited out, two at a time. */
+export async function frames(n: number): Promise<void> {
+  for (let i = 0; i < n; i += 2) {
+    await idle();
+  }
 }

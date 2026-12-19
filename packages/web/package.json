@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/web",
-  "version": "0.1.62",
+  "version": "0.1.63",
   "description": "Plays SWFs on any web page: the <swf2es-player> element, replaceFlash and ExternalInterface",
   "keywords": [
     "swf",
@@ -37,6 +37,7 @@
   ],
   "dependencies": {
     "@swf2es/codegen": "workspace:*",
+    "@swf2es/context3d": "workspace:*",
     "@swf2es/format": "workspace:*",
     "@swf2es/player": "workspace:*",
     "@swf2es/player-hosts": "workspace:*"

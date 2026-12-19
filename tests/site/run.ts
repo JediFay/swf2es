@@ -1268,7 +1268,7 @@ async function check(): Promise<void> {
         ...fullscreenChecks({ value, send, until, navigate, out }),
         [
           "the scripting playground runs TypeScript for either VM and opens a dropped SWF",
-          () => playground({ value, send, until, redirected, base }),
+          () => playground({ value, send, listen, until, redirected, base }),
         ],
         [
           "the file picker filters SWFs, but on iOS takes any file, where a filter greys SWFs out",
@@ -1586,14 +1586,14 @@ async function check(): Promise<void> {
               `(async () => {
                 const page = new DOMParser().parseFromString(
                   await (await fetch(${JSON.stringify(`${base}docs/the-element-and-its-options/`)})).text(), "text/html");
-                const headings = ["stage3d", "create-the-webgl2-backend", "load-the-backend-on-demand"];
+                const headings = ["stage3d", "turn-it-on", "create-the-webgl2-backend", "load-the-backend-on-demand"];
                 return {
                   levels: headings.map(id => page.getElementById(id)?.tagName),
                   linked: headings.every(id => page.querySelector('starlight-toc a[href="#' + id + '"]')),
                 };
               })()`,
             );
-            assert.deepEqual(optionsOutline.levels, ["H2", "H3", "H3"]);
+            assert.deepEqual(optionsOutline.levels, ["H2", "H3", "H3", "H3"]);
             assert.equal(
               optionsOutline.linked,
               true,

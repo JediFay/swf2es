@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/player-hosts",
-  "version": "0.1.62",
+  "version": "0.1.63",
   "description": "Optional Node and WebSocket transports, headless playback in Node, worker threads, an IndexedDB module cache and precompiled modules for the swf2es player",
   "keywords": [
     "swf",

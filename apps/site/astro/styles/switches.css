@@ -1,0 +1,52 @@
+/* The player's switches (components/RenderSwitches.astro), on the play page and the playground. */
+.render-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.render-switches label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 36px;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.render-switches input[role="switch"] {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  width: 2rem;
+  height: 1.125rem;
+  min-height: 0;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--sl-color-gray-3);
+  border-radius: 1rem;
+  color: var(--sl-color-gray-3);
+  cursor: pointer;
+}
+
+.render-switches input[role="switch"]::before {
+  content: "";
+  width: 0.75rem;
+  height: 0.75rem;
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.render-switches input[role="switch"]:checked {
+  justify-content: flex-end;
+  background: var(--sl-color-text-accent);
+  border-color: var(--sl-color-text-accent);
+  color: var(--sl-color-black);
+}
+
+@media (forced-colors: active) {
+  .render-switches input[role="switch"]::before {
+    background: ButtonText;
+  }
+}

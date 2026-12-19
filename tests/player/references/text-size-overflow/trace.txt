@@ -1,0 +1,122 @@
+left 2147483647 0 width -107374182.4 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 12
+left 2147483647 1 width -107374182.4 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 12
+left 10000000000 0 width -107374182.4 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 12
+left 10000000000 1 width -107374182.4 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 12
+left 107374182.4 0 width -107374182.4 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 12
+left 107374182.4 1 width -107374182.4 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 12
+left 107374182.35 0 width -107374182.4 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=0, y=0, w=107374182.35, h=100)
+  margins text 59.7 1 line0 12
+left 107374182.35 1 width -107374182.4 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=0, y=0, w=107374182.35, h=100)
+  margins text 59.7 1 line0 12
+left 107374182.3 0 width -107374182.4 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=0, y=0, w=107374182.3, h=100)
+  margins text 59.7 1 line0 12
+left 107374182.3 1 width -107374182.4 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=0, y=0, w=107374182.3, h=100)
+  margins text 59.7 1 line0 12
+left 107374178 0 width 107374176 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=0, y=0, w=107374178, h=100)
+  margins text 59.7 1 line0 12
+left 107374178 1 width 107374176 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=0, y=0, w=107374178, h=100)
+  margins text 59.7 1 line0 12
+left 107374100 0 width 107374099.2 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=0, y=0, w=107374100, h=100)
+  margins text 59.7 1 line0 12
+left 107374100 1 width 107374099.2 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=0, y=0, w=107374100, h=100)
+  margins text 59.7 1 line0 12
+left 50000000 0 width 50000000 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=0, y=0, w=50000000, h=100)
+  margins text 59.7 1 line0 12
+left 50000000 1 width 50000000 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 0 bounds (x=0, y=0, w=50000000, h=100)
+  margins text 59.7 1 line0 12
+left 30 0 width 30 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 33 bounds (x=0, y=0, w=30, h=100)
+  margins text 59.7 1 line0 12
+left 30 1 width 30 text 25.95 43.65 lines 3 char0 2 line0 2 25.95 maxH 0 bounds (x=0, y=0, w=30, h=100)
+  margins text 12.65 10 line0 12
+center 2147483647 0 width -107374182.4 text 59.7 14.55 lines 1 char0 53687061.35 line0 53687061.35 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 53687061.35
+center 2147483647 1 width -107374182.4 text 59.7 14.55 lines 1 char0 53687061.35 line0 53687061.35 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 53687061.35
+center 10000000000 0 width -107374182.4 text 59.7 14.55 lines 1 char0 53687061.35 line0 53687061.35 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 53687061.35
+center 10000000000 1 width -107374182.4 text 59.7 14.55 lines 1 char0 53687061.35 line0 53687061.35 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 53687061.35
+center 107374182.4 0 width -107374182.4 text 59.7 14.55 lines 1 char0 53687061.35 line0 53687061.35 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 53687061.35
+center 107374182.4 1 width -107374182.4 text 59.7 14.55 lines 1 char0 53687061.35 line0 53687061.35 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 53687061.35
+center 107374182.35 0 width -107374182.4 text 59.7 14.55 lines 1 char0 53687061.3 line0 53687061.3 59.7 maxH 0 bounds (x=0, y=0, w=107374182.35, h=100)
+  margins text 59.7 1 line0 53687061.3
+center 107374182.35 1 width -107374182.4 text 59.7 14.55 lines 1 char0 53687061.3 line0 53687061.3 59.7 maxH 0 bounds (x=0, y=0, w=107374182.35, h=100)
+  margins text 59.7 1 line0 53687061.3
+center 107374182.3 0 width -107374182.4 text 59.7 14.55 lines 1 char0 53687061.3 line0 53687061.3 59.7 maxH 0 bounds (x=0, y=0, w=107374182.3, h=100)
+  margins text 59.7 1 line0 53687061.3
+center 107374182.3 1 width -107374182.4 text 59.7 14.55 lines 1 char0 53687061.3 line0 53687061.3 59.7 maxH 0 bounds (x=0, y=0, w=107374182.3, h=100)
+  margins text 59.7 1 line0 53687061.3
+center 107374178 0 width 107374176 text 59.7 14.55 lines 1 char0 53687059.15 line0 53687059.15 59.7 maxH 0 bounds (x=0, y=0, w=107374178, h=100)
+  margins text 59.7 1 line0 53687059.15
+center 107374178 1 width 107374176 text 59.7 14.55 lines 1 char0 53687059.15 line0 53687059.15 59.7 maxH 0 bounds (x=0, y=0, w=107374178, h=100)
+  margins text 59.7 1 line0 53687059.15
+center 107374100 0 width 107374099.2 text 59.7 14.55 lines 1 char0 53687020.15 line0 53687020.15 59.7 maxH 0 bounds (x=0, y=0, w=107374100, h=100)
+  margins text 59.7 1 line0 53687020.15
+center 107374100 1 width 107374099.2 text 59.7 14.55 lines 1 char0 53687020.15 line0 53687020.15 59.7 maxH 0 bounds (x=0, y=0, w=107374100, h=100)
+  margins text 59.7 1 line0 53687020.15
+center 50000000 0 width 50000000 text 59.7 14.55 lines 1 char0 24999970.15 line0 24999970.15 59.7 maxH 0 bounds (x=0, y=0, w=50000000, h=100)
+  margins text 59.7 1 line0 24999970.15
+center 50000000 1 width 50000000 text 59.7 14.55 lines 1 char0 24999970.15 line0 24999970.15 59.7 maxH 0 bounds (x=0, y=0, w=50000000, h=100)
+  margins text 59.7 1 line0 24999970.15
+center 30 0 width 30 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 33 bounds (x=0, y=0, w=30, h=100)
+  margins text 59.7 1 line0 12
+center 30 1 width 30 text 22.8 43.65 lines 3 char0 3.6 line0 3.6 22.8 maxH 0 bounds (x=0, y=0, w=30, h=100)
+  margins text 12.65 10 line0 13.1
+right 2147483647 0 width -107374182.4 text 59.7 14.55 lines 1 char0 107374120.65 line0 107374120.65 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 107374110.65
+right 2147483647 1 width -107374182.4 text 59.7 14.55 lines 1 char0 107374120.65 line0 107374120.65 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 107374110.65
+right 10000000000 0 width -107374182.4 text 59.7 14.55 lines 1 char0 107374120.65 line0 107374120.65 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 107374110.65
+right 10000000000 1 width -107374182.4 text 59.7 14.55 lines 1 char0 107374120.65 line0 107374120.65 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 107374110.65
+right 107374182.4 0 width -107374182.4 text 59.7 14.55 lines 1 char0 107374120.65 line0 107374120.65 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 107374110.65
+right 107374182.4 1 width -107374182.4 text 59.7 14.55 lines 1 char0 107374120.65 line0 107374120.65 59.7 maxH 0 bounds (x=-107374182.4, y=0, w=107374182.4, h=100)
+  margins text 59.7 1 line0 107374110.65
+right 107374182.35 0 width -107374182.4 text 59.7 14.55 lines 1 char0 107374120.6 line0 107374120.6 59.7 maxH 0 bounds (x=0, y=0, w=107374182.35, h=100)
+  margins text 59.7 1 line0 107374110.6
+right 107374182.35 1 width -107374182.4 text 59.7 14.55 lines 1 char0 107374120.6 line0 107374120.6 59.7 maxH 0 bounds (x=0, y=0, w=107374182.35, h=100)
+  margins text 59.7 1 line0 107374110.6
+right 107374182.3 0 width -107374182.4 text 59.7 14.55 lines 1 char0 107374120.55 line0 107374120.55 59.7 maxH 0 bounds (x=0, y=0, w=107374182.3, h=100)
+  margins text 59.7 1 line0 107374110.55
+right 107374182.3 1 width -107374182.4 text 59.7 14.55 lines 1 char0 107374120.55 line0 107374120.55 59.7 maxH 0 bounds (x=0, y=0, w=107374182.3, h=100)
+  margins text 59.7 1 line0 107374110.55
+right 107374178 0 width 107374176 text 59.7 14.55 lines 1 char0 107374116.25 line0 107374116.25 59.7 maxH 0 bounds (x=0, y=0, w=107374178, h=100)
+  margins text 59.7 1 line0 107374106.25
+right 107374178 1 width 107374176 text 59.7 14.55 lines 1 char0 107374116.25 line0 107374116.25 59.7 maxH 0 bounds (x=0, y=0, w=107374178, h=100)
+  margins text 59.7 1 line0 107374106.25
+right 107374100 0 width 107374099.2 text 59.7 14.55 lines 1 char0 107374038.25 line0 107374038.25 59.7 maxH 0 bounds (x=0, y=0, w=107374100, h=100)
+  margins text 59.7 1 line0 107374028.25
+right 107374100 1 width 107374099.2 text 59.7 14.55 lines 1 char0 107374038.25 line0 107374038.25 59.7 maxH 0 bounds (x=0, y=0, w=107374100, h=100)
+  margins text 59.7 1 line0 107374028.25
+right 50000000 0 width 50000000 text 59.7 14.55 lines 1 char0 49999938.25 line0 49999938.25 59.7 maxH 0 bounds (x=0, y=0, w=50000000, h=100)
+  margins text 59.7 1 line0 49999928.25
+right 50000000 1 width 50000000 text 59.7 14.55 lines 1 char0 49999938.25 line0 49999938.25 59.7 maxH 0 bounds (x=0, y=0, w=50000000, h=100)
+  margins text 59.7 1 line0 49999928.25
+right 30 0 width 30 text 59.7 14.55 lines 1 char0 2 line0 2 59.7 maxH 33 bounds (x=0, y=0, w=30, h=100)
+  margins text 59.7 1 line0 12
+right 30 1 width 30 text 22.8 43.65 lines 3 char0 5.15 line0 5.15 22.8 maxH 0 bounds (x=0, y=0, w=30, h=100)
+  margins text 12.65 10 line0 14.15
+height 2147483647 -107374182.4 5 1 5 72.75
+  scrolled 1 5
+height 107374182.35 -107374182.4 5 1 5 72.75
+  scrolled 1 5
+height 107374100 107374099.2 5 1 5 72.75
+  scrolled 1 5
+height 100 100 5 1 5 72.75
+  scrolled 1 5
+height 30 30 5 5 1 72.75
+  scrolled 3 3
+type input 0 0
+  scrolled 0
+type dynamic 0 0
+  scrolled 0
