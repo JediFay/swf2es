@@ -65,6 +65,7 @@ import type { FillTessellator } from "./fills.js";
 import { FilterLayers, type KeptOutput } from "./filter-layers.js";
 import { undrawnFilter } from "./filters.js";
 import { syncHidden } from "./hidden.js";
+import { drawHighlight } from "./highlight.js";
 import { LineCache, type LinePiece } from "./lines.js";
 import { drawAlphaMask, placedMask, pushMask } from "./mask-walk.js";
 import { Masks } from "./masks.js";
@@ -188,10 +189,6 @@ function displayBudget(): number {
 /** The numbers a render draws from besides its root and quality (RenderView.inputsInto). */
 const INPUTS = 18;
 
-/** The focus's rectangle's width in screen pixels, inside its object's bounds, and its colour. */
-const HIGHLIGHT_WIDTH = 3;
-const HIGHLIGHT_COLOR = { rMul: 1, gMul: 1, bMul: 0, aMul: 1, rAdd: 0, gAdd: 0, bAdd: 0, aAdd: 0 };
-
 /** What a pass of its own swaps out of the walk (RenderView.passState). */
 interface PassState {
   scene: SceneList;
@@ -284,7 +281,8 @@ export class RenderView implements Drawer {
   /** @internal */
   filters = new Filters();
   private readonly lineCache: LineCache;
-  private readonly parts: Parts;
+  /** @internal */
+  readonly parts: Parts;
   /** @internal */
   readonly paints = new Paints(this.textures, {
     read: (id, width, height) => this.backend.readTexture(id, width, height),
@@ -924,7 +922,7 @@ export class RenderView implements Drawer {
 
     spans.end(this.scene, this.geometries, this.textures);
     if (this.highlight) {
-      this.drawHighlight(this.highlight);
+      drawHighlight(this, this.highlight);
     }
 
     measureLayers(this.scene, this.rows, this.geometries, target);
@@ -979,42 +977,6 @@ export class RenderView implements Drawer {
     this.textures.endFrame();
     this.textItems.endDraw();
     this.keeps.endFrame();
-  }
-
-  /**
-   * The focus's rectangle, last, over all: four yellow bars inside the
-   * frame, each three screen pixels wide, as a hairline is one (Flash's
-   * stays that wide on a stage shown larger), on the walk's top level.
-   */
-  private drawHighlight(frame: FocusHighlight): void {
-    const pixel = 1 / (this.screenScale ?? this.scale * this.resolution);
-    const across = Math.min(HIGHLIGHT_WIDTH * pixel, (frame.xMax - frame.xMin) / 2);
-    const down = Math.min(HIGHLIGHT_WIDTH * pixel, (frame.yMax - frame.yMin) / 2);
-    const top = frame.yMin + down;
-    const bottom = frame.yMax - down;
-    this.highlightBar(frame.xMin, frame.yMin, frame.xMax, top);
-    this.highlightBar(frame.xMin, bottom, frame.xMax, frame.yMax);
-    this.highlightBar(frame.xMin, top, frame.xMin + across, bottom);
-    this.highlightBar(frame.xMax - across, top, frame.xMax, bottom);
-  }
-
-  private highlightBar(left: number, top: number, right: number, bottom: number): void {
-    if (right <= left || bottom <= top) {
-      return;
-    }
-
-    const quad = this.parts.unitQuad();
-    this.geometries.use(quad.id);
-    const row = this.rows.add(
-      right - left,
-      0,
-      0,
-      bottom - top,
-      left - this.viewX,
-      top - this.viewY,
-      HIGHLIGHT_COLOR,
-    );
-    this.scene.draw(quad.id, row, NORMAL);
   }
 
   /**
