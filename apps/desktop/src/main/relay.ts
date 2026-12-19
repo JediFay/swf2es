@@ -22,7 +22,7 @@ export const FLUSH_AT = 256 * 1024;
  * end, since cheap reads come many to a millisecond. On Windows the timer
  * may wait about 16 ms: docs/architecture/desktop.md says why that does.
  */
-export const WINDOW = 1;
+const WINDOW = 1;
 
 interface Joining<E> {
   /** Where its event is in the batch. */

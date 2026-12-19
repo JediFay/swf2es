@@ -14,7 +14,7 @@ import type { MorphCharacter, ShapeCharacter } from "./timeline.js";
  * placed at another ratio since the last is blending. One count for every
  * player on the page, as pickWork is.
  */
-export const blendWork = { frames: 0 };
+const blendWork = { frames: 0 };
 
 /** A frame drawn, or played with no draw to follow, which ends what blending its places began. */
 export function framePassed(): void {

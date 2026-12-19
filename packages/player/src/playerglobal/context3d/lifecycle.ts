@@ -78,7 +78,7 @@ export interface ContextState {
 }
 
 /** Error #3708 for what Context3D does not do yet, `what` naming it for the console. */
-export function unsupported(what: string): never {
+function unsupported(what: string): never {
   throw new Context3DError("unsupported", `Context3D does not support ${what} yet`);
 }
 

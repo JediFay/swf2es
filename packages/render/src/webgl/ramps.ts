@@ -30,6 +30,7 @@ const BUILDS_MOST = 2048;
  * triangles across them in a viewport of the lines' texture. Drawn a quad
  * each, 240 lines took SwiftShader 2.4 ms with a fragment shader that wrote
  * a constant; one quad of as many texels took it 0.1 ms.
+ * @public tests/player/ramps.ts imports it into Chrome by name.
  */
 export const RAMP_VERTEX = `#version 300 es
 precision highp float;
@@ -55,6 +56,7 @@ void main(void) {
  * ratios are read four a fetch, as the walk comes to them, and the quotient
  * is found in floats and put right by its remainder: a fetch for each stop
  * and four integer divisions an entry took SwiftShader a quarter more.
+ * @public tests/player/ramps.ts imports it into Chrome by name.
  */
 export const RAMP_FRAGMENT = `#version 300 es
 precision highp float;
