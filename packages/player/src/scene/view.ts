@@ -5,7 +5,6 @@
 import { type ColorTransform, IDENTITY, type Matrix } from "@swf2es/format";
 import { Tessellator } from "@swf2es/native/render";
 import {
-  ALPHA_MASK,
   type Backend,
   BLEND,
   BLEND_NAMES,
@@ -49,9 +48,9 @@ import {
   LOCAL_MATRIX,
   pickWork,
 } from "../display/displayobject.js";
-import { concat, invert, shifted } from "../display/geometry.js";
+import { shifted } from "../display/geometry.js";
 import { leastEntry, transformsStops } from "../display/gradients.js";
-import { bitmapScale, drawnRect, outsideMaskMap, placeQuad } from "../display/plane.js";
+import { bitmapScale, drawnRect, placeQuad } from "../display/plane.js";
 import { type Slice, sliceDrawn, sliceLayers } from "../display/scale9.js";
 import { cached, framePassed, ShapeObject } from "../display/shapeobject.js";
 import { facing, type GradientFill } from "../display/shapes.js";
@@ -78,6 +77,7 @@ import { FilterLayers, type KeptOutput } from "./filter-layers.js";
 import { undrawnFilter } from "./filters.js";
 import { syncHidden } from "./hidden.js";
 import { LineCache, type LinePiece } from "./lines.js";
+import { drawAlphaMask, placedMask, pushMask } from "./mask-walk.js";
 import { Masks } from "./masks.js";
 import { Paints, paintSampler } from "./paints.js";
 import { Parts } from "./parts.js";
@@ -312,15 +312,17 @@ export class RenderView implements Drawer {
   private readonly staleShapes = new StaleShapes();
   private readonly textItems: TextItems;
   private readonly advancedTexts: AdvancedTexts;
-  private readonly masks: Masks;
+  /** @internal */
+  readonly masks: Masks;
   private readonly filterLayers: FilterLayers;
-  private readonly planes: Planes;
+  /** @internal */
+  readonly planes: Planes;
   /** The outlines' store kept while the view is (text/saffron.ts, holdSegments), let go of with it. */
   private readonly releaseOutlines = holdSegments();
   /** @internal The walk's depth, and a colour transform a depth, which a concatenation there is made in. */
   walkDepth = 0;
-  /** Each depth's transform on the stage, a b c d tx ty, which its children are placed under. */
-  private places = new Float64Array(6 * 64);
+  /** @internal Each depth's transform on the stage, a b c d tx ty, which its children are placed under. */
+  places = new Float64Array(6 * 64);
   /** A Bitmap's placement moved onto whole pixels (wholePixels). */
   private moved = new Float64Array(6);
   /** What turns and mirrors stretched lines into place (stretchRow), its row made from it. */
@@ -377,8 +379,9 @@ export class RenderView implements Drawer {
    * Whether the walk is BitmapData.draw's, which leaves the objects' flags
    * for the stage's frame; a 3D object's pass in the frame clears them, as
    * the frame's walk would.
+   * @internal
    */
-  private snapshotting = false;
+  snapshotting = false;
   /** The top of the display list the last render walked: the stage, for what is on it. */
   private walkedTop: DisplayObject | null = null;
   /** The stores shown at display resolution, under RenderViewOptions' `bitmapResolution`; null without. */
@@ -389,12 +392,14 @@ export class RenderView implements Drawer {
    * pixel, whose filters run at the bitmap's pixels (drawAlone).
    */
   private filterUnits: number | null = null;
-  private drawMatrix: Matrix = IDENTITY;
+  /** @internal */
+  drawMatrix: Matrix = IDENTITY;
   /**
    * The alpha mask drawn for what it masks (drawAlphaMask), which the walk
    * places where it stands on the stage and draws though it is a mask.
+   * @internal
    */
-  private placedAlphaMask: DisplayObject | null = null;
+  placedAlphaMask: DisplayObject | null = null;
   /**
    * Whether an alpha mask's objects are walked, whose flags their own place
    * on the list may have cleared first: their filters run anew, keeping no
@@ -410,7 +415,8 @@ export class RenderView implements Drawer {
    * other inputs, with room to read them again.
    */
   private drawnRoot: DisplayObject | null = null;
-  private positions: Positions | null = null;
+  /** @internal */
+  positions: Positions | null = null;
   private drawnQuality = "";
   private readonly drawnInputs = new Float64Array(INPUTS);
   private readonly nowInputs = new Float64Array(INPUTS);
@@ -697,9 +703,10 @@ export class RenderView implements Drawer {
     this.viewY = y;
   }
 
-  /** The stage's point the canvas's corner shows (setViewport). */
-  private viewX = 0;
-  private viewY = 0;
+  /** @internal The stage's point the canvas's corner shows (setViewport). */
+  viewX = 0;
+  /** @internal */
+  viewY = 0;
 
   /** Canvas pixels a stage pixel (resize). */
   get canvasResolution(): number {
@@ -1233,9 +1240,9 @@ export class RenderView implements Drawer {
     // before it filters it, by its shape or by its alpha alike: their bitmap is the masked object,
     // padded, and a glow follows the masked outline, past the mask. Unfiltered, a mask clipping by
     // its shape clips all the object draws, from outside its layer.
-    const stencilPlace = stencil ? this.placedMask(stencil) : null;
+    const stencilPlace = stencil ? placedMask(this, stencil) : null;
     if (stencil && !filtering) {
-      this.pushMask(stencil, stencilPlace as Matrix);
+      pushMask(this, stencil, stencilPlace as Matrix);
       clipped = true;
     }
 
@@ -1243,7 +1250,7 @@ export class RenderView implements Drawer {
     const wrapped = alphaMask !== null && filtering !== null;
     const filterMask = filtering ? (stencil ?? alphaMask) : null;
     const filterMaskPlace =
-      stencilPlace ?? (alphaMask && filtering ? this.placedMask(alphaMask) : null);
+      stencilPlace ?? (alphaMask && filtering ? placedMask(this, alphaMask) : null);
 
     // A clip cached as a bitmap blends what it holds in a mode with its bitmap, not with what is
     // below it, as Flash draws them into the bitmap: drawn as a layer of its own where it holds
@@ -1312,7 +1319,7 @@ export class RenderView implements Drawer {
         const fresh = !filtering && !alphaMask && !grouped && !cached(o) && mode < KERNEL;
         layer = this.scene.layerBegin(filtering ? 0 : -1, keep, whole, grouped, fresh);
         if (stencil && filtering) {
-          this.pushMask(stencil, stencilPlace as Matrix);
+          pushMask(this, stencil, stencilPlace as Matrix);
           clipped = true;
         } else if (wrapped) {
           this.scene.layerBegin();
@@ -1885,7 +1892,7 @@ export class RenderView implements Drawer {
       this.masks.popMask(this.scene);
       clipped = false;
     } else if (alphaMask && filtering && !output?.reused) {
-      this.drawAlphaMask(alphaMask);
+      drawAlphaMask(this, alphaMask);
       this.scene.layerEnd(NORMAL, -1);
     }
 
@@ -1925,7 +1932,7 @@ export class RenderView implements Drawer {
     }
 
     if (alphaMask && !wrapped) {
-      this.drawAlphaMask(alphaMask);
+      drawAlphaMask(this, alphaMask);
       this.scene.layerEnd(mode, layerRow);
     } else if (!filtering && (mode !== NORMAL || isolated)) {
       this.scene.layerEnd(mode, layerRow);
@@ -1944,43 +1951,6 @@ export class RenderView implements Drawer {
     if (!this.snapshotting) {
       o.dirty = CLEAN;
     }
-  }
-
-  /**
-   * `mask`, an alpha mask, drawn into a layer of its own as it would be
-   * drawn where it stands on the stage, though it is a mask: in its own
-   * colour but not its ancestors', as adl draws it, its filters run, from
-   * a slot of the walk's above the object it masks. The layer is
-   * composited onto that object's (ALPHA_MASK), which ends after it.
-   */
-  private drawAlphaMask(mask: DisplayObject): void {
-    const w = this.placedMask(mask);
-    const depth = this.walkDepth;
-    const at = depth + 1;
-    if ((at + 2) * 6 > this.places.length) {
-      const grown = new Float64Array(this.places.length * 2);
-      grown.set(this.places);
-      this.places = grown;
-    }
-
-    const places = this.places;
-    places[at * 6] = w.a;
-    places[at * 6 + 1] = w.b;
-    places[at * 6 + 2] = w.c;
-    places[at * 6 + 3] = w.d;
-    places[at * 6 + 4] = w.tx;
-    places[at * 6 + 5] = w.ty;
-    const placed = this.placedAlphaMask;
-    const inMask = this.inAlphaMask;
-    this.walkDepth = at;
-    this.placedAlphaMask = mask;
-    this.inAlphaMask = true;
-    this.scene.layerBegin();
-    this.walk(mask, null, false);
-    this.scene.layerEnd(ALPHA_MASK, -1);
-    this.placedAlphaMask = placed;
-    this.inAlphaMask = inMask;
-    this.walkDepth = depth;
   }
 
   /**
@@ -2954,70 +2924,6 @@ export class RenderView implements Drawer {
     this.ownerSlice = s.ownerSlice;
   }
 
-  /** `mask` pushed as a stencil, drawn at `w`, its place on the stage (placedMask). */
-  private pushMask(mask: DisplayObject, w: Matrix): void {
-    const first = this.masks.maskBegin(this.scene);
-    this.masks.walkMask(
-      this.scene,
-      this.rows,
-      this.snapshotting,
-      mask,
-      w.a,
-      w.b,
-      w.c,
-      w.d,
-      w.tx,
-      w.ty,
-      true,
-    );
-    this.masks.maskUse(this.scene, first);
-  }
-
-  /**
-   * Where a mask is drawn: on the stage, or, in a draw for BitmapData, in
-   * the bitmap, where it stands to what is drawn as it stands on the stage.
-   */
-  private placedMask(mask: DisplayObject): Matrix {
-    const root = this.drawRoot;
-    // In a 3D object's bitmap by the matrices up to it, or Flash's rule for one outside it.
-    if (root && this.planes.inPass) {
-      return this.planeMask(root, mask);
-    }
-
-    const onStage = (!root && this.positions?.maskPlace(mask)) || toStageFlat(mask);
-    if (!root) {
-      // Moved by the viewport, as the stage's walk is (walkFrom).
-      return this.viewX === 0 && this.viewY === 0
-        ? onStage
-        : { ...onStage, tx: onStage.tx - this.viewX, ty: onStage.ty - this.viewY };
-    }
-
-    // One drawn through no inverse, scaled to nothing on the stage, has no place to measure the mask
-    // from: it masks as it stands on the stage.
-    const rootInverse = invert(toStageFlat(root));
-    return rootInverse ? concat(concat(onStage, rootInverse), this.drawMatrix) : onStage;
-  }
-
-  /**
-   * Where a mask is drawn in the bitmap of `o`, a 3D object, the root of its
-   * bitmap's pass: one in the object by its matrices up to it; one outside
-   * it by Flash's rule for that (display/plane.ts, outsideMaskMap).
-   */
-  private planeMask(o: DisplayObject, mask: DisplayObject): Matrix {
-    let m: Matrix;
-    if (o.encloses(mask)) {
-      m = mask.flatPlaced;
-      for (let p = mask.parent; p && p !== o; p = p.parent) {
-        m = concat(m, p.flatPlaced);
-      }
-    } else {
-      m = outsideMaskMap(o, mask);
-      this.planes.place();
-    }
-
-    return concat(m, this.drawMatrix);
-  }
-
   /**
    * The mouse, touches and wheel on the canvas to `player`'s stage
    * (pointer.ts); what undoes it. Throws for a view with no canvas.
@@ -3066,16 +2972,6 @@ function noteUnsupported(o: DisplayObject): void {
 function radialOf(part: PartPaint): GradientFill | null {
   const paint = part.paint;
   return paint?.type === "gradient" && paint.radial ? paint : null;
-}
-
-/** Where `o` stands on the stage, its matrices as the walk takes them, after their scroll's shift. */
-function toStageFlat(o: DisplayObject): Matrix {
-  let m = o.flatPlaced;
-  for (let p = o.parent; p; p = p.parent) {
-    m = concat(m, p.flatPlaced);
-  }
-
-  return m;
 }
 
 /** `ct` as a backend tints by it: BitmapData.draw's colour transform truncated to whole numbers. */
