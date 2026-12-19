@@ -11,7 +11,6 @@ import {
   blendsDirect,
   CLAMP,
   Commands,
-  DRAW,
   FILL_SHADER,
   Filters,
   Geometries,
@@ -29,25 +28,17 @@ import {
   SHADED,
   SMOOTH,
   Textures,
-  type Tint,
   WHOLE_ALIASED,
   WHOLE_SMOOTH,
 } from "@swf2es/render";
 import { WebGLBackend } from "@swf2es/render/webgl";
-import { argbOf, type BitmapStore, noticesRead } from "../bitmap/bitmap.js";
+import { type BitmapStore, noticesRead } from "../bitmap/bitmap.js";
 import type { ColorTransformValues } from "../bitmap/composite.js";
 import type { BitmapOutput } from "../bitmap/output.js";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { concatColorInto, IDENTITY_COLOR } from "../display/color.js";
 import { Container } from "../display/container.js";
-import {
-  blendsBelow,
-  CLEAN,
-  type DisplayObject,
-  LOCAL_MATRIX,
-  pickWork,
-} from "../display/displayobject.js";
-import { shifted } from "../display/geometry.js";
+import { blendsBelow, CLEAN, type DisplayObject, LOCAL_MATRIX } from "../display/displayobject.js";
 import { leastEntry, transformsStops } from "../display/gradients.js";
 import { type Slice, sliceDrawn, sliceLayers } from "../display/scale9.js";
 import { cached, framePassed, ShapeObject } from "../display/shapeobject.js";
@@ -84,6 +75,7 @@ import { Planes } from "./planes.js";
 import { bindCanvasPointer } from "./pointer.js";
 import { Positions } from "./positions.js";
 import { type PartPaint, unsupported } from "./shapes.js";
+import { type BitmapBackend, drawAlone, drawTexels, runCpu, takeSnapshot } from "./snapshots.js";
 import {
   contextAt,
   movableLayer,
@@ -96,6 +88,7 @@ import {
 } from "./span-walk.js";
 import { type Context, type ObjectSpan, Spans } from "./spans.js";
 import { StaleShapes } from "./stale-shapes.js";
+import { drawStore } from "./store-draws.js";
 import {
   clearOmissions,
   deviceTextResolution,
@@ -106,18 +99,6 @@ import {
 import { placedRowAt, TextItems } from "./text-items.js";
 import { Videos } from "./videos.js";
 import { wholePixels, wholeTexels } from "./whole-pixels.js";
-
-/** A second backend for bitmap draws. The GPU still owns the stage and registry lists. */
-interface BitmapBackend {
-  readonly drainsRegistries: boolean;
-  readonly filteredRects: readonly number[];
-  dropTexture(id: number): void;
-  uploadOutlines: Backend["uploadOutlines"];
-  trySnapshotArgb(
-    ...args: [...Parameters<NonNullable<Backend["snapshotArgb"]>>, BitmapOutput?]
-  ): Uint32Array | null;
-  destroy(): void;
-}
 
 export interface RenderViewOptions {
   /** The stage's size in pixels, and the canvas' pixels a stage pixel. */
@@ -263,10 +244,12 @@ export class RenderView implements Drawer {
   resolution: number;
   private width: number;
   private height: number;
-  private stageQuality = "HIGH";
+  /** @internal */
+  stageQuality = "HIGH";
   /** @internal */
   backend: Backend;
-  private companion: BitmapBackend | null = null;
+  /** @internal */
+  companion: BitmapBackend | null = null;
   /**
    * For an automatic WebGL view, resolves when the CPU drawer is installed.
    * Until then and on failure (false) draws stay on WebGL. Null otherwise.
@@ -302,7 +285,8 @@ export class RenderView implements Drawer {
   filters = new Filters();
   private readonly lineCache: LineCache;
   private readonly parts: Parts;
-  private readonly paints = new Paints(this.textures, {
+  /** @internal */
+  readonly paints = new Paints(this.textures, {
     read: (id, width, height) => this.backend.readTexture(id, width, height),
     fill: (id, r, pixel) =>
       this.backend.fillTexture(this.textures, id, r.x, r.y, r.width, r.height, pixel),
@@ -417,16 +401,18 @@ export class RenderView implements Drawer {
    * What the last render drew from, which `unchanged` compares: its root,
    * null before one and once the context came back; its quality; and its
    * other inputs, with room to read them again.
+   * @internal
    */
-  private drawnRoot: DisplayObject | null = null;
+  drawnRoot: DisplayObject | null = null;
   /** @internal */
   positions: Positions | null = null;
   private drawnQuality = "";
   private readonly drawnInputs = new Float64Array(INPUTS);
   private readonly nowInputs = new Float64Array(INPUTS);
-  /** What BitmapData.draw's passes write (drawAlone), apart from the stage's. */
-  private readonly drawScene = new SceneList();
-  private readonly drawRows = new Rows();
+  /** @internal What BitmapData.draw's passes write (drawAlone), apart from the stage's. */
+  readonly drawScene = new SceneList();
+  /** @internal */
+  readonly drawRows = new Rows();
   /** @internal The stage's objects' spans of the scene list, which a frame takes unchanged subtrees' from. */
   readonly spans = new Spans();
   /** @internal Whether each span taken is checked against a walk of its object (`checked`). */
@@ -437,8 +423,8 @@ export class RenderView implements Drawer {
    * @internal
    */
   unkept = 0;
-  /** The last draw into a store, which a plain draw repeating it keeps (drawStore). */
-  private readonly lastDraw = {
+  /** @internal The last draw into a store, which a plain draw repeating it keeps (drawStore). */
+  readonly lastDraw = {
     serial: -1,
     a: 0,
     b: 0,
@@ -482,7 +468,7 @@ export class RenderView implements Drawer {
             {
               textureLimit: () => this.backend.textureLimit,
               draw: (o, m, x, y, width, height, samples, zoom, id, opaque, margin) =>
-                this.drawTexels(o, m, x, y, width, height, samples, zoom, id, opaque, margin),
+                drawTexels(this, o, m, x, y, width, height, samples, zoom, id, opaque, margin),
               stage: () => this.walkedTop,
               fill: (id, r, pixel) =>
                 this.backend.fillTexture(this.textures, id, r.x, r.y, r.width, r.height, pixel),
@@ -1981,8 +1967,8 @@ export class RenderView implements Drawer {
     takeSpan(this, o, s, tint);
   }
 
-  /** `o` walked from the stage's origin, untinted; the stage's, moved by its viewport. */
-  private walkFrom(o: DisplayObject): void {
+  /** @internal `o` walked from the stage's origin, untinted; the stage's, moved by its viewport. */
+  walkFrom(o: DisplayObject): void {
     this.walkDepth = 0;
     this.places.set(UNIT_PLACE);
     contextAt(this, 0).frame = -1;
@@ -2035,6 +2021,16 @@ export class RenderView implements Drawer {
     return concatColorInto(slot, parent, child);
   }
 
+  /** @internal `o` walked and planned alone (drawAlone): a method, as a test counts its calls. */
+  planAlone(o: DisplayObject): void {
+    this.scene.reset();
+    this.rows.reset();
+    this.filters.reset();
+    this.walkFrom(o);
+    measureLayers(this.scene, this.rows, this.geometries, this.target);
+    plan(this.scene, 0, this.commands);
+  }
+
   /** @internal What advanced text's quads name of the outlines' store, uploaded. */
   uploadOutlines(): void {
     this.backend.uploadOutlines(saffronStore.data, saffronStore.used, saffronStore.epoch);
@@ -2057,91 +2053,7 @@ export class RenderView implements Drawer {
     height: number,
     samples = 4,
   ): Uint32Array {
-    const choice = this.paints.choice;
-    const timed = choice && !this.checked;
-    const epoch = pickWork.changes;
-    if (timed && !this.backend.lost && !this.backend.stale) {
-      const saved = choice.cache.get(o, m, width, height, samples, this.stageQuality);
-      if (saved) {
-        choice.reused++;
-        return saved;
-      }
-    }
-
-    let keep = false;
-    const pixels = this.drawAlone(o, m, width, height, samples, (n) => {
-      const area = width * height * n * n;
-      const start = timed ? performance.now() : 0;
-      const companion = !choice || choice.prefers(o, null, area) ? this.companion : null;
-      if (companion) {
-        const cpu = this.snapshotOnCpu(companion, o, width, height, n);
-        if (cpu) {
-          if (timed) {
-            const ms = performance.now() - start;
-            choice.snapshotTime(o, area, true, ms);
-            keep = ms >= 1;
-          }
-          return cpu;
-        }
-        // A refused CPU draw breaks the timing streak. Its fallback includes
-        // the failed CPU attempt and cannot measure an independent GPU trial.
-        if (timed) {
-          choice.refusedSnapshot(o);
-        }
-      }
-
-      const gpu = this.snapshotOnBackend(width, height, n);
-      if (timed && !this.backend.lost && !this.backend.stale) {
-        choice.snapshotTime(o, area, false, performance.now() - start);
-        // A changed source can move to WebGL and then settle again. A
-        // refused CPU draw, on the other hand, may be waiting on a source.
-        keep = !companion;
-      }
-      return gpu;
-    });
-
-    if (keep && choice && pixels) {
-      choice.cache.save(o, m, width, samples, this.stageQuality, epoch, pixels);
-    }
-
-    return pixels ?? new Uint32Array(Math.max(0, width * height));
-  }
-
-  private snapshotOnBackend(width: number, height: number, n: number): Uint32Array {
-    const backend = this.backend;
-    this.uploadOutlines();
-    // ARGB as the backend has it where it does (the CPU's), else its RGBA swapped.
-    if (backend.snapshotArgb) {
-      return backend.snapshotArgb(
-        this.commands,
-        this.scene,
-        this.rows,
-        this.geometries,
-        this.textures,
-        this.filters,
-        this.keeps,
-        this.target,
-        width,
-        height,
-        n,
-      );
-    }
-
-    return argbOf(
-      backend.snapshot(
-        this.commands,
-        this.scene,
-        this.rows,
-        this.geometries,
-        this.textures,
-        this.filters,
-        this.keeps,
-        this.target,
-        width,
-        height,
-        n,
-      ),
-    );
+    return takeSnapshot(this, o, m, width, height, samples);
   }
 
   /** A CPU-only drawer's plain source-over draw, sharing the snapshot's walk and plan. */
@@ -2154,96 +2066,12 @@ export class RenderView implements Drawer {
     samples: number,
     output: BitmapOutput,
   ): void {
-    const pixels = this.drawAlone(o, m, width, height, samples, (n) =>
-      this.runCpu(cpu, width, height, n, output),
+    const pixels = drawAlone(this, o, m, width, height, samples, (n) =>
+      runCpu(this, cpu, width, height, n, output),
     );
     if (pixels) {
       output.complete(pixels, width, height);
     }
-  }
-
-  private runCpu(
-    cpu: BitmapBackend,
-    width: number,
-    height: number,
-    n: number,
-    output?: BitmapOutput,
-  ): Uint32Array | null {
-    cpu.uploadOutlines(saffronStore.data, saffronStore.used, saffronStore.epoch);
-    return cpu.trySnapshotArgb(
-      this.commands,
-      this.scene,
-      this.rows,
-      this.geometries,
-      this.textures,
-      this.filters,
-      this.keeps,
-      this.target,
-      width,
-      height,
-      n,
-      output,
-    );
-  }
-
-  /**
-   * A GPU upload can have released a geometry's arrays. Remove every
-   * released geometry the pass named, invalidate spans naming those ids
-   * and let the owners build them again in one more walk. If that still
-   * leaves an unavailable source, the GPU draws the same plan.
-   */
-  private snapshotOnCpu(
-    cpu: BitmapBackend,
-    o: DisplayObject,
-    width: number,
-    height: number,
-    n: number,
-    output?: BitmapOutput,
-  ): Uint32Array | null {
-    const choice = this.paints.choice;
-    if (choice && (this.backend.lost || this.backend.stale)) {
-      return null;
-    }
-
-    const { scene, geometries } = this;
-    let rebuild = false;
-    for (let i = 0; i < scene.length; i++) {
-      if (scene.kind[i] === DRAW && geometries.rebuild(scene.geometry[i])) {
-        rebuild = true;
-      }
-    }
-
-    if (rebuild) {
-      this.drawnRoot = null;
-      this.spans.drop();
-      this.planAlone(o);
-    }
-
-    // A checked draw still needs the separate source to compare to WebGL.
-    const pixels = this.runCpu(cpu, width, height, n, this.checked ? undefined : output);
-    if (pixels) {
-      if (choice && this.checked) {
-        const reference = this.snapshotOnBackend(width, height, n);
-        // A context lost during the reference returns clear pixels. Keep
-        // WebGL's usual fallback, since there is no draw to compare with.
-        if (this.backend.lost || this.backend.stale) {
-          return null;
-        }
-
-        choice.check(pixels, reference, width, height, cpu.filteredRects);
-      }
-
-      choice?.drawnOnCpu();
-      for (let i = 0; i < scene.length; i++) {
-        if (scene.kind[i] === DRAW) {
-          geometries.hold(scene.geometry[i]);
-        }
-      }
-    } else if (choice) {
-      choice.fallbacks++;
-    }
-
-    return pixels;
   }
 
   /**
@@ -2264,7 +2092,7 @@ export class RenderView implements Drawer {
     height: number,
     samples: number,
   ): boolean {
-    return this.drawStore(store, o, m, x, y, width, height, samples, null);
+    return drawStore(this, store, o, m, x, y, width, height, samples, null);
   }
 
   /**
@@ -2286,197 +2114,7 @@ export class RenderView implements Drawer {
     samples: number,
     ct: ColorTransformValues,
   ): boolean {
-    return this.drawStore(store, o, m, x, y, width, height, samples, ct);
-  }
-
-  private drawStore(
-    store: BitmapStore,
-    o: DisplayObject,
-    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    samples: number,
-    ct: ColorTransformValues | null,
-  ): boolean {
-    if (
-      store.disposed ||
-      store.holdsAlpha ||
-      Math.max(store.width, store.height) > this.backend.textureLimit ||
-      this.backend.lost
-    ) {
-      return false;
-    }
-
-    const choice = this.paints.choice;
-    const timed = choice !== null && !this.checked;
-    const repeat = this.repeatsLastDraw(o, m, width, height, samples);
-    // A draw's pixels on the CPU are kept as a snapshot's are, untinted (snapshot).
-    if (timed && this.reuseKept(store, o, m, x, y, width, height, samples, ct)) {
-      return true;
-    }
-
-    // Defer the destination upload in auto mode. Writing the CPU pixels
-    // needs no texture, unless the draw itself samples the destination.
-    const handle = choice ? null : this.paints.storeTexture(store);
-    let cpu = false;
-    let area = 0;
-    let keep: Uint32Array | null = null;
-    const epoch = pickWork.changes;
-    const start = timed ? performance.now() : 0;
-    const drawn = this.drawAlone(o, m, width, height, samples, (n) => {
-      area = width * height * n * n;
-      if (choice && this.companion && choice.prefers(o, store, area, this.paints)) {
-        const output = choice.output(store, x, y);
-        const fits = output.fits(width, height);
-        // A plain draw is drawn into the store where it lands, which leaves nothing to keep.
-        // One that repeats the draw before it is drawn alone, so that the next is composited
-        // from it: a game may stamp one object into its bitmaps thousands of times a frame.
-        // Kept only where the next could be reused (reuseKept) and the cache would keep it,
-        // so that a bitmap, a moving object or a fresh store pays nothing for it.
-        const keepPlain =
-          !ct &&
-          timed &&
-          repeat &&
-          fits &&
-          this.paints.needsPixelUpload(store) &&
-          choice.cache.keeps(o, m, width * height, pickWork.changes);
-        // A tinted draw is tinted as it is composited: the rasterizer cannot composite it itself.
-        const pixels = this.snapshotOnCpu(
-          this.companion,
-          o,
-          width,
-          height,
-          n,
-          !ct && !keepPlain && fits ? output : undefined,
-        );
-        if (pixels) {
-          output.complete(pixels, width, height, ct);
-          if (keepPlain || (ct && timed && performance.now() - start >= 1)) {
-            keep = pixels;
-          }
-
-          cpu = true;
-          return true;
-        }
-      }
-
-      const destination = handle ?? this.paints.storeTexture(store);
-      this.uploadOutlines();
-      return this.backend.drawIntoTexture(
-        this.commands,
-        this.scene,
-        this.rows,
-        this.geometries,
-        this.textures,
-        this.filters,
-        this.keeps,
-        this.target,
-        width,
-        height,
-        n,
-        destination.id,
-        x,
-        y,
-        !store.transparent,
-        0,
-        ct ? tintOf(ct) : null,
-      );
-    });
-    if (!drawn) {
-      return false;
-    }
-
-    if (!cpu) {
-      this.paints.drawn(store);
-    }
-
-    choice?.wrote(o, store, cpu, start ? area : 0, start ? performance.now() - start : 0);
-    if (keep && choice) {
-      choice.cache.save(o, m, width, samples, this.stageQuality, epoch, keep);
-    }
-
-    return true;
-  }
-
-  /**
-   * Whether this draw repeats the one before it: the same object, matrix,
-   * size and samples. Noted as the one before the next.
-   */
-  private repeatsLastDraw(
-    o: DisplayObject,
-    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
-    width: number,
-    height: number,
-    samples: number,
-  ): boolean {
-    const last = this.lastDraw;
-    const same =
-      last.serial === o.serial &&
-      last.a === m.a &&
-      last.b === m.b &&
-      last.c === m.c &&
-      last.d === m.d &&
-      last.tx === m.tx &&
-      last.ty === m.ty &&
-      last.width === width &&
-      last.height === height &&
-      last.samples === samples;
-    last.serial = o.serial;
-    last.a = m.a;
-    last.b = m.b;
-    last.c = m.c;
-    last.d = m.d;
-    last.tx = m.tx;
-    last.ty = m.ty;
-    last.width = width;
-    last.height = height;
-    last.samples = samples;
-    return same;
-  }
-
-  /**
-   * A draw's pixels kept from before (SnapshotCache), tinted by `ct` where
-   * given, composited into `store` on the CPU, where its pixels are; whether
-   * they were. Nothing is drawn or read back, as with a snapshot taken again.
-   */
-  private reuseKept(
-    store: BitmapStore,
-    o: DisplayObject,
-    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    samples: number,
-    ct: ColorTransformValues | null,
-  ): boolean {
-    const choice = this.paints.choice;
-    if (!choice || this.backend.lost || this.backend.stale) {
-      return false;
-    }
-
-    const output = choice.output(store, x, y);
-    if (!output.fits(width, height)) {
-      return false;
-    }
-
-    // A plain draw into a store whose texture is current goes to the GPU's
-    // choice: composited here, the whole store would be uploaded again.
-    if (!ct && !this.paints.needsPixelUpload(store)) {
-      return false;
-    }
-
-    const saved = choice.cache.get(o, m, width, height, samples, this.stageQuality);
-    if (!saved) {
-      return false;
-    }
-
-    // As a snapshot's reuse, it leaves what the choice has timed as it was.
-    choice.reused++;
-    output.complete(saved, width, height, ct);
-    return true;
+    return drawStore(this, store, o, m, x, y, width, height, samples, ct);
   }
 
   /** Whether draws into stores are followed (Drawer's `displayDraws`): under `bitmapResolution: "display"`. */
@@ -2521,153 +2159,6 @@ export class RenderView implements Drawer {
 
   get displayBitmapCount(): number {
     return this.displayBitmaps?.heldCount ?? 0;
-  }
-
-  /**
-   * `o` drawn as `drawInto` draws it, through `m` in a store's pixels at
-   * `zoom` texels a pixel, into `width` by `height` texels of texture `id`
-   * at (x, y): a store's draw at display resolution (DisplayBitmaps), drawn
-   * `margin` texels wider each way for filters to read past its edges.
-   */
-  private drawTexels(
-    o: DisplayObject,
-    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    samples: number,
-    zoom: number,
-    id: number,
-    opaque: boolean,
-    margin: number,
-  ): boolean {
-    if (this.backend.lost) {
-      return false;
-    }
-
-    // Drawn `margin` texels wider each way, only what lies within composited.
-    const across = width + 2 * margin;
-    const down = height + 2 * margin;
-    const shifted = margin ? { ...m, tx: m.tx + margin / zoom, ty: m.ty + margin / zoom } : m;
-    const drawn = this.drawAlone(
-      o,
-      shifted,
-      across,
-      down,
-      samples,
-      (n) => {
-        this.uploadOutlines();
-        return this.backend.drawIntoTexture(
-          this.commands,
-          this.scene,
-          this.rows,
-          this.geometries,
-          this.textures,
-          this.filters,
-          this.keeps,
-          this.target,
-          across,
-          down,
-          n,
-          id,
-          x,
-          y,
-          opaque,
-          margin,
-        );
-      },
-      zoom,
-    );
-    return !!drawn;
-  }
-
-  /**
-   * `o` walked and planned alone, through `m` into a `width` by `height`
-   * bitmap at `samples` a side, as few as a texture holds, then `draw`n
-   * with the samples taken; null for a size no texture holds. At `zoom`
-   * texels a pixel, `width` and `height` in texels, as on a stage shown
-   * that much larger.
-   */
-  private drawAlone<T>(
-    o: DisplayObject,
-    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
-    width: number,
-    height: number,
-    samples: number,
-    draw: (samples: number) => T,
-    zoom = 1,
-  ): T | null {
-    // As many samples as a texture holds, halved as BitmapData.draw's are.
-    let n = Math.max(1, samples);
-    const limit = this.backend.textureLimit;
-    while (n > 1 && Math.max(width, height) * n > limit) {
-      n /= 2;
-    }
-
-    if (width <= 0 || height <= 0 || Math.max(width, height) > limit) {
-      return null;
-    }
-
-    // Into lists of its own: the stage's hold the frame before's, which its spans name.
-    const stage = this.passState();
-    this.scene = this.drawScene;
-    this.rows = this.drawRows;
-    // Flash filters what it draws into a bitmap at the bitmap's pixels, whatever it samples their
-    // edges at: at a texel a pixel a filtered layer is drawn at the samples, halved to the pixels
-    // as the draw is, and filtered there, at a unit a pixel (WebGLBackend, planChain). At a zoom
-    // it is the stage shown that much larger, filtered as that is.
-    const whole = zoom === 1;
-    this.target = {
-      width: width * n,
-      height: height * n,
-      scale: n * zoom,
-      x: 0,
-      y: 0,
-      resolution: 1,
-      pixel: n,
-      filterPixel: whole ? n : 1,
-    };
-    this.filterUnits = whole ? 1 : null;
-    this.scale = n * zoom;
-    this.resolution = 1;
-    this.screenScale = zoom;
-    this.drawRoot = o;
-    this.snapshotting = true;
-    this.drawMatrix = o.scroll ? shifted(m, o.scroll) : m;
-    this.paints.choice?.begin();
-    try {
-      if (saffronStore.used > MOST * 0.75) {
-        resetSegments();
-      }
-
-      allowResets(false);
-      this.planAlone(o);
-      return draw(n);
-    } finally {
-      this.paints.choice?.end();
-      allowResets(true);
-      this.restorePass(stage);
-      // Even if there is no stage frame between two draws, the next
-      // draw must have room for a different set of projected objects.
-      const drawn = this.planes.drawnBitmaps;
-      for (let i = 0; i < drawn.length; i++) {
-        this.keeps.remove(drawn[i]);
-      }
-      drawn.length = 0;
-      // What the pass named is drawn: none of it is named by a draw to come (usedSinceDrawn).
-      this.textures.executed();
-      this.textItems.endDraw();
-    }
-  }
-
-  private planAlone(o: DisplayObject): void {
-    this.scene.reset();
-    this.rows.reset();
-    this.filters.reset();
-    this.walkFrom(o);
-    measureLayers(this.scene, this.rows, this.geometries, this.target);
-    plan(this.scene, 0, this.commands);
   }
 
   /**
@@ -2762,18 +2253,4 @@ function noteUnsupported(o: DisplayObject): void {
 function radialOf(part: PartPaint): GradientFill | null {
   const paint = part.paint;
   return paint?.type === "gradient" && paint.radial ? paint : null;
-}
-
-/** `ct` as a backend tints by it: BitmapData.draw's colour transform truncated to whole numbers. */
-function tintOf(ct: ColorTransformValues): Tint {
-  return [
-    Math.trunc(ct.rMul * 256),
-    Math.trunc(ct.gMul * 256),
-    Math.trunc(ct.bMul * 256),
-    Math.trunc(ct.aMul * 256),
-    Math.trunc(ct.rAdd),
-    Math.trunc(ct.gAdd),
-    Math.trunc(ct.bAdd),
-    Math.trunc(ct.aAdd),
-  ];
 }
