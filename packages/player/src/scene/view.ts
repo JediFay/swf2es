@@ -74,6 +74,7 @@ import {
   store as saffronStore,
 } from "../text/saffron.js";
 import { AdvancedTexts } from "./advanced.js";
+import { cachedChain, severalFills, soleChild } from "./blend-chains.js";
 import { DisplayBitmaps, type Shown, texelsOf } from "./display-bitmaps.js";
 import type { FillTessellator } from "./fills.js";
 import { FilterLayers, type KeptOutput } from "./filter-layers.js";
@@ -98,6 +99,7 @@ import {
 } from "./text.js";
 import { placedRowAt, TextItems } from "./text-items.js";
 import { Videos } from "./videos.js";
+import { wholePixels, wholeTexels } from "./whole-pixels.js";
 
 /** A second backend for bitmap draws. The GPU still owns the stage and registry lists. */
 interface BitmapBackend {
@@ -3215,49 +3217,6 @@ export class RenderView implements Drawer {
 }
 
 /**
- * The object at the end of `o`'s chain of only children, those between
- * drawing nothing of their own, if it has no children itself; else null.
- */
-function soleChild(o: Container): DisplayObject | null {
-  let c: DisplayObject = o;
-  while (
-    c instanceof Container &&
-    c.children.length === 1 &&
-    !(c instanceof TextLineObject) &&
-    (c === o || !c.drawing?.layers.length)
-  ) {
-    c = c.children[0];
-  }
-
-  return c === o || (c instanceof Container && c.children.length > 0) ? null : c;
-}
-
-/** Whether Flash keeps a bitmap of `o` or of one in its chain of only children (cached). */
-function cachedChain(o: DisplayObject): boolean {
-  let c = o;
-  while (!cached(c)) {
-    if (!(c instanceof Container) || c.children.length !== 1) {
-      return false;
-    }
-
-    c = c.children[0];
-  }
-
-  return true;
-}
-
-/**
- * Whether what `o` holds alone, at the end of its chain of only children,
- * draws a layer of several fills, which drawing straight onto what is
- * below blends otherwise than Flash's kept bitmap of them.
- */
-function severalFills(o: DisplayObject): boolean {
-  const leaf = o instanceof Container && o.children.length > 0 ? soleChild(o) : o;
-  const layers = leaf?.drawing?.layers ?? (leaf instanceof ShapeObject ? leaf.shape?.layers : null);
-  return !!layers?.some((layer) => layer.fills.length > 1);
-}
-
-/**
  * Whether what `o` draws of its own follows its flags, its transform and
  * its colour alone, which its span keeps (Spans): a container, a shape or a
  * bitmap, with no filter, blend, mask, scroll rectangle, 9-slice grid, 3D
@@ -3334,53 +3293,6 @@ function noteUnsupported(o: DisplayObject): void {
   if (o.filters.length > 0 && undrawnFilter(o.filters)) {
     unsupported.filters++;
   }
-}
-
-/**
- * Whether the placement at `places[at]` only moves a Bitmap, at `unit` of
- * Flash's pixels a stage pixel; if so, `out` is it moved onto whole pixels
- * of Flash's. Flash draws such a bitmap texel for pixel, smoothed or not,
- * on the pixel its twips round to, a fraction of 8 twips (0.4 of a pixel)
- * or more up (the bitmap-sampling case, drawn in adl).
- */
-function wholePixels(places: Float64Array, at: number, unit: number, out: Float64Array): boolean {
-  if (
-    places[at + 1] !== 0 ||
-    places[at + 2] !== 0 ||
-    Math.abs(places[at] * unit - 1) > 1e-9 ||
-    Math.abs(places[at + 3] * unit - 1) > 1e-9
-  ) {
-    return false;
-  }
-
-  out[0] = places[at];
-  out[1] = 0;
-  out[2] = 0;
-  out[3] = places[at + 3];
-  out[4] = Math.floor((Math.round(places[at + 4] * unit * 20) + 12) / 20) / unit;
-  out[5] = Math.floor((Math.round(places[at + 5] * unit * 20) + 12) / 20) / unit;
-  return true;
-}
-
-/**
- * Whether `placed`, a quad's texels' placement, lands each texel on one of
- * the screen's pixels, `unit` target pixels a stage pixel: axis-aligned,
- * unmirrored and a pixel a texel. Its translation is then moved onto a
- * whole pixel, as wholePixels moves a Bitmap's.
- */
-function wholeTexels(placed: Float64Array, unit: number): boolean {
-  if (
-    placed[1] !== 0 ||
-    placed[2] !== 0 ||
-    Math.abs(placed[0] * unit - 1) > 1e-6 ||
-    Math.abs(placed[3] * unit - 1) > 1e-6
-  ) {
-    return false;
-  }
-
-  placed[4] = Math.round(placed[4] * unit) / unit;
-  placed[5] = Math.round(placed[5] * unit) / unit;
-  return true;
 }
 
 /** A part's paint where it is a radial gradient, else null. */
