@@ -432,12 +432,18 @@ export function dispatchAlong(
 export function dispatchEvent(s: Scripting, target: AsObject, event: AsObject): boolean {
   const f = eventFields(s);
   const owner: AsObject = target.$target ?? target;
-  // An ErrorEvent no listener of its type hears is an error nothing caught,
-  // told before the event is anyone's: its target is still null, as in Flash.
-  // (A unit test's stand-in for a Scripting has no uncaughtErrors.)
-  if (!heard(target, event[f.type], owner) && s.uncaughtErrors?.mustBeHeard(event)) {
-    s.uncaughtErrors.unheard(event);
-    return true;
+  // An event no listener of its type on the target or its ancestors hears,
+  // in either phase, is no one's: Flash leaves its target null, so that
+  // dispatching it again sends it as it is, not a clone (adl and Flash
+  // Player 32). An ErrorEvent so is an error nothing caught. (A unit test's
+  // stand-in for a Scripting has no uncaughtErrors.)
+  if (!heard(target, event[f.type], owner)) {
+    if (s.uncaughtErrors?.mustBeHeard(event)) {
+      s.uncaughtErrors.unheard(event);
+      return true;
+    }
+
+    return !event[f.prevented];
   }
 
   event[f.target] = owner;
