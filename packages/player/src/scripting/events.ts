@@ -59,8 +59,14 @@ export function hears(list: readonly Listener[] | undefined): boolean {
   return false;
 }
 
-/** An event mirror contributes its own listeners to the line, even
- * after the line becomes invalid and no longer forwards events. */
+/**
+ * An event mirror contributes its own listeners to the line, even after
+ * the line becomes invalid and no longer forwards events. A line with a
+ * mirror always hears mouseMove and rollOut, of which it makes its
+ * mirrors' mouseOver and mouseOut, and whose regions follow the pointer
+ * though none listens yet: Flash's hasEventListener is true of the two and
+ * their events are the line's (adl and Flash Player 32).
+ */
 export function listens(o: AsObject, type: string): boolean {
   if (hears(o.$listeners?.get(type))) {
     return true;
@@ -68,8 +74,10 @@ export function listens(o: AsObject, type: string): boolean {
 
   const regions = o.$mirrorRegions?.$a;
   if (regions) {
+    const follows = type === "mouseMove" || type === "rollOut";
     for (let i = 0; i < regions.length; i++) {
-      if (hears(regions[i]?.$mirror?.$listeners?.get(type))) {
+      const mirror = regions[i]?.$mirror;
+      if (mirror && (follows || hears(mirror.$listeners?.get(type)))) {
         return true;
       }
     }
@@ -363,6 +371,10 @@ export function heard(target: AsObject, type: string, owner: AsObject = target):
 
 /** Dispatch `event` to `target`'s own listeners only, as a broadcast reaches each object: no capture, no bubble. */
 export function dispatchTo(s: Scripting, target: AsObject, event: AsObject): void {
+  if (s.halted) {
+    return;
+  }
+
   const f = eventFields(s);
   event[f.target] = target.$target ?? target;
   invoke(s, f, target, event, AT_TARGET);
@@ -378,6 +390,10 @@ export function dispatchToListener(
   event: AsObject,
   fn: Value,
 ): void {
+  if (s.halted) {
+    return;
+  }
+
   const f = eventFields(s);
   event[f.target] = target.$target ?? target;
   event[f.currentTarget] = target;
@@ -404,6 +420,10 @@ export function dispatchAlong(
   path: readonly (readonly [current: AsObject, listeners: AsObject | undefined])[],
 ): boolean {
   const f = eventFields(s);
+  if (s.halted) {
+    return !event[f.prevented];
+  }
+
   const phase = (i: number, phase: number) => {
     const [current, listeners] = path[i];
     if (listeners && event[f.stopped] === 0) {
@@ -431,13 +451,24 @@ export function dispatchAlong(
  */
 export function dispatchEvent(s: Scripting, target: AsObject, event: AsObject): boolean {
   const f = eventFields(s);
+  // No listener runs once the movie halted, a pointer's or a key's neither.
+  if (s.halted) {
+    return !event[f.prevented];
+  }
+
   const owner: AsObject = target.$target ?? target;
-  // An ErrorEvent no listener of its type hears is an error nothing caught,
-  // told before the event is anyone's: its target is still null, as in Flash.
-  // (A unit test's stand-in for a Scripting has no uncaughtErrors.)
-  if (!heard(target, event[f.type], owner) && s.uncaughtErrors?.mustBeHeard(event)) {
-    s.uncaughtErrors.unheard(event);
-    return true;
+  // An event no listener of its type on the target or its ancestors hears,
+  // in either phase, is no one's: Flash leaves its target null, so that
+  // dispatching it again sends it as it is, not a clone (adl and Flash
+  // Player 32). An ErrorEvent so is an error nothing caught. (A unit test's
+  // stand-in for a Scripting has no uncaughtErrors.)
+  if (!heard(target, event[f.type], owner)) {
+    if (s.uncaughtErrors?.mustBeHeard(event)) {
+      s.uncaughtErrors.unheard(event);
+      return true;
+    }
+
+    return !event[f.prevented];
   }
 
   event[f.target] = owner;

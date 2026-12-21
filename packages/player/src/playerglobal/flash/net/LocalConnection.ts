@@ -45,7 +45,7 @@ export function localConnectionNatives(s: Scripting): avm2.Natives {
       perUser: false,
       domains: new Set(),
       insecure: new Set(),
-      alive: () => !s.destroyed,
+      alive: () => !s.destroyed && !s.halted,
       allows: (sender) => {
         const allowed = endpoint.secure && !sender.secure ? endpoint.insecure : endpoint.domains;
         return (

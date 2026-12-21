@@ -82,14 +82,19 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
     );
   };
   /**
-   * The frame a goto names, on the whole timeline: a number counts from the
-   * scene's first frame, the named scene's or the clip's own, and a label is
-   * looked for in that scene alone. A scene of that name must exist (2108),
-   * and in a named scene, or one of several, as only scene data makes, a
-   * label in it (2109); in a timeline's one unnamed scene an unknown label
-   * is a number, 0, which takes Flash to frame 1.
+   * The frame a goto names, on the whole timeline: a whole number, or a
+   * string of one's digits, a sign and spaces around them allowed, counts
+   * from the scene's first frame, the named scene's or the clip's own, and
+   * anything else is a label looked for in that scene alone, 2.1 the label
+   * "2.1", null and NaN "null" and "NaN". A scene of that name must exist
+   * (2108), and a label in it (2109). Only in a timeline's one unnamed
+   * scene, which a nested clip's is, does code of a SWF before 11 go to
+   * the first frame for a label that is not there: the version of the SWF
+   * whose code calls, not the clip's nor the root's. From 11 it throws
+   * there too, the label told as the scene's name. All measured in adl and
+   * Flash Player 32's debug projector.
    */
-  const frameOf = (clip: MovieClip, frame: Value, scene: Value): number => {
+  const frameOf = (clip: MovieClip, given: Value, scene: Value): number => {
     const scenes = clip.timeline.scenes;
     let i = sceneIndex(clip);
     if (scene !== null && scene !== undefined) {
@@ -101,18 +106,26 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
     }
 
     const first = sceneFrames(clip, i)[0];
-    if (typeof frame === "string" && !/^\d+$/.test(frame)) {
-      const label = gotoLabelInScene(clip, i, frame);
-      if (label) {
-        return label.frame;
-      }
-
-      if (scenes[i].name !== "" || scenes.length > 1) {
-        throw s.rt.error("ArgumentError", 2109, frame, scenes[i].name);
-      }
+    if (typeof given === "number" && Number.isInteger(given) && Math.abs(given) < 1e21) {
+      return first + given - 1;
     }
 
-    return first + s.rt.toInt(frame) - 1;
+    const frame = s.rt.toString(given ?? null);
+    if (/^\s*[+-]?\d+\s*$/.test(frame)) {
+      return first + Number(frame) - 1;
+    }
+
+    const label = gotoLabelInScene(clip, i, frame);
+    if (label) {
+      return label.frame;
+    }
+
+    const unnamed = scenes.length === 1 && scenes[i].name === "";
+    if (unnamed && ((s.code.runningLibrary() ?? s.library)?.version ?? 0) < 11) {
+      return first;
+    }
+
+    throw s.rt.error("ArgumentError", 2109, frame, unnamed ? frame : scenes[i].name);
   };
   /**
    * Jump to `frame`, playing or stopped: at once, or when the frame script

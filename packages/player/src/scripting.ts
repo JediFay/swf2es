@@ -85,7 +85,7 @@ import { type ApiVersionOption, runtimeApiVersion } from "./scripting/api-versio
 import { Clipboard } from "./scripting/clipboard.js";
 import { Code } from "./scripting/code.js";
 import { trackConnection } from "./scripting/connections.js";
-import { bindLibrary, constructChild } from "./scripting/construct.js";
+import { bindLibrary, constructChild, rootClass } from "./scripting/construct.js";
 import {
   BroadcastTargets,
   dispatchTo,
@@ -299,6 +299,12 @@ export class Scripting {
 
   /** Whether destroy has been called: the player plays, loads and connects no more. */
   destroyed = false;
+  /**
+   * Whether the movie has stopped for good at what Flash cannot play, a
+   * document class that cannot be a root (rootClass): no frame, timer,
+   * listener or load of it runs again, as Flash Player stops there.
+   */
+  halted = false;
   readonly localConnections: LocalConnections;
   /** Whether sendToURL sends, as an embedding's allowNetworking "internal" or "none" has it not. */
   readonly sendToUrl: boolean;
@@ -755,6 +761,19 @@ export class Scripting {
    * kept the player alive. What arrives after is never delivered, as no
    * frame plays again (Player.destroy).
    */
+  /**
+   * Stop for good, as Flash Player's projector exits at what it cannot
+   * play: the sounds and the AVM1 movies here, the frames, the events and
+   * the loads where each sees `halted`. What is drawn stays, and destroy
+   * is still the host's to call.
+   */
+  halt(): void {
+    this.halted = true;
+    stopAllSounds(this);
+    this.loads.haltAvm1();
+    this.workers.stopAll();
+  }
+
   destroy(): void {
     this.onStageLayout = null;
     this.afterFrame = null;
@@ -781,6 +800,11 @@ export class Scripting {
     }
 
     avm2.clearPropertyCaches();
+  }
+
+  /** The class `library`'s root is made as, or null where the movie halted at it (construct.ts). */
+  rootClass(library: Library, domain: avm2.Domain): AsObject | null {
+    return rootClass(this, library, domain);
   }
 
   /** SymbolClass: bind the SWF's characters to their classes, in its library, and the library to this. */
@@ -1086,7 +1110,9 @@ export class Scripting {
   frame(root: DisplayObject, entered = true, render = true): void {
     const errors: unknown[] = [];
     try {
-      playFrame(this, root, entered, render);
+      if (!this.halted) {
+        playFrame(this, root, entered, render);
+      }
     } catch (error) {
       errors.push(error);
     }

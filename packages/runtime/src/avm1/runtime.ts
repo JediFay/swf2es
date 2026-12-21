@@ -1037,6 +1037,8 @@ export type UnitTable = Record<string, [Region[], number, number]>;
 
 /** The operations of each version asked for, made once and shared by every runtime. */
 const versions = new Map<number, Operations>();
+/** How many uncaught values one throw tells the host of, each thrown converting the one before. */
+const MAX_UNCAUGHT = 64;
 
 /** A player's AVM1 runtime, which its SWFs' modules are loaded into. */
 export class Runtime {
@@ -1162,8 +1164,11 @@ export class Runtime {
    * Run `body` in `cx`, as a block runs: what the player calls into AVM1
    * other than a block, an event's method, a class's constructor, a
    * timer's callback, which the limits and an uncaught throw end alike.
+   * The throw is told to the host (Host.uncaught) unless `tell` is false,
+   * for a property the player reads for itself, as Flash Player 32's
+   * debug projector warns of none a hitArea's getter throws.
    */
-  call(cx: Activation, body: () => void): void {
+  call(cx: Activation, body: () => void, tell = true): void {
     if (this.disabled) {
       return;
     }
@@ -1179,7 +1184,15 @@ export class Runtime {
     const calls = realm.calls;
     realm.current = cx;
     try {
-      body();
+      try {
+        body();
+      } catch (error) {
+        if (!(error instanceof Avm1Throw) || !tell) {
+          throw error;
+        }
+
+        this.uncaught(cx, error.value);
+      }
     } catch (error) {
       if (error instanceof Avm1Throw || error === BASE_REMOVED) {
         return;
@@ -1194,6 +1207,34 @@ export class Runtime {
     } finally {
       realm.current = outer;
       realm.calls = calls;
+    }
+  }
+
+  /**
+   * Tell the host of `value`, thrown and caught by nothing, in the
+   * activation it ended (Host.uncaught): a value whose conversion throws
+   * is followed by what it threw, as Flash Player 32's debug projector
+   * writes one warning after the other, up to MAX_UNCAUGHT of them, as a
+   * toString that throws a new such value each time would go on forever.
+   */
+  private uncaught(cx: Activation, value: Value): void {
+    const host = cx.host;
+    if (!host.uncaught) {
+      return;
+    }
+
+    let thrown = value;
+    for (let told = 0; told < MAX_UNCAUGHT; told++) {
+      try {
+        host.uncaught(thrown);
+        return;
+      } catch (error) {
+        if (!(error instanceof Avm1Throw)) {
+          throw error;
+        }
+
+        thrown = error.value;
+      }
     }
   }
 

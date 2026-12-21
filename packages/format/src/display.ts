@@ -7,6 +7,31 @@ import type { ActionList } from "./actions.js";
 import { type ColorTransform, type Matrix, readColorTransform, readMatrix } from "./shape.js";
 import { type Rect, readTags, SwfReader, type Tag } from "./swf.js";
 import {
+  DefineBinaryData,
+  DefineBits,
+  DefineBitsJPEG2,
+  DefineBitsJPEG3,
+  DefineBitsJPEG4,
+  DefineBitsLossless,
+  DefineBitsLossless2,
+  DefineButton,
+  DefineButton2,
+  DefineEditText,
+  DefineFont,
+  DefineFont2,
+  DefineFont3,
+  DefineFont4,
+  DefineMorphShape,
+  DefineMorphShape2,
+  DefineShape,
+  DefineShape2,
+  DefineShape3,
+  DefineShape4,
+  DefineSound,
+  DefineSprite,
+  DefineText,
+  DefineText2,
+  DefineVideoStream,
   DoABC,
   ImportAssets2,
   PlaceObject,
@@ -404,6 +429,44 @@ export function readBinaryData(bytes: Uint8Array, tag: Tag): { id: number; data:
     id,
     data: bytes.subarray(Math.min(r.pos, tag.offset + tag.length), tag.offset + tag.length),
   };
+}
+
+/** The tags that define a character, each its id first; the other Define tags add to one another defines. */
+const DEFINITIONS: ReadonlySet<number> = new Set([
+  DefineShape,
+  DefineBits,
+  DefineButton,
+  DefineFont,
+  DefineText,
+  DefineSound,
+  DefineBitsLossless,
+  DefineBitsJPEG2,
+  DefineShape2,
+  DefineShape3,
+  DefineText2,
+  DefineButton2,
+  DefineBitsJPEG3,
+  DefineBitsLossless2,
+  DefineEditText,
+  DefineSprite,
+  DefineMorphShape,
+  DefineFont2,
+  DefineVideoStream,
+  DefineFont3,
+  DefineShape4,
+  DefineMorphShape2,
+  DefineBinaryData,
+  DefineBitsJPEG4,
+  DefineFont4,
+]);
+
+/** The id of the character `tag` defines, whatever else it holds; null where it defines none. */
+export function readDefinedId(bytes: Uint8Array, tag: Tag): number | null {
+  if (!DEFINITIONS.has(tag.code) || tag.length < 2) {
+    return null;
+  }
+
+  return bytes[tag.offset] | (bytes[tag.offset + 1] << 8);
 }
 
 /** SymbolClass's links, including multiple classes of one character; id 0 is the document class. */

@@ -459,9 +459,13 @@ export class Avm1Input implements InputState {
     let value: avm1.Value;
     this.movie.timers.begin();
     try {
-      this.movie.rt.call(cx, () => {
-        value = avm1.get(face, name, this.movie.version);
-      });
+      this.movie.rt.call(
+        cx,
+        () => {
+          value = avm1.get(face, name, this.movie.version);
+        },
+        false,
+      );
     } finally {
       this.movie.timers.end();
     }

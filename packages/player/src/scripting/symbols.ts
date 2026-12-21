@@ -2,7 +2,14 @@
 // when a script constructs it, a display object's or a resource's (bitmap,
 // bytes, sound, font); the fonts scripts register; and the decodes of
 // identical sounds, which the libraries alive share.
-import { readSymbolClass, type Sound, type Swf, tags } from "@swf2es/format";
+import {
+  readDefinedId,
+  readImports,
+  readSymbolClass,
+  type Sound,
+  type Swf,
+  tags,
+} from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
 import { symbolStore } from "../bitmap/bitmap.js";
 import {
@@ -42,6 +49,29 @@ interface SharedAudio {
   decoded: DecodedSound | null;
   pending: Promise<DecodedSound> | null;
   serial: number;
+}
+
+/** The ids the tags of `swf`'s first frame define or import characters by, whether or not the player reads them. */
+function firstFrameIds(swf: Swf): Set<number> {
+  const ids = new Set<number>();
+  for (const t of swf.tags) {
+    if (t.code === tags.ShowFrame) {
+      break;
+    }
+
+    if (t.code === tags.ImportAssets || t.code === tags.ImportAssets2) {
+      for (const { id } of readImports(swf.bytes, t).assets) {
+        ids.add(id);
+      }
+    } else {
+      const id = readDefinedId(swf.bytes, t);
+      if (id !== null) {
+        ids.add(id);
+      }
+    }
+  }
+
+  return ids;
 }
 
 export class Symbols {
@@ -85,10 +115,15 @@ export class Symbols {
   /** SymbolClass: bind the SWF's characters to their classes, in its library. */
   bind(swf: Swf, library: Library): void {
     const domain = library.domain ?? this.s.mainDomain;
+    const inFirstFrame = firstFrameIds(swf);
+    let firstFrame = true;
     for (const t of swf.tags) {
-      if (t.code === tags.SymbolClass) {
+      if (t.code === tags.ShowFrame) {
+        firstFrame = false;
+      } else if (t.code === tags.SymbolClass) {
         for (const [id, name] of readSymbolClass(swf.bytes, t)) {
           const qualified = qualify(name);
+          const character = library.characters.get(id);
           // A character keeps the class first bound to it, as in Flash: a later
           // frame's SymbolClass that binds the id again, as a preloader's second
           // frame binding its program's own document class to 0, changes neither
@@ -97,7 +132,17 @@ export class Symbols {
           if (!library.classes.has(id)) {
             library.classes.set(id, qualified);
           }
-          const character = library.characters.get(id);
+
+          // An id the first frame defines nothing by binds the root, as 0
+          // does: Flash Player 32 and adl make the first class bound to 0 or
+          // to such an id the document class, one before 0 included (the
+          // corpus's symbol_class_root_not_zero), also where a later frame
+          // defines the id. The ids are the tags', not the library's, which
+          // has no character for a tag the player reads none of.
+          if (firstFrame && !inFirstFrame.has(id) && !library.classes.has(0)) {
+            library.classes.set(0, qualified);
+          }
+
           if (character) {
             const abc = this.s.rt.definingAbc(qualified, domain);
             let byName = abc ? this.symbols.get(abc) : this.unbound;

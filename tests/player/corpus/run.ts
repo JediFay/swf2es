@@ -82,6 +82,8 @@ for (const t of tests) {
     storage: {},
     // Flash's .sol files write a date's zone, and these were written in UTC.
     timezone: t.sharedObjects.length ? "UTC" : undefined,
+    // Recorded from Flash Player's debug projector's log.
+    debugLog: true,
   };
   jobs.push(job);
   if (t.output2 !== null) {
