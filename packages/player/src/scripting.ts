@@ -21,7 +21,6 @@ import {
   type Container,
   type DisplayObject,
   type MovieClip,
-  scriptWork,
   TRANSFORM,
 } from "./display/display.js";
 import {
@@ -70,7 +69,7 @@ import type { TouchInput } from "./input/touch.js";
 import { LocalConnections } from "./localconnection.js";
 import { type AudioHost, browserAudioHost } from "./media/audio.js";
 import { CaptureSession } from "./media/capture-session.js";
-import { finishSounds, soundHostOf, stopAllSounds, timelineSoundsOf } from "./media/sounds.js";
+import { soundHostOf, stopAllSounds, timelineSoundsOf } from "./media/sounds.js";
 import {
   airLibrary,
   builtinLibrary,
@@ -82,7 +81,7 @@ import { type ApiVersionOption, runtimeApiVersion } from "./scripting/api-versio
 import { Clipboard } from "./scripting/clipboard.js";
 import { Code } from "./scripting/code.js";
 import { trackConnection } from "./scripting/connections.js";
-import { bindLibrary, constructChild, constructPending } from "./scripting/construct.js";
+import { bindLibrary, constructChild } from "./scripting/construct.js";
 import {
   BroadcastTargets,
   dispatchTo,
@@ -90,6 +89,7 @@ import {
   heard,
   WeakTargets,
 } from "./scripting/events.js";
+import { gotoCycle, playFrame, throwUncaught } from "./scripting/frame.js";
 import { frameScriptRegistered, lateGoto, runFrameScripts } from "./scripting/frame-scripts.js";
 import { FullScreen } from "./scripting/full-screen.js";
 import { type HandedModules, ModuleHandover, ModuleRecorder } from "./scripting/handover.js";
@@ -242,8 +242,8 @@ export class Scripting {
    * it ends.
    */
   readonly onUncaught: ((error: unknown) => void) | null;
-  /** Errors kept for the frame's end: all, without onUncaught, else those it threw. */
-  private uncaught: unknown[] = [];
+  /** @internal Errors kept for the frame's end: all, without onUncaught, else those it threw. */
+  uncaught: unknown[] = [];
   /** @internal Children frames played on placed, to be made alive in the frame's construct phase. */
   readonly toConstruct: {
     display: DisplayObject;
@@ -1059,43 +1059,7 @@ export class Scripting {
    * placed it made alive already. Version 9 runs none (`goto-children`).
    */
   gotoCycle(clip: MovieClip): void {
-    if ((clip.library.version ?? 10) < 10 || !this.stage) {
-      return;
-    }
-
-    // Two scripts that send their clip to each other's frame nest cycles
-    // without end, in Flash till it gives up some 1400 deep; here a script's
-    // stack overflow, before the JavaScript stack's. Overflowed once, no
-    // cycle runs for the rest of the frame, and the cycles under way stop
-    // their script loops, so a script that catches the error cannot start
-    // it over; the frame's own scripts still run.
-    if (this.overflowed) {
-      return;
-    }
-
-    if (this.cycles >= MAX_GOTO_CYCLES) {
-      this.overflowed = true;
-      throw this.rt.error("Error", 1023);
-    }
-
-    // The cycle's errors are not the goto's: its scripts', listeners' and
-    // constructors' are reported apart, as Flash reports them, and the rest
-    // of the cycle and the goto's caller go on (the unit test "a goto's
-    // caller goes on when a script its cycle runs throws"). An overflow
-    // still reaches the goto that went too deep, which threw it above. A
-    // goto between frames, from a pointer, keyboard or ExternalInterface
-    // handler, has its cycle's errors reported by onUncaught at once, or
-    // else thrown when the next frame ends.
-    this.cycles++;
-    try {
-      // What frames placed and has yet to be made alive is made first.
-      constructPending(this);
-      this.broadcast("frameConstructed");
-      this.runFrameScripts(this.stage);
-      this.broadcast("exitFrame");
-    } finally {
-      this.cycles--;
-    }
+    gotoCycle(this, clip);
   }
 
   /**
@@ -1109,12 +1073,12 @@ export class Scripting {
   frame(root: DisplayObject, entered = true, render = true): void {
     const errors: unknown[] = [];
     try {
-      this.playFrame(root, entered, render);
+      playFrame(this, root, entered, render);
     } catch (error) {
       errors.push(error);
     }
 
-    this.throwUncaught(errors);
+    throwUncaught(this, errors);
   }
 
   /** The rendering opportunity after a batch of frames that skipped drawing. */
@@ -1125,69 +1089,7 @@ export class Scripting {
       errors.push(error);
     }
 
-    this.throwUncaught(errors);
-  }
-
-  private throwUncaught(errors: unknown[]): void {
-    // Those of a goto between frames, as a pointer handler's, come with this frame's.
-    errors.push(...this.uncaught.splice(0));
-    if (errors.length === 1) {
-      throw errors[0];
-    }
-
-    if (errors.length > 1) {
-      throw new AggregateError(errors, `${errors.length} errors that nothing caught`);
-    }
-  }
-
-  private playFrame(root: DisplayObject, entered: boolean, render: boolean): void {
-    this.overflowed = false;
-    this.loads.beginAvm1Frame();
-    finishSounds(this);
-    if (entered) {
-      this.frames++;
-      this.gameInputs?.frame();
-      this.broadcast("enterFrame");
-      this.timers.frameTimers();
-      this.loads.tickAvm1();
-    }
-
-    constructPending(this);
-
-    const ends = [...this.loads.frameEnds.splice(0), ...this.loads.completeLoads()];
-    this.broadcast("frameConstructed");
-    const outer = this.scriptPhase;
-    this.scriptPhase = true;
-    scriptWork.changes++;
-    try {
-      this.runFrameScripts(root);
-    } finally {
-      this.scriptPhase = outer;
-      scriptWork.changes++;
-    }
-    this.lifecycle.afterScripts();
-    this.broadcast("exitFrame");
-    for (const end of [...ends, ...this.afterExitFrame.splice(0)]) {
-      try {
-        end();
-      } catch (error) {
-        this.reportUncaught(error);
-      }
-    }
-
-    this.loads.deliverAvm1Loads();
-    this.loads.releaseUnloadedAvm1();
-    // What is under a mouse that stands still, as the frame left the list.
-    this.pointer?.frameEnded();
-
-    // A host edit belongs to this draw, including when a batch defers RENDER.
-    if (entered) {
-      this.afterFrame?.();
-    }
-
-    if (render && !this.destroyed) {
-      this.render();
-    }
+    throwUncaught(this, errors);
   }
 
   /** Prepare an input's requested redraw without advancing the timeline. */
@@ -1219,6 +1121,3 @@ export class Scripting {
     this.scrolled.clear();
   }
 }
-
-/** How deep goto cycles may nest before a goto throws a stack overflow, Error #1023. */
-const MAX_GOTO_CYCLES = 256;
