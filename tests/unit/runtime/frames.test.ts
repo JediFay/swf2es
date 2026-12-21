@@ -134,3 +134,61 @@ test("stack trace names are read back from compiled functions' identifiers, one 
   // Other engines' frames, "name@site".
   assert.deepEqual(avm2.stackNames("$_Test@swf2es-1.js:1:2\nhelper@runtime.js:3:4"), ["Test"]);
 });
+
+test("a method that refused its arguments is named in #1063 and left out of the stack", () => {
+  const rt = avm2.createRuntime({ debugger: true });
+  // As a compiled method checks its count on entry, through its module's helper.
+  const ac = (n: number, given: number) => {
+    throw rt.argumentCountError(n, given);
+  };
+  const methods = {
+    $_Test$sfoo(...args: unknown[]) {
+      if (args.length < 1) {
+        ac(1, args.length);
+      }
+    },
+  };
+  let error: (Error & { $omitEntry?: boolean }) | undefined;
+  try {
+    methods.$_Test$sfoo();
+  } catch (e) {
+    error = e as Error & { $omitEntry?: boolean };
+  }
+
+  assert.equal(
+    error?.message,
+    "ArgumentError: Error #1063: Argument count mismatch on Test/foo(). Expected 1, got 0.",
+  );
+  assert.equal(error?.$omitEntry, true);
+  // A native's, which its caller checks, names no method.
+  assert.equal(
+    (rt.argumentCountError(0, 2, false) as Error).message,
+    "ArgumentError: Error #1063: Argument count mismatch on function. Expected 0, got 2.",
+  );
+
+  const stack = [
+    "Error",
+    "    at $_Test$sfoo (swf2es-3.js:4:9)",
+    "    at $_Test$sbar (swf2es-3.js:9:2)",
+  ].join("\n");
+  assert.deepEqual(avm2.stackNames(stack, false, true), ["Test/bar"]);
+});
+
+test("a method whose check enter makes is named from its identifier, not the stack", () => {
+  const rt = avm2.createRuntime({ debugger: true });
+  // JavaScriptCore drops the frame of the method's tail call to enter: no frame here is named.
+  const methods = { $_Test$sbaz$u() {} };
+  let error: (Error & { $omitEntry?: boolean }) | undefined;
+  try {
+    rt.enter(rt.defaultXmlNamespace, methods.$_Test$sbaz$u, null, [], 1, 1);
+  } catch (e) {
+    error = e as Error & { $omitEntry?: boolean };
+  }
+
+  assert.equal(
+    error?.message,
+    "ArgumentError: Error #1063: Argument count mismatch on Test/baz(). Expected 1, got 0.",
+  );
+  // Its frame is not the innermost, so no frame is left out.
+  assert.equal(error?.$omitEntry, undefined);
+});

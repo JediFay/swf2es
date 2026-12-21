@@ -36,6 +36,8 @@ type Value = avm1.Value;
 export interface Movie extends GeomHost {
   /** Level 0's clip. */
   readonly root: MovieClip;
+  /** Whether an AS3 Loader holds this movie. */
+  readonly hosted: boolean;
   readonly realm: avm1.Realm;
   /** The main SWF's version. */
   readonly version: number;
@@ -132,6 +134,12 @@ export interface Movie extends GeomHost {
 
 /** AVM1's depths are the timeline's less this, as Flash gives them to scripts. */
 export const DEPTH_BIAS = 16384;
+
+/**
+ * The depth Flash gives the root of an AVM1 movie an AS3 Loader holds,
+ * -77824 to its getDepth (the corpus's mixed_avm/avm2_loads_avm1).
+ */
+const LOADER_DEPTH = -0xf000;
 
 /** A number cast to an int as x86 casts one: cut toward zero, NaN and what does not fit -2^31. */
 const castInt = (n: number): number =>
@@ -1121,9 +1129,14 @@ export function movieClipClass(movie: Movie): {
   method("getBytesTotal", 0, (clip) => bytes(clip, false));
   // A load in error has -1 bytes in all, none loaded (the corpus's movieclip_state_values).
   method("getBytesLoaded", 0, (clip) => Math.max(0, bytes(clip, true)));
-  // The root is level 0's, at depth 0 (the corpus's movieclip_get_instance_at_depth).
+  // The root is level 0's, at depth 0 (the corpus's movieclip_get_instance_at_depth), or
+  // the Loader's own depth where AS3 loaded it.
   method("getDepth", avm1.READ_ONLY | avm1.VERSION_6, (clip) =>
-    clip.depth !== null ? clip.depth - DEPTH_BIAS : clip === movie.root ? -DEPTH_BIAS : undefined,
+    clip.depth !== null
+      ? clip.depth - DEPTH_BIAS
+      : clip === movie.root
+        ? (movie.hosted ? LOADER_DEPTH : 0) - DEPTH_BIAS
+        : undefined,
   );
   // The SWF at the URL in place of what the clip shows, the clip's own variables sent where
   // a method is "GET" or "POST", in any case (Ruffle's load_movie).

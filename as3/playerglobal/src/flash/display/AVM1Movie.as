@@ -14,9 +14,15 @@ package flash.display
 			_setCallAS3(callFromAVM1);
 		}
 
+		// Each throws #2014 itself while the AVM1 movie cannot be reached, as the player's
+		// never can: Flash's stack trace has no frame between Error.throwError and the method.
 		public function call(functionName:String, ...args):*
 		{
-			checkInterop();
+			if (!_interopAvailable)
+			{
+				Error.throwError(Error, 2014);
+			}
+
 			const bytes:ByteArray = new ByteArray();
 			bytes.writeObject(args);
 			_callAS2(functionName, bytes);
@@ -25,17 +31,12 @@ package flash.display
 
 		public function addCallback(name:String, fn:Function):void
 		{
-			checkInterop();
-			_callbacks[name] = fn;
-		}
-
-		// Throws #2014 while the AVM1 movie cannot be reached, as the player's never can.
-		private function checkInterop():void
-		{
 			if (!_interopAvailable)
 			{
 				Error.throwError(Error, 2014);
 			}
+
+			_callbacks[name] = fn;
 		}
 
 		private function callFromAVM1(name:String, args:Array):*
