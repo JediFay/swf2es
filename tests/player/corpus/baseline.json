@@ -815,7 +815,7 @@
   "avm2/automation_classes": {"matched":90,"lines":122,"traced":90,"error":"ReferenceError: Error #1069: Property pts not found on flash.automation.StageCaptureEvent and there is no default value."},
   "avm2/av_classes": {"matched":1,"lines":340,"traced":1,"error":"ReferenceError: Error #1065: Variable AVABRParameters is not defined."},
   "avm2/avm1_root": {"matched":10,"lines":58,"traced":49,"error":"RangeError: Error #2006: The supplied index is out of bounds."},
-  "avm2/avm1movie_addcallback_call": {"matched":0,"lines":14,"traced":5,"error":null},
+  "avm2/avm1movie_addcallback_call": {"matched":14,"lines":14,"traced":14,"error":null},
   "avm2/avm2_catchup_dobj": {"matched":158,"lines":158,"traced":158,"error":null},
   "avm2/bevel_filter": {"matched":188,"lines":188,"traced":188,"error":null},
   "avm2/bitand": {"matched":1058,"lines":1058,"traced":1058,"error":null},
