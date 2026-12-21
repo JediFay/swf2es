@@ -235,14 +235,20 @@ export class Player {
     // root's from its super() on, its listeners and frame scripts kept.
     let constructed = false;
     try {
-      s.constructAs(
-        this.root,
-        s.rt.classNamed(this.library.classes.get(0) ?? "flash.display::MovieClip", s.mainDomain),
-      );
-      constructed = true;
-      s.lifecycle.rootConstructed(this.root);
+      const cls = s.rootClass(this.library, s.mainDomain);
+      if (cls !== null) {
+        s.constructAs(this.root, cls);
+        constructed = true;
+        s.lifecycle.rootConstructed(this.root);
+      }
     } catch (error) {
       s.reportUncaught(error, this.library);
+    }
+
+    if (s.halted) {
+      // No frame plays: this one's end gives the error to a host without onUncaught.
+      s.frame(this.stage, false);
+      return;
     }
 
     info.$content = this.root.object ?? null;
@@ -502,7 +508,7 @@ export class Player {
    * draws once after the batch. Returns how many frames it played.
    */
   advance(dt: number, busy = 0): number {
-    if (this.stopped) {
+    if (this.stopped || this.scripting?.halted) {
       return 0;
     }
 
@@ -716,8 +722,8 @@ export class Player {
    */
   tick(render = true): void {
     this.applyActive();
-    // An AVM1 SWF halted at what Flash cannot read plays no more.
-    if (this.stopped || this.avm1?.halted) {
+    // A SWF halted at what Flash cannot read or play plays no more.
+    if (this.stopped || this.avm1?.halted || this.scripting?.halted) {
       return;
     }
 

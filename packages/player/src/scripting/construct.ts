@@ -289,6 +289,27 @@ function constructGoto(s: Scripting, goto: (typeof s.placing)[number]): void {
   }
 }
 
+/**
+ * The class a SWF's root is made as: its document class, linked, which
+ * runs its script, or MovieClip for none. One that is no Sprite cannot be
+ * a root: Flash Player 32's projectors, release and debug, run its script
+ * and then trace TypeError #2023 with the class's local name, call no
+ * constructor, dispatch no UncaughtErrorEvent, and stop, a SWF a Loader
+ * loads as the main one (measured). So the error is the host's alone, the
+ * movie halts, and null is returned.
+ */
+export function rootClass(s: Scripting, library: Library, domain: avm2.Domain): AsObject | null {
+  const name = library.classes.get(0);
+  const cls = s.rt.classNamed(name ?? "flash.display::MovieClip", domain);
+  if (name === undefined || extendsClass(cls, "flash.display::Sprite")) {
+    return cls;
+  }
+
+  s.halted = true;
+  s.tellHost(s.rt.error("TypeError", 2023, `${name.replace(/^.*::/, "")}$`));
+  return null;
+}
+
 /** Whether `cls` is the class named `name` or extends it. */
 function extendsClass(cls: AsObject, name: string): boolean {
   for (let t: { name: string; base: unknown } | null = cls.$it; t; t = t.base as typeof t) {

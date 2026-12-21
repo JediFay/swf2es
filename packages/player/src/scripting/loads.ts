@@ -1464,10 +1464,12 @@ export class Loads {
       root.name = load.name;
       root.loaderInfo = info;
       root.placeFirstFrame();
-      object = this.s.constructAs(
-        root,
-        this.s.rt.classNamed(library.classes.get(0) ?? "flash.display::MovieClip", load.domain),
-      );
+      const cls = this.s.rootClass(library, load.domain);
+      if (cls === null) {
+        return () => {};
+      }
+
+      object = this.s.constructAs(root, cls);
       dispatchEvent(this.s, object, this.s.event("added", true));
       // The SWF's own code has run by now, its document class's constructor
       // among it, which reaches the Loader through loaderInfo.loader.
