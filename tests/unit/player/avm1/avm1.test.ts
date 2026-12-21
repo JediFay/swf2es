@@ -1385,3 +1385,65 @@ test("each timeline has its own labels", () => {
   assert.equal(avm1LabelFrame(b, "START"), 7);
   assert.equal(avm1LabelFrame(timeline([]), "start"), undefined);
 });
+
+test("a throw nothing caught is a warning in the log where the debug projector's is asked for", async () => {
+  // As Flash Player 32's debug projector writes them; its release player and adl write none.
+  const frames = (version: number) => [
+    [as1('trace("start"); __op("Throw", "Oh no!"); trace("never");', version)],
+    [as1('__op("Throw", {toString: function() { return "custom"; }});', version)],
+    [as1('__op("Throw", new Error("an error")); __op("Throw", 42);', version)],
+    [as1('__op("Throw", undefined);', version)],
+    [as1('__op("Throw", {toString: function() { __op("Throw", "inner"); }});', version)],
+    [
+      as1(
+        'var f = function() {}; f.toString = function() { __op("Throw", "f"); }; __op("Throw", f);',
+        version,
+      ),
+    ],
+    [as1('function g() { __op("Throw", "from g"); } g();', version)],
+    [
+      as1(
+        '_root.onEnterFrame = function() { delete _root.onEnterFrame; __op("Throw", "event"); };',
+        version,
+      ),
+    ],
+    [as1('trace("end");', version)],
+  ];
+  const warned = (text: string) => `Warning: Uncaught exception, ${text}`;
+  const expected = (undefinedText: string) => [
+    "start",
+    warned("Oh no!"),
+    warned("custom"),
+    warned("an error"),
+    warned(undefinedText),
+    warned("[type Object]"),
+    warned("inner"),
+    warned("[type Function]"),
+    warned("f"),
+    warned("from g"),
+    warned("event"),
+    "end",
+  ];
+
+  const eight = await play(movie(8, frames(8)), 9, { warnings: true });
+  assert.deepEqual(eight.lines, expected("undefined"));
+  assert.deepEqual(eight.errors, []);
+  assert.deepEqual((await play(movie(6, frames(6)), 9, { warnings: true })).lines, expected(""));
+  // By default, as the release player: the throw ends its block silently.
+  assert.deepEqual((await play(movie(8, frames(8)), 9)).lines, ["start", "end"]);
+});
+
+test("a property the player reads for itself, whose getter throws, warns of nothing", async () => {
+  const swf = movie(8, [
+    [
+      as1(
+        '_root.addProperty("tabEnabled", function() { __op("Throw", "read"); }, null); trace("set");',
+        8,
+      ),
+    ],
+  ]);
+  const { lines, avm1 } = await play(swf, 1, { warnings: true });
+
+  assert.equal(avm1.input.read(avm1.root as never, "tabEnabled"), undefined);
+  assert.deepEqual(lines, ["set"]);
+});

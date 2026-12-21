@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  Avm1Throw,
   Halt,
   type Host,
   NotYet,
@@ -156,4 +157,54 @@ test("the operations of a version are made once, and act through the activation'
     ["stop", target],
     ["halt"],
   ]);
+});
+
+test("a throw nothing caught ends the call, and is told to a host that asks, unless quiet", () => {
+  const rt = new Runtime();
+  const told: unknown[] = [];
+  const host: Host = {
+    trace: () => {},
+    play: () => {},
+    stop: () => {},
+    halt: () => {},
+    // As a debug player's host: a value whose text throws, its throw told next.
+    uncaught: (value) => {
+      told.push(value);
+      if (value === "converts badly") {
+        throw new Avm1Throw("thrown converting");
+      }
+    },
+  };
+  const cx = rt.activation([], [], {}, rt.newObject(), host);
+  const ran: string[] = [];
+  const throwing = (value: unknown) => () => {
+    ran.push("before");
+    throw new Avm1Throw(value as never);
+  };
+
+  rt.call(cx, throwing("plain"));
+  rt.call(cx, throwing("converts badly"));
+  // The player's own reads of a property tell nothing.
+  rt.call(cx, throwing("read"), false);
+  assert.deepEqual(ran, ["before", "before", "before"]);
+  assert.deepEqual(told, ["plain", "converts badly", "thrown converting"]);
+  assert.equal(rt.disabled, false);
+
+  // A value whose text throws a new one each time is told a bounded number of times.
+  told.length = 0;
+  const forever: Host = {
+    ...host,
+    uncaught: (value) => {
+      told.push(value);
+      throw new Avm1Throw((value as number) + 1);
+    },
+  };
+  rt.call(rt.activation([], [], {}, rt.newObject(), forever), throwing(0));
+  assert.equal(told.length, 64);
+
+  // A host that does not ask, as the release player's, hears of none.
+  const release: Host = { ...host, uncaught: undefined };
+  told.length = 0;
+  rt.call(rt.activation([], [], {}, rt.newObject(), release), throwing("silent"));
+  assert.deepEqual(told, []);
 });
