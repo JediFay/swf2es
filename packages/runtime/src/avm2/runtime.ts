@@ -63,6 +63,7 @@ import {
   describe,
   detailOf,
   errorMessage,
+  methodName,
   stackNames,
   stackOf,
   UnsupportedError,
@@ -2475,7 +2476,7 @@ export class Runtime {
     // biome-ignore lint/style/useConst: a const is folded into a tail call (see Runtime.getProperty)
     let r: Value;
     if (args.length < required || (max >= 0 && args.length > max)) {
-      throw this.argumentCountError(required, args.length);
+      throw this.argumentCountError(required, args.length, true, f);
     }
 
     r = this.callInDxns(dxns, f, receiver, args);
@@ -3934,14 +3935,23 @@ export class Runtime {
    * that in debugger mode the innermost AS3 frame is the method, which
    * Flash names in the message ("flash.display::AVM1Movie/call()") and
    * leaves out of the stack, its check made before the call; a native's
-   * (`entered` false), checked by its caller, is "function".
+   * (`entered` false), checked by its caller, is "function". A method that
+   * hands its check to `enter` in a tail call is `entry`, its name read
+   * from its identifier: JavaScriptCore drops a tail call's frame, so the
+   * stack may not have it, and then nothing is left out.
    */
-  argumentCountError(required: number, given: number, entered = true): Value {
+  argumentCountError(
+    required: number,
+    given: number,
+    entered = true,
+    entry: Method | null = null,
+  ): Value {
     if (!this.debugger || !entered) {
       return this.error("ArgumentError", 1063, "function", required, given);
     }
 
-    const method = stackNames(new Error().stack)[0];
+    const innermost = stackNames(new Error().stack)[0];
+    const method = (entry === null ? innermost : methodName(entry)) ?? undefined;
     const error = this.error(
       "ArgumentError",
       1063,
@@ -3949,7 +3959,7 @@ export class Runtime {
       required,
       given,
     );
-    if (method !== undefined) {
+    if (method !== undefined && innermost === method) {
       Object.defineProperty(error, "$omitEntry", { value: true });
     }
 

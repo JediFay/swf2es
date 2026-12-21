@@ -173,3 +173,22 @@ test("a method that refused its arguments is named in #1063 and left out of the 
   ].join("\n");
   assert.deepEqual(avm2.stackNames(stack, false, true), ["Test/bar"]);
 });
+
+test("a method whose check enter makes is named from its identifier, not the stack", () => {
+  const rt = avm2.createRuntime({ debugger: true });
+  // JavaScriptCore drops the frame of the method's tail call to enter: no frame here is named.
+  const methods = { $_Test$sbaz$u() {} };
+  let error: (Error & { $omitEntry?: boolean }) | undefined;
+  try {
+    rt.enter(rt.defaultXmlNamespace, methods.$_Test$sbaz$u, null, [], 1, 1);
+  } catch (e) {
+    error = e as Error & { $omitEntry?: boolean };
+  }
+
+  assert.equal(
+    error?.message,
+    "ArgumentError: Error #1063: Argument count mismatch on Test/baz(). Expected 1, got 0.",
+  );
+  // Its frame is not the innermost, so no frame is left out.
+  assert.equal(error?.$omitEntry, undefined);
+});

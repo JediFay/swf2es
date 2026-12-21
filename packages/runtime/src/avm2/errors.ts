@@ -82,6 +82,14 @@ export function stackNames(
   return names;
 }
 
+/**
+ * The name of compiled method `f`, as stackNames reads it from its
+ * identifier, without the stack: null for a function codegen did not name.
+ */
+export function methodName(f: { name: string }): string | null {
+  return /^\$_[\w$]+$/.test(f.name) ? decodeStackName(f.name) : null;
+}
+
 /** The name in identifier `id` (see stackNames), or null for one no method has. */
 function decodeStackName(id: string): string | null {
   let name = "";
