@@ -16,18 +16,13 @@ import type { As3 } from "./as3/types.js";
 import { decodeImage, type ImageDecode } from "./bitmap/images.js";
 import { walkChecks } from "./display/advance.js";
 import {
-  BUTTON,
   type ButtonObject,
   buttonStates,
-  CLIP,
-  Container,
+  type Container,
   type DisplayObject,
   type MovieClip,
-  OTHER,
-  scriptChildren,
   scriptWork,
   TRANSFORM,
-  walkList,
 } from "./display/display.js";
 import {
   type ButtonCharacter,
@@ -87,12 +82,7 @@ import { type ApiVersionOption, runtimeApiVersion } from "./scripting/api-versio
 import { Clipboard } from "./scripting/clipboard.js";
 import { Code } from "./scripting/code.js";
 import { trackConnection } from "./scripting/connections.js";
-import {
-  bindLibrary,
-  constructChild,
-  constructPending,
-  constructScriptPlaced,
-} from "./scripting/construct.js";
+import { bindLibrary, constructChild, constructPending } from "./scripting/construct.js";
 import {
   BroadcastTargets,
   dispatchTo,
@@ -100,6 +90,7 @@ import {
   heard,
   WeakTargets,
 } from "./scripting/events.js";
+import { frameScriptRegistered, lateGoto, runFrameScripts } from "./scripting/frame-scripts.js";
 import { FullScreen } from "./scripting/full-screen.js";
 import { type HandedModules, ModuleHandover, ModuleRecorder } from "./scripting/handover.js";
 import { Imports } from "./scripting/imports.js";
@@ -172,16 +163,17 @@ export class Scripting {
   mirrorChanges = 0;
   /** The requests already prepared by a frame or an intermediate render. */
   private renderedUpdates = 0;
-  /** How many goto cycles run inside one another now. */
-  private cycles = 0;
+  /** @internal How many goto cycles run inside one another now. */
+  cycles = 0;
   /**
    * Whether the frame's own frame scripts are running: a clip a script
    * makes with `new` then, around a button whose early scripts run, loses
    * its first frame's script to them, as in Flash; one made before keeps it.
+   * @internal
    */
-  private scriptPhase = false;
-  /** The frames whose scripts rounds marked run, for checkRoundLeftOut. */
-  private framesMarked = 0;
+  scriptPhase = false;
+  /** @internal The frames whose scripts rounds marked run, for checkRoundLeftOut. */
+  framesMarked = 0;
   /**
    * Whether a round of frame scripts left out as having nothing to do is
    * run anyway and must find nothing: the checked build's tests set it
@@ -210,35 +202,40 @@ export class Scripting {
   static set checkPicks(on: boolean) {
     pickChecks.on = on;
   }
-  /** Whether they nested too deep this frame, which stops them all till the next. */
-  private overflowed = false;
+  /** @internal Whether they nested too deep this frame, which stops them all till the next. */
+  overflowed = false;
   /**
    * The clips runFrameScripts visits, a list for each depth it runs inside
    * itself at, kept: the whole display list's every frame, often more than
    * once.
+   * @internal
    */
-  private readonly scriptQueues: (MovieClip | null)[][] = [];
-  private scriptDepth = 0;
+  readonly scriptQueues: (MovieClip | null)[][] = [];
+  /** @internal */
+  scriptDepth = 0;
   /**
    * The clips whose script for the frame they are on was registered while
    * frame scripts ran, in that order: after the round's walk each runs its
    * frame's script, though one ran there, as Flash runs them; a pass of
    * frame scripts begun inside takes those queued before it, its walk
    * running them in its order (`late-scripts`, `late-queue`).
+   * @internal
    */
-  private readonly lateScripts: MovieClip[] = [];
-  /** How many late scripts each clip ran in the outermost pass under way, up to MAX_LATE_RUNS. */
-  private readonly lateRuns = new Map<MovieClip, number>();
-  /** How many late scripts all clips ran in the passes under way (lateRun). */
-  private lateTotal = 0;
-  /** The clips whose frame a round marked lost (MovieClip.scriptLost), cleared as the passes end. */
-  private readonly lostScripts: MovieClip[] = [];
-  /** queueDue's stack of the clips open in a list it walks (openClip), kept. */
-  private readonly openClip: (DisplayObject | null)[] = [];
-  private readonly openEnd: number[] = [];
-  private readonly openDue: boolean[] = [];
-  /** Where in its queue the last walk came to `also`. */
-  private alsoAt = 0;
+  readonly lateScripts: MovieClip[] = [];
+  /** @internal How many late scripts each clip ran in the outermost pass under way, up to MAX_LATE_RUNS. */
+  readonly lateRuns = new Map<MovieClip, number>();
+  /** @internal How many late scripts all clips ran in the passes under way (lateRun). */
+  lateTotal = 0;
+  /** @internal The clips whose frame a round marked lost (MovieClip.scriptLost), cleared as the passes end. */
+  readonly lostScripts: MovieClip[] = [];
+  /** @internal queueDue's stack of the clips open in a list it walks (openClip), kept. */
+  readonly openClip: (DisplayObject | null)[] = [];
+  /** @internal */
+  readonly openEnd: number[] = [];
+  /** @internal */
+  readonly openDue: boolean[] = [];
+  /** @internal Where in its queue the last walk came to `also`. */
+  alsoAt = 0;
   /**
    * Where an error nothing caught goes as it happens, so that the frame
    * goes on, as in Flash and Ruffle; null to have the frame throw them when
@@ -1029,180 +1026,7 @@ export class Scripting {
    * of them has; a clip visited twice still runs a frame's script once.
    */
   runFrameScripts(root: DisplayObject, also: DisplayObject | null = null): void {
-    // A script's error is reported apart: its goto still happens, and the
-    // scripts after it still run, as in Flash (the unit test "a frame
-    // script's goto happens though the script throws after it").
-    // Overflowed, cycles stop their script loops; the frame's own pass goes on.
-    const stopped = () => this.overflowed && this.cycles > 0;
-    this.takeLateScripts();
-    const depth = this.scriptDepth++;
-    const queue = this.scriptQueues[depth] ?? [];
-    this.scriptQueues[depth] = queue;
-    try {
-      for (let round = 0; round < 64 && !stopped(); round++) {
-        // Another round only finds a script if something it reads changed
-        // since this one walked: every clip this one visited is left on a
-        // frame whose script ran, or one held back as it will be again.
-        const changes = scriptWork.changes;
-        if (!this.frameScriptRound(queue, root, also, stopped)) {
-          break;
-        }
-
-        if (scriptWork.changes === changes) {
-          if (Scripting.checkRounds) {
-            this.checkRoundLeftOut(queue, root, also, stopped);
-          }
-
-          break;
-        }
-      }
-    } finally {
-      this.scriptDepth--;
-      // A frame lost while its clip made a button is lost for the frame's scripts alone.
-      if (this.scriptDepth === 0) {
-        for (const o of this.lostScripts) {
-          o.scriptLost = 0;
-        }
-
-        this.lostScripts.length = 0;
-        this.lateRuns.clear();
-        this.lateTotal = 0;
-      }
-    }
-  }
-
-  /**
-   * The checked build's proof that a round left out had nothing to do: run
-   * it anyway, and throw if it ran a script, marked a frame's script run or
-   * changed anything else a round reads.
-   */
-  private checkRoundLeftOut(
-    queue: (MovieClip | null)[],
-    root: DisplayObject,
-    also: DisplayObject | null,
-    stopped: () => boolean,
-  ): void {
-    const changes = scriptWork.changes;
-    const marked = this.framesMarked;
-    if (
-      this.frameScriptRound(queue, root, also, stopped) ||
-      this.framesMarked !== marked ||
-      scriptWork.changes !== changes
-    ) {
-      throw new Error("a round of frame scripts left out had work to do");
-    }
-  }
-
-  /** A round of runFrameScripts, its clips listed in `queue`: whether any script ran. */
-  private frameScriptRound(
-    queue: (MovieClip | null)[],
-    root: DisplayObject,
-    also: DisplayObject | null,
-    stopped: () => boolean,
-  ): boolean {
-    let ran = false;
-    const own = (o: MovieClip) => {
-      // A clip whose super() is making the children that run this has
-      // registered no script for its frame yet, unless it did so before
-      // super(), and keeps the frame's for later: always, placed by a
-      // timeline, made with `new`, only outside the frame's own scripts;
-      // one a frame script makes loses it, and one it registers for the
-      // frame afterwards too (`button-frame-order`).
-      if (o.makingChildren && !o.frameScripts.has(o.currentFrame)) {
-        if (o.timelineChild || !this.scriptPhase) {
-          return;
-        }
-
-        o.scriptLost = o.currentFrame;
-        this.lostScripts.push(o);
-      }
-
-      // Registered as scripts ran, it runs after the walk (lateScripts).
-      if (o.scriptHeld) {
-        return;
-      }
-
-      for (let jumps = 0; jumps < 64 && o.scriptedFrame !== o.currentFrame && !stopped(); jumps++) {
-        o.scriptedFrame = o.currentFrame;
-        this.framesMarked++;
-        if (!o.frameScripts.has(o.currentFrame)) {
-          return;
-        }
-
-        ran = true;
-        // Before version 10, the frame a goto of its own lands it on has
-        // its script run after the walk, as one registered then would.
-        if (this.runClipScript(o) && (o.library.version ?? 10) < 10) {
-          return;
-        }
-      }
-    };
-    if (!this.pruning()) {
-      const count = this.queueAll(queue, root, also, null);
-      // Each let go of as it runs, so that the kept list holds none past the round.
-      for (let i = 0; i < count; i++) {
-        const o = queue[i] as MovieClip;
-        queue[i] = null;
-        own(o);
-      }
-
-      return this.runLateScripts(stopped) || ran;
-    }
-
-    if (Scripting.checkRounds) {
-      this.checkedRound(queue, root, also, own);
-      return this.runLateScripts(stopped) || ran;
-    }
-
-    const count = this.queueDue(queue, root, also, null);
-    for (let i = 0; i < count; i++) {
-      const o = queue[i] as MovieClip;
-      queue[i] = null;
-      own(o);
-    }
-
-    return this.runLateScripts(stopped) || ran;
-  }
-
-  /**
-   * Run `o`'s script for its frame, which it has, and then the goto the
-   * script asked for, now that it has returned, or thrown: from version 10
-   * the goto's own cycle runs the frame it lands on. Whether it went.
-   */
-  private runClipScript(o: MovieClip): boolean {
-    const script = o.frameScripts.get(o.currentFrame);
-    // The clip whose script runs, the one before it again after: a goto's
-    // cycle runs scripts inside another's (`goto-cycle-nested`).
-    const outer = this.inFrameScript;
-    const placed = this.scriptPlaced.length;
-    this.inFrameScript = o;
-    try {
-      this.rt.call(script, o.object);
-    } catch (error) {
-      this.reportUncaught(error, script);
-    } finally {
-      this.inFrameScript = outer;
-    }
-
-    constructScriptPlaced(this, placed);
-    if (o.queuedGoto === null) {
-      return false;
-    }
-
-    const frame = o.queuedGoto;
-    o.queuedGoto = null;
-    o.playing = o.queuedPlay;
-    o.gotoFrame(frame);
-    // A goto of its own happens once its script returned: what it places
-    // is made at once, though another clip's script is running around it.
-    constructScriptPlaced(this, placed);
-    try {
-      this.gotoCycle(o);
-    } catch (error) {
-      this.reportUncaught(error);
-    }
-
-    return true;
+    runFrameScripts(this, root, also);
   }
 
   /**
@@ -1212,26 +1036,7 @@ export class Scripting {
    * else it runs in the next round, again (`late-scripts`).
    */
   frameScriptRegistered(clip: MovieClip, frame: number, had: boolean): void {
-    if (frame !== clip.currentFrame || !clip.object) {
-      return;
-    }
-
-    if (this.scriptDepth === 0) {
-      clip.scriptAgain();
-      return;
-    }
-
-    if (clip.scriptLost === frame && clip.scriptedFrame === frame) {
-      return;
-    }
-
-    // A clip due with no script as the walk began runs none in it.
-    if (!had && clip.scriptedFrame !== frame) {
-      clip.scriptHeld = true;
-    }
-
-    this.lateScripts.push(clip);
-    scriptWork.changes++;
+    frameScriptRegistered(this, clip, frame, had);
   }
 
   /**
@@ -1243,363 +1048,7 @@ export class Scripting {
    * the clip by, as adl has it.
    */
   lateGoto(clip: MovieClip, frame: number): void {
-    const target = Math.max(1, Math.min(frame, clip.totalFrames));
-    if (this.scriptDepth === 0 || target === clip.currentFrame || !clip.frameScripts.has(target)) {
-      return;
-    }
-
-    if (clip.scriptedFrame === clip.currentFrame || !clip.frameScripts.has(clip.currentFrame)) {
-      clip.scriptHeld = true;
-    }
-
-    this.lateScripts.push(clip);
-    scriptWork.changes++;
-  }
-
-  /**
-   * The scripts registered for their clips' frames as frame scripts ran,
-   * each its clip's current frame's, first registered first, those they
-   * register after them: whether any ran.
-   */
-  private runLateScripts(stopped: () => boolean): boolean {
-    let ran = false;
-    for (let o = this.lateScripts.shift(); o; o = this.lateScripts.shift()) {
-      o.scriptHeld = false;
-      if (stopped() || !o.frameScripts.has(o.currentFrame)) {
-        continue;
-      }
-
-      if (!this.lateRun(o)) {
-        continue;
-      }
-
-      if (o.scriptedFrame !== o.currentFrame) {
-        o.scriptedFrame = o.currentFrame;
-        this.framesMarked++;
-      }
-
-      ran = true;
-      this.runClipScript(o);
-    }
-
-    return ran;
-  }
-
-  /**
-   * A pass of frame scripts begins: those registered in another, around
-   * it, are its own, due in its walk, which runs them in its order, as adl
-   * has a goto's cycle run them.
-   */
-  private takeLateScripts(): void {
-    for (const o of this.lateScripts) {
-      const held = o.scriptHeld;
-      o.scriptHeld = false;
-      // The walk's run of it counts as one of them: a script that registers
-      // itself again around a pass of its own would recurse without end.
-      if (this.lateRun(o) && !held) {
-        o.scriptAgain();
-      }
-    }
-
-    this.lateScripts.length = 0;
-  }
-
-  /**
-   * Whether `o` may run one more script registered as scripts ran, counted
-   * if so. Scripts that send their clip back and forth, register themselves
-   * again, or make a clip that does, keep the queue going: Flash hangs
-   * (adl), and here the outermost pass of frame scripts runs at most 64 of
-   * a clip's, as its gotos jump at most 64 times in a round, and 64 times
-   * 64 in all. Past either, the clip's frame is taken as run, so that no
-   * walk runs it either.
-   */
-  private lateRun(o: MovieClip): boolean {
-    const count = this.lateRuns.get(o) ?? 0;
-    if (count >= MAX_LATE_RUNS || this.lateTotal >= MAX_LATE_RUNS * MAX_LATE_RUNS) {
-      o.scriptedFrame = o.currentFrame;
-      return false;
-    }
-
-    this.lateRuns.set(o, count + 1);
-    this.lateTotal++;
-    return true;
-  }
-
-  /**
-   * Whether a round may walk only what is marked for a frame script due
-   * (queueDue): its queue then leaves out every clip that is not due as it
-   * walks, which would run nothing where it stays so till its turn. One
-   * that a script sends elsewhere meanwhile is due then, but a goto runs
-   * its cycle, whose round runs its script at once, on the stage, while
-   * gotos have not overflowed; a clip of a SWF before version 10, whose
-   * gotos run none, is listed anyway (MovieClip.listedAlways). Else the
-   * round walks them all, as the queue they make is the order those run in.
-   */
-  private pruning(): boolean {
-    return !this.overflowed && this.stage !== null;
-  }
-
-  /**
-   * The clips a round visits, in its order, into `queue`, from the orphans,
-   * newest first, `root`, what scripts made, and `also`: every one with an
-   * AS3 object. `peeked` makes it change nothing (scriptChildren). The count.
-   */
-  private queueAll(
-    queue: (MovieClip | null)[],
-    root: DisplayObject,
-    also: DisplayObject | null,
-    peeked: Set<DisplayObject> | null,
-  ): number {
-    let count = 0;
-    const visit = (o: DisplayObject) => {
-      // The clips under a container from the list it keeps (walkList); a button is visited as it
-      // is, for its states' first order.
-      if (o instanceof Container && o.kind !== BUTTON) {
-        const items = walkList(o).items;
-        for (let i = 0; i < items.length; i++) {
-          const item = items[i];
-          if (item.kind === BUTTON) {
-            visit(item);
-          } else if (item.object) {
-            queue[count++] = item as MovieClip;
-          }
-        }
-
-        return;
-      }
-
-      if (o.kind === CLIP && o.object) {
-        queue[count++] = o as MovieClip;
-      }
-
-      // An index, not for-of, and no call for a leaf.
-      const children = scriptChildren(o, peeked);
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        if (child.kind !== OTHER || child.frameChildren.length !== 0) {
-          visit(child);
-        }
-      }
-    };
-    this.lifecycle.eachOrphanRoot(visit);
-
-    visit(root);
-    for (const display of this.lifecycle.fresh) {
-      visit(display);
-    }
-
-    this.alsoAt = count;
-    if (also) {
-      visit(also);
-    }
-
-    return count;
-  }
-
-  /**
-   * The clips of queueAll's order that are due as it walks or listed
-   * always (MovieClip.listedAlways), and every one under `also`, a button
-   * being made, whose round may be the only one to reach it: what is marked
-   * alone walked (DisplayObject.scriptsDue), a clip not marked passed by
-   * with all it holds. What it walks keeps its mark only with such a clip
-   * at or under it, as their scripts are yet to run, and a round inside
-   * this one's must find them. `peeked` as queueAll's.
-   */
-  private queueDue(
-    queue: (MovieClip | null)[],
-    root: DisplayObject,
-    also: DisplayObject | null,
-    peeked: Set<DisplayObject> | null,
-  ): number {
-    // The clips open around the item a list's walk is at, where each ends, and whether one due
-    // is at or under each.
-    const openClip = this.openClip;
-    const openEnd = this.openEnd;
-    const openDue = this.openDue;
-    let open = 0;
-    let count = 0;
-    // A clip's own, before what it holds, as queueAll has them: whether it is due, or listed
-    // always, which keeps its mark too.
-    const clip = (o: MovieClip, all: boolean) => {
-      if (o.scriptedFrame !== o.currentFrame) {
-        if (o.object) {
-          queue[count++] = o;
-        }
-
-        return true;
-      }
-
-      if ((all || o.listedAlways) && o.object) {
-        queue[count++] = o;
-      }
-
-      return o.listedAlways;
-    };
-    // Whether a clip at or under `o` is due, walked if marked, or anyway with `all`.
-    const visit = (o: DisplayObject, all: boolean): boolean => {
-      if (!o.scriptsDue && !all) {
-        return false;
-      }
-
-      let due = false;
-      if (o.kind === BUTTON) {
-        const children = scriptChildren(o, peeked);
-        for (let i = 0; i < children.length; i++) {
-          const child = children[i];
-          if ((child.kind !== OTHER || child.frameChildren.length !== 0) && visit(child, all)) {
-            due = true;
-          }
-        }
-
-        // Or one under a state it passed by, one that holds it.
-        due ||= (o as ButtonObject).statesDue;
-      } else if (o instanceof Container) {
-        due = under(o, all);
-      }
-
-      settle(o, due);
-      return due;
-    };
-    // A container's list where the whole is walked (`also`); else its marked children, in the
-    // list's order: no frame's walk makes the lists any more, and one made again would walk the rest.
-    const under = (c: Container, all: boolean): boolean => {
-      if (all) {
-        const { items, ends } = walkList(c);
-        const base = open;
-        let any = false;
-        for (let i = 0; i < items.length; i++) {
-          while (open > base && openEnd[open - 1] <= i) {
-            close(base);
-          }
-
-          const item = items[i];
-          if (item.kind === BUTTON) {
-            if (visit(item, all)) {
-              any = true;
-              if (open > base) {
-                openDue[open - 1] = true;
-              }
-            }
-
-            continue;
-          }
-
-          const due = clip(item as MovieClip, all);
-          any ||= due;
-          openClip[open] = item;
-          openEnd[open] = ends[i];
-          openDue[open++] = due;
-        }
-
-        while (open > base) {
-          close(base);
-        }
-
-        return any;
-      }
-
-      if (c.avm1Root) {
-        return false;
-      }
-
-      let any = c.kind === CLIP && clip(c as MovieClip, false);
-      const children = c.children;
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        if (!child.scriptsDue) {
-          continue;
-        }
-
-        if (child.kind === BUTTON) {
-          any = visit(child, false) || any;
-        } else if (child.kind !== OTHER || child.frameChildren.length !== 0) {
-          const due = under(child as Container, false);
-          settle(child, due);
-          any ||= due;
-        }
-      }
-
-      return any;
-    };
-    // The innermost clip open in a list ends: its mark settled, and the one around it told.
-    const close = (base: number) => {
-      const due = openDue[--open];
-      settle(openClip[open] as DisplayObject, due);
-      openClip[open] = null;
-      if (due && open > base) {
-        openDue[open - 1] = true;
-      }
-    };
-    this.lifecycle.eachOrphanRoot((o) => {
-      if (!visit(o, false) && o.orphanEntry !== null) {
-        o.orphanEntry.due = false;
-      }
-    }, true);
-
-    visit(root, false);
-    for (const display of this.lifecycle.fresh) {
-      visit(display, false);
-    }
-
-    this.alsoAt = count;
-    if (also) {
-      visit(also, true);
-    }
-
-    return count;
-  }
-
-  /**
-   * The checked build's round: queueDue's queue, which must be queueAll's
-   * but for the clips not due as they walk and not listed always
-   * (MovieClip.listedAlways), and queueAll's run, each of
-   * those left out shown to run nothing, so that the round is the one a
-   * walk of all would be. queueDue walks first, settling the marks as
-   * the unchecked round does, before queueAll's walk, which reads none.
-   */
-  private checkedRound(
-    queue: (MovieClip | null)[],
-    root: DisplayObject,
-    also: DisplayObject | null,
-    own: (o: MovieClip) => void,
-  ): void {
-    const firstDue = new Set<DisplayObject>();
-    const count = this.queueDue(queue, root, also, firstDue);
-    const firstAll = new Set<DisplayObject>();
-    const all: (MovieClip | null)[] = [];
-    const total = this.queueAll(all, root, also, firstAll);
-    const allAlso = this.alsoAt;
-    for (const button of firstAll) {
-      if (!firstDue.has(button)) {
-        throw new Error("a round of frame scripts left out a button's first scripts");
-      }
-
-      (button as ButtonObject).firstScripts = false;
-    }
-
-    const kept: boolean[] = [];
-    let j = 0;
-    for (let i = 0; i < total; i++) {
-      const o = all[i] as MovieClip;
-      kept[i] = i >= allAlso || o.listedAlways || o.scriptedFrame !== o.currentFrame;
-      if (kept[i] && queue[j++] !== o) {
-        throw new Error(`a round of frame scripts walked out of order at ${j - 1}`);
-      }
-    }
-
-    if (j !== count) {
-      throw new Error(`a round of frame scripts walked ${count} clips due, not ${j}`);
-    }
-
-    queue.fill(null, 0, count);
-    for (let i = 0; i < total; i++) {
-      const o = all[i] as MovieClip;
-      const marked = this.framesMarked;
-      own(o);
-      if (!kept[i] && this.framesMarked !== marked) {
-        throw new Error("a clip a round of frame scripts left out had a script due");
-      }
-    }
+    lateGoto(this, clip, frame);
   }
 
   /**
@@ -1773,16 +1222,3 @@ export class Scripting {
 
 /** How deep goto cycles may nest before a goto throws a stack overflow, Error #1023. */
 const MAX_GOTO_CYCLES = 256;
-
-/** How many scripts registered as scripts ran a clip runs in an outermost pass of frame scripts, and the square of it all clips (lateRun). */
-const MAX_LATE_RUNS = 64;
-
-/** `o`'s mark (scriptsDue) as a round's walk found it, `due`: its orphan entry's too. */
-function settle(o: DisplayObject, due: boolean): void {
-  if (o.scriptsDue !== due) {
-    o.scriptsDue = due;
-    if (o.orphanEntry !== null) {
-      o.orphanEntry.due = due;
-    }
-  }
-}
