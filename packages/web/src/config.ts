@@ -23,6 +23,7 @@ import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";
 import { webSocketSecureSocketHost, webSocketSocketHost } from "@swf2es/player-hosts/websocket";
 import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
 import type { RelativeUrls } from "./attributes.js";
+import type { LoaderFactory } from "./loader.js";
 import type { LineLevel, Logger, LogLevel } from "./logging.js";
 import type { Stage3DSurfaceFactory, Stage3DSurfaceLoader } from "./stage3d.js";
 
@@ -196,6 +197,15 @@ export interface Configuration {
   bitmapResolution?: "stage" | "display";
   /** Choose between GPU and CPU for BitmapData draws by default. Set "gpu" to force WebGL. */
   drawer?: "gpu" | "auto";
+  /**
+   * What an element shows over its player while a SWF loads: swf2es's
+   * mark and a bar of the SWF's bytes by default (true), nothing (false),
+   * or a loader of the page's own, a factory that fills a container for
+   * each load and hears its progress. An element's child in
+   * slot="loader" takes the place of either, and its `loader` attribute
+   * decides for itself.
+   */
+  loader?: boolean | LoaderFactory;
   /**
    * How much the players write: "off", nothing; "error", what a SWF threw
    * and nothing caught; "warn", also what the player could not do;

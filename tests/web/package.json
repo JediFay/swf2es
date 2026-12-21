@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node cdn.ts && node printing.ts && node run.ts && node capture.ts && node capture-startup.ts && node capture-devices.ts && node capture-audio.ts && node avm1-capture.ts && node interpolation.ts && node scripting.ts && node classes.ts && node events.ts && node hooks.ts && node avm1-scripting.ts"
+    "test": "node cdn.ts && node printing.ts && node run.ts && node capture.ts && node capture-startup.ts && node capture-devices.ts && node capture-audio.ts && node avm1-capture.ts && node interpolation.ts && node scripting.ts && node classes.ts && node events.ts && node loader.ts && node hooks.ts && node avm1-scripting.ts"
   },
   "dependencies": {
     "@swf2es/web": "workspace:*"

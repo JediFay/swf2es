@@ -23,6 +23,7 @@ export {
 export { defineElement, Swf2esPlayerElement, type SwfSource, scripting, TAG } from "./element.js";
 export { ExternalInterfaceError, type PageValue } from "./external.js";
 export { type Placement, place, type ScaleMode, scaleMode } from "./layout.js";
+export type { LoaderFactory, LoaderView } from "./loader.js";
 export type { LineLevel, Logger, LogLevel } from "./logging.js";
 export type { MeterCorner } from "./meter.js";
 export type { FrameListener, FrameStats } from "./playback.js";

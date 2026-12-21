@@ -234,7 +234,20 @@ root was another, such as one a wrapper of another version loaded; and
 ahead of time are found only at the version they were compiled at
 (`--api`; see [precompilation](../guide.md#compile-ahead-of-time)).
 
-### Logging
+### Loading screen and logging
+
+`loader.ts` shows a screen over the stage from the moment a load starts
+until the SWF plays, fails or another load replaces it: the default is
+swf2es's mark and a bar of the SWF's bytes, as Ruffle's splash shows its
+own. It sits in a `loader` slot, so a page's child in `slot="loader"`
+takes its place and keeps the page's CSS. A `configure({ loader })`
+factory fills a fresh container for each load, a light-DOM child in the
+same slot, which the page's CSS reaches as well,
+and its `LoaderView` hears progress and removal; what that code throws is
+reported as uncaught without stopping the load. `fetchMovie` reads the
+SWF's body through the same `FetchProgress` a SWF's loads use, and the
+element fires `progress` from it whether a screen shows or not. The
+`loader` attribute decides per element, as `unmuteprompt` does.
 
 `logging.ts` is the one way out for what the element and its SWFs write:
 traces at info, what the player could not do at warn, uncaught errors at

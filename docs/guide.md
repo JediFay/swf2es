@@ -295,6 +295,7 @@ See the [full interface](#configuration-reference) and
 | `allownetworking` | `all`, `internal` or `none` for networking and page access. |
 | `base`, `relativeurls` | Where the SWF's relative asset URLs resolve. |
 | `cache` | `false` disables the module cache for this element. |
+| `loader` | `false` hides the [loading screen](#loading-screen) for this element, `true` shows it. |
 
 Capture, audio, fullscreen, API-version and worker attributes are
 described below and in [Worker settings](#workers).
@@ -429,9 +430,66 @@ movie.addEventListener("error", (event) => console.error(event.detail.error));
 await movie.load("another.swf");
 ```
 
-Events include `load`, `error` and `fscommand`. With Stage3D enabled,
+Events include `load`, `error`, `progress` and `fscommand`. `progress`
+is a `ProgressEvent` for the SWF's own download, with `loaded` and
+`total` bytes. `total` is 0 when the server sends no length. With Stage3D enabled,
 `stagelayout` reports changes to `scaleMode` and `align` in `event.detail`.
 Call `movie.destroy()` when the player is no longer needed.
+
+### Loading screen
+
+While a SWF downloads and its code compiles, the player shows the swf2es
+mark and a progress bar over the stage. It goes away once the SWF plays,
+fails, or another load replaces it.
+
+Put your own markup in its place with a child in the `loader` slot. Your
+page's CSS styles it, and the element's `progress` events drive it:
+
+```html
+<swf2es-player src="game.swf">
+  <div slot="loader" class="my-loader">Loading the game…</div>
+</swf2es-player>
+```
+
+Or give a factory to `configure()`. It gets an empty container over the
+stage for each load, a child of the element in the `loader` slot, so your
+CSS reaches it too. It returns what should hear that load's progress:
+
+```js
+configure({
+  loader(container) {
+    const bar = document.createElement("progress");
+    container.append(bar);
+    return {
+      progress(loaded, total) {
+        if (total > 0) bar.value = loaded / total;
+      },
+      remove() {
+        // The container goes after this. Stop any timers here.
+      },
+    };
+  },
+});
+```
+
+`configure({ loader: false })` shows nothing on any player, and
+`loader="false"` turns it off for one element. `loader="true"` brings the
+built-in screen back for an element when the page turned it off. A slotted
+child still wins over both the built-in screen and a factory.
+
+The built-in screen takes the element's `bgcolor`, or the browser's light
+or dark background. Change its look with custom properties on the
+element:
+
+```css
+swf2es-player {
+  --swf2es-loader-background: #101418;
+  --swf2es-loader-color: #e8e8e8;
+  --swf2es-loader-accent: #ff7a1a;
+}
+```
+
+The screen's container is exposed as `::part(loader)` too.
 
 ### Logging
 
@@ -711,7 +769,7 @@ configure(options);
 
 The full interface has the following shape. `Stage3DSurfaceFactory`,
 `Stage3DSurfaceLoader`, `RelativeUrls`, `SocketProxy`, `WindowFullScreen`,
-`LogLevel`, `LineLevel` and `Logger` are exported by `@swf2es/web`; the other named types are exported by
+`LoaderFactory`, `LoaderView`, `LogLevel`, `LineLevel` and `Logger` are exported by `@swf2es/web`; the other named types are exported by
 `@swf2es/player`. See the
 [typed source](../packages/web/src/config.ts) for each field's contract.
 
@@ -742,6 +800,7 @@ interface Configuration {
   interpolate?: boolean;
   bitmapResolution?: "stage" | "display";
   drawer?: "gpu" | "auto";
+  loader?: boolean | LoaderFactory;
   logLevel?: LogLevel | readonly LineLevel[];
   logger?: Logger | null;
   build?: string;

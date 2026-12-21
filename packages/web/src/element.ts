@@ -50,6 +50,7 @@ import {
 import { externalInterfaceHost, type PageBridge, type PageValue } from "./external.js";
 import { fetchFor, fetchMovie } from "./fetching.js";
 import { scaleMode } from "./layout.js";
+import { LOADER_STYLE, LoadingScreen } from "./loader.js";
 import { log } from "./logging.js";
 import {
   isMeterCorner,
@@ -211,6 +212,7 @@ export class Swf2esPlayerElement extends ElementBase {
     "unmuteprompt",
     "performancemeter",
     "allowcapture",
+    "loader",
   ];
 
   // For the tests alone, under a key no page types: whether anything hears the loop's frames,
@@ -231,6 +233,8 @@ export class Swf2esPlayerElement extends ElementBase {
   readonly #sizing: HTMLStyleElement;
   /** The stage's size once a SWF is read, the element's own where the page gives it none. */
   #stageSize: [number, number] | null = null;
+  /** What shows over the player while a SWF loads, made the first time one does. */
+  #loading: LoadingScreen | null = null;
   /** The button over the player while its sound is held, made the first time it is. */
   #prompt: UnmutePrompt | null = null;
   #frameListener: FrameListener | null = null;
@@ -256,7 +260,8 @@ export class Swf2esPlayerElement extends ElementBase {
       " .box { position: absolute; inset: 0; overflow: hidden }" +
       " .box > canvas { -webkit-tap-highlight-color: transparent }" +
       UNMUTE_STYLE +
-      METER_STYLE;
+      METER_STYLE +
+      LOADER_STYLE;
     this.#sizing = document.createElement("style");
     this.#sizing.textContent = ":host {}";
     this.#box = document.createElement("div");
@@ -606,6 +611,14 @@ export class Swf2esPlayerElement extends ElementBase {
       this.#session.player.showDefaultContextMenu = value?.toLowerCase() !== "false";
     }
 
+    if (name === "loader") {
+      if (this.#loading?.shown && !this.#loaderOffered()) {
+        this.#loading.hide();
+      }
+
+      return;
+    }
+
     if (name === "unmuteprompt") {
       this.#showPrompt();
       return;
@@ -681,6 +694,7 @@ export class Swf2esPlayerElement extends ElementBase {
 
     this.#session = session;
     this.#loaded = typeof source === "string" || source instanceof URL ? String(source) : null;
+    this.#showLoader();
     void this.#start(source instanceof AirApp ? null : source, session, ready);
     return ready.promise;
   }
@@ -744,7 +758,11 @@ export class Swf2esPlayerElement extends ElementBase {
       } else if (typeof source === "string" || source instanceof URL) {
         const href = new URL(source, pageUrl).href;
         log("debug", `swf2es: loading ${href}`);
-        ({ bytes, url } = await fetchMovie(href, session.abort.signal));
+        ({ bytes, url } = await fetchMovie(href, session.abort.signal, (loaded, total) => {
+          if (current()) {
+            this.#progress(loaded, total);
+          }
+        }));
         fetched = url;
       } else {
         // A copy: the page may reuse its buffer; its URL is `base`'s, else the page's.
@@ -976,6 +994,7 @@ export class Swf2esPlayerElement extends ElementBase {
       }
 
       playback.run();
+      this.#loading?.hide();
       log("debug", `swf2es: ${url} plays`);
       ready.resolve();
       dispatch(this, new Event("load"));
@@ -989,6 +1008,38 @@ export class Swf2esPlayerElement extends ElementBase {
       ready.reject(error);
       dispatch(this, new CustomEvent("error", { detail: { error } }));
     }
+  }
+
+  /**
+   * The loading screen shown for the load starting, where the element's
+   * `loader` attribute or the page's configuration allows it.
+   */
+  #showLoader(): void {
+    if (!this.#loaderOffered()) {
+      this.#loading?.hide();
+      return;
+    }
+
+    const configured = configuration().loader;
+    this.#loading ??= new LoadingScreen(this, this.#box.parentNode as ShadowRoot);
+    this.#loading.show(
+      typeof configured === "function" ? configured : null,
+      parseColor(attribute(this, "bgcolor")),
+    );
+  }
+
+  #loaderOffered(): boolean {
+    const own = attribute(this, "loader")?.trim().toLowerCase();
+    return own === "true" || (own !== "false" && configuration().loader !== false);
+  }
+
+  /** The SWF's bytes so far against their total, 0 where unknown: on the loader and as a `progress` event. */
+  #progress(loaded: number, total: number): void {
+    if (this.#loading?.shown) {
+      this.#loading.progress(loaded, total);
+    }
+
+    dispatch(this, new ProgressEvent("progress", { lengthComputable: total > 0, loaded, total }));
   }
 
   /**
@@ -1456,6 +1507,7 @@ export class Swf2esPlayerElement extends ElementBase {
     session.workers?.release?.();
     session.air?.release();
     this.#prompt?.hide();
+    this.#loading?.hide();
     this.#box.style.background = "";
     // Its sound is held no more, gone with it: each audioblocked has its audiounblocked.
     if (session.audioBlocked) {

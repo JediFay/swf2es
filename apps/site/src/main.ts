@@ -86,6 +86,8 @@ configure({
   // A SWF from elsewhere, not this page's: its relative URLs against its own.
   relativeUrls: "movie",
   interpolate: switches.choices().interpolate,
+  // The page shows its own loading state, which says what loads.
+  loader: false,
 });
 
 // --- The console panel --------------------------------------------------
