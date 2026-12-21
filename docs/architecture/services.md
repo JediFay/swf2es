@@ -650,14 +650,17 @@ and 0x11 reads as undefined, not as AMF3. An IExternalizable's
 ObjectOutput and ObjectInput are AMF3 whatever their objectEncoding, in
 avmshell and Flash alike. A SharedObject's .sol file is AMF0 or AMF3 by
 its objectEncoding, its properties sharing one writer's tables (in AMF3
-the names among the strings), as adl writes it. An AMF3 file is kept under
+the names among the strings), as adl writes it: what for-in finds, no
+function, an XMLDocument as its text (AMF3's 0x07, read back as an
+XMLDocument), and a NaN, in both encodings, as avmplus' constant,
+`7FFFFFFF E0000000`, as Flash Player 32 writes it. An AMF3 file is kept under
 its key with `#amf3` after it (`AMF3_KEY`), an AMF0 one, which AS2 reads
 too, under the key alone. An AMF3 file under the key alone can only be one
 swf2es 0.1.16 or earlier wrote, each value with tables of its own, and is
 read so; its next write moves it. The header cannot tell the two apart:
 the old writer's was Flash's, byte for byte.
 
-Two kinds of save move to a key of their own. A desktop SWF in
+Three kinds of save move to a key of their own. A desktop SWF in
 `localWithNetwork` once kept its default save under its own host, where
 it now keeps it under `#localWithNet`: its first `getLocal` moves it. A
 same-origin AVM1 child that `loadMovie` brought in once kept its default
@@ -667,7 +670,11 @@ that first write or clear stores `#migrated` after the child's key, so
 that a cleared save stays cleared. Any loaded child's clear stores it,
 one loaded from another origin too, as a loader on the child's origin may
 load it later. Neither ever moves `"/"` or a
-directory's save. The marker is a zero-length value, so a storage host of
+directory's save. And swf2es 0.1.63 and earlier kept a path named with a
+slash at its end apart from the one without it, which Flash takes as the
+same directory: `getLocal` moves such a save to the path without the
+slash, or, where that already has one, removes it once that one has
+been read. The marker is a zero-length value, so a storage host of
 one's own (`SharedObjectStorage`) must keep an empty value as present,
 `get` giving back an empty array rather than null.
 
