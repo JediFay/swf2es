@@ -1151,7 +1151,8 @@ one outside the safe integer range starts no threads.
   whichever draws each band: the unit tests, `node.ts`, `run.ts --drawer cpu`
   and `check`, and `raster-filters.ts` hold it at 1, 2, 4 and 8 threads (the
   latter three print a digest of every pixel the CPU drew). A thread that
-  keeps a band 5 s ends the sharing: the caller draws that band and every
+  keeps a band 5 s, or half a second where the caller is a page and cannot
+  sleep meanwhile, ends the sharing: the caller draws that band and every
   later draw alone. A band the caller fails ends the draw at once, refused
   as a draw alone is; a thread missing a texture the draw names claims no
   band; a host that cannot start a thread (no `Worker` in that scope, a

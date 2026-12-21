@@ -1471,6 +1471,31 @@ test("a stalled thread never sees the retry after the caller runs out of memory"
   kernel.dispose();
 });
 
+test("a thread that dies with a band holds a page's caller up half a second, once", (t) => {
+  const threads = inline(1, (message) => {
+    // Claims the first band and is never heard of again, no error telling of it.
+    Atomics.add(new Int32Array((message as { control: SharedArrayBuffer }).control), 0, 1);
+  });
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 0 } });
+  // As a browser's page, whose thread may not sleep.
+  t.mock.method(Atomics, "wait", () => {
+    throw new TypeError("Atomics.wait cannot be called in this context");
+  });
+  try {
+    const started = performance.now();
+    assert.equal(drawScene(kernel, onePixel, [texturedPixel(0xffff0000, 1)])[0], 0xffff0000);
+    const held = performance.now() - started;
+    assert.ok(held < 2000, `held up ${held} ms`);
+    assert.equal(kernel.threads, 0);
+    assert.equal(drawScene(kernel, onePixel, [texturedPixel(0xff0000ff, 2)])[0], 0xff0000ff);
+    // The ping, the one draw and the release as it is ended.
+    assert.equal(threads.started[0]?.posted, 3, "posted a draw to a stalled thread");
+    assert.ok(threads.started[0]?.ended);
+  } finally {
+    kernel.dispose();
+  }
+});
+
 test("a host that cannot start a thread leaves the kernel drawing alone", async () => {
   const target = bigTarget();
   const steps = scene(target.width, target.height, target.samples);

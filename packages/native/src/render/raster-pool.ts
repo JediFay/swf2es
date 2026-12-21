@@ -12,7 +12,8 @@
 // that is cross-origin isolated; without it the kernel draws alone, the
 // same pixels. The caller's thread waits for the others' last bands with
 // Atomics.wait, or where it may not wait, as a browser's page may not, by
-// reading till they are done: no longer than a band takes.
+// reading till they are done: no longer than a band takes, and half a second
+// at most for a thread that died with one, after which it draws alone.
 
 /** A thread the host started, running serveRasterThread. */
 export interface RasterThread {
@@ -131,6 +132,12 @@ const CLOSED = 0xffff;
 const SEQ_MASK = 0x7fff;
 /** How long the caller waits at most for the threads' last bands without one finishing. */
 const STALL_MS = 5000;
+/**
+ * The same where the caller may not sleep, as a browser's page: it reads
+ * the count meanwhile, its window frozen, and hears of no thread that ended
+ * till it is back in its event loop. A band is a few ms at most.
+ */
+const SPIN_MS = 500;
 
 /**
  * The next band of draw `seq` no thread has claimed, claimed; -1 with none
@@ -189,7 +196,7 @@ export class RasterPool {
   private attempt = 0;
   private drops: number[] = [];
   private seq = 0;
-  /** Whether a thread kept a band past STALL_MS, after which no draw is shared again. */
+  /** Whether a thread kept a band past reason (settle), after which no draw is shared again. */
   private stalled = false;
   /** Whether Atomics.wait may be called here: not on a browser's page. */
   private waits = true;
@@ -371,8 +378,8 @@ export class RasterPool {
    * Draw `seq`'s bands closed to the threads, and those they claimed waited
    * for, `mine` being those the caller drew. Then `states` say which bands
    * the threads drew into `output` and which they failed; but where a
-   * thread keeps one past STALL_MS, its band is left undrawn there, and no
-   * draw is shared again (`broken`).
+   * thread keeps one past STALL_MS (SPIN_MS on a page), its band is left
+   * undrawn there, and no draw is shared again (`broken`).
    */
   settle(seq: number, mine: number): void {
     const control = this.control;
@@ -393,7 +400,7 @@ export class RasterPool {
       if (now !== done) {
         done = now;
         since = Date.now();
-      } else if (Date.now() - since > STALL_MS) {
+      } else if (Date.now() - since > (this.waits ? STALL_MS : SPIN_MS)) {
         this.stalled = true;
         return;
       }
