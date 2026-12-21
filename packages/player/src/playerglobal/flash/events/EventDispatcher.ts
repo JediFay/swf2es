@@ -3,6 +3,7 @@
 // object's parent chain. The player broadcasts its frame and activation
 // events through it.
 import { avm2 } from "@swf2es/runtime";
+import { orphanGains } from "../../../display/display.js";
 import { gameInputs } from "../../../input/gamepad.js";
 import { microphoneStates } from "../../../media/microphone.js";
 import {
@@ -91,6 +92,7 @@ export function addListener(
   // dispatcher listening for activation is, held weakly.
   if (BROADCAST.has(key) && o.$display) {
     s.broadcastTargets(key).add(o, holdsTarget(list));
+    orphanGains(o.$display);
   } else if (ACTIVATION.has(key)) {
     s.activationTargets(key).add(o);
   }

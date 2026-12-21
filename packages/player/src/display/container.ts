@@ -10,6 +10,7 @@ import {
   markAdvanceDue,
   markScriptsDue,
   OTHER,
+  orphanGains,
   parentage,
   scriptWork,
 } from "./displayobject.js";
@@ -92,6 +93,10 @@ export class Container extends DisplayObject {
 
     this.depths.set(depth, child);
     this.relist(child);
+    if (this.kind === OTHER) {
+      orphanGains(this);
+    }
+
     this.invalidate(CHILDREN);
     scriptWork.changes++;
     if (child.scriptsDue) {
@@ -240,6 +245,10 @@ export class Container extends DisplayObject {
     countBlends(this, child.blendsWithin);
     this.puts++;
     this.relist(child);
+    if (this.kind === OTHER) {
+      orphanGains(this);
+    }
+
     this.invalidate(CHILDREN);
     scriptWork.changes++;
     if (child.scriptsDue) {
