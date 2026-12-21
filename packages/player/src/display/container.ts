@@ -16,13 +16,16 @@ import {
 import type { Library } from "./timeline.js";
 import type { WalkList } from "./walk.js";
 
+/** The depths of a container the timeline has placed nothing in, one for them all: placeAtDepth makes its own. */
+const NO_DEPTHS: Map<number, DisplayObject> = new Map();
+
 export class Container extends DisplayObject {
   /** The library whose timeline this is, for what it tells of children going; a script's container has none. */
   library: Library | null = null;
   /** Its children in render order: index 0 is drawn first, below the rest. */
   readonly children: DisplayObject[] = [];
-  /** The children the timeline placed, by depth. */
-  readonly depths = new Map<number, DisplayObject>();
+  /** The children the timeline placed, by depth; written to only where it holds one (placeAtDepth). */
+  depths = NO_DEPTHS;
   /**
    * Whether each child is known to have a depth, none less than that of the
    * one before it, as where nothing but placeAtDepth put them there: the
@@ -83,6 +86,10 @@ export class Container extends DisplayObject {
     countBlends(this, child.blendsWithin);
     advancing.watch?.children(this, index, child, null);
     this.puts++;
+    if (this.depths === NO_DEPTHS) {
+      this.depths = new Map();
+    }
+
     this.depths.set(depth, child);
     this.relist(child);
     this.invalidate(CHILDREN);

@@ -1364,3 +1364,20 @@ test("children swapped are out of depth order until a scan finds them in it agai
   assert.deepEqual(parent.children, [a, c]);
   assert.equal(ordered(), true);
 });
+
+test("a container the timeline placed nothing in, and a clip without frame scripts, share no map they write", () => {
+  const [one, two] = [new Container(), new Container()];
+  const child = new Shape();
+  one.placeAtDepth(child, 1);
+  assert.equal(two.depths.size, 0);
+  assert.equal(one.depths.get(1), child);
+  one.removeAtDepth(1);
+  assert.equal(new Container().depths.size, 0);
+
+  const [first, second] = [movie([]).root, movie([]).root];
+  second.setFrameScript(1, null);
+  first.setFrameScript(1, () => {});
+  assert.equal(first.frameScripts.size, 1);
+  assert.equal(second.frameScripts.size, 0);
+  assert.equal(movie([]).root.frameScripts.size, 0);
+});
