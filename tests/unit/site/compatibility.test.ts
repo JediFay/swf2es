@@ -249,7 +249,7 @@ test("every figure the page shows comes out of the repository", () => {
   );
   assert.deepEqual(
     c.corpus.areas.map((a) => a.name),
-    ["avm1", "avm2", "import_assets", "timeline"],
+    ["avm1", "avm2", "import_assets", "mixed_avm", "timeline"],
   );
   assert.ok(c.corpus.all.tests.done > 0);
   assert.ok(c.api.members.done > 0);

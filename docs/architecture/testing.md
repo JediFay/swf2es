@@ -120,9 +120,10 @@
   `visual/` within their tolerance or a pixel's anti-aliasing of it, so
   the oracle decides, not the corpus's PNGs (`tests/player/corpus/check-references.ts`).
 - **Ruffle's corpus, as a baseline for the player** (`pnpm corpus`,
-  `tests/player/corpus/run.ts`): the player plays each `avm1/`, `avm2/`
-  and `timeline/` test that has Flash's `output.txt` for the frames its
-  `test.toml` names, in Chrome as the player's tests run, and its trace is
+  `tests/player/corpus/run.ts`): the player plays each `avm1/`, `avm2/`,
+  `timeline/`, `import_assets/` and `mixed_avm/` test that has Flash's
+  `output.txt` for the frames its `test.toml` names, in Chrome as the
+  player's tests run, and its trace is
   compared to Flash's line by line. The page runs the runtime as the
   debugger player, since Ruffle recorded its traces with one and adl is
   one: an uncaught error's line carries its text, "Error #1010: A term is

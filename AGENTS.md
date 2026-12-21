@@ -83,7 +83,7 @@ node tests/player/node.ts [case...] [--threads N]   # the player's traces and st
                               # Images that differ go to tests/player/out/node/ (pnpm test).
 node tests/player/corpus/fetch-ruffle.ts     # Ruffle's test corpus, for the two below
 pnpm corpus [--update-baseline] [--diff [--dump]] [prefix...]   # the player on the corpus's avm1, avm2,
-                              # timeline and import_assets tests vs corpus/baseline.json (Chrome; about 5 minutes; CI's
+                              # timeline, import_assets and mixed_avm tests vs corpus/baseline.json (Chrome; about 5 minutes; CI's
                               # corpus job); a regression shows where it parts from Flash, --diff does so
                               # for every failing test, --dump with its whole trace; --distance ranks the
                               # failing tests by the lines they differ on, nearest to passing first
