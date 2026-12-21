@@ -34,6 +34,7 @@ import {
   Player,
   responseBytes,
   Scripting,
+  type SharedObjectStorage,
   type SocketHost,
 } from "@swf2es/player";
 import { RenderView } from "@swf2es/player/scene";
@@ -265,6 +266,50 @@ interface Run {
   /** What BitmapData's draws came to: how many, and under ?drawer=check how they compared. */
   drawer: DrawChecks<string> | null;
   error: string | null;
+  /** Its SharedObjects' files at the end, base64 by key, where it was given storage. */
+  storage?: Record<string, string> | null;
+}
+
+/**
+ * Storage in memory from `files`, base64 by key, as chrome.ts's job gives
+ * them: what a SWF finds of a run before it, and what it leaves.
+ */
+function memoryStorage(files: Record<string, string>): {
+  storage: SharedObjectStorage;
+  files: () => Record<string, string>;
+} {
+  const kept = new Map<string, Uint8Array>();
+  for (const [key, text] of Object.entries(files)) {
+    kept.set(
+      key,
+      Uint8Array.from(atob(text), (c) => c.charCodeAt(0)),
+    );
+  }
+
+  return {
+    storage: {
+      get: (key) => kept.get(key) ?? null,
+      set: (key, bytes) => {
+        kept.set(key, bytes.slice());
+      },
+      remove: (key) => {
+        kept.delete(key);
+      },
+    },
+    files: () => {
+      const out: Record<string, string> = {};
+      for (const [key, bytes] of kept) {
+        let text = "";
+        for (const byte of bytes) {
+          text += String.fromCharCode(byte);
+        }
+
+        out[key] = btoa(text);
+      }
+
+      return out;
+    },
+  };
 }
 
 /**
@@ -285,6 +330,7 @@ async function scriptingFor(
     logFetch = false,
     realTime = false,
     collections = { asked: false },
+    storage,
   }: {
     moduleCache?: ModuleCache | null;
     onCompile?: () => void;
@@ -298,6 +344,8 @@ async function scriptingFor(
     realTime?: boolean;
     /** Where its System.gc calls go, for playFrames. */
     collections?: Collections;
+    /** Where its SharedObjects are kept: the page's localStorage by default. */
+    storage?: SharedObjectStorage;
   } = {},
 ): Promise<Scripting | null> {
   const swf = readSwf(bytes);
@@ -340,6 +388,7 @@ async function scriptingFor(
       ? { screenResolutionX: 1536, screenResolutionY: 864, pixelAspectRatio: 1, screenDPI: 72 }
       : undefined,
     fetch: testFetch(swfUrl?.href, trace, logFetch, true),
+    storage,
     // Background workers on Web Workers, which load the packages as serve.ts resolves them for one.
     workerHost: webWorkerHost({ codegen: wasm, url: "/worker/player-hosts/web-worker.js" }),
   });
@@ -568,6 +617,7 @@ async function avm1For(
   url: string | null,
   logFetch: boolean,
   socket: SocketStep[] | null,
+  storage?: SharedObjectStorage,
 ): Promise<Avm1 | null> {
   if (!playsAvm1(readSwf(bytes))) {
     return null;
@@ -585,6 +635,7 @@ async function avm1For(
     ...avm1Options(bytes, trace, uncaught, fileName),
     fetch: testFetch(swfUrl, trace, logFetch),
     socket: scriptedSockets(socket, trace, logFetch, uncaught),
+    storage,
     // A page is never opened: a test that logs fetches traces it as Ruffle's navigator logs it.
     navigate: logFetch
       ? (url, window, form) => {
@@ -683,6 +734,8 @@ interface RunSwfOptions {
   draw?: boolean;
   /** getTimer and timers by the wall clock rather than the frames (scriptingFor). */
   realTime?: boolean;
+  /** Its SharedObjects' files to start from, base64 by key, kept in memory and given back. */
+  storage?: Record<string, string>;
 }
 
 async function runSwf(
@@ -704,6 +757,7 @@ async function runSwf(
     draw = false,
     realTime = false,
     measure = false,
+    storage: files,
   }: RunSwfOptions,
 ): Promise<Run> {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -723,6 +777,23 @@ async function runSwf(
       throw uncaught[0];
     }
   };
+  const kept = files ? memoryStorage(files) : null;
+  let played: Player | null = null;
+  // What the SWF's SharedObjects come to, as Flash leaves them when it closes: what scripts
+  // changed and never flushed written too.
+  const saved = () => {
+    if (!kept) {
+      return null;
+    }
+
+    try {
+      played?.saveSharedObjects();
+    } catch {
+      // A SWF stopped by an error keeps what it had written.
+    }
+
+    return kept.files();
+  };
   try {
     scripting = await scriptingFor(bytes, trace, url, uncaught, {
       air,
@@ -730,12 +801,14 @@ async function runSwf(
       logFetch,
       realTime,
       collections,
+      storage: kept?.storage,
     });
     const player = new Player(
       bytes,
       scripting,
-      await avm1For(bytes, trace, uncaught, url, logFetch, socket),
+      await avm1For(bytes, trace, uncaught, url, logFetch, socket, kept?.storage),
     );
+    played = player;
     // A host draws a pixel a stage pixel, not the grid of samples a capture averages.
     const n = draw ? 1 : (GRID[quality] ?? 4);
     const shownAt = shown ? zoom : 1;
@@ -818,9 +891,24 @@ async function runSwf(
     }
 
     surface.destroy();
-    return { images, trace, gl, drawer: drawerRun(checking, cpu), error: null, timing };
+    return {
+      images,
+      trace,
+      gl,
+      drawer: drawerRun(checking, cpu),
+      error: null,
+      timing,
+      storage: saved(),
+    };
   } catch (e) {
-    return { images, trace, gl, drawer: drawerRun(checking, cpu), error: describe(e, scripting) };
+    return {
+      images,
+      trace,
+      gl,
+      drawer: drawerRun(checking, cpu),
+      error: describe(e, scripting),
+      storage: saved(),
+    };
   } finally {
     cpu?.destroy();
   }

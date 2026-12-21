@@ -26,6 +26,14 @@ export interface ImageCheck {
   knownFailure: boolean;
 }
 
+/** A SharedObject's file to compare, byte for byte, with the one Flash wrote. */
+export interface SolCheck {
+  /** Its key as Ruffle's storage has it: "localhost/<path>/<name>". */
+  key: string;
+  /** The .sol file Flash wrote for it. */
+  expected: string;
+}
+
 export interface RuffleTest {
   /** Its directory, relative to the corpus: "avm2/add", "timeline/..." */
   path: string;
@@ -54,7 +62,28 @@ export interface RuffleTest {
   socket: string | null;
   /** Whether Ruffle plays it as AIR does, its traces adl's (`runtime = "AIR"`). */
   air: boolean;
+  /**
+   * What Flash traced when the test was played a second time, its
+   * SharedObjects kept from the first, for a test Ruffle plays twice; null
+   * for one played once.
+   */
+  output2: string | null;
+  /** The SharedObjects whose files, after the (first) run, must be Flash's. */
+  sharedObjects: SolCheck[];
 }
+
+/**
+ * The tests Ruffle plays twice (its tests/tests/shared_object/mod.rs), which
+ * have no test.toml: a frame each, the storage kept between them, each
+ * run's trace against output1.txt and output2.txt, and the .sol file of the
+ * SharedObject named here, after the first, against the one beside it.
+ * Flash Player 32 writes those files byte for byte, in UTC.
+ */
+const TWO_RUNS: Record<string, string> = {
+  "avm1/shared_object": "RuffleTest",
+  "avm1/shared_object_self_ref": "RuffleTestRef",
+  "avm2/shared_object": "RuffleTest",
+};
 
 /**
  * The subset of TOML test.toml uses: tables, arrays of tables, and keys
@@ -111,8 +140,12 @@ function number(v: string | undefined, fallback: number): number {
 function test(path: string): RuffleTest | null {
   const dir = join(corpus, path);
   const toml = join(dir, "test.toml");
-  if (!existsSync(toml) || !existsSync(join(dir, "test.swf"))) {
+  if (!existsSync(join(dir, "test.swf"))) {
     return null;
+  }
+
+  if (!existsSync(toml)) {
+    return path in TWO_RUNS ? twoRuns(path) : null;
   }
 
   const values = readToml(readFileSync(toml, "utf8"));
@@ -162,6 +195,15 @@ function test(path: string): RuffleTest | null {
     });
   }
 
+  // [shared_objects."localhost/test.swf/name"], whose name may hold dots.
+  const sharedObjects: SolCheck[] = [];
+  for (const [key, value] of values) {
+    const m = /^shared_objects\.(.+)\.expected$/.exec(key);
+    if (m) {
+      sharedObjects.push({ key: m[1], expected: join(dir, `${value.replace(/^"|"$/g, "")}.sol`) });
+    }
+  }
+
   const needs = ["with_audio", "with_video", "with_default_font"].some(
     (k) => values.get(`player_options.${k}`) === "true",
   );
@@ -185,6 +227,32 @@ function test(path: string): RuffleTest | null {
     logFetch: values.get("log_fetch") === "true",
     socket: existsSync(socket) ? socket : null,
     air: values.get("player_options.runtime") === '"AIR"',
+    output2: null,
+    sharedObjects,
+  };
+}
+
+function twoRuns(path: string): RuffleTest {
+  const dir = join(corpus, path);
+  const read = (name: string) =>
+    existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : null;
+  const name = TWO_RUNS[path];
+  return {
+    path,
+    swf: join(dir, "test.swf"),
+    frames: 1,
+    output: read("output1.txt"),
+    images: [],
+    knownFailure: false,
+    quality: "high",
+    ignore: false,
+    input: null,
+    viewport: null,
+    logFetch: false,
+    socket: null,
+    air: false,
+    output2: read("output2.txt") ?? "",
+    sharedObjects: [{ key: `localhost//${name}`, expected: join(dir, `${name}.sol`) }],
   };
 }
 

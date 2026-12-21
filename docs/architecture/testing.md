@@ -136,7 +136,17 @@
   and what stopped the player, if anything. A change may not lower a
   standing, and one that raises it updates the baseline with
   `--update-baseline`; a test whose standing varies from run to run is
-  set to null and not compared. Only the traces are compared: the frames
+  set to null and not compared. The traces are compared, and the `.sol`
+  files of the SharedObjects a test names (`[shared_objects]`), byte for
+  byte after its run, a difference its error. Each test's SharedObjects
+  start empty, in memory, apart from every other test's; the tests Ruffle
+  plays twice (`avm1/shared_object` and the others its
+  `tests/tests/shared_object/mod.rs` lists, with no `test.toml`) are
+  played twice, a frame each, the second run finding what the first left,
+  their trace the two runs' one after the other (`output1.txt`, then
+  `output2.txt`), and the file the first wrote compared. Flash Player 32
+  writes those files byte for byte in UTC, the zone a date's offset is
+  written in, so these tests play in UTC. The frames
   Flash drew are the oracle's matter (above), and a test needing audio,
   video or a default font is ignored, as the collector marks it. A test's
   `input.json`, the mouse, keys and text Ruffle's runner plays into it, is
