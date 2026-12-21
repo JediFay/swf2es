@@ -673,8 +673,8 @@ load it later. Neither ever moves `"/"` or a
 directory's save. And swf2es 0.1.63 and earlier kept a path named with a
 slash at its end apart from the one without it, which Flash takes as the
 same directory: `getLocal` moves such a save to the path without the
-slash, or, where that already has one, removes it once that one has
-been read. The marker is a zero-length value, so a storage host of
+slash where that has none, and where both are kept reads the one without
+and leaves the other as it is, as either may be the one played last. The marker is a zero-length value, so a storage host of
 one's own (`SharedObjectStorage`) must keep an empty value as present,
 `get` giving back an empty array rather than null.
 

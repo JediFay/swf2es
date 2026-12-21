@@ -503,7 +503,9 @@ test("a save swf2es kept under a directory named with a slash at its end is foun
   assert.deepEqual([...stored.keys()], ["example.test/games/p"]);
 });
 
-test("a save under a directory named with a slash at its end is dropped once the save in its place is read", async () => {
+test("a save under a directory named with a slash at its end is kept when the save in its place exists", async () => {
+  // swf2es 0.1.63 kept "/games/" and "/games" apart: either may be the one played last, so the
+  // one without the slash is read and the other left as it is.
   const { stored, storage } = memory();
   const url = "http://example.test/games/game.swf";
   await play(
@@ -511,7 +513,8 @@ test("a save under a directory named with a slash at its end is dropped once the
     storage,
     url,
   );
-  stored.set("example.test/games//p", Uint8Array.of(1, 2, 3));
+  const legacy = Uint8Array.of(1, 2, 3);
+  stored.set("example.test/games//p", legacy);
 
   const { lines } = await play(
     `trace(SharedObject.getLocal("p", "/games/").data.v);`,
@@ -519,7 +522,8 @@ test("a save under a directory named with a slash at its end is dropped once the
     url,
   );
   assert.deepEqual(lines, ["8"]);
-  assert.deepEqual([...stored.keys()], ["example.test/games/p"]);
+  assert.deepEqual([...stored.keys()].sort(), ["example.test/games//p", "example.test/games/p"]);
+  assert.deepEqual(stored.get("example.test/games//p"), legacy);
 });
 
 test("loaded AVM1 child SWF keys SharedObject by its own URL and only migrates same-origin default saves", async () => {

@@ -306,7 +306,7 @@ test("getLocal's paths and objectEncoding are Flash Player 32's", { skip }, asyn
   );
 });
 
-test("a save swf2es kept under a directory named with a slash at its end is moved, or dropped once the save in its place is read", {
+test("a save swf2es kept under a directory named with a slash at its end is moved, and kept when the save in its place exists", {
   skip,
 }, async () => {
   const abcs = compileScripts(
@@ -331,10 +331,15 @@ test("a save swf2es kept under a directory named with a slash at its end is move
   assert.deepEqual(await run(abcs.get("SharedRead") as Uint8Array, url, storage), ["7"]);
   assert.deepEqual([...stored.keys()], ["example.test/games/p#amf3"]);
 
-  // Both kept: the save in its place wins, and the old one goes.
-  stored.set("example.test/games//p#amf3", Uint8Array.of(1, 2, 3));
+  // Both kept, either the one played last: the one in its place is read, the other left.
+  const legacy = Uint8Array.of(1, 2, 3);
+  stored.set("example.test/games//p#amf3", legacy);
   assert.deepEqual(await run(abcs.get("SharedRead") as Uint8Array, url, storage), ["7"]);
-  assert.deepEqual([...stored.keys()], ["example.test/games/p#amf3"]);
+  assert.deepEqual([...stored.keys()].sort(), [
+    "example.test/games//p#amf3",
+    "example.test/games/p#amf3",
+  ]);
+  assert.deepEqual(stored.get("example.test/games//p#amf3"), legacy);
 });
 
 test("an AMF3 save of swf2es 0.1.16, under the key alone with tables for each value, reads back as it was written", {

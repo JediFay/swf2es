@@ -290,13 +290,9 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
       }
 
       // swf2es 0.1.63 and earlier kept a directory named with a slash at its end apart, under
-      // the path as named: move what it kept there, or drop it once the save that has taken
-      // its place has been read.
-      const legacyKey = `${domain}${named}/${text}${secure ? "#secure" : ""}`;
-      let stale = false;
-      if (named !== path && named.startsWith("/") && stored !== null) {
-        stale = (s.storage.get(legacyKey + AMF3_KEY) ?? s.storage.get(legacyKey)) !== null;
-      } else if (named !== path && named.startsWith("/")) {
+      // the path as named: move what it kept there.
+      if (stored === null && named !== path && named.startsWith("/")) {
+        const legacyKey = `${domain}${named}/${text}${secure ? "#secure" : ""}`;
         amf3 = s.storage.get(legacyKey + AMF3_KEY);
         stored = amf3 ?? s.storage.get(legacyKey);
         if (stored !== null) {
@@ -310,13 +306,7 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
         }
       }
 
-      const read = stored && deserialize(stored, amf3 === null);
-      if (read && stale) {
-        remove(legacyKey);
-        remove(legacyKey + AMF3_KEY);
-      }
-
-      o.$data = read ?? s.rt.newObject([]);
+      o.$data = (stored && deserialize(stored, amf3 === null)) ?? s.rt.newObject([]);
       o.$saved = saved(o);
       open.set(key, o);
       return o;
