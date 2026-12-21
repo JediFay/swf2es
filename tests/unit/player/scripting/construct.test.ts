@@ -219,10 +219,10 @@ test("nothing of the movie plays on once it halted: no listener, later load or s
   });
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
   const player = new Player(bare(compiler(out)("Halting", main), 1, "Halting"), scripting);
-  const at = { x: 5, y: 5, buttonDown: false, buttons: 0 };
+  const at = { x: 5, y: 5, buttons: 0 };
   const input = () => {
     player.pointer?.handle("move", at);
-    player.pointer?.handle("down", { ...at, buttonDown: true, buttons: 1 });
+    player.pointer?.handle("down", { ...at, buttons: 1 });
     player.pointer?.handle("up", at);
     player.keyboard?.handle("down", { keyCode: 65, charCode: 97 });
   };
