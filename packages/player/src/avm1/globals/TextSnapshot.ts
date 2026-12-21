@@ -78,7 +78,7 @@ const record: SnapshotRecord<Obj> = (indexInRun, selected, g, m, box) => {
 export function textSnapshotClass(realm: avm1.Realm, host: SnapshotHost): Obj {
   const snapshots = new WeakMap<Obj, Snapshot>();
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     // Of a clip given alone; anything else makes a snapshot of nothing, whose methods give undefined.
     (self, args) => {

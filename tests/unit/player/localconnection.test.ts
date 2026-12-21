@@ -36,6 +36,26 @@ trace(s.send("_copy","send") + " " + s.send("", "take") + " " + s.send(3,"take")
   played.player.destroy();
 });
 
+test("an XML takes a place among a message's references below an object alone, as Flash Player 32's", async () => {
+  // Flash Player 32, AVM1 to AVM1: an object sent twice after an XML argument arrives as
+  // itself; after an XML property, the reference lands one object on, as AVM1's reader counts
+  // no XML where the writer did (the corpus's amf0_serde_suite's ref_*_is_exact: false).
+  const played = await play(
+    `var r=new LocalConnection(); var s=new LocalConnection();
+r.top=function(x,a,b) {trace("top " + x.firstChild.nodeName + " " + a.v + " " + b.v + " " + (a==b));};
+r.nest=function(p) {trace("nest " + p.c.v);};
+r.connect("_xml");
+var o={v:1}; var o2={v:2};
+trace(s.send("_xml","top",new XML("<root/>"),o,o));
+var p=new Object(); p.x=new XML("<root/>"); p.a=o; p.b=o2; p.c=o;
+s.send("_xml","nest",p);`,
+  );
+  assert.deepEqual(take(played), ["true"]);
+  await played.deliver();
+  assert.deepEqual(take(played), ["top root 1 1 true", "nest 2"]);
+  played.player.destroy();
+});
+
 test("a receiver must exist at send and delivery, and a replacement receives the queued message", async () => {
   const played = await play(
     `var s=new LocalConnection();s.onStatus=function(i){trace(i.level);};
@@ -312,7 +332,7 @@ for (const fromBytes of [true, false]) {
     const child = movie(
       `var r=new LocalConnection();r.connect("_as1");r.shut=function(){r.close();};
 r.take=function(a,b,list) {trace("as1 " + a.x + " " + (a==b) + " " + (a.self==a) + " " + list.label + " " + list.length + " " + (list[0]==a));
- var reply=new LocalConnection();var arr=[a];arr.label="reply";reply.send("_as3","answer",new Date(123),new XML("<root/>"),arr);};`,
+ var reply=new LocalConnection();var arr=[a];arr.label="reply";reply.send("_as3","answer",new Date(123),new XML("<root/>"),arr,arr);};`,
     );
     const source = `package {
 import flash.display.Sprite;import flash.display.Loader;import flash.events.Event;import flash.events.StatusEvent;
@@ -329,7 +349,7 @@ public class ${name} extends Sprite {
  private function sendOnce(e:Event):void {if(++frames<2){return;}removeEventListener(Event.ENTER_FRAME,sendOnce);again();}
  public function again():void {var a:Object={x:1};a.self=a;var list:Array=[a];list.label="hello";sender.send("_as1","take",a,a,list);a.x=2;}
  public function retake():String {try {new LocalConnection().connect("_as1");return "connected";} catch (e:Error) {return e.message;} return "";}
- public function answer(date:Date,xml:XMLDocument,list:Array):void {trace("as3 answer " + date.getTime() + " " + xml.firstChild.nodeName + " " + list.label + " " + list.length + " " + (list[0].self==list[0]));}
+ public function answer(date:Date,xml:XMLDocument,list:Array,again:Array):void {trace("as3 answer " + date.getTime() + " " + xml.firstChild.nodeName + " " + list.label + " " + list.length + " " + (list[0].self==list[0]) + " " + (again==list));}
 }}
 `;
     const abc = compileScripts([{ name, source }], out).get(name) as Uint8Array;
@@ -364,7 +384,7 @@ public class ${name} extends Sprite {
     assert.deepEqual(lines, [
       "as3 status status",
       "as1 1 true true hello 1 true",
-      "as3 answer 123 root reply 1 true",
+      "as3 answer 123 root reply 1 true true",
     ]);
     // As Flash Player 32 and adl: the unloaded movie's connection stays,
     // takes messages and answers them, and its name cannot be taken.
@@ -380,7 +400,7 @@ public class ${name} extends Sprite {
     assert.deepEqual(lines, [
       "as3 status status",
       "as1 1 true true hello 1 true",
-      "as3 answer 123 root reply 1 true",
+      "as3 answer 123 root reply 1 true true",
     ]);
     assert.match(String(s.rt.callProperty(root, s.rt.publicName("retake"))), /#2082/);
     assert.equal(released, 0);

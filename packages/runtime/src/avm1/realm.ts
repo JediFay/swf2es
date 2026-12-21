@@ -38,6 +38,7 @@ import {
   lengthOf,
   type Native,
   nameOf,
+  nativeObjects,
   Property,
   type RawNative,
   READ_ONLY,
@@ -341,6 +342,16 @@ export class Realm implements Boxer {
 
     const proto = prototype?.value;
     return proto instanceof Avm1Object ? get(proto, name, version, value) : undefined;
+  }
+
+  /** classOf of a class whose objects hold native data: each one it makes kept in nativeObjects. */
+  nativeClassOf(proto: Avm1Object, construct: Native, call: Native, flags = 0): Avm1Function {
+    const marked: Native = (self, args, version) => {
+      nativeObjects.add(self);
+      return construct(self, args, version);
+    };
+
+    return this.classOf(proto, marked, call, flags);
   }
 
   /**

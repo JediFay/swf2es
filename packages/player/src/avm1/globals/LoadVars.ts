@@ -226,7 +226,7 @@ const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
 export function loadVarsClass(host: LoadHost): avm1.Avm1Function {
   const realm = host.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self) => self,
     () => undefined,

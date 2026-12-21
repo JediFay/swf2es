@@ -555,7 +555,7 @@ export function colorValues(o: Value): Float64Array | null {
 
 function colorTransformClass(realm: avm1.Realm): Obj {
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self, args, v) => {
       const values = Float64Array.of(1, 1, 1, 1, 0, 0, 0, 0);
@@ -721,7 +721,7 @@ function setDisplayColor(d: DisplayObject, color: Value): void {
 function transformClass(host: GeomHost): Obj {
   const realm = host.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self, args) => {
       // Of exactly one clip; otherwise `new` gives undefined.

@@ -10,7 +10,7 @@
 // 00, the name (u16 length, UTF-8), the AMF version as a u32 (0 here), then
 // each of the data's properties: its name (u16 length), its AMF0 value, a 0.
 import { avm1 } from "@swf2es/runtime";
-import { AMF3_KEY, type SharedObjectStorage } from "../../hosts.js";
+import { AMF3_KEY, type SharedObjectStorage, sharedObjectPath } from "../../hosts.js";
 import { put, Reader, Writer } from "../amf.js";
 
 const encoder = new TextEncoder();
@@ -30,10 +30,16 @@ export interface SharedObjectHost {
   readonly storage: SharedObjectStorage;
   /** The name Object.registerClass gave `constr`, which AMF0 writes an object of as typed; null for none. */
   registeredName(constr: Value): string | null;
+  /** The class Object.registerClass bound to `name`, which a typed object is read back as; null for none. */
+  registeredClass(name: string, version: number): avm1.Avm1Function | null;
+  /** An XML document's text, which a .sol file writes it as; null for anything else. */
+  xmlDocumentText(o: Obj): string | null;
+  /** An XML document of `text`, of Flash's own XML class, as a .sol file's is read back. */
+  xmlDocument(text: string, version: number): Value;
 }
 
-/** What a name may not hold, white space included: getLocal then gives null (adl; Ruffle's INVALID_CHARS). */
-const BAD_NAME = /[~%&\\;:"',<>?#\s]/;
+/** What a name may not hold, white space included: getLocal then gives null (Flash Player 32 allows %, as AS3's). */
+const BAD_NAME = /[~&\\;:"',<>?#\s]/;
 
 /** The .sol file of `data` under `name`: empty for no properties, as Flash writes none. */
 function serialize(host: SharedObjectHost, name: string, data: Value, version: number): Uint8Array {
@@ -41,9 +47,11 @@ function serialize(host: SharedObjectHost, name: string, data: Value, version: n
     return new Uint8Array(0);
   }
 
-  const body = new Writer((c) => host.registeredName(c), version, data);
+  const typedName = (c: Value) => host.registeredName(c);
+  const xmlText = (o: Obj) => host.xmlDocumentText(o);
+  const body = new Writer(typedName, version, data, null, Infinity, xmlText);
   // Each property a name, a value and a 0, the object's own references shared across them.
-  const entry = new Writer((c) => host.registeredName(c), version, data);
+  const entry = new Writer(typedName, version, data, null, Infinity, xmlText);
   for (const key of avm1.keys(data, version).reverse()) {
     const v = avm1.find(data, key, version)?.get ? undefined : avm1.get(data, key, version);
     if (v instanceof avm1.Avm1Function) {
@@ -74,13 +82,29 @@ function serialize(host: SharedObjectHost, name: string, data: Value, version: n
   return file;
 }
 
-/** The data a .sol file holds, or null for one that is not AMF0's or cannot be read. */
-function deserialize(bytes: Uint8Array, realm: avm1.Realm, version: number): Obj | null {
+/**
+ * The data a .sol file holds, its typed objects' constructors not yet run (the reader's
+ * construct()), or null for one that is not AMF0's or whose bytes cannot be read.
+ */
+function deserialize(
+  host: SharedObjectHost,
+  bytes: Uint8Array,
+  version: number,
+): { data: Obj; reader: Reader } | null {
   if (bytes.length < 18 || bytes[0] !== 0x00 || bytes[1] !== 0xbf) {
     return null;
   }
 
-  const reader = new Reader(bytes, realm, version, true, Infinity);
+  const realm = host.realm;
+  const reader = new Reader(
+    bytes,
+    realm,
+    version,
+    true,
+    Infinity,
+    (text) => host.xmlDocument(text, version),
+    (name) => host.registeredClass(name, version),
+  );
   const data = realm.newObject(version);
   try {
     reader.at = 16;
@@ -96,11 +120,17 @@ function deserialize(bytes: Uint8Array, realm: avm1.Realm, version: number): Obj
       // The 0 after each value.
       reader.at++;
     }
-  } catch {
-    return null;
+  } catch (error) {
+    // Bytes that cannot be read, which the reader and its DataView throw as a RangeError;
+    // anything else is the player's or a script's, and goes on as any script's would.
+    if (error instanceof RangeError) {
+      return null;
+    }
+
+    throw error;
   }
 
-  return data;
+  return { data, reader };
 }
 
 const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
@@ -118,7 +148,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
 } {
   const realm = host.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self) => self,
     () => undefined,
@@ -169,15 +199,12 @@ export function sharedObjectClass(host: SharedObjectHost): {
       const explicitPath = args.length > 1 && typeof args[1] === "string";
       let path = own;
       if (explicitPath) {
-        path = args[1] as string;
-        if (path === "") {
+        const normal = sharedObjectPath(own, args[1] as string);
+        if (normal === null) {
           return null;
         }
 
-        const directory = path.endsWith("/") ? path : `${path}/`;
-        if (path !== own && !own.startsWith(directory)) {
-          return null;
-        }
+        path = normal;
       }
 
       // Flash puts localWithNetwork saves under #localWithNet, apart from localWithFile.
@@ -194,6 +221,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
       }
 
       const o = new avm1.Avm1Object(avm1.get(constr, "prototype", v));
+      avm1.nativeObjects.add(o);
       // Only a same-origin child's default save can fall back to its loader's key now. Whether
       // a child is same-origin is its loader's to decide, so any child's clear marks its key
       // (a same-origin loader may open it later), but only one that may fall back marks it
@@ -254,15 +282,45 @@ export function sharedObjectClass(host: SharedObjectHost): {
         }
       }
 
-      const data = (stored && deserialize(stored, realm, v)) ?? realm.newObject(v);
-      o.define("data", data, avm1.DONT_DELETE);
-      open.set(key, {
+      // swf2es 0.1.63 and earlier kept a directory named with a slash at its end apart, under
+      // the path as named: move what it kept there.
+      const named = explicitPath ? (args[1] as string) : own;
+      if (stored === null && named !== path && named.startsWith("/")) {
+        const legacyKey = `${domain}${named}/${name}${secure ? "#secure" : ""}`;
+        if (!legacyKey.split("/").some((part) => part.startsWith("."))) {
+          stored = readStorage(host.storage, legacyKey);
+          if (stored !== null) {
+            try {
+              host.storage.set(key, stored);
+              host.storage.remove(legacyKey);
+              dropAmf3(host.storage, legacyKey);
+            } catch {
+              // Keep the read bytes without deleting the old key if storage refuses writes.
+            }
+          }
+        }
+      }
+
+      const read = stored && deserialize(host, stored, v);
+      const data = read ? read.data : realm.newObject(v);
+      // Read-only, as Flash's: a script that sets it leaves the data as it was.
+      o.define("data", data, avm1.DONT_DELETE | avm1.READ_ONLY);
+      const entry = {
         o,
         name,
         saved: serialize(host, name, data, v),
         childDefault,
         migrates: mainUrl !== null,
-      });
+      };
+      // Open before the typed objects' constructors run, so that one asking for this
+      // SharedObject gets this object, and one that stops the script leaves it holding all
+      // that was read, for a flush to write again rather than an empty save.
+      open.set(key, entry);
+      if (read) {
+        read.reader.construct();
+        entry.saved = serialize(host, name, data, v);
+      }
+
       return o;
     }),
     0,

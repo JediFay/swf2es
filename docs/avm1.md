@@ -1390,7 +1390,14 @@ keeps the clip's colour transform as a clip keeps one, the multipliers
 in 8.8 fixed point and the offsets whole, 16 bits each, wrapped. A
 `SharedObject` keeps its data in the host's storage as the .sol file
 Flash writes for AVM1, AMF0, under the key AS3's SharedObject uses, so a
-SWF's saves are found whichever AVM reads them.
+SWF's saves are found whichever AVM reads them. As Flash Player 32 writes
+it: an XML document as its text, among the references, though its reader
+counts none for it; an object of native data (a Sound, a TextFormat, a
+BitmapData, a filter, an XMLNode that is no document, a String, Number or
+Boolean object and the like, which the runtime's `nativeObjects` holds)
+unsupported, outside them; a typed object read back as the class
+Object.registerClass gave its name, its properties set, then its
+constructor called with no arguments once the save is read and open.
 
 ### flash.geom
 
@@ -1624,7 +1631,11 @@ failed request tells nothing. The values are AMF0 as a .sol file's, but
 a call's arguments share one table of references, the arguments' array
 its first and a header's value its own first (adl, through a server it
 POSTed to), an array of indices alone is a strict array, an XML node its
-text, a date's zone 0, and a typed object goes by the name
+text, which takes a place among the references below an object alone,
+not as an argument or in an array of them (Flash Player 32, for
+LocalConnection's messages too, whose AVM1 reader counts none, so that a
+reference after an XML property lands an object on, as in Flash), a
+date's zone 0, and a typed object goes by the name
 Object.registerClass last gave its constructor. A value writes at most
 2^20 values and cuts nesting at the reader's depth limit of 1,024, so a
 script's length of 2^31 - 1 or a long chain cannot hang the page.

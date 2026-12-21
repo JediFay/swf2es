@@ -132,7 +132,7 @@ test("a SharedObject's .sol file is Flash's, byte for byte, and reads back as it
 test("getLocal refuses a bad name, a secure one off HTTPS and a path that does not lead to the SWF", async () => {
   const { storage } = memory();
   const { lines } = await play(
-    `trace(SharedObject.getLocal("a b") + " " + SharedObject.getLocal("x%y") + " " + SharedObject.getLocal(""));
+    `trace(SharedObject.getLocal("a b") + " " + SharedObject.getLocal("x&y") + " " + SharedObject.getLocal(""));
     trace(SharedObject.getLocal("s", undefined, true));
     trace(SharedObject.getLocal("p", "/elsewhere") + " " + typeof SharedObject.getLocal("p", "/games") + " " + typeof SharedObject.getLocal("p", "/"));
     trace(typeof SharedObject.getLocal("p").data);`,
@@ -301,6 +301,229 @@ trace("flush " + SharedObject.getLocal("typed").flush());`;
   const text = Buffer.from([...stored.values()][0]).toString("latin1");
   assert.ok(text.includes("\x00\x01p\x10\x00\x08My.Class"), JSON.stringify(text));
   assert.ok(text.includes("\x00\x01q\x03"), JSON.stringify(text));
+});
+
+test("an XML document is written as its text among the references, and read back so, as Flash Player 32", async () => {
+  // Its reader counts no XML, so a reference after one finds the object before (Flash Player
+  // 32 reads b as undefined, and d, which points past what it has read, too).
+  const { stored, storage } = memory();
+  const { lines } = await play(
+    `var so = SharedObject.getLocal("a1xmlref", "/");
+    var x = new XML("<a><b/></a>");
+    so.data.a = x; so.data.b = x; so.data.n = x.firstChild;
+    so.data.c = {k: 1}; so.data.d = so.data.c; so.data.e = [x, so.data.c];
+    trace("flush " + so.flush());`,
+    storage,
+  );
+  assert.deepEqual(lines, ["flush true"]);
+  const flash = new Uint8Array(
+    await readFile(new URL("fixtures/shared-object-xml.sol", import.meta.url)),
+  );
+  assert.deepEqual(stored.get("//a1xmlref"), flash);
+
+  const { lines: read } = await play(
+    `var d = SharedObject.getLocal("a1xmlref", "/").data;
+    trace((d.a instanceof XML) + " " + d.a + " " + d.a.firstChild.nodeName);
+    trace(d.b + " " + d.n + " " + d.c.k + " " + d.d);`,
+    storage,
+  );
+  assert.deepEqual(read, ["true <a><b /></a> a", "undefined undefined 1 undefined"]);
+});
+
+test("objects that hold native data are written unsupported, outside the references, as Flash Player 32", async () => {
+  // Each as data.a, then an object twice: its second sight is reference 1 (the data object
+  // is 0) where the first took none. A plain object of a native class's prototype, as an
+  // AS1 subclass's, or Color, Point and Rectangle, are their properties.
+  const natives = [
+    "new Sound()",
+    "new Number(5)",
+    'new String("s")',
+    "new Boolean(true)",
+    "new TextFormat()",
+    "new LoadVars()",
+    "new LocalConnection()",
+    "new NetConnection()",
+    "new MovieClipLoader()",
+    'SharedObject.getLocal("other")',
+    "new flash.display.BitmapData(2, 2)",
+    "new flash.display.BitmapData(2, 2).clone()",
+    "new flash.geom.ColorTransform()",
+    "new flash.filters.BlurFilter()",
+    "new flash.filters.GlowFilter().clone()",
+    'new XML("<a><b/></a>").firstChild',
+    'new XMLNode(1, "n")',
+    'new XML("<a/>").cloneNode(true)',
+    "new TextField.StyleSheet()",
+  ];
+  const plain = [
+    "new Color(_root)",
+    "new flash.geom.Point(1, 2)",
+    "(function () { function S() {} S.prototype = new Sound(); return new S(); })()",
+  ];
+  const { stored, storage } = memory();
+  const cases = [...natives, ...plain];
+  await play(
+    cases
+      .map(
+        (made, i) =>
+          `var so${i} = SharedObject.getLocal("n${i}"); so${i}.data.a = ${made};
+          so${i}.data.b = {}; so${i}.data.c = so${i}.data.b; so${i}.flush();`,
+      )
+      .join("\n"),
+    storage,
+  );
+
+  for (const [i, made] of cases.entries()) {
+    const file = stored.get(`/C:/so-test.swf/n${i}`) as Uint8Array;
+    // After the header and the name, the AMF version, then "a" and its marker.
+    const a = file[18 + `n${i}`.length + 4 + 3];
+    const c = Buffer.from(file).indexOf(Buffer.from([0, 1, 0x63, 0x07]));
+    if (i < natives.length) {
+      assert.equal(a, 0x0d, made);
+      assert.deepEqual([...file.subarray(c + 4, c + 6)], [0, 1], made);
+    } else {
+      assert.equal(a, 0x03, made);
+      assert.deepEqual([...file.subarray(c + 4, c + 6)], [0, 2], made);
+    }
+  }
+});
+
+test("a typed object is read back as its registered class: its properties, then its constructor", async () => {
+  // Flash Player 32: the constructor runs once, with no arguments, on the object its
+  // properties are already set on, which wins where they meet.
+  const { storage } = memory();
+  const source = `function Foo(a) {
+    _global.args = arguments.length; _global.count = (_global.count == undefined ? 0 : _global.count) + 1;
+    _global.sawX = this.x; this.x = 1; this.made = "ctor";
+  }
+  Foo.prototype.hello = function () { return "hi " + this.y; };
+  Object.registerClass("FooAlias", Foo);`;
+  await play(
+    `${source}
+    var foo = new Foo(); foo.x = 99; foo.y = 2; delete foo.made;
+    var so = SharedObject.getLocal("typed"); so.data.foo = foo; so.flush();`,
+    storage,
+  );
+
+  const { lines } = await play(
+    `${source}
+    var foo = SharedObject.getLocal("typed").data.foo;
+    trace(foo.x + " " + foo.made + " " + foo.hello() + " " + (foo instanceof Foo) + " " + (foo.__constructor__ == Foo));
+    trace(_global.count + " " + _global.args + " " + _global.sawX);`,
+    storage,
+  );
+  assert.deepEqual(lines, ["1 ctor hi 2 true true", "1 0 99"]);
+});
+
+test("a typed object's constructor that stops the script leaves the save whole, and one that asks for the save gets it", async () => {
+  const { stored, storage } = memory();
+  const source = `function Foo() {
+    if (_global.mode == "deep") { this.r(); }
+    if (_global.mode == "again") { _global.inner = SharedObject.getLocal("save"); }
+  }
+  Foo.prototype.r = function () { this.r(); };
+  Object.registerClass("FooAlias", Foo);`;
+  await play(
+    `${source}
+    var so = SharedObject.getLocal("save"); so.data.level = 42; so.data.foo = new Foo(); so.data.gold = 9;
+    so.flush();`,
+    storage,
+  );
+  const saved = stored.get("/C:/so-test.swf/save");
+  assert.ok(saved);
+
+  // Stopped for recursing too deep, as any script would be: the bytes were read, so the
+  // save holds them, and what the player writes as it goes is the save again.
+  const deep = await play(
+    `${source}
+    _global.mode = "deep"; trace("before"); var so = SharedObject.getLocal("save"); trace("after");`,
+    storage,
+  );
+  deep.player.destroy();
+  assert.deepEqual(stored.get("/C:/so-test.swf/save"), saved);
+  assert.equal(deep.lines[0], "before");
+  assert.ok(!deep.lines.includes("after"), JSON.stringify(deep.lines));
+
+  const { lines } = await play(
+    `${source}
+    _global.mode = "again"; var so = SharedObject.getLocal("save");
+    trace(so.data.level + " " + so.data.gold + " " + (so.data.foo instanceof Foo) + " " + (_global.inner == so) + " " + _global.inner.data.level);`,
+    storage,
+  );
+  assert.deepEqual(lines, ["42 9 true true 42"]);
+});
+
+test("getLocal's paths are Flash Player 32's: a slash implied at the start and dropped at the end, % in a name", async () => {
+  const { stored, storage } = memory();
+  const { lines } = await play(
+    `var paths = ["/games", "/games/", "games", "games/", "/games/game.swf/", "//", "/games//", "", "/gam"];
+    var out = [];
+    for (var i = 0; i < paths.length; i++) {
+      var so = SharedObject.getLocal("p", paths[i]);
+      out.push(so == null ? "null" : so == SharedObject.getLocal("p", "/games") ? "games" : "other");
+    }
+    trace(out.join(" "));
+    var own = SharedObject.getLocal("p", "/games/game.swf/");
+    trace((own == SharedObject.getLocal("p")) + " " + typeof SharedObject.getLocal("a%b"));
+    own.data.v = 1; own.flush();
+    var g = SharedObject.getLocal("p", "games/"); g.data.v = 2; g.flush();
+    var data = own.data; own.data = 5;
+    trace((own.data == data) + " " + own.getSize());`,
+    storage,
+    "http://example.test/games/game.swf",
+  );
+  assert.deepEqual(lines, [
+    "games games games games other null null null null",
+    "true object",
+    "true 36",
+  ]);
+  assert.deepEqual([...stored.keys()].sort(), [
+    "example.test/games/game.swf/p",
+    "example.test/games/p",
+  ]);
+});
+
+test("a save swf2es kept under a directory named with a slash at its end is found and moved", async () => {
+  const { stored, storage } = memory();
+  await play(
+    `var so = SharedObject.getLocal("p", "/games"); so.data.v = 7; so.flush();`,
+    storage,
+    "http://example.test/games/game.swf",
+  );
+  // As swf2es 0.1.63 kept getLocal("p", "/games/").
+  stored.set("example.test/games//p", stored.get("example.test/games/p") as Uint8Array);
+  stored.delete("example.test/games/p");
+
+  const { lines } = await play(
+    `trace(SharedObject.getLocal("p", "/games/").data.v);`,
+    storage,
+    "http://example.test/games/game.swf",
+  );
+  assert.deepEqual(lines, ["7"]);
+  assert.deepEqual([...stored.keys()], ["example.test/games/p"]);
+});
+
+test("a save under a directory named with a slash at its end is kept when the save in its place exists", async () => {
+  // swf2es 0.1.63 kept "/games/" and "/games" apart: either may be the one played last, so the
+  // one without the slash is read and the other left as it is.
+  const { stored, storage } = memory();
+  const url = "http://example.test/games/game.swf";
+  await play(
+    `var so = SharedObject.getLocal("p", "/games"); so.data.v = 8; so.flush();`,
+    storage,
+    url,
+  );
+  const legacy = Uint8Array.of(1, 2, 3);
+  stored.set("example.test/games//p", legacy);
+
+  const { lines } = await play(
+    `trace(SharedObject.getLocal("p", "/games/").data.v);`,
+    storage,
+    url,
+  );
+  assert.deepEqual(lines, ["8"]);
+  assert.deepEqual([...stored.keys()].sort(), ["example.test/games//p", "example.test/games/p"]);
+  assert.deepEqual(stored.get("example.test/games//p"), legacy);
 });
 
 test("loaded AVM1 child SWF keys SharedObject by its own URL and only migrates same-origin default saves", async () => {
