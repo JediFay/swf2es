@@ -83,13 +83,16 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       const slot = screen?.querySelector("slot");
       const showing = slot ? (slot.assignedElements()[0] ?? slot.firstElementChild) : null;
       const sameChildren = p.children.length === children;
+      const box = p.shadowRoot.querySelector(".box");
+      const busy = box.getAttribute("aria-busy") === "true";
       let failed = null;
       await loading.catch((error) => { failed = error; });
       const after = !screen || screen.hidden;
+      const idle = !box.hasAttribute("aria-busy");
       const stage = screen?.style.getPropertyValue("--swf2es-stage") ?? "";
       p.destroy();
       p.remove();
-      return { shown, opacity, background, showing, sameChildren, after, stage, progress, failed };
+      return { shown, opacity, background, showing, sameChildren, after, stage, progress, failed, busy, idle };
     }
 
     try {
@@ -99,6 +102,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       check(plain.showing.textContent.includes("swf2es"), "splash names swf2es");
       check(plain.showing.querySelector("[role=progressbar]"), "the bar is the progressbar");
       check(plain.after, "splash goes once the SWF plays");
+      check(plain.busy && plain.idle, "the player is busy while it loads, and no longer once it plays");
       check(plain.stage === "#336699", "the SWF's colour once read: " + plain.stage);
       const last = plain.progress.at(-1);
       check(last && last[0] === ${bytes.length} && last[1] === ${bytes.length} && last[2],
@@ -106,6 +110,29 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       check(lines.includes("log hello from the SWF"), "trace on the console's log: " + lines);
       check(lines.some((l) => l.startsWith("warn swf2es:") && l.includes('"destroy"')), "warnings on its warn: " + lines);
       check(!lines.some((l) => l.startsWith("debug")), "no debug lines at the default level");
+
+      // A page's subclass keeps attachInternals() for itself, and plays.
+      class Subclassed extends customElements.get("swf2es-player") {
+        constructor() {
+          super();
+          this.internals = this.attachInternals();
+          this.internals.ariaLabel = "a page's player";
+        }
+      }
+      customElements.define("swf2es-subclassed", Subclassed);
+      const sub = document.createElement("swf2es-subclassed");
+      check(sub.internals instanceof ElementInternals, "a subclass attaches the element's internals");
+      document.body.append(sub);
+      lines.length = 0;
+      const subLoad = sub.load(url);
+      check(sub.shadowRoot.querySelector(".box").getAttribute("aria-busy") === "true",
+        "a subclass's player is busy while it loads");
+      await subLoad;
+      check(sub.internals.ariaLabel === "a page's player" && sub.internals.ariaBusy === null,
+        "the element leaves the subclass's internals as it set them");
+      check(lines.includes("log hello from the SWF"), "a subclass plays: " + lines);
+      sub.destroy();
+      sub.remove();
 
       const clear = await play({ wmode: "transparent" });
       check(clear.background === "rgba(0, 0, 0, 0)", "nothing behind it when transparent: " + clear.background);

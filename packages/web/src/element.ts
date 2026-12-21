@@ -238,8 +238,6 @@ export class Swf2esPlayerElement extends ElementBase {
   #loading: LoadingOverlay | null = null;
   /** The background colour of the SWF loading, once it is read; null before. */
   #swfBackground: number | null = null;
-  /** Where the element says it is busy loading, for assistive technology; null where the browser has none. */
-  readonly #internals: ElementInternals | null;
   /** The button over the player while its sound is held, made the first time it is. */
   #prompt: UnmutePrompt | null = null;
   #frameListener: FrameListener | null = null;
@@ -257,7 +255,6 @@ export class Swf2esPlayerElement extends ElementBase {
 
   constructor() {
     super();
-    this.#internals = internals(this);
     const shadow = this.attachShadow({ mode: "open" });
     const style = document.createElement("style");
     // :host's rules give way to the page's, which may size it as it likes.
@@ -1058,9 +1055,17 @@ export class Swf2esPlayerElement extends ElementBase {
     );
   }
 
+  /**
+   * The player's box busy for assistive technology while it loads. Not the
+   * element's internals, which attachInternals() gives once: a page's
+   * subclass may want them. The loading screen is the box's sibling, so its
+   * progressbar is not held back as a busy region's content may be.
+   */
   #busy(busy: boolean): void {
-    if (this.#internals) {
-      this.#internals.ariaBusy = busy ? "true" : null;
+    if (busy) {
+      this.#box.setAttribute("aria-busy", "true");
+    } else {
+      this.#box.removeAttribute("aria-busy");
     }
   }
 
@@ -1544,15 +1549,6 @@ export class Swf2esPlayerElement extends ElementBase {
       session.audioBlocked = false;
       dispatch(this, new Event("audiounblocked"));
     }
-  }
-}
-
-/** The element's internals, where the browser gives them, for its busy state alone. */
-function internals(element: HTMLElement): ElementInternals | null {
-  try {
-    return typeof element.attachInternals === "function" ? element.attachInternals() : null;
-  } catch {
-    return null;
   }
 }
 

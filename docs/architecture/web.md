@@ -260,7 +260,9 @@ attribute decides per element, as `unmuteprompt` does, mid-load too,
 where taken away and given back it conceals the load's view and shows
 the same one again, so a factory is called at most once a load. The
 built-in bar is the progressbar, so a page's slotted content keeps its own
-semantics, and the element's internals say it is busy while it loads.
+semantics, and the player's box in the shadow root is `aria-busy` while it
+loads; not the element's internals, which `attachInternals()` gives once
+and a page's subclass may want.
 
 `logging.ts` is the one way out for what the element and its SWFs write:
 traces at info, what the player could not do at warn, uncaught errors at

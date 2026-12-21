@@ -505,8 +505,10 @@ swf2es-player {
 ```
 
 The screen is exposed as `::part(loading-screen)` too. While a SWF
-loads, the element reports itself busy to assistive technology, and the
-built-in bar is a progressbar with its percentage.
+loads, the player inside the element reports itself busy to assistive
+technology, and the built-in bar is a progressbar with its percentage.
+The element leaves its `ElementInternals` alone, so a subclass of it can
+still call `attachInternals()`.
 
 ### Logging
 
