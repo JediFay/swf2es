@@ -79,6 +79,7 @@ import {
   playsAvm1,
   playsAvm2,
   scriptingOptions,
+  unheardEvent,
 } from "./play.ts";
 import { type RecordedEvent, Replay } from "./replay.ts";
 
@@ -331,6 +332,7 @@ async function scriptingFor(
     realTime = false,
     collections = { asked: false },
     storage,
+    debugLog = false,
   }: {
     moduleCache?: ModuleCache | null;
     onCompile?: () => void;
@@ -346,6 +348,14 @@ async function scriptingFor(
     collections?: Collections;
     /** Where its SharedObjects are kept: the page's localStorage by default. */
     storage?: SharedObjectStorage;
+    /**
+     * An AS3 error nothing caught written into `trace` as Flash's debug
+     * projector writes it into its log, its text, and played on as Flash
+     * plays on, not kept in `uncaught`; the stack Flash writes after the
+     * text is not, as the player's has no files and lines. A JavaScript
+     * error, the player's own, still goes to `uncaught`.
+     */
+    debugLog?: boolean;
   } = {},
 ): Promise<Scripting | null> {
   const swf = readSwf(bytes);
@@ -374,8 +384,26 @@ async function scriptingFor(
   const fileUrl = swfUrl
     ? `file:///${swfUrl.pathname.split("/").pop()}${swfUrl.search}`
     : undefined;
+  const options = scriptingOptions(
+    bytes,
+    trace,
+    uncaught,
+    () => scripting,
+    fileUrl,
+    air,
+    collections,
+  );
   const scripting: Scripting = new Scripting(codegen, {
-    ...scriptingOptions(bytes, trace, uncaught, () => scripting, fileUrl, air, collections),
+    ...options,
+    onUncaught: debugLog
+      ? (error) => {
+          if (error instanceof Error || unheardEvent(scripting.rt, error)) {
+            options.onUncaught?.(error);
+          } else {
+            trace.push(...describe(error, scripting).split(/\r|\n/));
+          }
+        }
+      : options.onUncaught,
     moduleCache,
     air,
     apiVersion,
@@ -618,6 +646,7 @@ async function avm1For(
   logFetch: boolean,
   socket: SocketStep[] | null,
   storage?: SharedObjectStorage,
+  debugLog = false,
 ): Promise<Avm1 | null> {
   if (!playsAvm1(readSwf(bytes))) {
     return null;
@@ -636,6 +665,7 @@ async function avm1For(
     fetch: testFetch(swfUrl, trace, logFetch),
     socket: scriptedSockets(socket, trace, logFetch, uncaught),
     storage,
+    warnings: debugLog,
     // A page is never opened: a test that logs fetches traces it as Ruffle's navigator logs it.
     navigate: logFetch
       ? (url, window, form) => {
@@ -736,6 +766,8 @@ interface RunSwfOptions {
   realTime?: boolean;
   /** Its SharedObjects' files to start from, base64 by key, kept in memory and given back. */
   storage?: Record<string, string>;
+  /** Played as Flash Player's debug projector logs (chrome.ts's PlayerJob). */
+  debugLog?: boolean;
 }
 
 async function runSwf(
@@ -758,6 +790,7 @@ async function runSwf(
     realTime = false,
     measure = false,
     storage: files,
+    debugLog = false,
   }: RunSwfOptions,
 ): Promise<Run> {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -791,11 +824,12 @@ async function runSwf(
       realTime,
       collections,
       storage: kept?.storage,
+      debugLog,
     });
     const player = new Player(
       bytes,
       scripting,
-      await avm1For(bytes, trace, uncaught, url, logFetch, socket, kept?.storage),
+      await avm1For(bytes, trace, uncaught, url, logFetch, socket, kept?.storage, debugLog),
     );
     // A host draws a pixel a stage pixel, not the grid of samples a capture averages.
     const n = draw ? 1 : (GRID[quality] ?? 4);
