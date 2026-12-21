@@ -1052,6 +1052,39 @@ export function playPrecompiled(
   );
 }
 
+/**
+ * Play the AVM1 SWF `main` of `dir` in Chrome, `dir` served at /aot1/, from
+ * the modules the swf2es command wrote into each of `modules`' folders of
+ * `dir`, imported or evaluated, or compiled as it runs with none, on a
+ * page with Content-Security-Policy `csp` if given (see page.ts's
+ * precompiledAvm1Swf).
+ */
+export function playAvm1Precompiled(
+  dir: string,
+  main: string,
+  modules: string[],
+  importModules: boolean,
+  frames: number,
+  csp?: string,
+): Promise<PrecompiledRun> {
+  const manifests = modules.map((m) => `/aot1/${m}/manifest.json`);
+  return withPage(
+    "precompiledAvm1Swf",
+    async (evaluate) => {
+      const { value, exception } = await evaluate<PrecompiledRun>(
+        `precompiledAvm1Swf(${JSON.stringify(`/aot1/${main}`)}, ${JSON.stringify(manifests)}, ${importModules}, ${frames})`,
+      );
+      if (!value) {
+        throw new Error(exception ?? "no answer");
+      }
+
+      return value;
+    },
+    false,
+    { mounts: [["/aot1/", dir]], csp },
+  );
+}
+
 /** A page for leak.ts: a SWF opened and played in steps, a job run whole, and the heap measured between. */
 export interface SteppedPage {
   /**
