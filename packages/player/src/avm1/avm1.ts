@@ -1105,9 +1105,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.lazyBlocks(swf.bytes, list);
   }
 
-  /** The module of the SWF of `bytes` looked up for lazyBlocks; null where there is no cache to ask. */
+  /** The module of the SWF of `bytes` looked up for lazyBlocks; null where there is nothing to ask. */
   private findModule(bytes: Uint8Array, list: ActionList | null): Promise<void> | null {
-    return this.moduleCache && findActions(this.codegen, this.moduleCache, bytes, list);
+    return findActions(this.codegen, this.moduleCache, bytes, list);
   }
 
   /** A SWF's blocks: from its module compiled ahead of time, if one was found, else compiled as they run. */

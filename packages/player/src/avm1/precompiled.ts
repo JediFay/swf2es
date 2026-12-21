@@ -29,30 +29,41 @@ let modules = 0;
 /**
  * Look up the module of the SWF of `bytes` (its decompressed bytes, as the
  * command hashes them) in `cache`, and keep its factory for
- * precompiledBlocks. A compiler without an identity, which keys name,
- * asks nothing. A miss, an entry that is not whole or does not load, and
- * any error of the cache's leave the blocks to compile as they run.
+ * precompiledBlocks. Null, at once, where there is nothing to ask: no
+ * cache, or one that holds no AVM1 module (ModuleCache.holdsAvm1), as an
+ * IndexedDB cache, which a SWF need not be hashed for; a compiler without
+ * an identity, which keys name; a SWF without blocks, or one found
+ * already. A miss, an entry that is not whole or does not load, and any
+ * error of the cache's leave the blocks to compile as they run.
  */
-export async function findActions(
+export function findActions(
   codegen: Codegen,
   cache: ModuleCache | null,
   bytes: Uint8Array,
   actions: ActionList | null,
-): Promise<void> {
+): Promise<void> | null {
   if (
     cache === null ||
+    cache.holdsAvm1 !== true ||
     codegen.identity === null ||
     actions === null ||
     actions.blocks.length === 0 ||
     found.get(codegen)?.has(bytes)
   ) {
-    return;
+    return null;
   }
 
+  return find(codegen, cache, bytes, actions);
+}
+
+async function find(
+  codegen: Codegen,
+  cache: ModuleCache,
+  bytes: Uint8Array,
+  actions: ActionList,
+): Promise<void> {
   try {
-    const key = await sha256(
-      textEncoder.encode(actionsKey(codegen, await sha256(bytes), actions)),
-    );
+    const key = await sha256(textEncoder.encode(actionsKey(codegen, await sha256(bytes), actions)));
     const factory = await read(cache, key);
     if (factory !== null) {
       let byBytes = found.get(codegen);

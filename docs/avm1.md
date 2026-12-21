@@ -95,8 +95,9 @@ placeholder is replaced, so defined functions and ExternalInterface
 still know the code's SWF by it. AVM1 needs no domain: a block links to
 nothing at compile time.
 
-Given a module cache (`Avm1Options.moduleCache`), such as
-`precompiledModules` of the command's output, the player asks it for
+Given a module cache (`Avm1Options.moduleCache`) that may hold AVM1
+modules (`holdsAvm1`), as `precompiledModules` of the command's output
+does, the player asks it for
 each SWF's module by that key before the SWF's actions first run, and
 where it holds one, takes every block, function body and unit from it,
 imported from its URL or evaluated, and compiles nothing of the SWF

@@ -79,6 +79,7 @@ export function precompiledModules(
 
   return {
     minBytes: 0,
+    holdsAvm1: true,
     async get(key: string): Promise<CachedModule | undefined> {
       if (rejected.has(key)) {
         return undefined;
@@ -141,7 +142,8 @@ async function fetchText(url: URL): Promise<string> {
  * the key no more, so that the player, which asks again once, reads the
  * next one's; one naming none goes to each. One that fails is passed
  * over. Asks for the ABCs the member that asks for the smallest does,
- * every member then asked for them.
+ * every member then asked for them, and may hold AVM1 modules if any
+ * member may.
  */
 export function chainCaches(...caches: ModuleCache[]): ModuleCache {
   const sizes = caches.flatMap((c) => (c.minBytes === undefined ? [] : [c.minBytes]));
@@ -153,6 +155,7 @@ export function chainCaches(...caches: ModuleCache[]): ModuleCache {
   };
   return {
     ...(sizes.length ? { minBytes: Math.min(...sizes) } : {}),
+    holdsAvm1: caches.some((c) => c.holdsAvm1 === true),
     async get(key) {
       for (const cache of caches) {
         try {

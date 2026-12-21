@@ -12,9 +12,11 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type Codegen, createCodegen } from "@swf2es/codegen";
+import { readActions, readSwf } from "@swf2es/format";
 import { chainCaches, precompiledModules } from "@swf2es/player-hosts/precompiled";
 import { containerEngine } from "../../../../oracle/oracle.ts";
 import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
+import { findActions } from "../../../../packages/player/dist/avm1/precompiled.js";
 import type {
   CachedModule,
   FetchResult,
@@ -183,10 +185,15 @@ async function play(
   return { lines, compiled: compiled(), codegen };
 }
 
-/** A cache in memory, every key asked for kept. */
-function memoryCache(store = new Map<string, CachedModule>(), asked: string[] = []): ModuleCache {
+/** A cache in memory, every key asked for kept; one that may hold AVM1 modules unless `holdsAvm1` is false. */
+function memoryCache(
+  store = new Map<string, CachedModule>(),
+  asked: string[] = [],
+  holdsAvm1 = true,
+): ModuleCache {
   return {
     minBytes: 0,
+    holdsAvm1,
     get: async (key) => {
       asked.push(key);
       return store.get(key);
@@ -241,6 +248,41 @@ test("the player asks for an AVM1 SWF's module by the key the command writes, no
   await play(main, memoryCache(store, asked), { loaded: { "child.swf": child } });
   assert.deepEqual(asked, [a.entry.key, b.entry.key]);
   assert.equal(store.size, 0);
+});
+
+test("a cache that holds no AVM1 module is not asked, nor anything where there is nothing to find", async () => {
+  const main = mainSwf(8);
+  const loaded = { "child.swf": childSwf(8) };
+  const { entry, dir } = ahead("not-asked", main);
+  const store = new Map([[entry.key, stored(dir, entry)]]);
+  const asked: string[] = [];
+  // As an IndexedDB cache of what the player compiled: the SWFs are not even hashed.
+  const played = await play(main, memoryCache(store, asked, false), { loaded });
+  assert.equal(asked.length, 0);
+  assert.ok(played.compiled > 0);
+
+  // Chained behind one that may, it is asked through the chain.
+  const chain = chainCaches(memoryCache(new Map(), [], false), memoryCache(store, asked));
+  assert.equal(chain.holdsAvm1, true);
+  assert.equal(chainCaches(memoryCache(new Map(), [], false)).holdsAvm1, false);
+  const chained = await play(main, chain, { loaded });
+  assert.ok(asked.includes(entry.key));
+  assert.ok(chained.compiled > 0, "the child, whose module it lacks, compiles");
+
+  // Nothing to ask is known at once, so a movie's scripts start in the same call.
+  const { codegen } = await counted();
+  const read = readSwf(main);
+  const bytes = read.bytes;
+  const one = readActions(read);
+  const list = { ...one, blocks: [] };
+  const cache = memoryCache(store);
+  assert.equal(findActions(codegen, null, bytes, one), null);
+  assert.equal(findActions(codegen, memoryCache(store, [], false), bytes, one), null);
+  assert.equal(findActions(codegen, cache, bytes, null), null);
+  assert.equal(findActions(codegen, cache, bytes, list), null);
+  const anonymous = (await counted(null)).codegen;
+  assert.equal(findActions(anonymous, cache, bytes, one), null);
+  assert.ok(findActions(codegen, cache, bytes, one) instanceof Promise);
 });
 
 test("the module's units, SWF 5 functions' among them, run in place of the units compiled", async () => {

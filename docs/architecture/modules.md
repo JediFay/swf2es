@@ -300,8 +300,14 @@ is used only if it gives as many blocks as the SWF has; an entry not
 whole or that does not load is deleted, as an ABC's is, and the blocks
 compile as they run. Nothing goes into a cache, as the JIT compiles a
 block at a time, never the module, so an IndexedDB cache never holds an
-AVM1 module; `@swf2es/web`'s element gives an AVM1 main movie none, so
-that it is not hashed to ask one.
+AVM1 module. So the player asks only a cache that says it may hold one,
+`ModuleCache.holdsAvm1`, which `precompiledModules` does and a chain does
+if any member does; any other, `@swf2es/web`'s IndexedDB cache among
+them, is not asked, and no SWF is hashed for it. Where there is nothing
+to ask, no such cache, a compiler without an identity or a SWF without
+blocks, the lookup is no promise, so the movie's scripts start in the
+same call as without one. `@swf2es/web`'s element gives an AVM1 main
+movie no cache at all.
 
 Measured in headless Chrome on the SWF above, each run a new browser on
 one profile, so that IndexedDB and the HTTP cache persist and V8's code

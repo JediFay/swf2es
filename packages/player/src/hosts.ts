@@ -898,6 +898,13 @@ export interface ModuleCache {
    * of time asks for every one, so that none is compiled.
    */
   readonly minBytes?: number;
+  /**
+   * Whether it may hold AVM1 modules, as the swf2es command's
+   * (precompiledModules): only then does the player hash an AVM1 SWF to
+   * ask for its module. The player never stores one, so a cache of what it
+   * compiled has none.
+   */
+  readonly holdsAvm1?: boolean;
   /** The module stored under `key`, if any. */
   get(key: string): Promise<CachedModule | undefined>;
   /** Store `entry` under `key`; a store that is full may evict others, or refuse it. */

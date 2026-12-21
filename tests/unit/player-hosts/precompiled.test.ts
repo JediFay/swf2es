@@ -452,6 +452,7 @@ test("an AVM1 SWF's module is answered by its key, with no log, read by a URL of
     asked.push(url.href);
     return readText(url);
   };
+  assert.equal(precompiledModules(manifest, { read }).holdsAvm1, true);
   const evaluated = await precompiledModules(manifest, { read }).get(key);
   assert.deepEqual(evaluated, { module: text, log: "", lengths: [length, 0] });
   const imported = await precompiledModules(manifest, { read, importModules: true }).get(key);
