@@ -82,8 +82,15 @@ function serialize(host: SharedObjectHost, name: string, data: Value, version: n
   return file;
 }
 
-/** The data a .sol file holds, or null for one that is not AMF0's or cannot be read. */
-function deserialize(host: SharedObjectHost, bytes: Uint8Array, version: number): Obj | null {
+/**
+ * The data a .sol file holds, its typed objects' constructors not yet run (the reader's
+ * construct()), or null for one that is not AMF0's or whose bytes cannot be read.
+ */
+function deserialize(
+  host: SharedObjectHost,
+  bytes: Uint8Array,
+  version: number,
+): { data: Obj; reader: Reader } | null {
   if (bytes.length < 18 || bytes[0] !== 0x00 || bytes[1] !== 0xbf) {
     return null;
   }
@@ -113,11 +120,17 @@ function deserialize(host: SharedObjectHost, bytes: Uint8Array, version: number)
       // The 0 after each value.
       reader.at++;
     }
-  } catch {
-    return null;
+  } catch (error) {
+    // Bytes that cannot be read, which the reader and its DataView throw as a RangeError;
+    // anything else is the player's or a script's, and goes on as any script's would.
+    if (error instanceof RangeError) {
+      return null;
+    }
+
+    throw error;
   }
 
-  return data;
+  return { data, reader };
 }
 
 const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
@@ -288,16 +301,26 @@ export function sharedObjectClass(host: SharedObjectHost): {
         }
       }
 
-      const data = (stored && deserialize(host, stored, v)) ?? realm.newObject(v);
+      const read = stored && deserialize(host, stored, v);
+      const data = read ? read.data : realm.newObject(v);
       // Read-only, as Flash's: a script that sets it leaves the data as it was.
       o.define("data", data, avm1.DONT_DELETE | avm1.READ_ONLY);
-      open.set(key, {
+      const entry = {
         o,
         name,
         saved: serialize(host, name, data, v),
         childDefault,
         migrates: mainUrl !== null,
-      });
+      };
+      // Open before the typed objects' constructors run, so that one asking for this
+      // SharedObject gets this object, and one that stops the script leaves it holding all
+      // that was read, for a flush to write again rather than an empty save.
+      open.set(key, entry);
+      if (read) {
+        read.reader.construct();
+        entry.saved = serialize(host, name, data, v);
+      }
+
       return o;
     }),
     0,

@@ -453,6 +453,8 @@ export class Reader {
   at = 0;
   private readonly view: DataView;
   private readonly references: Value[];
+  /** The typed objects read, each with its class, whose constructors construct() runs. */
+  private readonly unconstructed: [Obj, avm1.Avm1Function][] = [];
   private depth = 0;
 
   constructor(
@@ -599,10 +601,34 @@ export class Reader {
   }
 
   /**
+   * Each typed object's constructor, called with no arguments on the object
+   * its properties were read into, as Flash Player 32 reads a .sol file's
+   * typed object back (what the constructor sets wins), inner objects
+   * first. Apart from reading, so that what a script throws is never taken
+   * for bytes that cannot be read: one it throws keeps its object as it is,
+   * and anything else, a script stopped for recursing too deep say, goes on
+   * to the caller.
+   */
+  construct(): void {
+    const version = this.version;
+    for (const [o, constr] of this.unconstructed.splice(0)) {
+      try {
+        if (constr.construct !== null) {
+          constr.construct(o, [], version);
+        } else {
+          constr.initialize(o, [], version);
+        }
+      } catch (error) {
+        if (!(error instanceof avm1.Avm1Throw)) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  /**
    * An object's properties, of `constr`'s class where it has one: made of
-   * its prototype, its properties set, then its constructor called with
-   * none, as Flash Player 32 reads a .sol file's typed object back (what the
-   * constructor sets wins); one it throws keeps the object as it is.
+   * its prototype, its properties set, its constructor left to construct().
    */
   private object(constr: avm1.Avm1Function | null): Obj {
     if (constr === null) {
@@ -622,18 +648,7 @@ export class Reader {
     o.define("__constructor__", constr, avm1.DONT_ENUM);
     this.references.push(o);
     this.entries(o);
-    try {
-      if (constr.construct !== null) {
-        constr.construct(o, [], version);
-      } else {
-        constr.initialize(o, [], version);
-      }
-    } catch (error) {
-      if (!(error instanceof avm1.Avm1Throw)) {
-        throw error;
-      }
-    }
-
+    this.unconstructed.push([o, constr]);
     return o;
   }
 

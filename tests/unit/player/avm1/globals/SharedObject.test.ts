@@ -415,6 +415,44 @@ test("a typed object is read back as its registered class: its properties, then 
   assert.deepEqual(lines, ["1 ctor hi 2 true true", "1 0 99"]);
 });
 
+test("a typed object's constructor that stops the script leaves the save whole, and one that asks for the save gets it", async () => {
+  const { stored, storage } = memory();
+  const source = `function Foo() {
+    if (_global.mode == "deep") { this.r(); }
+    if (_global.mode == "again") { _global.inner = SharedObject.getLocal("save"); }
+  }
+  Foo.prototype.r = function () { this.r(); };
+  Object.registerClass("FooAlias", Foo);`;
+  await play(
+    `${source}
+    var so = SharedObject.getLocal("save"); so.data.level = 42; so.data.foo = new Foo(); so.data.gold = 9;
+    so.flush();`,
+    storage,
+  );
+  const saved = stored.get("/C:/so-test.swf/save");
+  assert.ok(saved);
+
+  // Stopped for recursing too deep, as any script would be: the bytes were read, so the
+  // save holds them, and what the player writes as it goes is the save again.
+  const deep = await play(
+    `${source}
+    _global.mode = "deep"; trace("before"); var so = SharedObject.getLocal("save"); trace("after");`,
+    storage,
+  );
+  deep.player.destroy();
+  assert.deepEqual(stored.get("/C:/so-test.swf/save"), saved);
+  assert.equal(deep.lines[0], "before");
+  assert.ok(!deep.lines.includes("after"), JSON.stringify(deep.lines));
+
+  const { lines } = await play(
+    `${source}
+    _global.mode = "again"; var so = SharedObject.getLocal("save");
+    trace(so.data.level + " " + so.data.gold + " " + (so.data.foo instanceof Foo) + " " + (_global.inner == so) + " " + _global.inner.data.level);`,
+    storage,
+  );
+  assert.deepEqual(lines, ["42 9 true true 42"]);
+});
+
 test("getLocal's paths are Flash Player 32's: a slash implied at the start and dropped at the end, % in a name", async () => {
   const { stored, storage } = memory();
   const { lines } = await play(
