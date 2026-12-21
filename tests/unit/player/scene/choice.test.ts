@@ -277,39 +277,126 @@ test("a fourth unread upload during a GPU trial restores ordinary readback scori
   assert(choice.prefers(key, store(), large));
 });
 
-test("loaded threads raise the ceiling, and only a draw past one thread's asks for them", () => {
-  let loaded = 0;
-  let asked = 0;
-  const choice = new DrawChoice(() => {
-    asked++;
-    return loaded;
+/** A choice whose host gives three threads, `slow` large draws already timed on WebGL. */
+function threaded(slow = 6, ms = 80) {
+  const threads = { loaded: 3, asked: 0 };
+  const choice = new DrawChoice(3, () => {
+    threads.asked++;
+    return threads.loaded;
   });
-  const key = new BitmapObject(store());
-  assert.equal(choice.prefers(key, null, cap), true);
-  assert.equal(asked, 0);
-
-  // Not loaded yet, WebGL takes it as it would with no threads.
-  assert.equal(choice.prefers(key, null, cap + 1), false);
-  assert.equal(asked, 1);
-  loaded = 3;
-  assert.equal(choice.prefers(key, null, 2 * cap), true);
-  assert.equal(choice.prefers(key, null, 2 * cap + 1), false);
-
-  // A plain draw needs its slow reads first, whatever the threads.
-  asked = 0;
-  const plain = new BitmapObject(store());
-  for (let i = 0; i < 3; i++) {
-    const dst = store();
-    assert.equal(choice.prefers(plain, dst, 2 * cap), false);
-    choice.wrote(plain, dst, false);
-    choice.read(dst, 40);
+  for (let i = 0; i < slow; i++) {
+    choice.snapshotTime(new BitmapObject(store()), 2 * cap, false, ms);
   }
 
-  assert.equal(asked, 0);
-  assert.equal(choice.prefers(plain, store(), 2 * cap), true);
+  return { choice, threads };
+}
 
-  // Lost, the ceiling is one thread's again.
-  loaded = 0;
-  assert.equal(choice.prefers(plain, store(), 2 * cap), false);
-  assert.equal(choice.prefers(plain, store(), cap), true);
+test("a draw past one thread's ceiling starts on WebGL, a new object each time", () => {
+  // As a GPU has them, the first few held up by the shaders' links.
+  const { choice, threads } = threaded(3, 160);
+  for (let i = 0; i < 40; i++) {
+    const key = new BitmapObject(store());
+    assert.equal(choice.prefers(key, null, 2 * cap), false);
+    choice.snapshotTime(key, 2 * cap, false, 22);
+  }
+
+  assert.equal(threads.asked, 0);
+
+  // WebGL slow, any object goes to the CPU, up to the ceiling its threads give.
+  const slow = threaded(5).choice;
+  assert.equal(slow.prefers(new BitmapObject(store()), null, 2 * cap), false);
+  slow.snapshotTime(new BitmapObject(store()), 2 * cap, false, 80);
+  assert.equal(slow.prefers(new BitmapObject(store()), null, 2 * cap), true);
+  assert.equal(slow.prefers(new BitmapObject(store()), null, 2 * cap + 1), false);
+});
+
+test("large draws slower on the CPU go back to WebGL, as ones no thread can share do", () => {
+  const { choice } = threaded(6, 290);
+  const draw = (ms: number) => {
+    const key = new BitmapObject(store());
+    assert.equal(choice.prefers(key, null, 2 * cap), true);
+    choice.snapshotTime(key, 2 * cap, true, ms);
+  };
+  // Two pauses in a row are not enough.
+  draw(100);
+  draw(2000);
+  draw(2000);
+  for (let i = 0; i < 6; i++) {
+    draw(100);
+  }
+
+  // The bitmaps they draw change each frame from here on, too large to copy to the threads.
+  draw(620);
+  draw(620);
+  draw(620);
+  for (let i = 0; i < 200; i++) {
+    const key = new BitmapObject(store());
+    assert.equal(choice.prefers(key, null, 2 * cap), false);
+    choice.snapshotTime(key, 2 * cap, false, 290);
+  }
+
+  // One thread's draws are as they were.
+  assert.equal(choice.prefers(new BitmapObject(store()), null, cap), true);
+
+  // So do ones it cannot draw at all.
+  const refused = threaded().choice;
+  for (let i = 0; i < 3; i++) {
+    assert.equal(refused.prefers(new BitmapObject(store()), null, 2 * cap), true);
+    refused.refused(2 * cap);
+  }
+
+  assert.equal(refused.prefers(new BitmapObject(store()), null, 2 * cap), false);
+});
+
+test("threads start only for a draw the CPU will take", () => {
+  const { choice, threads } = threaded(0);
+  const key = new BitmapObject(store());
+  threads.loaded = 0;
+  assert.equal(choice.prefers(key, null, cap), true);
+  // WebGL not known to be slow.
+  assert.equal(choice.prefers(key, null, 2 * cap), false);
+  for (let i = 0; i < 6; i++) {
+    choice.snapshotTime(key, 2 * cap, false, 80);
+  }
+
+  // Past even the ceiling they give.
+  assert.equal(choice.prefers(key, null, 2 * cap + 1), false);
+  // An object its own trial gives to WebGL.
+  const tried = new BitmapObject(store());
+  for (let i = 0; i < 3; i++) {
+    choice.snapshotTime(tried, cap, true, 60);
+  }
+
+  assert.equal(choice.prefers(tried, null, cap + 1), false);
+  assert.equal(threads.asked, 0);
+
+  // WebGL has the draw till they load, and again once they are lost.
+  assert.equal(choice.prefers(key, null, 2 * cap), false);
+  assert.equal(threads.asked, 1);
+  threads.loaded = 3;
+  assert.equal(choice.prefers(key, null, 2 * cap), true);
+  threads.loaded = 0;
+  assert.equal(choice.prefers(key, null, 2 * cap), false);
+});
+
+test("a large plain draw needs its slow reads too", () => {
+  const { choice, threads } = threaded(0);
+  const key = new BitmapObject(store());
+  const draw = (cpu: boolean, ms: number) => {
+    const dst = store();
+    assert.equal(choice.prefers(key, dst, 2 * cap), cpu);
+    choice.wrote(key, dst, cpu, 2 * cap, cpu ? ms : 1);
+    choice.read(dst, cpu ? 0 : ms);
+  };
+  // Slow enough for the object's own reads, not for a large draw.
+  for (let i = 0; i < 12; i++) {
+    draw(false, 40);
+  }
+
+  assert.equal(threads.asked, 0);
+  for (let i = 0; i < 6; i++) {
+    draw(false, 90);
+  }
+
+  draw(true, 30);
 });

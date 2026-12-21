@@ -4,6 +4,7 @@
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import { BitmapOutput } from "../bitmap/output.js";
 import type { DisplayObject } from "../display/displayobject.js";
+import { LargeDraws } from "./large-draws.js";
 import type { Paints } from "./paints.js";
 import { SnapshotCache } from "./snapshot-cache.js";
 
@@ -24,6 +25,15 @@ const MOST_BACKOFF = 5;
 // samples only where readPixels has actually stalled the caller.
 function readBudget(ms: number): number {
   return Math.max(64 * 1024, (ms - 0.4) * 384 * 1024);
+}
+
+/**
+ * The most samples a draw takes with `threads` drawing its bands besides
+ * the caller's. They do not share the planning, so twice as many take it
+ * up by less than two (docs/cpu-raster.md, "Threads").
+ */
+function ceiling(threads: number): number {
+  return SAMPLE_BUDGET * Math.sqrt(1 + threads);
 }
 
 /**
@@ -187,6 +197,7 @@ interface Write {
   serial: number;
   /** Position in the history of the GPU write, or 0 for a CPU draw. */
   gpu: number;
+  samples: number;
   ms: number;
 }
 
@@ -207,6 +218,7 @@ export class DrawChoice {
   private readonly sources: BitmapStore[] = [];
   private walking = false;
   private usedCpu = false;
+  private readonly large = new LargeDraws();
   private costlySource = false;
 
   /** Counts for the player tests and bench.ts. */
@@ -219,25 +231,37 @@ export class DrawChoice {
   reused = 0;
 
   /**
-   * `threads` is how many threads draw besides the caller's. Asked only of a
-   * draw too large for the caller's alone, so that it may start them.
+   * `most` is how many threads the host gives besides the caller's, and
+   * `loaded` how many draw. That is asked only of a draw the CPU would
+   * take but for them, so that it may start them.
    */
-  constructor(private readonly threads: () => number = () => 0) {}
+  constructor(
+    private readonly most = 0,
+    private readonly loaded: () => number = () => 0,
+  ) {}
 
   /**
-   * Whether the CPU may draw `samples` within a frame. Threads share the
-   * bands but not the planning, so twice as many take the ceiling up by
-   * less than two (docs/cpu-raster.md, "Threads").
+   * Whether the CPU may draw `samples` once its threads have loaded. Past
+   * one thread's ceiling WebGL must have been slow, and the CPU faster.
    */
   private affords(samples: number): boolean {
-    return samples <= SAMPLE_BUDGET || samples <= SAMPLE_BUDGET * Math.sqrt(1 + this.threads());
+    return samples <= SAMPLE_BUDGET || (samples <= ceiling(this.most) && this.large.onCpu);
+  }
+
+  /** Whether the threads a draw the CPU affords needs have loaded, which this may start. */
+  private ready(samples: number): boolean {
+    return samples <= SAMPLE_BUDGET || samples <= ceiling(this.loaded());
   }
 
   /** A snapshot already needs its pixels on the CPU. Only plain draws leave them on the GPU. */
   prefers(o: DisplayObject, store: BitmapStore | null, samples: number, paints?: Paints): boolean {
     if (!store) {
       const trial = this.snapshots.get(o);
-      return this.affords(samples) && (!trial?.similar(samples) || trial.prefersCpu());
+      return (
+        this.affords(samples) &&
+        (!trial?.similar(samples) || trial.prefersCpu()) &&
+        this.ready(samples)
+      );
     }
 
     let mode = this.modes.get(o);
@@ -281,7 +305,7 @@ export class DrawChoice {
       mode.trial?.similar(samples, store.width * store.height) &&
       !mode.trial.prefersCpu()
     );
-    return eligible && !mode.testing;
+    return eligible && !mode.testing && this.ready(samples);
   }
 
   private streakOf(o: DisplayObject, streaks: WeakMap<DisplayObject, Streak>): Streak {
@@ -313,6 +337,29 @@ export class DrawChoice {
       }
     } else if (trial?.similar(samples) && this.affords(samples)) {
       trial.gpu(ms);
+    }
+
+    this.took(samples, cpu, ms);
+  }
+
+  /** The CPU refused a draw of `samples` it was preferred for. */
+  refused(samples: number): void {
+    this.fallbacks++;
+    if (samples > SAMPLE_BUDGET) {
+      this.large.cpu(samples, Number.POSITIVE_INFINITY);
+    }
+  }
+
+  /** What a draw past one thread's ceiling took, its pixels in the caller's hands. */
+  private took(samples: number, cpu: boolean, ms: number): void {
+    if (samples <= SAMPLE_BUDGET || samples > ceiling(this.most)) {
+      return;
+    }
+
+    if (cpu) {
+      this.large.cpu(samples, ms);
+    } else {
+      this.large.gpu(samples, ms);
     }
   }
 
@@ -356,6 +403,7 @@ export class DrawChoice {
         this.streakOf(o, this.storeStreaks),
         store.width * store.height,
       );
+      this.took(samples, true, ms);
     } else if (!cpu && !mode.awaitingRead) {
       mode.trial = undefined;
     }
@@ -367,10 +415,11 @@ export class DrawChoice {
 
     let write = this.writes.get(store);
     if (!write) {
-      write = { mode, version: 0, serial: 0, gpu: 0, ms: 0 };
+      write = { mode, version: 0, serial: 0, gpu: 0, samples: 0, ms: 0 };
       this.writes.set(store, write);
     }
 
+    write.samples = samples;
     write.ms = ms;
     write.mode = mode;
     write.serial = mode.last;
@@ -387,6 +436,7 @@ export class DrawChoice {
 
     write.version = -1;
     this.readbacks++;
+    this.took(write.samples, false, write.ms + totalMs);
     const budget = readBudget(ms);
     if (this.events - write.gpu < this.history.length) {
       this.history[write.gpu % this.history.length] = budget;

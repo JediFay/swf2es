@@ -11,8 +11,8 @@ export function automatic(limit: number, threads: RasterThreadHost | null) {
     threads: threads ?? undefined,
   });
   let starting = false;
-  const choice = new DrawChoice(() => {
-    // WebGL takes the draws too large for one thread until the others have loaded.
+  const choice = new DrawChoice(threads?.threads, () => {
+    // WebGL takes a draw too large for one thread until the others have loaded.
     if (threads && !starting) {
       starting = true;
       void backend.startThreads();

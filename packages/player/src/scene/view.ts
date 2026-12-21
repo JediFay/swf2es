@@ -183,7 +183,8 @@ export class RenderView implements Drawer {
    * The threads the automatic drawer of views made from here on draws its
    * large draws on besides the page's (docs/cpu-raster.md, "Threads"); none
    * where null. Each view starts its own with its first such draw, and ends
-   * them with itself. Set by the desktop app, a web page's views having none.
+   * them with itself. Set by the desktop app's --raster-threads, a web
+   * page's views having none.
    * @internal
    */
   static rasterThreads: RasterThreadHost | null = null;
