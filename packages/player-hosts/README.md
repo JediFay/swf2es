@@ -91,6 +91,7 @@ const moduleCache = chainCaches(
   indexedDbModuleCache(),
 );
 // new Scripting(codegen, { moduleCache, ... })
+// or, for an AVM1 SWF, new Avm1(codegen, { moduleCache, ... })
 ```
 
 `dist/thread/` holds copies of the modules a Web Worker loads, which
