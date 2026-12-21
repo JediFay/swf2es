@@ -333,6 +333,7 @@ async function scriptingFor(
     collections = { asked: false },
     storage,
     debugLog = false,
+    socket = null,
   }: {
     moduleCache?: ModuleCache | null;
     onCompile?: () => void;
@@ -356,6 +357,8 @@ async function scriptingFor(
      * error, the player's own, still goes to `uncaught`.
      */
     debugLog?: boolean;
+    /** What the server of each socket it opens does (scriptedSockets), as avm1For's. */
+    socket?: SocketStep[] | null;
   } = {},
 ): Promise<Scripting | null> {
   const swf = readSwf(bytes);
@@ -416,6 +419,8 @@ async function scriptingFor(
       ? { screenResolutionX: 1536, screenResolutionY: 864, pixelAspectRatio: 1, screenDPI: 72 }
       : undefined,
     fetch: testFetch(swfUrl?.href, trace, logFetch, true),
+    // Only for a test that scripts its server: one without fails to connect, as it did before.
+    socket: socket === null ? undefined : scriptedSockets(socket, trace, logFetch, uncaught),
     storage,
     // Background workers on Web Workers, which load the packages as serve.ts resolves them for one.
     workerHost: webWorkerHost({ codegen: wasm, url: "/worker/player-hosts/web-worker.js" }),
@@ -825,6 +830,7 @@ async function runSwf(
       collections,
       storage: kept?.storage,
       debugLog,
+      socket,
     });
     const player = new Player(
       bytes,
