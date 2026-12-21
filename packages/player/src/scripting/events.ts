@@ -371,6 +371,10 @@ export function heard(target: AsObject, type: string, owner: AsObject = target):
 
 /** Dispatch `event` to `target`'s own listeners only, as a broadcast reaches each object: no capture, no bubble. */
 export function dispatchTo(s: Scripting, target: AsObject, event: AsObject): void {
+  if (s.halted) {
+    return;
+  }
+
   const f = eventFields(s);
   event[f.target] = target.$target ?? target;
   invoke(s, f, target, event, AT_TARGET);
@@ -386,6 +390,10 @@ export function dispatchToListener(
   event: AsObject,
   fn: Value,
 ): void {
+  if (s.halted) {
+    return;
+  }
+
   const f = eventFields(s);
   event[f.target] = target.$target ?? target;
   event[f.currentTarget] = target;
@@ -412,6 +420,10 @@ export function dispatchAlong(
   path: readonly (readonly [current: AsObject, listeners: AsObject | undefined])[],
 ): boolean {
   const f = eventFields(s);
+  if (s.halted) {
+    return !event[f.prevented];
+  }
+
   const phase = (i: number, phase: number) => {
     const [current, listeners] = path[i];
     if (listeners && event[f.stopped] === 0) {
@@ -439,6 +451,11 @@ export function dispatchAlong(
  */
 export function dispatchEvent(s: Scripting, target: AsObject, event: AsObject): boolean {
   const f = eventFields(s);
+  // No listener runs once the movie halted, a pointer's or a key's neither.
+  if (s.halted) {
+    return !event[f.prevented];
+  }
+
   const owner: AsObject = target.$target ?? target;
   // An event no listener of its type on the target or its ancestors hears,
   // in either phase, is no one's: Flash leaves its target null, so that

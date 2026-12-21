@@ -305,7 +305,7 @@ export function rootClass(s: Scripting, library: Library, domain: avm2.Domain): 
     return cls;
   }
 
-  s.halted = true;
+  s.halt();
   s.tellHost(s.rt.error("TypeError", 2023, `${name.replace(/^.*::/, "")}$`));
   return null;
 }

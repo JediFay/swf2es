@@ -154,3 +154,91 @@ test("a loaded SWF's root that is no Sprite stops the movie that loaded it", {
   assert.ok(at >= 0, lines.join("\n"));
   assert.deepEqual(lines.slice(at), ["static init", "script init"]);
 });
+
+test("nothing of the movie plays on once it halted: no listener, later load or sound", {
+  skip,
+}, async () => {
+  const bad = bare(compiler(out)("Bad", plain("Bad")), 1, "Bad");
+  const good = bare(
+    compiler(out)(
+      "Good",
+      `package { import flash.display.Sprite; public class Good extends Sprite {
+        public function Good() { trace("the later load"); } } }`,
+    ),
+    1,
+    "Good",
+  );
+  const main = `package {
+    import flash.display.*;
+    import flash.events.*;
+    import flash.media.Sound;
+    import flash.net.URLRequest;
+    public class Halting extends Sprite {
+      public function Halting() {
+        var sound:Sound = new Sound();
+        sound.addEventListener(SampleDataEvent.SAMPLE_DATA, function (e:SampleDataEvent):void {
+          for (var i:int = 0; i < 4096; i++) { e.data.writeFloat(0); e.data.writeFloat(0); }
+        });
+        sound.play();
+        stage.addEventListener(MouseEvent.CLICK, function (e:Event):void { trace("click"); });
+        stage.addEventListener(KeyboardEvent.KEY_DOWN, function (e:Event):void { trace("key"); });
+        new Loader().load(new URLRequest("bad.swf"));
+        new Loader().load(new URLRequest("good.swf"));
+      }
+    }
+  }`;
+  const lines: string[] = [];
+  let playing = 0;
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: (line) => lines.push(line),
+    onUncaught: () => {},
+    url: "http://example.test/main.swf",
+    realTime: null,
+    fetch: async (request) => ({
+      bytes: request.url.endsWith("bad.swf") ? bad : good,
+      status: 200,
+      headers: [],
+    }),
+    audio: {
+      decode: async () => {
+        throw new Error("unexpected decode");
+      },
+      stream: () => {
+        playing++;
+        return {
+          positionMs: 0,
+          append() {},
+          finish() {},
+          setMix() {},
+          stop() {
+            playing--;
+          },
+        };
+      },
+    },
+  });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(bare(compiler(out)("Halting", main), 1, "Halting"), scripting);
+  const at = { x: 5, y: 5, buttonDown: false, buttons: 0 };
+  const input = () => {
+    player.pointer?.handle("move", at);
+    player.pointer?.handle("down", { ...at, buttonDown: true, buttons: 1 });
+    player.pointer?.handle("up", at);
+    player.keyboard?.handle("down", { keyCode: 65, charCode: 97 });
+  };
+  await player.start();
+  input();
+  assert.deepEqual(lines.splice(0), ["click", "key"]);
+  assert.equal(playing, 1);
+
+  for (let i = 0; i < 4; i++) {
+    await scripting.settled();
+    player.tick();
+  }
+
+  input();
+  assert.equal(scripting.halted, true);
+  assert.deepEqual(lines, ["static init", "script init"]);
+  assert.equal(playing, 0);
+  player.destroy();
+});

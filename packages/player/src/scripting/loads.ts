@@ -349,6 +349,13 @@ export class Loads {
     return !vm.stopped && (vm.localPending > 0 || this.s.localConnections.listening(vm));
   }
 
+  /** The AVM1 movies stopped with the movie that loaded them (Scripting.halt). */
+  haltAvm1(): void {
+    for (const movie of [...this.avm1Movies.values(), ...this.unloadedAvm1]) {
+      movie.vm.halted = true;
+    }
+  }
+
   destroyAvm1(): void {
     for (const movie of [...this.avm1Movies.values(), ...this.unloadedAvm1.splice(0)]) {
       movie.vm.destroy(false);
@@ -1351,12 +1358,17 @@ export class Loads {
    * stop at one still linking: they complete in the order asked. What
    * each does at the frame's end is returned. Each delivery and each load
    * is on its own: one whose code throws, as a loaded SWF's document
-   * class's constructor, is reported, and those after it still come.
+   * class's constructor, is reported, and those after it still come; none
+   * does after one that halts the movie.
    */
   completeLoads(): (() => void)[] {
     const ends: (() => void)[] = [];
     if (this.readyBytes.length !== 0) {
       for (const deliver of this.readyBytes.splice(0)) {
+        if (this.s.halted) {
+          return ends;
+        }
+
         try {
           deliver();
         } catch (error) {
@@ -1365,7 +1377,7 @@ export class Loads {
       }
     }
 
-    for (let n = 0; n < LOCAL_DELIVERIES && this.localReady.length !== 0; n++) {
+    for (let n = 0; n < LOCAL_DELIVERIES && this.localReady.length !== 0 && !this.s.halted; n++) {
       const deliver = this.localReady.shift() as () => void;
       try {
         deliver();
@@ -1374,7 +1386,7 @@ export class Loads {
       }
     }
 
-    while (this.loads.length && (this.loads[0].ready || this.loads[0].failed)) {
+    while (!this.s.halted && this.loads.length && (this.loads[0].ready || this.loads[0].failed)) {
       const load = this.loads.shift() as Load;
       try {
         this.completeLoad(load, ends);

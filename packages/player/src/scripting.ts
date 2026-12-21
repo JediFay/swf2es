@@ -301,8 +301,8 @@ export class Scripting {
   destroyed = false;
   /**
    * Whether the movie has stopped for good at what Flash cannot play, a
-   * document class that cannot be a root (rootClass): no frame, timer or
-   * script of it runs again, as Flash Player stops there.
+   * document class that cannot be a root (rootClass): no frame, timer,
+   * listener or load of it runs again, as Flash Player stops there.
    */
   halted = false;
   readonly localConnections: LocalConnections;
@@ -761,6 +761,19 @@ export class Scripting {
    * kept the player alive. What arrives after is never delivered, as no
    * frame plays again (Player.destroy).
    */
+  /**
+   * Stop for good, as Flash Player's projector exits at what it cannot
+   * play: the sounds and the AVM1 movies here, the frames, the events and
+   * the loads where each sees `halted`. What is drawn stays, and destroy
+   * is still the host's to call.
+   */
+  halt(): void {
+    this.halted = true;
+    stopAllSounds(this);
+    this.loads.haltAvm1();
+    this.workers.stopAll();
+  }
+
   destroy(): void {
     this.onStageLayout = null;
     this.afterFrame = null;
