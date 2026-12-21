@@ -219,6 +219,9 @@ export class Code {
   /** The URLs of the SWFs whose code was ever loaded, for everUrls. */
   private readonly loadedUrls = new Set<string>();
   private readonly origins = new WeakMap<object, { url: string; library: Library }>();
+  /** The least and the greatest version of the main SWF and those whose code was ever loaded (runsBefore). */
+  private oldestSwf = Infinity;
+  private newestSwf = -Infinity;
   private readonly moduleGone = new FinalizationRegistry<string>((script) => {
     if (!this.moduleAbcs.get(script)?.deref()) {
       this.moduleAbcs.delete(script);
@@ -300,6 +303,7 @@ export class Code {
 
     library.domain = this.s.mainDomain;
     this.s.rt.swfVersion = swf.header.version;
+    this.sawVersion(library);
     const decoded = decodeImages(library, this.s.decodeImage);
     await this.s.imports.resolve(swf, library, this.s.mainDomain, this.s.url);
     const run = await this.link(swf, this.s.mainDomain, this.s.url, library, true);
@@ -792,6 +796,7 @@ export class Code {
       this.moduleAbcs.set(script, new WeakRef(abc));
       this.origins.set(abc, origin);
       this.loadedUrls.add(origin.url);
+      this.sawVersion(origin.library);
       this.moduleGone.register(abc, script);
     }
 
@@ -1109,6 +1114,30 @@ export class Code {
    */
   runningLibrary(): Library | null {
     return this.codeOrigin(captureStack(48))?.library ?? null;
+  }
+
+  /**
+   * Whether the SWF whose code is running, as runningLibrary finds it, or
+   * the main one when only the player's is, is of a version before
+   * `version`. The stack, dear to a script that asks many times a frame,
+   * is read only where SWFs on both sides of `version` were loaded.
+   */
+  runsBefore(version: number): boolean {
+    if (this.newestSwf < version) {
+      return true;
+    }
+
+    if (this.oldestSwf >= version) {
+      return false;
+    }
+
+    return ((this.runningLibrary() ?? this.s.library)?.version ?? 0) < version;
+  }
+
+  private sawVersion(library: Library): void {
+    const version = library.version ?? 0;
+    this.oldestSwf = Math.min(this.oldestSwf, version);
+    this.newestSwf = Math.max(this.newestSwf, version);
   }
 
   /** The URL of the SWF whose code is running, as runningLibrary finds it; null when only the player's is. */
