@@ -1,4 +1,4 @@
-// 3D objects as the view draws them (RenderView.drawPlane): what each one's
+// 3D objects as the view draws them (plane-pass.ts, drawPlane): what each one's
 // bitmap was last drawn of, which keeps it while nothing in it changes;
 // its quad's geometry, placed in perspective; and the lists of the passes
 // that draw their content, one a depth of 3D objects nested.
@@ -59,7 +59,7 @@ function setStored(array: Float32Array, i: number, v: number): boolean {
   return true;
 }
 
-/** What a 3D object's bitmap was last drawn of, and its bounds then (RenderView.drawPlane). */
+/** What a 3D object's bitmap was last drawn of, and its bounds then (drawPlane). */
 export interface PlaneState {
   seenAt: number;
   generation: number;

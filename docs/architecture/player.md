@@ -80,9 +80,11 @@ and the player's paths in this document are relative to it:
   the optional backend that a WebGL view loads with `drawer: "auto"`.
   Only this directory imports `@swf2es/render/cpu`.
 - `scene/`: the view that drives `@swf2es/render` (`view.ts`,
-  `RenderView`, `@swf2es/player/scene`: the display list's walk, its
-  passes for `BitmapData.draw` and 3D objects, the canvas and its
-  context) and what only it uses: shapes' fills resolved (`fills.ts`)
+  `RenderView`, `@swf2es/player/scene`: its state, the frame, the canvas
+  and its context), the display list's walk (`walk.ts`) with its spans
+  (`span-walk.ts`), masks (`mask-walk.ts`) and 3D objects' passes
+  (`plane-pass.ts`), `BitmapData.draw`'s passes (`snapshots.ts`,
+  `store-draws.ts`), and what only it uses: shapes' fills resolved (`fills.ts`)
   and made geometries (`shapes.ts`), kept while drawn with bitmaps'
   quads and glyphs' fills (`parts.ts`), the textures paints sample
   (`paints.ts`), a stale bitmap cache's shapes (`stale-shapes.ts`),

@@ -71,7 +71,7 @@ import { asRgba, LayerOutputs, LITTLE_ENDIAN, OUTPUT_BYTES } from "./layer-outpu
  * The widest or tallest target the raster kernel draws, in samples
  * (raster.zig's max_side): 8192 pixels at 4 samples a side. A draw's
  * samples are halved till its side fits, as for a GPU's texture limit
- * (RenderView's drawAlone).
+ * (the player's drawAlone, scene/snapshots.ts).
  */
 const TEXTURE_LIMIT = 32768;
 
