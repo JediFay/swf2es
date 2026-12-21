@@ -62,6 +62,7 @@ const stores = new WeakMap<Obj, BitmapStore>();
 export function bitmapObject(proto: Value, store: BitmapStore): Obj {
   const o = new avm1.Avm1Object(proto);
   stores.set(o, store);
+  avm1.nativeObjects.add(o);
   return o;
 }
 
@@ -189,7 +190,7 @@ const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
 export function bitmapDataClass(host: BitmapHost): Obj {
   const realm = host.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self, args, v) => {
       // Fewer than two arguments, or a size Flash does not make, and `new` gives undefined.
@@ -353,6 +354,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     // A bare object of this one's prototype, a subclass's too (Ruffle).
     const copy = new avm1.Avm1Object(avm1.get(self, "__proto__", v));
     stores.set(copy, store.clone());
+    avm1.nativeObjects.add(copy);
     return copy;
   });
   method("dispose", 0, (store) => {
@@ -629,6 +631,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     diff.changed();
     const o = new avm1.Avm1Object(avm1.get(self, "__proto__", v));
     stores.set(o, diff);
+    avm1.nativeObjects.add(o);
     return o;
   });
   method("hitTest", 3, (store, args, v) => {
@@ -693,6 +696,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
 
       const o = new avm1.Avm1Object(avm1.get(constr, "prototype", v));
       stores.set(o, store);
+      avm1.nativeObjects.add(o);
       return o;
     }),
     FIXED,

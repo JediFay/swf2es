@@ -73,7 +73,7 @@ export function fileReferenceClasses(movie: Avm1): avm1.Avm1Object {
     avm1.initializeBroadcaster(self, realm, version);
     return self;
   };
-  const reference = realm.classOf(proto, construct, () => undefined);
+  const reference = realm.nativeClassOf(proto, construct, () => undefined);
   const hidden = avm1.DONT_ENUM | avm1.DONT_DELETE;
   const method = (name: string, fn: avm1.Native) => proto.define(name, realm.method(fn), hidden);
   const metadata = (name: string, read: (file: SelectedFile) => avm1.Value) => {

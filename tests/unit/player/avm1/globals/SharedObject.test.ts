@@ -303,6 +303,118 @@ trace("flush " + SharedObject.getLocal("typed").flush());`;
   assert.ok(text.includes("\x00\x01q\x03"), JSON.stringify(text));
 });
 
+test("an XML document is written as its text among the references, and read back so, as Flash Player 32", async () => {
+  // Its reader counts no XML, so a reference after one finds the object before (Flash Player
+  // 32 reads b as undefined, and d, which points past what it has read, too).
+  const { stored, storage } = memory();
+  const { lines } = await play(
+    `var so = SharedObject.getLocal("a1xmlref", "/");
+    var x = new XML("<a><b/></a>");
+    so.data.a = x; so.data.b = x; so.data.n = x.firstChild;
+    so.data.c = {k: 1}; so.data.d = so.data.c; so.data.e = [x, so.data.c];
+    trace("flush " + so.flush());`,
+    storage,
+  );
+  assert.deepEqual(lines, ["flush true"]);
+  const flash = new Uint8Array(
+    await readFile(new URL("fixtures/shared-object-xml.sol", import.meta.url)),
+  );
+  assert.deepEqual(stored.get("//a1xmlref"), flash);
+
+  const { lines: read } = await play(
+    `var d = SharedObject.getLocal("a1xmlref", "/").data;
+    trace((d.a instanceof XML) + " " + d.a + " " + d.a.firstChild.nodeName);
+    trace(d.b + " " + d.n + " " + d.c.k + " " + d.d);`,
+    storage,
+  );
+  assert.deepEqual(read, ["true <a><b /></a> a", "undefined undefined 1 undefined"]);
+});
+
+test("objects that hold native data are written unsupported, outside the references, as Flash Player 32", async () => {
+  // Each as data.a, then an object twice: its second sight is reference 1 (the data object
+  // is 0) where the first took none. A plain object of a native class's prototype, as an
+  // AS1 subclass's, or Color, Point and Rectangle, are their properties.
+  const natives = [
+    "new Sound()",
+    "new Number(5)",
+    'new String("s")',
+    "new Boolean(true)",
+    "new TextFormat()",
+    "new LoadVars()",
+    "new LocalConnection()",
+    "new NetConnection()",
+    "new MovieClipLoader()",
+    'SharedObject.getLocal("other")',
+    "new flash.display.BitmapData(2, 2)",
+    "new flash.display.BitmapData(2, 2).clone()",
+    "new flash.geom.ColorTransform()",
+    "new flash.filters.BlurFilter()",
+    "new flash.filters.GlowFilter().clone()",
+    'new XML("<a><b/></a>").firstChild',
+    'new XMLNode(1, "n")',
+    'new XML("<a/>").cloneNode(true)',
+    "new TextField.StyleSheet()",
+  ];
+  const plain = [
+    "new Color(_root)",
+    "new flash.geom.Point(1, 2)",
+    "(function () { function S() {} S.prototype = new Sound(); return new S(); })()",
+  ];
+  const { stored, storage } = memory();
+  const cases = [...natives, ...plain];
+  await play(
+    cases
+      .map(
+        (made, i) =>
+          `var so${i} = SharedObject.getLocal("n${i}"); so${i}.data.a = ${made};
+          so${i}.data.b = {}; so${i}.data.c = so${i}.data.b; so${i}.flush();`,
+      )
+      .join("\n"),
+    storage,
+  );
+
+  for (const [i, made] of cases.entries()) {
+    const file = stored.get(`/C:/so-test.swf/n${i}`) as Uint8Array;
+    // After the header and the name, the AMF version, then "a" and its marker.
+    const a = file[18 + `n${i}`.length + 4 + 3];
+    const c = Buffer.from(file).indexOf(Buffer.from([0, 1, 0x63, 0x07]));
+    if (i < natives.length) {
+      assert.equal(a, 0x0d, made);
+      assert.deepEqual([...file.subarray(c + 4, c + 6)], [0, 1], made);
+    } else {
+      assert.equal(a, 0x03, made);
+      assert.deepEqual([...file.subarray(c + 4, c + 6)], [0, 2], made);
+    }
+  }
+});
+
+test("a typed object is read back as its registered class: its properties, then its constructor", async () => {
+  // Flash Player 32: the constructor runs once, with no arguments, on the object its
+  // properties are already set on, which wins where they meet.
+  const { storage } = memory();
+  const source = `function Foo(a) {
+    _global.args = arguments.length; _global.count = (_global.count == undefined ? 0 : _global.count) + 1;
+    _global.sawX = this.x; this.x = 1; this.made = "ctor";
+  }
+  Foo.prototype.hello = function () { return "hi " + this.y; };
+  Object.registerClass("FooAlias", Foo);`;
+  await play(
+    `${source}
+    var foo = new Foo(); foo.x = 99; foo.y = 2; delete foo.made;
+    var so = SharedObject.getLocal("typed"); so.data.foo = foo; so.flush();`,
+    storage,
+  );
+
+  const { lines } = await play(
+    `${source}
+    var foo = SharedObject.getLocal("typed").data.foo;
+    trace(foo.x + " " + foo.made + " " + foo.hello() + " " + (foo instanceof Foo) + " " + (foo.__constructor__ == Foo));
+    trace(_global.count + " " + _global.args + " " + _global.sawX);`,
+    storage,
+  );
+  assert.deepEqual(lines, ["1 ctor hi 2 true true", "1 0 99"]);
+});
+
 test("getLocal's paths are Flash Player 32's: a slash implied at the start and dropped at the end, % in a name", async () => {
   const { stored, storage } = memory();
   const { lines } = await play(

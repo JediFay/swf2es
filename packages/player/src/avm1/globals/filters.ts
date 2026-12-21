@@ -622,6 +622,7 @@ export function filtersPackage(host: FiltersHost, filters: Obj): FilterFaces {
 
       const copy = new avm1.Avm1Object(self.proto);
       states.set(copy, cloneState(state));
+      avm1.nativeObjects.add(copy);
       return copy;
     }),
     0,
@@ -657,6 +658,7 @@ export function filtersPackage(host: FiltersHost, filters: Obj): FilterFaces {
       }
 
       states.set(self, state);
+      avm1.nativeObjects.add(self);
       return self;
     });
     for (const prop of props) {
@@ -683,6 +685,7 @@ export function filtersPackage(host: FiltersHost, filters: Obj): FilterFaces {
     objectOf(f) {
       const o = new avm1.Avm1Object(protos.get(f.kind));
       states.set(o, stateOf(f));
+      avm1.nativeObjects.add(o);
       return o;
     },
   };

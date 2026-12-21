@@ -117,7 +117,7 @@ export function soundClass(host: SoundClassHost): Obj {
   const h = host.sounds;
   const states = new WeakMap<Obj, State>();
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self, args, v) => {
       // The target is made a path now, a clip's where its reference reaches ("" for a removed

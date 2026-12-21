@@ -52,7 +52,7 @@ export function movieClipLoaderClass(host: LoaderHost, version: number): avm1.Av
   const proto = new avm1.Avm1Object(realm.objectProto);
   // As SWF 7 sees AsBroadcaster's methods: a SWF 5 that reveals them finds them (adl).
   avm1.initializeBroadcaster(proto, realm, Math.max(version, 7));
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self, _, v) => {
       self.define("_listeners", realm.newArray([self], v), avm1.DONT_ENUM);

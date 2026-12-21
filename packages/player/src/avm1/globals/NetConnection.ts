@@ -316,7 +316,7 @@ export function netConnectionClass(host: NetConnectionHost, remoting: Remoting):
   const realm = host.realm;
   const made = new WeakSet<Obj>();
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self) => {
       made.add(self);

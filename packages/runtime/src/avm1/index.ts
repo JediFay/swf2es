@@ -34,6 +34,7 @@ export {
   keys,
   markNames,
   type Native,
+  nativeObjects,
   Property,
   READ_ONLY,
   removeOwn,

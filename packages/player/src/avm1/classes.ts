@@ -62,6 +62,11 @@ export class RegisteredClasses {
     return found?.name ?? null;
   }
 
+  /** The class Object.registerClass bound to `name`, looked up as a SWF of `version` would; null for none. */
+  registeredClass(name: string, version: number): avm1.Avm1Function | null {
+    return this.registered.get(classKey(name, version)) ?? null;
+  }
+
   /** Object.registerClass(name, constructor): true where it binds or unbinds (null) the name. */
   registerClass(args: Value[], version: number): Value {
     if (args.length < 2) {

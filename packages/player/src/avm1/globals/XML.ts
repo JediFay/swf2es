@@ -364,6 +364,7 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
         status: OK,
       };
       nodes.bind(self, doc.root);
+      nodes.documents.add(self);
       documents.set(self, doc);
       // No text, undefined or null, is no parse (adl: new XML(undefined) is empty).
       if (args[0] !== undefined && args[0] !== null) {

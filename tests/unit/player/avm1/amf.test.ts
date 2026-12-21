@@ -230,3 +230,27 @@ test("a remoting value's huge length and deep nesting are written bounded, a cyc
   const out = Buffer.from(c.finish()).toString("hex");
   assert.equal(out, "0a00000002003ff0000000000000070001");
 });
+
+test("a typed object's alias is read with no class to look it up, and the value after it is whole", () => {
+  // 10, the alias "A", one property, the end; then a string.
+  const typed = h("10 00 01 41 00 01 78 00 3f f0 00 00 00 00 00 00 00 00 09");
+  const reader = new Reader(Uint8Array.from([...typed, ...h("02 00 01 7a")]), realm, 8);
+  const o = reader.value() as avm1.Avm1Object;
+
+  assert.equal(avm1.get(o, "x", 8), 1);
+  assert.equal(reader.value(), "z");
+});
+
+test("an XML object written as its text takes its place among the references, as Flash's remoting", () => {
+  // The corpus's amf0_serde_suite: from 1 here, the array 1, the XML 2 and the object 3,
+  // each one's second sight its reference.
+  const xml = new avm1.Avm1Object(realm.objectProto);
+  const other = new avm1.Avm1Object(realm.objectProto);
+  const w = new Writer(none, 8, null, { xmlText: (o) => (o === xml ? "<a />" : null), first: 1 });
+  w.value(realm.newArray([xml, other, other, xml], 8));
+
+  assert.deepEqual(
+    Buffer.from(w.finish()),
+    Buffer.from(h("0a 00 00 00 04 0f 00 00 00 05 3c 61 20 2f 3e 03 00 00 09 07 00 03 07 00 02")),
+  );
+});

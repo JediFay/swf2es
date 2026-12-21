@@ -311,6 +311,8 @@ export interface XmlNodes {
   objectOf(node: XmlNode, version: number): Obj;
   /** `object` made the object of `node`. */
   bind(object: Obj, node: XmlNode): void;
+  /** The objects XML's constructor made documents of, a subclass's through super() too. */
+  readonly documents: WeakSet<Obj>;
 }
 
 /** `_global.XMLNode`. */
@@ -322,6 +324,7 @@ export function xmlNodeClass(host: XmlHost): XmlNodes {
   const bind = (object: Obj, node: XmlNode) => {
     node.object = object;
     nodes.set(object, node);
+    avm1.nativeObjects.add(object);
   };
 
   const proto = new avm1.Avm1Object(realm.objectProto);
@@ -498,5 +501,5 @@ export function xmlNodeClass(host: XmlHost): XmlNodes {
     return node.namespaceOf(prefix, v) ?? "";
   });
 
-  return { constr, proto, nodeOf, objectOf, bind };
+  return { constr, proto, nodeOf, objectOf, bind, documents: new WeakSet() };
 }

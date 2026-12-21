@@ -465,6 +465,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   newInvalidBounds = false;
   /** XMLNode's nodes, once the class is made: what a remoting call writes as XML. */
   private xmlNodes: XmlNodes | null = null;
+  /** XML's constructor, which SharedObject reads an XML document back with. */
+  private xmlConstr: avm1.Avm1Function | null = null;
   /** NetConnection's connections, whose calls go at each frame's end. */
   readonly remoting = new Remoting(this);
   /** The filter objects a display object's `filters` reads, once flash.filters is made. */
@@ -747,6 +749,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.xmlNodes = xmlNodes;
     realm.global.define("XMLNode", xmlNodes.constr, avm1.DONT_ENUM);
     const xml = xmlClass(this, xmlNodes);
+    this.xmlConstr = xml;
     realm.global.define("XML", xml, avm1.DONT_ENUM);
     realm.global.define(
       "LocalConnection",
@@ -1560,6 +1563,23 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The name Object.registerClass gave `constr`, as SharedObject's AMF0 types an object; null for none. */
   registeredName(constr: Value): string | null {
     return this.classes.registeredName(constr);
+  }
+
+  /** The class Object.registerClass bound to `name`, as SharedObject reads a typed object back. */
+  registeredClass(name: string, version: number): avm1.Avm1Function | null {
+    return this.classes.registeredClass(name, version);
+  }
+
+  /** An XML document's text, as its toString gives it, which a .sol file writes; null for anything else. */
+  xmlDocumentText(o: avm1.Avm1Object): string | null {
+    return this.xmlNodes?.documents.has(o) ? this.xmlText(o) : null;
+  }
+
+  /** An XML document of `text`, of the player's own XML class whatever a script made `_global.XML`. */
+  xmlDocument(text: string, version: number): Value {
+    return this.xmlConstr === null
+      ? undefined
+      : this.realm.construct(this.xmlConstr, [text], version);
   }
 
   /** SharedObject writes what its scripts changed, as Flash did as a SWF closed: the page may be going. */

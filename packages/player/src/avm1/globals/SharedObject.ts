@@ -30,6 +30,12 @@ export interface SharedObjectHost {
   readonly storage: SharedObjectStorage;
   /** The name Object.registerClass gave `constr`, which AMF0 writes an object of as typed; null for none. */
   registeredName(constr: Value): string | null;
+  /** The class Object.registerClass bound to `name`, which a typed object is read back as; null for none. */
+  registeredClass(name: string, version: number): avm1.Avm1Function | null;
+  /** An XML document's text, which a .sol file writes it as; null for anything else. */
+  xmlDocumentText(o: Obj): string | null;
+  /** An XML document of `text`, of Flash's own XML class, as a .sol file's is read back. */
+  xmlDocument(text: string, version: number): Value;
 }
 
 /** What a name may not hold, white space included: getLocal then gives null (Flash Player 32 allows %, as AS3's). */
@@ -41,9 +47,11 @@ function serialize(host: SharedObjectHost, name: string, data: Value, version: n
     return new Uint8Array(0);
   }
 
-  const body = new Writer((c) => host.registeredName(c), version, data);
+  const typedName = (c: Value) => host.registeredName(c);
+  const xmlText = (o: Obj) => host.xmlDocumentText(o);
+  const body = new Writer(typedName, version, data, null, Infinity, xmlText);
   // Each property a name, a value and a 0, the object's own references shared across them.
-  const entry = new Writer((c) => host.registeredName(c), version, data);
+  const entry = new Writer(typedName, version, data, null, Infinity, xmlText);
   for (const key of avm1.keys(data, version).reverse()) {
     const v = avm1.find(data, key, version)?.get ? undefined : avm1.get(data, key, version);
     if (v instanceof avm1.Avm1Function) {
@@ -75,12 +83,21 @@ function serialize(host: SharedObjectHost, name: string, data: Value, version: n
 }
 
 /** The data a .sol file holds, or null for one that is not AMF0's or cannot be read. */
-function deserialize(bytes: Uint8Array, realm: avm1.Realm, version: number): Obj | null {
+function deserialize(host: SharedObjectHost, bytes: Uint8Array, version: number): Obj | null {
   if (bytes.length < 18 || bytes[0] !== 0x00 || bytes[1] !== 0xbf) {
     return null;
   }
 
-  const reader = new Reader(bytes, realm, version, true, Infinity);
+  const realm = host.realm;
+  const reader = new Reader(
+    bytes,
+    realm,
+    version,
+    true,
+    Infinity,
+    (text) => host.xmlDocument(text, version),
+    (name) => host.registeredClass(name, version),
+  );
   const data = realm.newObject(version);
   try {
     reader.at = 16;
@@ -118,7 +135,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
 } {
   const realm = host.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self) => self,
     () => undefined,
@@ -191,6 +208,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
       }
 
       const o = new avm1.Avm1Object(avm1.get(constr, "prototype", v));
+      avm1.nativeObjects.add(o);
       // Only a same-origin child's default save can fall back to its loader's key now. Whether
       // a child is same-origin is its loader's to decide, so any child's clear marks its key
       // (a same-origin loader may open it later), but only one that may fall back marks it
@@ -270,7 +288,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
         }
       }
 
-      const data = (stored && deserialize(stored, realm, v)) ?? realm.newObject(v);
+      const data = (stored && deserialize(host, stored, v)) ?? realm.newObject(v);
       // Read-only, as Flash's: a script that sets it leaves the data as it was.
       o.define("data", data, avm1.DONT_DELETE | avm1.READ_ONLY);
       open.set(key, {

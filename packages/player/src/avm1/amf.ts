@@ -80,6 +80,12 @@ export class Writer {
      */
     private readonly remoting: RemotingWays | null = null,
     private readonly maxBytes = Infinity,
+    /**
+     * A .sol file's XML documents' text, which it writes them as (Flash
+     * Player 32); null for anything else. Without it an XML document is an
+     * object of native data, as any XMLNode.
+     */
+    private readonly xmlDocument: ((o: Obj) => string | null) | null = null,
   ) {
     this.nextReference = remoting?.first ?? 1;
   }
@@ -265,20 +271,29 @@ export class Writer {
 
     const xml = this.remoting?.xmlText(o) ?? null;
     if (xml !== null) {
-      if (xml.length > this.maxBytes - this.length) {
-        throw new RangeError("AMF0 message too large");
-      }
-
-      const b = encoder.encode(xml);
-      this.byte(XML);
-      this.u32(b.length);
-      this.push(b);
+      this.xml(o, xml);
       return;
     }
 
     if (o === this.data) {
       this.byte(UNSUPPORTED);
       return;
+    }
+
+    // A .sol file's (Flash Player 32): an XML document its text, among the references; an
+    // object that holds native data, an XMLNode or a String, Number or Boolean object
+    // unsupported, outside them.
+    if (this.remoting === null) {
+      const text = this.xmlDocument?.(o) ?? null;
+      if (text !== null) {
+        this.xml(o, text);
+        return;
+      }
+
+      if (o.primitive !== undefined || avm1.nativeObjects.has(o)) {
+        this.byte(UNSUPPORTED);
+        return;
+      }
     }
 
     const seen = this.references.get(o);
@@ -309,6 +324,30 @@ export class Writer {
 
     this.properties(o);
     this.bytes(0, 0, OBJECT_END);
+  }
+
+  /**
+   * An XML object as its text, which takes a place among the references
+   * as an object does, and a second sight of it a reference so (Flash
+   * Player 32's .sol files; the corpus's amf0_serde_suite over remoting).
+   */
+  private xml(o: Obj, text: string): void {
+    const seen = this.references.get(o);
+    if (seen !== undefined) {
+      this.byte(REFERENCE);
+      this.u16(seen);
+      return;
+    }
+
+    if (text.length > this.maxBytes - this.length) {
+      throw new RangeError("AMF0 message too large");
+    }
+
+    this.references.set(o, this.nextReference++);
+    const b = encoder.encode(text);
+    this.byte(XML);
+    this.u32(b.length);
+    this.push(b);
   }
 
   /**
@@ -404,6 +443,12 @@ export class Reader {
     /** Remoting's value limit; .sol reads use Infinity to match their uncapped writer. */
     private left = MAX_VALUES,
     private readonly xml: ((text: string) => Value) | null = null,
+    /**
+     * The class Object.registerClass bound to a typed object's name, which
+     * a .sol file's is read back as an object of (Flash Player 32); null
+     * for none, as Object.
+     */
+    private readonly typed: ((name: string) => avm1.Avm1Function | null) | null = null,
   ) {
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     this.references = data ? [undefined] : [];
@@ -479,15 +524,11 @@ export class Reader {
       case REFERENCE:
         return this.references[this.u16()];
       case OBJECT:
+        return this.object(null);
       case TYPED_OBJECT: {
-        if (marker === TYPED_OBJECT) {
-          this.name();
-        }
-
-        const o = this.realm.newObject(this.version);
-        this.references.push(o);
-        this.entries(o);
-        return o;
+        // Read whether or not a class is looked up: an optional call would skip it.
+        const alias = this.name();
+        return this.object(this.typed?.(alias) ?? null);
       }
       case ECMA_ARRAY: {
         // Its length, which holes at its end leave longer than its entries (adl: new Array(5)).
@@ -534,6 +575,45 @@ export class Reader {
       default:
         throw new RangeError(`AMF0 marker ${marker}`);
     }
+  }
+
+  /**
+   * An object's properties, of `constr`'s class where it has one: made of
+   * its prototype, its properties set, then its constructor called with
+   * none, as Flash Player 32 reads a .sol file's typed object back (what the
+   * constructor sets wins); one it throws keeps the object as it is.
+   */
+  private object(constr: avm1.Avm1Function | null): Obj {
+    if (constr === null) {
+      const o = this.realm.newObject(this.version);
+      this.references.push(o);
+      this.entries(o);
+      return o;
+    }
+
+    const version = this.version;
+    const prototype = constr.own("prototype", version)?.value;
+    const o = new avm1.Avm1Object(prototype instanceof avm1.Avm1Object ? prototype : undefined);
+    if (version < 7) {
+      o.define("constructor", constr, avm1.DONT_ENUM);
+    }
+
+    o.define("__constructor__", constr, avm1.DONT_ENUM);
+    this.references.push(o);
+    this.entries(o);
+    try {
+      if (constr.construct !== null) {
+        constr.construct(o, [], version);
+      } else {
+        constr.initialize(o, [], version);
+      }
+    } catch (error) {
+      if (!(error instanceof avm1.Avm1Throw)) {
+        throw error;
+      }
+    }
+
+    return o;
   }
 
   /** Name and value pairs up to an empty name and the end marker, set on `o`. */

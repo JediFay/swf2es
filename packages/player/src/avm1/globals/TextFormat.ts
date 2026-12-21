@@ -167,7 +167,7 @@ export function textFormatClass(host: TextFormatHost): {
 } {
   const realm = host.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self, args, version) => {
       const format = emptyFormat();
@@ -222,6 +222,7 @@ export function textFormatClass(host: TextFormatHost): {
 export function newTextFormat(proto: Obj, format: PartialFormat): Obj {
   const o = new avm1.Avm1Object(proto);
   formats.set(o, scriptFormat(format));
+  avm1.nativeObjects.add(o);
   return o;
 }
 

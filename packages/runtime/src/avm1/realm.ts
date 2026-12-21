@@ -38,6 +38,7 @@ import {
   lengthOf,
   type Native,
   nameOf,
+  nativeObjects,
   Property,
   type RawNative,
   READ_ONLY,
@@ -347,6 +348,16 @@ export class Realm implements Boxer {
    * A class with its own prototype object, in Flash's order: `prototype`,
    * `constructor`, `__proto__`; `flags` adds to `prototype`'s attributes.
    */
+  /** classOf of a class whose objects hold native data: each one it makes kept in nativeObjects. */
+  nativeClassOf(proto: Avm1Object, construct: Native, call: Native, flags = 0): Avm1Function {
+    const marked: Native = (self, args, version) => {
+      nativeObjects.add(self);
+      return construct(self, args, version);
+    };
+
+    return this.classOf(proto, marked, call, flags);
+  }
+
   classOf(proto: Avm1Object, construct: Native, call: Native, flags = 0): Avm1Function {
     const constr = new Avm1Function(undefined, this, call, construct);
     constr.define("prototype", proto, DONT_ENUM | DONT_DELETE | flags);
