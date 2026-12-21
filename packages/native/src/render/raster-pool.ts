@@ -138,6 +138,12 @@ const STALL_MS = 5000;
  * till it is back in its event loop. A band is a few ms at most.
  */
 const SPIN_MS = 500;
+/**
+ * The most of that one look at the count may use up. More went by only if
+ * the caller did not run: a machine suspended or a process stopped, its
+ * threads with it, or a clock set.
+ */
+const LOOK_MS = 100;
 
 /**
  * The next band of draw `seq` no thread has claimed, claimed; -1 with none
@@ -386,22 +392,29 @@ export class RasterPool {
     const claimed = Atomics.exchange(control, CLAIM, tagOf(seq) | CLOSED) & 0xffff;
     const theirs = claimed - mine;
     let done = Atomics.load(control, DONE);
-    let since = Date.now();
+    let last = Date.now();
+    let waited = 0;
     while (done < theirs) {
       if (this.waits) {
         try {
-          Atomics.wait(control, DONE, done, 100);
+          Atomics.wait(control, DONE, done, LOOK_MS);
         } catch {
           this.waits = false;
         }
       }
 
+      const time = Date.now();
+      waited += Math.min(Math.max(time - last, 0), LOOK_MS);
+      last = time;
       const now = Atomics.load(control, DONE);
       if (now !== done) {
         done = now;
-        since = Date.now();
-      } else if (Date.now() - since > (this.waits ? STALL_MS : SPIN_MS)) {
+        waited = 0;
+      } else if (waited > (this.waits ? STALL_MS : SPIN_MS)) {
         this.stalled = true;
+        warn(
+          "a raster thread stopped answering, so large draws are drawn on one thread from now on",
+        );
         return;
       }
     }
@@ -700,6 +713,11 @@ export interface SharedTextureSource {
   pixels: Uint8Array | null;
   load?: (id: number) => Uint8Array | null;
   fill: number;
+}
+
+/** Said on the console where there is one, which this package's types leave out. */
+function warn(text: string): void {
+  (globalThis as { console?: { warn(text: string): void } }).console?.warn(`swf2es: ${text}`);
 }
 
 /** Whether a texture is of one colour, its `fill`: one with pixels to load has them elsewhere. */

@@ -1481,6 +1481,7 @@ test("a thread that dies with a band holds a page's caller up half a second, onc
   t.mock.method(Atomics, "wait", () => {
     throw new TypeError("Atomics.wait cannot be called in this context");
   });
+  const warned = t.mock.method(console, "warn", () => {});
   try {
     const started = performance.now();
     assert.equal(drawScene(kernel, onePixel, [texturedPixel(0xffff0000, 1)])[0], 0xffff0000);
@@ -1488,9 +1489,46 @@ test("a thread that dies with a band holds a page's caller up half a second, onc
     assert.ok(held < 2000, `held up ${held} ms`);
     assert.equal(kernel.threads, 0);
     assert.equal(drawScene(kernel, onePixel, [texturedPixel(0xff0000ff, 2)])[0], 0xff0000ff);
+    assert.equal(warned.mock.callCount(), 1);
     // The ping, the one draw and the release as it is ended.
     assert.equal(threads.started[0]?.posted, 3, "posted a draw to a stalled thread");
     assert.ok(threads.started[0]?.ended);
+  } finally {
+    kernel.dispose();
+  }
+});
+
+test("a caller stopped while it waits for a band keeps its threads", (t) => {
+  let control: Int32Array | null = null;
+  const threads = inline(1, (message, worker) => {
+    const draw = message as Parameters<RasterKernel["drawShared"]>[0];
+    worker.drawShared(draw);
+    // Its band drawn, which the caller hears of only after some looks.
+    control = new Int32Array(draw.control);
+    assert.equal(Atomics.exchange(control, 1, 0), 1);
+  });
+  // The whole process is stopped for two seconds between looks, and its clock then set back.
+  let now = 1e6;
+  let looks = 0;
+  t.mock.method(Date, "now", () => {
+    now += looks === 3 ? -9000 : 2000;
+    if (control && ++looks === 5) {
+      Atomics.store(control, 1, 1);
+    }
+
+    return now;
+  });
+  t.mock.method(Atomics, "wait", () => {
+    throw new TypeError("Atomics.wait cannot be called in this context");
+  });
+  const warned = t.mock.method(console, "warn", () => {});
+  const kernel = new RasterKernel({ threads: { ...threads.host, minSamples: 0 } });
+  try {
+    assert.equal(drawScene(kernel, onePixel, [texturedPixel(0xffff0000, 1)])[0], 0xffff0000);
+    assert.equal(looks, 5);
+    assert.equal(kernel.threads, 1);
+    assert.equal(kernel.threadBands, 1);
+    assert.equal(warned.mock.callCount(), 0);
   } finally {
     kernel.dispose();
   }
