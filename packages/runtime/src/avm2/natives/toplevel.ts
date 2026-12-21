@@ -123,7 +123,9 @@ export const toplevelNatives: Natives = {
 
       const made = this.$jsError;
       const frames =
-        made instanceof Error ? stackNames(made.stack, this.$omitNativeEntry).slice(0, 64) : [];
+        made instanceof Error
+          ? stackNames(made.stack, this.$omitNativeEntry, this.$omitEntry).slice(0, 64)
+          : [];
       return `${rt.toString(this)}\n${frames.map((name) => `\tat ${name}()`).join("\n")}`;
     },
 };

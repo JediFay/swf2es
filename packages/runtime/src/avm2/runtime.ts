@@ -63,6 +63,7 @@ import {
   describe,
   detailOf,
   errorMessage,
+  stackNames,
   stackOf,
   UnsupportedError,
 } from "./errors.js";
@@ -3927,9 +3928,32 @@ export class Runtime {
     return errorMessage(this.debugger, id, args);
   }
 
-  /** As MethodEnv::argcError: ArgumentError 1063, with the count required and the count given. */
-  argumentCountError(required: number, given: number): Value {
-    return this.error("ArgumentError", 1063, "function", required, given);
+  /**
+   * As MethodEnv::argcError: ArgumentError 1063, with the count required and
+   * the count given. A compiled method checks its own count on entry, so
+   * that in debugger mode the innermost AS3 frame is the method, which
+   * Flash names in the message ("flash.display::AVM1Movie/call()") and
+   * leaves out of the stack, its check made before the call; a native's
+   * (`entered` false), checked by its caller, is "function".
+   */
+  argumentCountError(required: number, given: number, entered = true): Value {
+    if (!this.debugger || !entered) {
+      return this.error("ArgumentError", 1063, "function", required, given);
+    }
+
+    const method = stackNames(new Error().stack)[0];
+    const error = this.error(
+      "ArgumentError",
+      1063,
+      method === undefined ? "function" : `${method}()`,
+      required,
+      given,
+    );
+    if (method !== undefined) {
+      Object.defineProperty(error, "$omitEntry", { value: true });
+    }
+
+    return error;
   }
 
   nullError(v: Value): Value {
@@ -4167,7 +4191,7 @@ export class Runtime {
     if (min !== undefined) {
       const max = f.$max as number;
       if (args.length < min || (max >= 0 && args.length > max)) {
-        throw this.argumentCountError(min, args.length);
+        throw this.argumentCountError(min, args.length, false);
       }
 
       // A native's primitive and Object parameters, coerced as avmplus coerces them on entry.

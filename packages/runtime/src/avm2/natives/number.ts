@@ -39,7 +39,7 @@ function numberToStringRadix(rt: Runtime, n: number, radix: number): string {
 
 function toStringSlow(rt: Runtime, self: Value, radix: Value, argc: number): string {
   if (argc > 1) {
-    throw rt.argumentCountError(0, argc);
+    throw rt.argumentCountError(0, argc, false);
   }
 
   const n = typeof self === "number" ? self : rt.toNumber(self);

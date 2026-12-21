@@ -47,7 +47,11 @@ export function stackOf(error: Value): string | null {
  * the unchecked one it calls ("$u" after the name) are one frame; frames
  * of anything else are left out.
  */
-export function stackNames(stack: string | undefined, omitNativeEntry = false): string[] {
+export function stackNames(
+  stack: string | undefined,
+  omitNativeEntry = false,
+  omitEntry = false,
+): string[] {
   const names: string[] = [];
   let previous = "";
   for (const line of stack?.split("\n") ?? []) {
@@ -68,6 +72,11 @@ export function stackNames(stack: string | undefined, omitNativeEntry = false): 
 
     omitNativeEntry = false;
     previous = id as string;
+  }
+
+  // A method that refused its arguments: Flash refuses them before entering it.
+  if (omitEntry) {
+    names.shift();
   }
 
   return names;
