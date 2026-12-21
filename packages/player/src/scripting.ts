@@ -87,6 +87,7 @@ import {
 import { type ApiVersionOption, runtimeApiVersion } from "./scripting/api-version.js";
 import { Clipboard } from "./scripting/clipboard.js";
 import { Code } from "./scripting/code.js";
+import { trackConnection } from "./scripting/connections.js";
 import {
   BroadcastTargets,
   dispatchTo,
@@ -287,8 +288,11 @@ export class Scripting {
   readonly fileLifetime = new AbortController();
   /** Where the host keeps the compiler's modules across page loads, or nothing does. */
   readonly moduleCache: ModuleCache | null;
-  /** The connections open, Sockets' and WebSockets', each closing its transport: what destroy closes. */
-  private readonly connections = new Set<{ close(): void }>();
+  /**
+   * @internal The connections open, Sockets' and WebSockets', each closing its transport: what
+   * destroy closes.
+   */
+  readonly connections = new Set<{ close(): void }>();
   /** Aborts the fetches of the `fetch` option still under way, once destroyed. */
   private readonly stopped = new AbortController();
 
@@ -611,11 +615,15 @@ export class Scripting {
     this.socket = socket
       ? {
           connect: (host, port, events, connectOptions) =>
-            this.track(events, (tracked) => socket.connect(host, port, tracked, connectOptions)),
+            trackConnection(this, events, (tracked) =>
+              socket.connect(host, port, tracked, connectOptions),
+            ),
           secure: secure && {
             isCertificate: (bytes) => secure.isCertificate(bytes),
             connect: (host, port, events, connectOptions) =>
-              this.track(events, (tracked) => secure.connect(host, port, tracked, connectOptions)),
+              trackConnection(this, events, (tracked) =>
+                secure.connect(host, port, tracked, connectOptions),
+              ),
           },
         }
       : null;
@@ -623,7 +631,7 @@ export class Scripting {
     this.webSocket = webSocket
       ? {
           connect: (url, protocols, events) =>
-            this.track(events, (tracked) => webSocket.connect(url, protocols, tracked)),
+            trackConnection(this, events, (tracked) => webSocket.connect(url, protocols, tracked)),
         }
       : null;
     this.onUncaught = options.onUncaught ?? null;
@@ -770,62 +778,6 @@ export class Scripting {
     }
 
     avm2.clearPropertyCaches();
-  }
-
-  /**
-   * A host's connection kept among `connections` from its connect till
-   * either end closes it: `connect` is given `events` with a close that
-   * forgets it, and the transport it returns is wrapped likewise.
-   */
-  private track<
-    E extends { close(...args: never[]): void; error(...args: never[]): void },
-    T extends { send(data: never): void; close(code?: number): void },
-  >(events: E, connect: (events: E) => T): T {
-    let open = true;
-    const entry = { close: () => {} };
-    const forget = () => {
-      open = false;
-      this.connections.delete(entry);
-    };
-    const transport = connect({
-      ...events,
-      close: (...args: never[]) => {
-        forget();
-        events.close(...args);
-      },
-      // Refused or failed: a host need not close it after, nor destroy.
-      error: (...args: never[]) => {
-        forget();
-        events.error(...args);
-      },
-    });
-    entry.close = () => {
-      forget();
-      transport.close();
-    };
-    if (open) {
-      this.connections.add(entry);
-    }
-
-    // A WebSocket host's frames, where it sends them (WebSocketTransport.frame): a close frame
-    // ends the connection as close does.
-    const frame = (transport as { frame?: (opcode: number, payload: Uint8Array) => void }).frame;
-    return {
-      send: (data: never) => transport.send(data),
-      close: (code?: number) => {
-        forget();
-        transport.close(code);
-      },
-      ...(frame && {
-        frame: (opcode: number, payload: Uint8Array) => {
-          if (opcode === 8) {
-            forget();
-          }
-
-          frame.call(transport, opcode, payload);
-        },
-      }),
-    } as T;
   }
 
   /** SymbolClass: bind the SWF's characters to their classes, in its library, and the library to this. */
