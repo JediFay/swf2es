@@ -87,9 +87,13 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
    * looked for in that scene alone. A scene of that name must exist (2108),
    * and in a named scene, or one of several, as only scene data makes, a
    * label in it (2109); in a timeline's one unnamed scene an unknown label
-   * is a number, 0, which takes Flash to frame 1.
+   * is a number, 0, which takes Flash to frame 1. A number that is no
+   * whole number is a label too, 2.1 the label "2.1" (adl and Flash Player
+   * 32), where a string of digits is a number.
    */
-  const frameOf = (clip: MovieClip, frame: Value, scene: Value): number => {
+  const frameOf = (clip: MovieClip, given: Value, scene: Value): number => {
+    const frame =
+      typeof given === "number" && !Number.isInteger(given) ? s.rt.toString(given) : given;
     const scenes = clip.timeline.scenes;
     let i = sceneIndex(clip);
     if (scene !== null && scene !== undefined) {
