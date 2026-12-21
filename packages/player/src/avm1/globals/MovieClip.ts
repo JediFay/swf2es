@@ -15,6 +15,7 @@ import { hitsObject, hitsPoint, reportedBounds, toStage } from "../../display/bo
 import {
   ButtonObject,
   type DisplayObject,
+  EMPTY_TIMELINE,
   fieldOffset,
   MovieClip,
   TextObject,
@@ -252,7 +253,17 @@ const PROPERTIES: [string, DisplayProperty][] = [
   ],
   [
     "_currentframe",
-    { get: (f) => (f.target instanceof MovieClip ? f.target.currentFrame : undefined), set: null },
+    {
+      // A clip a script made empty enters no frame: Flash Player 32 traces 0
+      // for it however it is played, sent or left for frames.
+      get: (f) =>
+        f.target instanceof MovieClip
+          ? f.target.timeline === EMPTY_TIMELINE
+            ? 0
+            : f.target.currentFrame
+          : undefined,
+      set: null,
+    },
   ],
   [
     "_totalframes",

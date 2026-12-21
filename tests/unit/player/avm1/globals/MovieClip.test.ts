@@ -516,3 +516,18 @@ d.onReleaseOutside = dropped;`;
     player.destroy();
   }
 });
+
+test("a clip a script made empty is on frame 0 however it is sent", async () => {
+  // As Flash Player 32's debug projector traces it, at SWF 6 and 10; a
+  // timeline's clip is on its first frame.
+  const lines = await traces(
+    `var m = createEmptyMovieClip("m", 1);
+    trace(m._currentframe + " " + m._totalframes + " " + m._framesloaded);
+    m.gotoAndStop(1);
+    m.nextFrame();
+    m.gotoAndPlay(2);
+    trace(m._currentframe);
+    trace(Beta._currentframe);`,
+  );
+  assert.deepEqual(lines, ["0 1 1", "0", "1"]);
+});
