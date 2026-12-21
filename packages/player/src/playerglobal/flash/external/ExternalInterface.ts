@@ -61,6 +61,11 @@ export function externalInterfaceNatives(s: Scripting): avm2.Natives {
         remove || closure === null || closure === undefined
           ? null
           : (request, args) => {
+              // As AVM1's callIn: no code runs once the movie has halted.
+              if (s.halted) {
+                return null;
+              }
+
               s.hostCalls++;
               return s.rt.callValue(
                 closure,

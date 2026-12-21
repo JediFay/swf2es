@@ -121,7 +121,7 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
     }
 
     const unnamed = scenes.length === 1 && scenes[i].name === "";
-    if (unnamed && ((s.code.runningLibrary() ?? s.library)?.version ?? 0) < 11) {
+    if (unnamed && s.code.runsBefore(11)) {
       return first;
     }
 

@@ -103,6 +103,26 @@ test("ExternalInterface reports an unavailable host and keeps callbacks per play
   assert.equal(first.hostCalls, 2);
 });
 
+test("a page's call into a movie that halted runs no code and gives null", () => {
+  let callback: ((request: string, args: unknown[] | null) => unknown) | null = null;
+  const s = scripting({
+    evalJS: () => null,
+    callOut: () => null,
+    addCallback(_name, value) {
+      callback = value;
+    },
+  });
+  let called = 0;
+  externalInterfaceNatives(s)
+    [`${PRIVATE}_addCallback`](s.rt)
+    .call(null, "go", { $f: () => ++called } as never, false);
+  const go = callback as unknown as (request: string, args: unknown[] | null) => unknown;
+  assert.equal(go("", null), 1);
+  s.halted = true;
+  assert.equal(go("", null), null);
+  assert.equal(called, 1);
+});
+
 test("ExternalInterface quotes JavaScript string and error arguments", () => {
   const s = scripting(null);
   const natives = externalInterfaceNatives(s);

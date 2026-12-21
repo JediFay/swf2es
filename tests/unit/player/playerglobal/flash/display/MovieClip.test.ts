@@ -23,6 +23,9 @@ try {
   skip = (e as Error).message;
 }
 
+/** How often the last SWF `traced` had the running code's SWF looked up on the stack. */
+let lookups = 0;
+
 /** What `swf` traces as it starts and in the frame after. */
 async function traced(swf: Uint8Array): Promise<string[]> {
   const lines: string[] = [];
@@ -34,6 +37,13 @@ async function traced(swf: Uint8Array): Promise<string[]> {
     ),
     { print: (line) => lines.push(line), realTime: null, debugger: true },
   );
+  const { code } = scripting;
+  const running = code.runningLibrary.bind(code);
+  lookups = 0;
+  code.runningLibrary = () => {
+    lookups++;
+    return running();
+  };
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
   const player = new Player(swf, scripting);
   await player.start();
@@ -146,10 +156,13 @@ test("an unknown label takes a clip of no scene to frame 1 from code of SWF 10, 
     ...missing.map((label) => `${label}: 1`),
     ...numbers,
   ]);
+  // A game's bars set to a fraction many times a frame: no stack is read for one version alone.
+  assert.equal(lookups, 0);
   assert.deepEqual(await traced(nested(11, "Labels", source)), [
     ...missing.map((l) => `Error #2109: Frame label ${l} not found in scene ${l}.`),
     ...numbers,
   ]);
+  assert.equal(lookups, 0);
 });
 
 test("the SWF whose code calls the goto decides, not the clip's nor the root's", {
@@ -192,4 +205,5 @@ test("the SWF whose code calls the goto decides, not the clip's nor the root's",
   // As adl and Flash Player 32's debug projector trace it.
   assert.deepEqual(await play(15, 9), ["child: 1", "main: 2109"]);
   assert.deepEqual(await play(9, 15), ["child: 2109", "main: 1"]);
+  assert.ok(lookups > 0);
 });
