@@ -276,3 +276,40 @@ test("a fourth unread upload during a GPU trial restores ordinary readback scori
   read(choice, key, 25);
   assert(choice.prefers(key, store(), large));
 });
+
+test("loaded threads raise the ceiling, and only a draw past one thread's asks for them", () => {
+  let loaded = 0;
+  let asked = 0;
+  const choice = new DrawChoice(() => {
+    asked++;
+    return loaded;
+  });
+  const key = new BitmapObject(store());
+  assert.equal(choice.prefers(key, null, cap), true);
+  assert.equal(asked, 0);
+
+  // Not loaded yet, WebGL takes it as it would with no threads.
+  assert.equal(choice.prefers(key, null, cap + 1), false);
+  assert.equal(asked, 1);
+  loaded = 3;
+  assert.equal(choice.prefers(key, null, 2 * cap), true);
+  assert.equal(choice.prefers(key, null, 2 * cap + 1), false);
+
+  // A plain draw needs its slow reads first, whatever the threads.
+  asked = 0;
+  const plain = new BitmapObject(store());
+  for (let i = 0; i < 3; i++) {
+    const dst = store();
+    assert.equal(choice.prefers(plain, dst, 2 * cap), false);
+    choice.wrote(plain, dst, false);
+    choice.read(dst, 40);
+  }
+
+  assert.equal(asked, 0);
+  assert.equal(choice.prefers(plain, store(), 2 * cap), true);
+
+  // Lost, the ceiling is one thread's again.
+  loaded = 0;
+  assert.equal(choice.prefers(plain, store(), 2 * cap), false);
+  assert.equal(choice.prefers(plain, store(), cap), true);
+});

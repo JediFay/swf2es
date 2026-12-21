@@ -13,6 +13,7 @@ const READS = 3;
 const UPLOADS = 4;
 const PRIOR = 12;
 const LARGE_STORE = 1024 * 1024;
+/** The most samples a draw takes on the CPU where the caller's thread draws them alone. */
 const SAMPLE_BUDGET = 6 * 1024 * 1024;
 /** The draws a trial's verdict holds for, before the object is tried again. */
 const HOLD = 96;
@@ -22,7 +23,7 @@ const MOST_BACKOFF = 5;
 // Small draws can pay off even for a fast read. Above that, allow more
 // samples only where readPixels has actually stalled the caller.
 function readBudget(ms: number): number {
-  return Math.min(SAMPLE_BUDGET, Math.max(64 * 1024, (ms - 0.4) * 384 * 1024));
+  return Math.max(64 * 1024, (ms - 0.4) * 384 * 1024);
 }
 
 /**
@@ -217,11 +218,26 @@ export class DrawChoice {
   fallbacks = 0;
   reused = 0;
 
+  /**
+   * `threads` is how many threads draw besides the caller's. Asked only of a
+   * draw too large for the caller's alone, so that it may start them.
+   */
+  constructor(private readonly threads: () => number = () => 0) {}
+
+  /**
+   * Whether the CPU may draw `samples` within a frame. Threads share the
+   * bands but not the planning, so twice as many take the ceiling up by
+   * less than two (docs/cpu-raster.md, "Threads").
+   */
+  private affords(samples: number): boolean {
+    return samples <= SAMPLE_BUDGET || samples <= SAMPLE_BUDGET * Math.sqrt(1 + this.threads());
+  }
+
   /** A snapshot already needs its pixels on the CPU. Only plain draws leave them on the GPU. */
   prefers(o: DisplayObject, store: BitmapStore | null, samples: number, paints?: Paints): boolean {
     if (!store) {
       const trial = this.snapshots.get(o);
-      return samples <= SAMPLE_BUDGET && (!trial?.similar(samples) || trial.prefersCpu());
+      return this.affords(samples) && (!trial?.similar(samples) || trial.prefersCpu());
     }
 
     let mode = this.modes.get(o);
@@ -252,7 +268,7 @@ export class DrawChoice {
     // for a small draw. Recheck the destination each time. A key that
     // switched to WebGL still needs ordinary readback evidence to return.
     const eligible =
-      (mode.cpu && samples <= mode.budget) ||
+      (mode.cpu && samples <= mode.budget && this.affords(samples)) ||
       ((mode.last === 0 || mode.cpu) &&
         !this.costlySource &&
         samples <= 4096 &&
@@ -295,14 +311,14 @@ export class DrawChoice {
           this.snapshots.delete(o);
         }
       }
-    } else if (samples <= SAMPLE_BUDGET && trial?.similar(samples)) {
+    } else if (trial?.similar(samples) && this.affords(samples)) {
       trial.gpu(ms);
     }
   }
 
   private prior(samples: number): number {
     let count = 0;
-    let budget = SAMPLE_BUDGET;
+    let budget = Number.POSITIVE_INFINITY;
     for (const limit of this.history) {
       if (limit >= samples) {
         count++;

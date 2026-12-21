@@ -409,7 +409,8 @@ samples the CPU may draw. Four successive uploads without a read send the work b
 WebGL. A history across draws lets the choice work even for a script
 that creates a fresh display object every time. The
 [budget](../cpu-raster.md#2-where-it-plugs-in) caps the work at
-6 Mi samples per draw.
+6 Mi samples per draw, or more where the host gives the view threads, as
+the desktop app does.
 
 A new texture version invalidates the rasterizer's copy. For a texture
 WebGL has already uploaded, the CPU can borrow the bytes from its owner.

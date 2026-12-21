@@ -10,7 +10,16 @@ export function automatic(limit: number, threads: RasterThreadHost | null) {
     drainsRegistries: false,
     threads: threads ?? undefined,
   });
-  const choice = new DrawChoice();
+  let starting = false;
+  const choice = new DrawChoice(() => {
+    // WebGL takes the draws too large for one thread until the others have loaded.
+    if (threads && !starting) {
+      starting = true;
+      void backend.startThreads();
+    }
+
+    return backend.threads;
+  });
   let idle = 0;
   let last = 0;
 

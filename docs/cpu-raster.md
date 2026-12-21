@@ -265,11 +265,13 @@ counts as shown once the GPU takes the draw.
   where every draw has a fresh key and no key ever reaches 4 U.
 
 **Budget.** A GPU read taking `ms` at `StoreCopy.read` earns
-`max(64 Ki, (ms − 0.4) × 384 Ki)` samples, capped at **6 Mi**. Use
+`max(64 Ki, (ms − 0.4) × 384 Ki)` samples, capped at **6 Mi**, or
+`6 Mi × √(1 + N)` with N threads loaded besides the caller's
+([below](#threads)). Use
 the smallest budget of the streak or of the qualifying reads for a
 fresh key. This discounts a slow first shader compile. Count the area
 at the samples actually taken after fitting the texture limit. Snapshots
-that already need the CPU pixels use the 6 Mi ceiling directly. The
+that already need the CPU pixels use the ceiling directly. The
 forced GPU path takes no timings.
 
 On a Ryzen 9 9950X3D under Chrome for Testing 159.0.8154.6,
@@ -1288,6 +1290,32 @@ kernels on the threads too is the next gain, not done here.
 
 The default stops at 3 threads besides the caller's: 2.6 to 3.6 times
 faster for 12 to 23% more CPU, where 7 give 3.3 to 5.4 for 37 to 112% more.
+
+**The automatic drawer.** A WebGL view's automatic drawer takes threads
+from `RenderView.rasterThreads`, which the desktop app sets to
+`webRasterThreads()`'s (`--raster-threads=N` for another count) before its
+first movie. The member is internal, left out of the published types. Web
+pages set none and draw on one thread. The threads start with a view's
+first draw large enough to share, or the first past one thread's ceiling
+that the CPU would otherwise take, which WebGL draws until they have
+loaded. They end as the view is destroyed.
+
+With threads loaded the ceiling is 6 Mi samples times √(1 + N), so 12 Mi
+with 3 and 17 Mi with 7. They share the bands, not the planning, which
+is why it is not 1 + N. Medians of runs' median frames in ms, in turn, in
+Chrome on the i9-13900H, `bench.ts --drawer auto --threads 3`:
+
+| scene | samples | one thread | 3 more, 6 Mi | 3 more, 12 Mi |
+|---|---|---|---|---|
+| SwiftShader, `--avatar 40` | 8.5 M | 81.7 | 81.9 | 27.7 |
+| SwiftShader, `--readback 500 --readback-width 800` | 11.4 M | 92.6 | 99.3 | 10.3 |
+| RTX 4060, `--avatar 40` | 8.5 M | 4.7 | 4.3 | 4.5 |
+| RTX 4060, the readback with `--readback-add` | 11.4 M | 21.2 | 21.0 | 20.3 |
+
+The first two draws went to WebGL under the lower ceiling. On a real GPU
+the trials send a draw to whichever is faster, and threads change little.
+What a read earns per millisecond is as it was, for want of a scene that
+a steeper slope helped.
 
 **Large bitmap fills in node.** On a Ryzen 9 9950X3D with Node 24 and
 three workers, repeatedly drawing a 2048 × 2048 bitmap into 512 × 512
