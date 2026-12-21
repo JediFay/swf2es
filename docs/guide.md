@@ -140,8 +140,10 @@ A page with a Content-Security-Policy allows, in `script-src`, the CDN's
 origin, `'wasm-unsafe-eval'` and `'unsafe-eval'`: the player evaluates
 the JavaScript it compiles a SWF's ActionScript to, so without
 `'unsafe-eval'` only modules compiled ahead of time play, ActionScript 3's
-and AVM1's (ActionScript 1 and 2) alike
-([below](#compile-ahead-of-time)). Flash Workers also need `worker-src`
+and AVM1's (ActionScript 1 and 2) alike, and only in a player the page
+sets up itself, a `Scripting` or an `Avm1` given `precompiledModules`
+([below](#compile-ahead-of-time)): the element takes no precompiled
+modules. Flash Workers also need `worker-src`
 with the CDN's origin and `blob:` ([Workers](#workers)):
 
 ```
@@ -1204,6 +1206,7 @@ for the SWF's bytes wherever the SWF plays, as the main movie, loaded by
 `Loader` from a URL. One that `Loader.loadBytes` loads compiles as it
 runs. With `importModules`, an AVM1 SWF whose modules, and those of the
 SWFs it loads, were all compiled runs under that same policy.
+
 To draw the player, see `RenderView` (`@swf2es/player/scene`,
 `packages/player/src/scene/view.ts`) and how the element uses it
 (`packages/web/src/playback.ts`).
