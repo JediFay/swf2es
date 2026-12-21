@@ -132,7 +132,7 @@ test("a SharedObject's .sol file is Flash's, byte for byte, and reads back as it
 test("getLocal refuses a bad name, a secure one off HTTPS and a path that does not lead to the SWF", async () => {
   const { storage } = memory();
   const { lines } = await play(
-    `trace(SharedObject.getLocal("a b") + " " + SharedObject.getLocal("x%y") + " " + SharedObject.getLocal(""));
+    `trace(SharedObject.getLocal("a b") + " " + SharedObject.getLocal("x&y") + " " + SharedObject.getLocal(""));
     trace(SharedObject.getLocal("s", undefined, true));
     trace(SharedObject.getLocal("p", "/elsewhere") + " " + typeof SharedObject.getLocal("p", "/games") + " " + typeof SharedObject.getLocal("p", "/"));
     trace(typeof SharedObject.getLocal("p").data);`,
@@ -301,6 +301,56 @@ trace("flush " + SharedObject.getLocal("typed").flush());`;
   const text = Buffer.from([...stored.values()][0]).toString("latin1");
   assert.ok(text.includes("\x00\x01p\x10\x00\x08My.Class"), JSON.stringify(text));
   assert.ok(text.includes("\x00\x01q\x03"), JSON.stringify(text));
+});
+
+test("getLocal's paths are Flash Player 32's: a slash implied at the start and dropped at the end, % in a name", async () => {
+  const { stored, storage } = memory();
+  const { lines } = await play(
+    `var paths = ["/games", "/games/", "games", "games/", "/games/game.swf/", "//", "/games//", "", "/gam"];
+    var out = [];
+    for (var i = 0; i < paths.length; i++) {
+      var so = SharedObject.getLocal("p", paths[i]);
+      out.push(so == null ? "null" : so == SharedObject.getLocal("p", "/games") ? "games" : "other");
+    }
+    trace(out.join(" "));
+    var own = SharedObject.getLocal("p", "/games/game.swf/");
+    trace((own == SharedObject.getLocal("p")) + " " + typeof SharedObject.getLocal("a%b"));
+    own.data.v = 1; own.flush();
+    var g = SharedObject.getLocal("p", "games/"); g.data.v = 2; g.flush();
+    var data = own.data; own.data = 5;
+    trace((own.data == data) + " " + own.getSize());`,
+    storage,
+    "http://example.test/games/game.swf",
+  );
+  assert.deepEqual(lines, [
+    "games games games games other null null null null",
+    "true object",
+    "true 36",
+  ]);
+  assert.deepEqual([...stored.keys()].sort(), [
+    "example.test/games/game.swf/p",
+    "example.test/games/p",
+  ]);
+});
+
+test("a save swf2es kept under a directory named with a slash at its end is found and moved", async () => {
+  const { stored, storage } = memory();
+  await play(
+    `var so = SharedObject.getLocal("p", "/games"); so.data.v = 7; so.flush();`,
+    storage,
+    "http://example.test/games/game.swf",
+  );
+  // As swf2es 0.1.63 kept getLocal("p", "/games/").
+  stored.set("example.test/games//p", stored.get("example.test/games/p") as Uint8Array);
+  stored.delete("example.test/games/p");
+
+  const { lines } = await play(
+    `trace(SharedObject.getLocal("p", "/games/").data.v);`,
+    storage,
+    "http://example.test/games/game.swf",
+  );
+  assert.deepEqual(lines, ["7"]);
+  assert.deepEqual([...stored.keys()], ["example.test/games/p"]);
 });
 
 test("loaded AVM1 child SWF keys SharedObject by its own URL and only migrates same-origin default saves", async () => {

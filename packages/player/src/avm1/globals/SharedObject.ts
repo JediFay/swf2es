@@ -10,7 +10,7 @@
 // 00, the name (u16 length, UTF-8), the AMF version as a u32 (0 here), then
 // each of the data's properties: its name (u16 length), its AMF0 value, a 0.
 import { avm1 } from "@swf2es/runtime";
-import { AMF3_KEY, type SharedObjectStorage } from "../../hosts.js";
+import { AMF3_KEY, type SharedObjectStorage, sharedObjectPath } from "../../hosts.js";
 import { put, Reader, Writer } from "../amf.js";
 
 const encoder = new TextEncoder();
@@ -32,8 +32,8 @@ export interface SharedObjectHost {
   registeredName(constr: Value): string | null;
 }
 
-/** What a name may not hold, white space included: getLocal then gives null (adl; Ruffle's INVALID_CHARS). */
-const BAD_NAME = /[~%&\\;:"',<>?#\s]/;
+/** What a name may not hold, white space included: getLocal then gives null (Flash Player 32 allows %, as AS3's). */
+const BAD_NAME = /[~&\\;:"',<>?#\s]/;
 
 /** The .sol file of `data` under `name`: empty for no properties, as Flash writes none. */
 function serialize(host: SharedObjectHost, name: string, data: Value, version: number): Uint8Array {
@@ -169,15 +169,12 @@ export function sharedObjectClass(host: SharedObjectHost): {
       const explicitPath = args.length > 1 && typeof args[1] === "string";
       let path = own;
       if (explicitPath) {
-        path = args[1] as string;
-        if (path === "") {
+        const normal = sharedObjectPath(own, args[1] as string);
+        if (normal === null) {
           return null;
         }
 
-        const directory = path.endsWith("/") ? path : `${path}/`;
-        if (path !== own && !own.startsWith(directory)) {
-          return null;
-        }
+        path = normal;
       }
 
       // Flash puts localWithNetwork saves under #localWithNet, apart from localWithFile.
@@ -254,8 +251,28 @@ export function sharedObjectClass(host: SharedObjectHost): {
         }
       }
 
+      // swf2es 0.1.63 and earlier kept a directory named with a slash at its end apart, under
+      // the path as named: move what it kept there.
+      const named = explicitPath ? (args[1] as string) : own;
+      if (stored === null && named !== path && named.startsWith("/")) {
+        const legacyKey = `${domain}${named}/${name}${secure ? "#secure" : ""}`;
+        if (!legacyKey.split("/").some((part) => part.startsWith("."))) {
+          stored = readStorage(host.storage, legacyKey);
+          if (stored !== null) {
+            try {
+              host.storage.set(key, stored);
+              host.storage.remove(legacyKey);
+              dropAmf3(host.storage, legacyKey);
+            } catch {
+              // Keep the read bytes without deleting the old key if storage refuses writes.
+            }
+          }
+        }
+      }
+
       const data = (stored && deserialize(stored, realm, v)) ?? realm.newObject(v);
-      o.define("data", data, avm1.DONT_DELETE);
+      // Read-only, as Flash's: a script that sets it leaves the data as it was.
+      o.define("data", data, avm1.DONT_DELETE | avm1.READ_ONLY);
       open.set(key, {
         o,
         name,

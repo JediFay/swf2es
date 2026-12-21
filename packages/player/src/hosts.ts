@@ -150,6 +150,30 @@ export function defaultStorage(): SharedObjectStorage {
 /** What an AMF3 .sol file's key ends with (SharedObjectStorage). */
 export const AMF3_KEY = "#amf3";
 
+/**
+ * The path getLocal keeps a shared object under for a SWF whose own path is
+ * `own`, given `path`, or null where Flash refuses it. As Flash Player 32
+ * has it, in both AVMs: "/", a directory above the SWF or its own path, a
+ * slash at the start implied and one at the end dropped ("tmp/" is
+ * "/tmp", the same file), never an empty one or one with "//" in it.
+ */
+export function sharedObjectPath(own: string, path: string): string | null {
+  if (path === "" || path.includes("//")) {
+    return null;
+  }
+
+  let normal = path.startsWith("/") ? path : `/${path}`;
+  if (normal.length > 1 && normal.endsWith("/")) {
+    normal = normal.slice(0, -1);
+  }
+
+  if (normal === own || normal === "/" || own.startsWith(`${normal}/`)) {
+    return normal;
+  }
+
+  return null;
+}
+
 const PREFIX = "swf2es:so:";
 
 function localStorageOf(local: Storage): SharedObjectStorage {

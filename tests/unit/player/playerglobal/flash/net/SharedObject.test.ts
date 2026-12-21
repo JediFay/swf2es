@@ -270,6 +270,42 @@ test("a SharedObject writes what for-in finds, an XMLDocument as its text and Na
   ]);
 });
 
+test("getLocal's paths and objectEncoding are Flash Player 32's", { skip }, async () => {
+  const abcs = compileScripts(
+    [
+      script(
+        "SharedPaths",
+        `var paths:Array = ["/games", "/games/", "games", "games/", "/games/main.swf/", "", "//", "/gam"];
+      var out:Array = [];
+      for each (var path:String in paths) {
+        try {
+          var so:SharedObject = SharedObject.getLocal("p", path);
+          out.push(so === SharedObject.getLocal("p", "/games") ? "games" : so === SharedObject.getLocal("p") ? "own" : "other");
+        } catch (e:Error) {
+          out.push(e.errorID);
+        }
+      }
+      trace(out.join(" "));
+      var encodings:Array = [];
+      for each (var encoding:uint in [0, 1, 2, 3, 4, 255]) {
+        try {
+          so.objectEncoding = encoding;
+          encodings.push(so.objectEncoding);
+        } catch (e:ArgumentError) {
+          encodings.push(e.errorID);
+        }
+      }
+      trace(encodings.join(" "));`,
+      ),
+    ],
+    out,
+  );
+  assert.deepEqual(
+    await run(abcs.get("SharedPaths") as Uint8Array, "http://example.test/games/main.swf"),
+    ["games games games games own 2134 2134 2134", "0 2008 2008 3 2008 2008"],
+  );
+});
+
 test("an AMF3 save of swf2es 0.1.16, under the key alone with tables for each value, reads back as it was written", {
   skip,
 }, async () => {
