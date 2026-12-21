@@ -1801,7 +1801,7 @@ without extra options.
 | `--theme=dark` | The app's look for this run: `system`, `light` or `dark`, over View › Theme's, which stays as it was unless one is chosen from that menu during the run. |
 | `--interpolate` | Starts with [Smooth Animation](#smooth-animation-experimental) on for this run. Toggle it in View › Smooth Animation (2×) during playback. |
 | `--bitmap-resolution=display` | Keeps vector art the SWF draws into a bitmap at the screen's resolution for this run, over View › Sharp Bitmaps', as `configure({ bitmapResolution })` does; `stage`, Flash's, turns it off. |
-| `--raster-threads=3` | Draws large draws into bitmaps on that many threads besides the player's own, for this run: 0 (none) to 16. Without it, 3, fewer on a machine with under 4 cores. The pixels are the same either way; more threads take more memory, up to 18 MB each. |
+| `--raster-threads=3` | Shares large draws into bitmaps among that many threads besides the player's own, for this run: 0 to 16, none by default. Helps most with `--software-gl`: a 620 × 860 bitmap drawn and read each frame took 27 ms with 3, 73 without. On a fast GPU it changed nothing. The pixels are the same, and each thread takes up to 20 MB. |
 | `--software-gl` | Draws with SwiftShader, on the CPU: where Chromium takes no GPU (a server, Xvfb), or one that gives WebGL but not WebGL 2. Only for SWFs you trust. |
 | `--proxy=socks5://host:1080` | Sends the SWF's requests, sockets and WebSockets through a SOCKS5 proxy, for this run (`socks5h://` is the same). |
 | `--proxy=http://user:pass@host:3128` | The same through an HTTP proxy, by a `CONNECT` tunnel for each connection; either kind takes a username and password. |

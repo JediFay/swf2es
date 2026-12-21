@@ -266,8 +266,7 @@ counts as shown once the GPU takes the draw.
 
 **Budget.** A GPU read taking `ms` at `StoreCopy.read` earns
 `max(64 Ki, (ms − 0.4) × 384 Ki)` samples, capped at **6 Mi**, or
-`6 Mi × √(1 + N)` with N threads loaded besides the caller's
-([below](#threads)). Use
+with threads more once WebGL has proved slow ([below](#threads)). Use
 the smallest budget of the streak or of the qualifying reads for a
 fresh key. This discounts a slow first shader compile. Count the area
 at the samples actually taken after fitting the texture limit. Snapshots
@@ -1293,17 +1292,49 @@ faster for 12 to 23% more CPU, where 7 give 3.3 to 5.4 for 37 to 112% more.
 
 **The automatic drawer.** A WebGL view's automatic drawer takes threads
 from `RenderView.rasterThreads`, which the desktop app sets to
-`webRasterThreads()`'s (`--raster-threads=N` for another count) before its
-first movie. The member is internal, left out of the published types. Web
-pages set none and draw on one thread. The threads start with a view's
-first draw large enough to share, or the first past one thread's ceiling
-that the CPU would otherwise take, which WebGL draws until they have
-loaded. They end as the view is destroyed.
+`webRasterThreads()`'s before its first movie where it was started with
+`--raster-threads=N`. Without that switch, and in web pages, there are
+none and the drawer is as described in section 2. The member is internal,
+left out of the published types. The threads start with a view's first
+draw large enough to share, and end as the view is destroyed.
 
 With threads loaded the ceiling is 6 Mi samples times √(1 + N), so 12 Mi
 with 3 and 17 Mi with 7. They share the bands, not the planning, which
-is why it is not 1 + N. Medians of runs' median frames in ms, in turn, in
-Chrome on the i9-13900H, `bench.ts --drawer auto --threads 3`:
+is why it is not 1 + N. A draw past 6 Mi has to earn it
+(`scene/large-draws.ts`). WebGL has them all until the fastest of its last
+six, pixels read back, was slower than 192 Ki samples a millisecond, 32 ms
+at 6 Mi. The threads start then, if they have not, and WebGL draws until
+they have loaded. The CPU keeps the draws while the middle one of its own
+last six is faster than that WebGL time. So three slow ones send them
+back, whether their content is heavy or their bitmaps change too much to
+share. Both are kept for the view, as an object may be new each draw.
+
+Until a draw had to earn it, a script that drew a new object each time
+went straight to the CPU past 6 Mi, where nothing had timed WebGL. An
+800 × 880 snapshot of 40 gradient ellipses then took 167 ms a frame
+with 3 threads against 22 with none on an RTX 4060. Chrome, script and
+stage ms a frame, medians of 3 runs in turn on a quiet machine (the
+slowest frame's median in brackets):
+
+| an 800 × 880 snapshot each frame, of | RTX 4060, none | 3 threads | SwiftShader, none | 3 threads |
+|---|---|---|---|---|
+| 40 gradient ellipses, a new object each time | 25.2 (50) | 23.9 (51) | 258.7 (347) | 166.0 (348) |
+| the same, the object kept | 24.5 (53) | 25.0 (50) | 263.0 (364) | 165.7 (350) |
+| some filled with a changing 1200 × 1200 bitmap | 27.4 (63) | 26.3 (57) | 263.8 (371) | 267.2 (644) |
+| some glowing | 25.9 (65) | 25.5 (61) | | |
+| 8 ellipses | 21.8 (42) | 21.2 (41) | | |
+
+The GPU kept every draw and no thread started. The changing bitmap is too
+large to share, so the CPU drew three alone under SwiftShader, at 640 ms,
+and WebGL had the rest.
+
+Smaller draws keep their one-thread rule, which has the same gap: under
+6 Mi an object not yet timed starts on the CPU.
+
+What the higher ceiling is worth, measured before a draw had to earn it,
+which now leaves the first two scenes' first draws to WebGL. Medians of
+runs' median frames in ms, in turn, in Chrome on the i9-13900H,
+`bench.ts --drawer auto --threads 3`:
 
 | scene | samples | one thread | 3 more, 6 Mi | 3 more, 12 Mi |
 |---|---|---|---|---|
@@ -1312,24 +1343,24 @@ Chrome on the i9-13900H, `bench.ts --drawer auto --threads 3`:
 | RTX 4060, `--avatar 40` | 8.5 M | 4.7 | 4.3 | 4.5 |
 | RTX 4060, the readback with `--readback-add` | 11.4 M | 21.2 | 21.0 | 20.3 |
 
-The first two draws went to WebGL under the lower ceiling. On a real GPU
-the trials send a draw to whichever is faster, and threads change little.
-What a read earns per millisecond is as it was, for want of a scene that
-a steeper slope helped.
+The first two went to WebGL under the lower ceiling. What a read earns per
+millisecond is as it was, for want of a scene that a steeper slope helped.
 
-In the desktop app with `--software-gl`, playing the first scene at 24
-fps (medians of 7 runs in turn, 4 s each):
+In the desktop app with `--software-gl`, where the switch helps most,
+playing the first scene at 24 fps (medians of 5 runs in turn on a quiet
+machine, 4 s each from the third second on, the draws earned as above):
 
 | `--raster-threads` | script ms a frame | fps | CPU ms a frame, all processes | page's process, MB |
 |---|---|---|---|---|
-| 0 | 79.4 | 12.4 | 980 | 189 |
-| 1 | 44.6 | 21.9 | 107 | 206 |
-| 3 | 28.1 | 23.6 | 133 | 223 |
-| 7 | 29.9 | 23.5 | 260 | 264 |
+| 0 | 73.4 | 13.3 | 927 | 218 |
+| 1 | 44.3 | 22.0 | 106 | 199 |
+| 3 | 27.0 | 23.9 | 122 | 217 |
+| 7 | 32.8 | 23.9 | 241 | 274 |
 
 Most of the CPU time saved is SwiftShader's, which draws on every core. On
 the RTX 4060 the app left every draw of both scenes to WebGL, whose reads
-are fast enough, started no thread and gained nothing.
+are fast enough, started no thread and gained nothing. No integrated GPU
+has been measured, which with that gap is why the switch is off by default.
 
 **Large bitmap fills in node.** On a Ryzen 9 9950X3D with Node 24 and
 three workers, repeatedly drawing a 2048 × 2048 bitmap into 512 × 512

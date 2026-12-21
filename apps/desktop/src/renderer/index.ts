@@ -73,12 +73,12 @@ desktop.capture.onStop((epoch) => {
 });
 
 /**
- * The threads the player draws large draws into bitmaps on besides the page's, `threads` or, for
- * null, as many as suit the machine (webRasterThreads). Set on the renderer rather than given to
- * `configure`, as a web page has none; a movie starts them with its first such draw. What fails
- * here leaves those draws to the page's thread, the same pixels.
+ * The threads the player draws large draws into bitmaps on besides the page's, --raster-threads'.
+ * Set on the renderer rather than given to `configure`, as a web page has none; a movie starts them
+ * with its first such draw. What fails here leaves those draws to the page's thread, the same
+ * pixels.
  */
-async function useRasterThreads(threads: number | null): Promise<void> {
+async function useRasterThreads(threads: number): Promise<void> {
   if (threads === 0) {
     return;
   }
@@ -90,7 +90,7 @@ async function useRasterThreads(threads: number | null): Promise<void> {
     ]);
     // Not in the player's published types, being no page's to set.
     (RenderView as unknown as { rasterThreads: RasterThreadHost | null }).rasterThreads =
-      webRasterThreads({ threads: threads ?? undefined });
+      webRasterThreads({ threads });
   } catch (error) {
     console.warn("swf2es: large draws into bitmaps are drawn on one thread.", error);
   }

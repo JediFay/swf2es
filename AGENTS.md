@@ -251,8 +251,9 @@ node tests/site/run.ts [--serve]   # the built site in Chrome under SITE_BASE (/
 node tests/desktop/smoke.ts         # the desktop app in headless Electron: plays, draws, loads, a
                               # socket, a drop (part of pnpm test; skipped without Electron's binary)
 node tests/desktop/raster-threads.ts   # its threads for draws into bitmaps (--raster-threads):
-                              # started by a movie's first large draw, ended with it, the pixels
-                              # as with none (part of pnpm test, skipped as the smoke test)
+                              # none without the switch, started by a movie's first large draw,
+                              # ended with it, the pixels as with none (part of pnpm test,
+                              # skipped as the smoke test)
 node tests/desktop/relay-bench.ts [<checkout A> <checkout B>] [runs] [--burst N] [--busy MS]
                               # the desktop app's sockets and WebSockets relayed in node from servers
                               # sending many small messages: IPC messages, reads, buffers, CPU

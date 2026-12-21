@@ -1,9 +1,9 @@
 // The desktop app's raster threads (--raster-threads), end to end: large
 // draws into bitmaps are shared with Web Workers whose script the app's
-// protocol serves and its policy lets run, as many as the machine suits or
-// the switch says. None starts before a movie's first such draw, they end
-// with the movie, and the pixels are the same with none, on SwiftShader by
-// --software-gl too. A count that does not read stops the app.
+// protocol serves and its policy lets run, as many as the switch says and
+// none without it, however large the draw. None starts before a movie's
+// first such draw, they end with the movie, and the pixels are the same
+// with none, on SwiftShader by --software-gl too. A count that does not read stops the app.
 // Skipped, saying why, where Electron was not downloaded
 // (pnpm --filter @swf2es/desktop fetch-electron).
 //
@@ -85,14 +85,12 @@ const NOTE_START = `(async () => {
 
 const screen = await display();
 
-/** The movie played with `args`: `count` workers drew for it, null for as many as suit the machine. */
-async function plays(args: string[], count: number | null): Promise<string> {
+/** The movie played with `args`, `expected` workers drawing for it. */
+async function plays(args: string[], expected: number): Promise<string> {
   let hash = "";
   await withApp(screen.env, settings, args, async (app) => {
     const { stdout, evaluate, until, again } = app;
     const workers = await rasterWorkers(app);
-    const cores = await evaluate<number>("navigator.hardwareConcurrency");
-    const expected = count ?? Math.min(cores - 1, 3);
     if (expected > 0) {
       await evaluate(NOTE_START);
     }
@@ -123,8 +121,9 @@ async function plays(args: string[], count: number | null): Promise<string> {
 }
 
 try {
-  const alone = await plays(["--raster-threads=0"], 0);
-  assert.equal(await plays([], null), alone);
+  const alone = await plays([], 0);
+  assert.equal(await plays(["--software-gl"], 0), alone);
+  assert.equal(await plays(["--raster-threads=0"], 0), alone);
   assert.equal(await plays(["--raster-threads=5"], 5), alone);
   assert.equal(await plays(["--software-gl", "--raster-threads=2"], 2), alone);
 

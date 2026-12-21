@@ -176,7 +176,7 @@
 // for BitmapData draws, or the WebGL view's automatic choice. The stage
 // stays on WebGL. Use --gpu to run WebGL on the machine's GPU. --threads N
 // gives the CPU's draws N Web Workers besides the page's thread, as the
-// desktop app gives its automatic drawer 3.
+// desktop app's --raster-threads gives its automatic drawer.
 //
 // --readback-add snapshots the outline before additive composition.
 // --readback-width W scales the bitmap and art together from 546 pixels

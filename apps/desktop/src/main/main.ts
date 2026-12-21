@@ -21,7 +21,7 @@
 // --bitmap-resolution=display|stage keeps vector art drawn into bitmaps at the screen's
 //   resolution, or Flash's, for this run, over View › Sharp Bitmaps' (bitmap-resolution.ts).
 // --raster-threads=N draws large draws into bitmaps on N threads besides the page's
-//   (raster-threads.ts).
+//   (raster-threads.ts), none by default; most use with --software-gl.
 // --flashvars and --param give the SWF what a page's <object> or <embed> would (embedding.ts).
 //
 // The second runs an AIR application by its descriptor, as adl does.
@@ -597,7 +597,7 @@ if (!first) {
     );
   }
 
-  if (rasterThreads !== null) {
+  if (rasterThreads > 0) {
     process.stderr.write(
       "swf2es: handed to the app already open, which draws as it started: " +
         "--raster-threads counts only for the first start\n",

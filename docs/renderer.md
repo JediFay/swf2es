@@ -727,7 +727,7 @@ A host can pass `threads` from `nodeRasterThreads` or
 `webRasterThreads` to spread large draws across workers. They share
 the input and take independent bands, returning a snapshot. The
 default runs on the caller's thread. The desktop app gives its automatic
-drawer 3. See [the thread measurements](cpu-raster.md#threads)
+drawer some with `--raster-threads`. See [the thread measurements](cpu-raster.md#threads)
 for the cost of the extra instances and where the work pays off.
 
 With no stage frames, the player's frames reach it through `Drawer.frame`,

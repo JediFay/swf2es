@@ -136,11 +136,8 @@ export interface StartState {
   apiVersion: ApiVersion;
   /** View › Sharp Bitmaps', or --bitmap-resolution's for this run; changing it restarts the page. */
   bitmapResolution: BitmapResolution;
-  /**
-   * --raster-threads', for this run: how many threads besides the page's draw large draws into
-   * bitmaps; null for as many as suit the machine.
-   */
-  rasterThreads: number | null;
+  /** --raster-threads', for this run: how many threads besides the page's draw large draws into bitmaps. */
+  rasterThreads: number;
   libraries: LibraryState;
   movie: OpenedMovie | null;
   /** The app's build, a short commit, for the context menu's About item; null where unknown. */

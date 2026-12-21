@@ -1,8 +1,6 @@
 // --raster-threads=N, for one run: how many threads besides the page's draw
-// large BitmapData draws (docs/cpu-raster.md, "Threads"). Without it the
-// page takes one fewer than the machine's cores, 3 at most
-// (@swf2es/player-hosts' webRasterThreads). The pixels are the same however
-// many draw.
+// large BitmapData draws (docs/cpu-raster.md, "Threads"). Without it none
+// does. The pixels are the same however many draw.
 
 /**
  * The most it takes: past 7 a draw gains little, as docs/cpu-raster.md
@@ -11,13 +9,13 @@
 const MOST = 16;
 
 /**
- * --raster-threads' count from `argv`, the last given winning, or null for
+ * --raster-threads' count from `argv`, the last given winning, or 0 for
  * none given; an error for one that does not read.
  */
 export function rasterThreadsArgument(
   argv: readonly string[],
-): { rasterThreads: number | null } | { error: string } {
-  let rasterThreads: number | null = null;
+): { rasterThreads: number } | { error: string } {
+  let rasterThreads = 0;
   for (const arg of argv) {
     const match = /^--raster-threads(=(.*))?$/i.exec(arg);
     if (!match) {

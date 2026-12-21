@@ -61,7 +61,7 @@ export function bitmapResolutionChosen(): void {
 
 /**
  * --raster-threads=N: how many threads besides the page's draw large draws into bitmaps, for this
- * run, null for as many as suit the machine; one that does not read stops the app.
+ * run, none without it; one that does not read stops the app.
  */
 const threaded = rasterThreadsArgument(own.slice(1));
 if ("error" in threaded) {
