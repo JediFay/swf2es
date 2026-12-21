@@ -30,7 +30,7 @@ const KEPT_WALK = 32;
  * them out: kept on each container till a clip or a container comes or goes
  * under it (Container.relist), so that such a walk visits the clips alone,
  * not every object with children. Made again in the arrays it had. The
- * frame's own walks go by marks (display/advance.ts, Scripting.queueDue)
+ * frame's own walks go by marks (display/advance.ts, scripting/frame-scripts.ts' queueDue)
  * and make none.
  */
 export function walkList(root: Container): WalkList {

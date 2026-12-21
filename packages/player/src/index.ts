@@ -94,8 +94,8 @@ export { type VideoPicture, VideoSource } from "./media/video.js";
 export { Player } from "./player.js";
 export { responseBytes } from "./responses.js";
 export type { FillTessellator } from "./scene/fills.js";
+export type { ApiVersionOption } from "./scripting/api-version.js";
 export {
-  type ApiVersionOption,
   airLibrary,
   builtinLibrary,
   playerglobalLibrary,
