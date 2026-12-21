@@ -66,7 +66,10 @@ export function takeSnapshot(
 
     const gpu = snapshotOnBackend(view, width, height, n);
     if (timed && !view.backend.lost && !view.backend.stale) {
-      choice.snapshotTime(o, area, false, performance.now() - start);
+      if (!companion) {
+        choice.snapshotTime(o, area, false, performance.now() - start);
+      }
+
       // A changed source can move to WebGL and then settle again. A
       // refused CPU draw, on the other hand, may be waiting on a source.
       keep = !companion;
@@ -203,7 +206,7 @@ export function snapshotOnCpu(
       }
     }
   } else if (choice) {
-    choice.fallbacks++;
+    choice.refused(width * height * n * n);
   }
 
   return pixels;

@@ -800,8 +800,8 @@ on both. At width 48 on the Radeon the 32-edge tick took 0.15 ms on the
 CPU against 0.35 ms on WebGL, the 128-edge one 0.23 against 0.36. The
 500-edge case in the table favours WebGL there.
 
-The ceiling is **6 Mi samples per draw**, counting four samples a side
-as sixteen a pixel. At 546 pixels wide the draw took 5.33 million
+The ceiling is **6 Mi samples per draw** on one thread, counting four
+samples a side as sixteen a pixel. At 546 pixels wide the draw took 5.33 million
 samples and the CPU frame's 90th percentile was 7.33 ms under
 SwiftShader. At 640 it took 7.31 million and 8.96 ms. That puts the
 cut near half a 60 Hz frame for this scene. The sample count cannot

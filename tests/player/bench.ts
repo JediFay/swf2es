@@ -174,7 +174,9 @@
 //
 // --drawer gpu|cpu|auto selects the WebGL view (default), a CPU drawer
 // for BitmapData draws, or the WebGL view's automatic choice. The stage
-// stays on WebGL. Use --gpu to run WebGL on the machine's GPU.
+// stays on WebGL. Use --gpu to run WebGL on the machine's GPU. --threads N
+// gives the CPU's draws N Web Workers besides the page's thread, as the
+// desktop app's --raster-threads gives its automatic drawer.
 //
 // --readback-add snapshots the outline before additive composition.
 // --readback-width W scales the bitmap and art together from 546 pixels
@@ -306,13 +308,13 @@
 //     | --bitmaps N [--drawn K] [--respawn]
 //     | --gradients N [--copies K] [--size S] [--tint none|scale|clamp|still|linear]]
 //     [--toggle-every K]
-//     [--frames N] [--idle K] [--drawer gpu|cpu|auto]
+//     [--frames N] [--idle K] [--drawer gpu|cpu|auto [--threads N]]
 //     [--swap] [--gpu] [--antialias] [--allocs [--profile FILE]] [--counts] [--census] [--pace MS]
 //     [--hover] [--json] [--write-swf FILE] [--cpu-profile FILE] [--pipelined] [--snapshot FILE]
 //     [--checkout DIR] [--no-multi-draw]
 //   node tests/player/bench.ts --swf FILE [--frames N] [--resolution R] [--spike MS] [--top N]
 //     [--gpu] [--cpu-profile FILE] [--checkout DIR] [--census] [--no-multi-draw] [--json]
-//     [--bitmap-resolution display] [--drawer gpu|cpu|auto]
+//     [--bitmap-resolution display] [--drawer gpu|cpu|auto [--threads N]]
 //
 // --no-multi-draw hides WEBGL_multi_draw from the renderer, which then draws
 // as it does in a browser without it, as Firefox is; with --swf too.
@@ -357,6 +359,19 @@ if (drawerName !== "gpu" && drawerName !== "auto" && drawerName !== "cpu") {
 
 if (args.includes("--node") && drawerAt >= 0 && drawerName !== "cpu") {
   throw new Error("--node draws on the CPU only");
+}
+
+// In node a list of counts to compare, read there; in Chrome one count for the run.
+const rasterThreads =
+  args.includes("--threads") && !args.includes("--node")
+    ? Number(args[args.indexOf("--threads") + 1])
+    : 0;
+if (!Number.isInteger(rasterThreads) || rasterThreads < 0) {
+  throw new Error("--threads takes one count of threads in Chrome, a list with --node");
+}
+
+if (rasterThreads > 0 && drawerName === "gpu") {
+  throw new Error("--threads needs --drawer auto or cpu, or --node");
 }
 
 if (args.includes("--stage") && !args.includes("--node")) {
@@ -2618,6 +2633,7 @@ async function playFile(path: string): Promise<void> {
   const played = await playPlayer(new Uint8Array(readFileSync(path)), option("frames", 0), {
     gpu: args.includes("--gpu"),
     drawer,
+    threads: rasterThreads,
     resolution: option("resolution", 1),
     mounts,
     cpuProfilePath: cpuProfile,
@@ -2949,6 +2965,7 @@ if (args.includes("--node")) {
 
 const result = await benchPlayer(swf, frames, {
   drawer,
+  threads: rasterThreads,
   gpu: args.includes("--gpu"),
   mounts,
   idleRenders,
@@ -3050,7 +3067,7 @@ const summary = {
                                                       : gradients > 0
                                                         ? `${gradients} gradients, ${copies} copies each, ${gradientSize} pixels, tint ${tint}`
                                                         : shapes,
-  ...(drawer ? { drawer } : {}),
+  ...(drawer ? { drawer, threads: rasterThreads } : {}),
   ...(readback > 0 ? { readbackWidth, readbackCycle, readbackFresh, readbackAdd } : {}),
   counts: result.counts,
   heapMb: result.heap.map((b) => Math.round(b / 1e5) / 10),

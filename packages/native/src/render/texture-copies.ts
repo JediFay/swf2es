@@ -1,5 +1,5 @@
 import type { RasterTexture } from "./raster-kernel.js";
-import type { RasterPool } from "./raster-pool.js";
+import { type RasterPool, solid } from "./raster-pool.js";
 
 /** The widest and tallest texture the module reads (raster.zig's max_texture). */
 const TEXTURE_SIDE = 32767;
@@ -73,7 +73,7 @@ export class TextureCopies {
   previousUses(named: Named): number {
     let uses = Number.POSITIVE_INFINITY;
     for (const texture of named.values()) {
-      if (texture.pixels) {
+      if (!solid(texture)) {
         const held = this.byId.get(texture.id);
         if (!held || !copied(held, texture)) {
           return 0;
@@ -259,10 +259,6 @@ export function validTexture(texture: RasterTexture): boolean {
 /** Even a smoothed sample of a solid colour needs only one texel. */
 function copyBytes(texture: RasterTexture): number {
   return solid(texture) ? 4 : texture.width * texture.height * 4;
-}
-
-function solid(texture: RasterTexture): boolean {
-  return texture.pixels === null && !texture.load;
 }
 
 /** Check the same properties as `sameTexture` against the stored description. */
