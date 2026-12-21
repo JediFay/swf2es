@@ -2160,8 +2160,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.focusTracker.focusable(d);
   }
 
+  private readonly levelNumber = (d: DisplayObject) => this.levelOf(d);
+
   pathOf(d: DisplayObject): string {
-    return pathOf(d, (o) => this.levelOf(o), !this.standalone);
+    return pathOf(d, this.levelNumber, !this.standalone);
   }
 
   /** What has the focus Selection reads: the host's one focus, where an AS3 host loaded the movie. */
@@ -2191,20 +2193,17 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** Where `d` and what is in it are, the paths their references keep. */
   private markPaths(d: DisplayObject): void {
-    const mark = (o: DisplayObject) => {
-      this.capture.removed(o);
-      const native = o.avm1?.display;
-      if (native instanceof ClipNative && native.removedAt === null) {
-        native.removedAt = this.pathOf(o);
-      }
+    this.capture.removed(d);
+    const native = d.avm1?.display;
+    if (native instanceof ClipNative && native.removedAt === null) {
+      native.removedAt = this.pathOf(d);
+    }
 
-      if (o instanceof MovieClip || o instanceof ButtonObject) {
-        for (const child of o.children) {
-          mark(child);
-        }
+    if (d instanceof MovieClip || d instanceof ButtonObject) {
+      for (let i = 0; i < d.children.length; i++) {
+        this.markPaths(d.children[i]);
       }
-    };
-    mark(d);
+    }
   }
 
   /** `d` and what is in it unloaded, the children first, each clip's unload dispatched once. */
@@ -2216,7 +2215,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       this.capture.unload(this.swfOf(d));
     }
 
-    if (d instanceof Container) {
+    if (d instanceof Container && d.children.length > 0) {
       for (const child of [...d.children]) {
         this.unload(child);
       }
@@ -2280,7 +2279,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
     }
 
-    return d instanceof Container && d.children.some((child) => this.delays(child));
+    return (
+      d instanceof Container &&
+      d.children.length > 0 &&
+      d.children.some((child) => this.delays(child))
+    );
   }
 
   /** The clips kept a frame for their unload handlers go, as the next frame starts. */
