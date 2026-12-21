@@ -109,7 +109,7 @@ export interface StateMessage {
 export type ToWorker = WorkerInit | SharedMessage | ChannelMessage | ChannelClose | StateMessage;
 
 /**
- * From a thread to the primordial: its traces, its state, what it set or
+ * From a thread to the primordial: its traces and warnings, its state, what it set or
  * sent, an error nothing caught, and `idle` after each frame: how many of
  * the messages posted to it, init the first, that frame had delivered, for
  * the primordial's settled().
@@ -118,6 +118,7 @@ export type FromWorker =
   | { type: "running" }
   | { type: "idle"; received: number }
   | { type: "trace"; line: string }
+  | { type: "warn"; message: string }
   | { type: "uncaught"; text: string }
   | { type: "terminate" }
   /**

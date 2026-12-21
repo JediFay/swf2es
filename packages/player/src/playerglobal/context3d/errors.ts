@@ -141,7 +141,7 @@ export function translateErrors(natives: avm2.Natives, s: Scripting): void {
           const said = `${key}: ${(error as Error).message} (Error #${id})`;
           if (!told.has(said)) {
             told.add(said);
-            console.warn(`swf2es: ${said}`);
+            s.warn(`swf2es: ${said}`);
           }
 
           throw s.rt.error(kind, id);

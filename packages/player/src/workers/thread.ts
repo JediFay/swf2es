@@ -87,6 +87,7 @@ export function runWorkerThread(port: ThreadPort): void {
       sandboxType: init.sandboxType,
       air: init.air,
       print: (line) => port.post({ type: "trace", line }),
+      warn: (message) => port.post({ type: "warn", message }),
       onUncaught: (error) => port.post({ type: "uncaught", text: describe(error) }),
       workerParent: { id: init.id, post: (message) => port.post(message), shared: init.shared },
       // Its Mutexes, Conditions and channels' queues are among the primordial's.

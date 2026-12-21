@@ -10,16 +10,39 @@ import {
 import { configuration } from "./config.js";
 import type { Session } from "./element.js";
 
-/** The SWF at `url`, by the embedder's fetch where it gave one, and the URL a redirect took it to. */
+/**
+ * The SWF at `url`, by the embedder's fetch where it gave one, and the URL a
+ * redirect took it to; `progress` hears its bytes so far against their
+ * total, 0 where the server gave none or more came than it said.
+ */
 export async function fetchMovie(
   url: string,
   signal: AbortSignal,
+  progress: (loaded: number, total: number) => void,
 ): Promise<{ bytes: Uint8Array; url: string }> {
+  let total = 0;
+  let loaded = 0;
+  const told: FetchProgress = {
+    open(_head, declared) {
+      total = declared > 0 ? declared : 0;
+      progress(0, total);
+    },
+    data(chunk) {
+      loaded += chunk.length;
+      // A compressed body's length, where the browser hides its encoding, is not what comes.
+      if (loaded > total) {
+        total = 0;
+      }
+
+      progress(loaded, total);
+    },
+  };
   const fetchOf = configuration().fetch;
   if (fetchOf) {
     const result = await fetchOf(
       { url, method: "GET", headers: [], body: null, purpose: "movie" },
       signal,
+      told,
     );
     if (!result.bytes) {
       throw new Error(`swf2es: ${result.status} for ${url}`);
@@ -33,7 +56,8 @@ export async function fetchMovie(
     throw new Error(`swf2es: ${response.status} for ${url}`);
   }
 
-  return { bytes: new Uint8Array(await response.arrayBuffer()), url: response.url || url };
+  const bytes = await responseBytes(response, { status: response.status, headers: [] }, told);
+  return { bytes, url: response.url || url };
 }
 
 /**

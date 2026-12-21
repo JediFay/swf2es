@@ -9,9 +9,11 @@ import { translateErrors } from "../../../../../packages/player/dist/playergloba
 import type { Scripting } from "../../../../../packages/player/dist/scripting.js";
 import type { avm2 } from "../../../../../packages/runtime/dist/index.js";
 
-test("a refused Context3D call is Flash's bare error to the SWF, and named once in the console", () => {
+test("a refused Context3D call is Flash's bare error to the SWF, and named once as a warning", () => {
   const thrown: [string, number][] = [];
+  const warned: string[] = [];
   const s = {
+    warn: (line: string) => warned.push(line),
     rt: {
       error: (kind: string, id: number) => {
         thrown.push([kind, id]);
@@ -29,15 +31,8 @@ test("a refused Context3D call is Flash's bare error to the SWF, and named once 
     {} as avm2.Runtime,
   ) as () => void;
 
-  const warned: string[] = [];
-  const warn = console.warn;
-  console.warn = (line: string) => warned.push(line);
-  try {
-    for (let i = 0; i < 3; i++) {
-      assert.throws(() => call.call(null), /Error #3708/);
-    }
-  } finally {
-    console.warn = warn;
+  for (let i = 0; i < 3; i++) {
+    assert.throws(() => call.call(null), /Error #3708/);
   }
 
   assert.deepEqual(thrown, [
@@ -65,6 +60,7 @@ test("an error of another copy of the backend's package is Flash's error too, by
 
   const thrown: [string, number][] = [];
   const s = {
+    warn: () => {},
     rt: {
       error: (kind: string, id: number) => {
         thrown.push([kind, id]);
@@ -81,13 +77,7 @@ test("an error of another copy of the backend's package is Flash's error too, by
   const call = natives["flash.display3D::Context3D#createVertexBuffer"](
     {} as avm2.Runtime,
   ) as () => void;
-  const warn = console.warn;
-  console.warn = () => {};
-  try {
-    assert.throws(() => call.call(null), /Error #3691/);
-  } finally {
-    console.warn = warn;
-  }
+  assert.throws(() => call.call(null), /Error #3691/);
 
   assert.deepEqual(thrown, [["Error", 3691]]);
 });

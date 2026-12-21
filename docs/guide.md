@@ -295,6 +295,7 @@ See the [full interface](#configuration-reference) and
 | `allownetworking` | `all`, `internal` or `none` for networking and page access. |
 | `base`, `relativeurls` | Where the SWF's relative asset URLs resolve. |
 | `cache` | `false` disables the module cache for this element. |
+| `loadingscreen` | `false` hides the [loading screen](#loading-screen) for this element, `true` shows it. |
 
 Capture, audio, fullscreen, API-version and worker attributes are
 described below and in [Worker settings](#workers).
@@ -429,9 +430,131 @@ movie.addEventListener("error", (event) => console.error(event.detail.error));
 await movie.load("another.swf");
 ```
 
-Events include `load`, `error` and `fscommand`. With Stage3D enabled,
+Events include `load`, `error`, `progress` and `fscommand`. `progress`
+is a `ProgressEvent` for the SWF's own download, with `loaded` and
+`total` bytes. `total` is 0 when the server sends no length. With Stage3D enabled,
 `stagelayout` reports changes to `scaleMode` and `align` in `event.detail`.
 Call `movie.destroy()` when the player is no longer needed.
+
+### Loading screen
+
+While a SWF downloads and its code compiles, the player shows the swf2es
+mark and a progress bar over the stage. It goes away once the SWF plays,
+fails, or another load replaces it.
+
+It only fades in once a load has taken 150 ms, so a fast or cached load
+shows nothing. It sits on the stage's colour: the element's `bgcolor`, or
+the SWF's own background once the player has read it, or the browser's
+light or dark background before then. Under `wmode="transparent"` it has
+no background, and the page shows through.
+
+Put your own markup in its place with a child in the `loading-screen`
+slot. Your page's CSS styles it, and the element's `progress` events
+drive it:
+
+```html
+<swf2es-player src="game.swf">
+  <div slot="loading-screen" class="my-loading">Loading the game…</div>
+</swf2es-player>
+```
+
+Or give a factory to `configure()`. It gets an empty container over the
+stage for each load and returns what should hear that load's progress.
+The container is inside the element's shadow root, so style what you put
+in it inline or with `adoptedStyleSheets`. The element's own children
+don't change.
+
+```js
+configure({
+  loadingScreen(container) {
+    const bar = document.createElement("progress");
+    bar.style.cssText = "place-self: center; width: 60%";
+    container.append(bar);
+    return {
+      progress(loaded, total) {
+        if (total > 0) bar.value = loaded / total;
+      },
+      remove() {
+        // The container goes after this. Stop any timers here.
+      },
+    };
+  },
+});
+```
+
+`total` is 0 when the size isn't known: the server sent no length, or
+more bytes came than it said, as with a compressed response whose
+encoding the browser hides.
+
+`configure({ loadingScreen: false })` shows nothing on any player, and
+`loadingscreen="false"` turns it off for one element. `loadingscreen="true"`
+brings the built-in screen back for an element when the page turned it
+off. Either attribute takes effect mid-load too. A slotted child wins over
+both the built-in screen and a factory.
+
+Change the built-in screen's look with custom properties on the element:
+
+```css
+swf2es-player {
+  --swf2es-loading-screen-background: #101418;
+  --swf2es-loading-screen-color: #e8e8e8;
+  --swf2es-loading-screen-accent: #ff7a1a;
+}
+```
+
+The screen is exposed as `::part(loading-screen)` too. While a SWF
+loads, the element reports itself busy to assistive technology, and the
+built-in bar is a progressbar with its percentage.
+
+### Logging
+
+The player writes a SWF's `trace()` output, its warnings and the errors a
+SWF threw and nothing caught. By default they go to the browser console,
+`trace()` on `console.log` as before. Pick how much you want with
+`logLevel`:
+
+```js
+configure({ logLevel: "warn" });
+```
+
+| `logLevel` | Writes |
+| --- | --- |
+| `off` | Nothing. |
+| `error` | Uncaught errors from the SWF. |
+| `warn` | Those, and what the player couldn't do for the SWF. |
+| `info` | Those, and the SWF's `trace()`. The default. |
+| `debug` | Those, and each load's steps. |
+
+A single level writes it and everything above it in the table. To pick
+levels one by one, pass an array. This writes errors and the SWF's
+`trace()`, but no warnings:
+
+```js
+configure({ logLevel: ["error", "info"] });
+```
+
+An empty array writes nothing, like `"off"`. A value that isn't a level
+gets one console warning, and a misspelt single level falls back to
+`"info"`.
+
+To send the lines somewhere else, give a `logger` with a method for each
+level you want. A level it has no method for isn't written. `console`
+works as one, `trace()` then landing on `console.info`:
+
+```js
+configure({
+  logLevel: "debug",
+  logger: {
+    error: (message) => myLog.push(["error", message]),
+    info: (message) => myLog.push(["info", message]),
+  },
+});
+```
+
+Both apply to every player on the page and take effect at the next line,
+so you can change them while a SWF plays. A background worker's lines
+come through the same logger. An error thrown by your logger is reported
+on the page and doesn't stop the SWF.
 
 ### Sound and unmute
 
@@ -661,8 +784,8 @@ configure(options);
 ```
 
 The full interface has the following shape. `Stage3DSurfaceFactory`,
-`Stage3DSurfaceLoader`, `RelativeUrls`, `SocketProxy` and `WindowFullScreen`
-are exported by `@swf2es/web`; the other named types are exported by
+`Stage3DSurfaceLoader`, `RelativeUrls`, `SocketProxy`, `WindowFullScreen`,
+`LoadingScreenFactory`, `LoadingScreen`, `LogLevel`, `LogLineLevel` and `Logger` are exported by `@swf2es/web`; the other named types are exported by
 `@swf2es/player`. See the
 [typed source](../packages/web/src/config.ts) for each field's contract.
 
@@ -693,6 +816,9 @@ interface Configuration {
   interpolate?: boolean;
   bitmapResolution?: "stage" | "display";
   drawer?: "gpu" | "auto";
+  loadingScreen?: boolean | LoadingScreenFactory;
+  logLevel?: LogLevel | readonly LogLineLevel[];
+  logger?: Logger | null;
   build?: string;
   fullScreen?: WindowFullScreen | null;
   air?: {

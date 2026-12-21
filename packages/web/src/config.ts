@@ -23,6 +23,8 @@ import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";
 import { webSocketSecureSocketHost, webSocketSocketHost } from "@swf2es/player-hosts/websocket";
 import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
 import type { RelativeUrls } from "./attributes.js";
+import type { LoadingScreenFactory } from "./loading-screen.js";
+import type { Logger, LogLevel, LogLineLevel } from "./logging.js";
 import type { Stage3DSurfaceFactory, Stage3DSurfaceLoader } from "./stage3d.js";
 
 /** A flash.net.Socket's host and port, and the WebSocket relay that reaches it, as Ruffle's socketProxy lists them. */
@@ -195,6 +197,31 @@ export interface Configuration {
   bitmapResolution?: "stage" | "display";
   /** Choose between GPU and CPU for BitmapData draws by default. Set "gpu" to force WebGL. */
   drawer?: "gpu" | "auto";
+  /**
+   * What an element shows over its player while a SWF loads: swf2es's
+   * mark and a bar of the SWF's bytes by default (true), nothing (false),
+   * or a screen of the page's own, a factory that fills a container for
+   * each load and hears its progress. It fades in only once a load has
+   * taken a moment, on the SWF's background colour once it is read, and
+   * on nothing under wmode="transparent". An element's child in
+   * slot="loading-screen" takes the place of either, and its
+   * `loadingscreen` attribute decides for itself.
+   */
+  loadingScreen?: boolean | LoadingScreenFactory;
+  /**
+   * How much the players write: "off", nothing; "error", what a SWF threw
+   * and nothing caught; "warn", also what the player could not do;
+   * "info", also the SWFs' trace() (the default); "debug", also each
+   * load's steps. A list writes the levels it names and no others, an
+   * empty one nothing. A value it does not know is warned of once.
+   */
+  logLevel?: LogLevel | readonly LogLineLevel[];
+  /**
+   * Where the lines go, a method a level, a level without one not written:
+   * the console by default, info on its log, where a SWF's trace() always
+   * went.
+   */
+  logger?: Logger | null;
   /** The page's build, a short commit or a version, which the context menu's About item names. */
   build?: string;
   /**
