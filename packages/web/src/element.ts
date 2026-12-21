@@ -617,10 +617,11 @@ export class Swf2esPlayerElement extends ElementBase {
       this.#session.player.showDefaultContextMenu = value?.toLowerCase() !== "false";
     }
 
-    // Taken away mid-load, the screen goes; given back, it shows again with the bytes so far.
+    // Taken away mid-load, the screen hides; given back, the same one shows again with the
+    // bytes so far, a page's factory not called a second time for the load.
     if (name === "loadingscreen") {
       if (!this.#loadingScreenOffered()) {
-        this.#loading?.hide();
+        this.#loading?.conceal();
       } else if (this.#session && !this.#readiness.settled && !this.#loading?.shown) {
         this.#showLoadingScreen(false);
       }

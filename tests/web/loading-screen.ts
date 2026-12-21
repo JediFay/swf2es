@@ -3,8 +3,9 @@
 // once read and on nothing under wmode="transparent", with the bytes'
 // progress, and goes once it plays or fails; a child in
 // slot="loading-screen", a configured factory, loadingscreen="false" and
-// configure({ loadingScreen: false }) each take its place. Traces, warnings
-// and each load's steps reach the console or the page's logger by
+// configure({ loadingScreen: false }) each take its place, the attribute
+// toggled mid-load hiding the same screen and showing it again. Traces,
+// warnings and each load's steps reach the console or the page's logger by
 // logLevel, a level and those before it or a list of levels alone, "off"
 // writing nothing, a logger without a level skipping it, a logger that
 // throws stopping no SWF, and a value that is no level warned of once a
@@ -143,6 +144,32 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       check(made === 4 && removed === 4, "a replaced load's screen goes once: " + made + " " + removed);
       p.destroy();
       p.remove();
+
+      // Taken away and given back mid-load, the factory's screen hides and comes back, made once.
+      const toggled = document.createElement("swf2es-player");
+      document.body.append(toggled);
+      const toggledLoad = toggled.load(url);
+      const toggledScreen = toggled.shadowRoot.querySelector(".loading");
+      const container = toggledScreen.querySelector(".custom");
+      toggled.setAttribute("loadingscreen", "false");
+      check(toggledScreen.hidden && made === 5 && removed === 4,
+        "loadingscreen=false mid-load hides the factory's screen, not removed: " + made + " " + removed);
+      toggled.setAttribute("loadingscreen", "true");
+      check(!toggledScreen.hidden && toggledScreen.querySelector(".custom") === container,
+        "loadingscreen=true mid-load shows the same container again");
+      toggled.setAttribute("loadingscreen", "false");
+      toggled.setAttribute("loadingscreen", "true");
+      await toggledLoad;
+      check(made === 5 && removed === 5 && toggledScreen.hidden,
+        "the factory is called once a load and its screen removed once: " + made + " " + removed);
+      toggled.setAttribute("loadingscreen", "false");
+      await toggled.load(url);
+      check(made === 5 && removed === 5, "turned off, a later load calls no factory");
+      toggled.setAttribute("loadingscreen", "true");
+      await toggled.load(url);
+      check(made === 6 && removed === 6, "turned back on, the next load makes its own");
+      toggled.destroy();
+      toggled.remove();
 
       const refused = await play({ loadingscreen: "false" });
       check(!refused.shown && refused.progress.length > 0, "loadingscreen=false shows none, progress still fires");

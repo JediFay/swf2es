@@ -256,7 +256,9 @@ stopping the load. `fetchMovie` reads the SWF's body through the same
 it whether a screen shows or not. A `Content-Length` the bytes outrun, as
 a cross-origin gzip'd response's whose `Content-Encoding` is not exposed,
 turns the total to 0 for the rest of the load. The `loadingscreen`
-attribute decides per element, as `unmuteprompt` does, mid-load too. The
+attribute decides per element, as `unmuteprompt` does, mid-load too,
+where taken away and given back it conceals the load's view and shows
+the same one again, so a factory is called at most once a load. The
 built-in bar is the progressbar, so a page's slotted content keeps its own
 semantics, and the element's internals say it is busy while it loads.
 

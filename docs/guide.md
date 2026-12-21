@@ -489,8 +489,10 @@ encoding the browser hides.
 `configure({ loadingScreen: false })` shows nothing on any player, and
 `loadingscreen="false"` turns it off for one element. `loadingscreen="true"`
 brings the built-in screen back for an element when the page turned it
-off. Either attribute takes effect mid-load too. A slotted child wins over
-both the built-in screen and a factory.
+off. Either attribute takes effect mid-load too: turned off and on again,
+the same screen hides and comes back, so a factory is called once for
+each load. A slotted child wins over both the built-in screen and a
+factory.
 
 Change the built-in screen's look with custom properties on the element:
 
