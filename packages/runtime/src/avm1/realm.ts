@@ -26,7 +26,6 @@ import { Timers } from "./globals/timers.js";
 import {
   Avm1Function,
   Avm1Object,
-  allowed,
   arraySet,
   type Boxer,
   caseSensitive,
@@ -245,12 +244,8 @@ export class Realm implements Boxer {
       return undefined;
     }
 
-    // The prototype the SWF sees: a SWF 5's new TextField has none, as its
-    // TextField.prototype is hidden from it (Flash Player 32).
     const prototype = constr.own("prototype", version);
-    const self = new Avm1Object(
-      prototype !== undefined && allowed(prototype.flags, version) ? prototype.value : undefined,
-    );
+    const self = new Avm1Object(prototype?.value);
     if (version < 7) {
       self.define("constructor", constr, DONT_ENUM);
     }

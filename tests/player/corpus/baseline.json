@@ -625,7 +625,7 @@
   "avm1/textfield_cache_as_bitmap": {"matched":1,"lines":1,"traced":1,"error":null},
   "avm1/textfield_maxchars": {"matched":3,"lines":3,"traced":3,"error":null},
   "avm1/textfield_properties": {"matched":45,"lines":45,"traced":45,"error":null},
-  "avm1/textfield_props_swf5": {"matched":7,"lines":175,"traced":140,"error":null},
+  "avm1/textfield_props_swf5": {"matched":4,"lines":175,"traced":175,"error":null},
   "avm1/textfield_props_swf6": {"matched":210,"lines":210,"traced":210,"error":null},
   "avm1/textfield_props_swf7": {"matched":210,"lines":210,"traced":210,"error":null},
   "avm1/textfield_props_swf8": {"matched":210,"lines":210,"traced":210,"error":null},
