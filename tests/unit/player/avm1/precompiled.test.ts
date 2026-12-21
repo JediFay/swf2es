@@ -285,6 +285,25 @@ test("a cache that holds no AVM1 module is not asked, nor anything where there i
   assert.ok(findActions(codegen, cache, bytes, one) instanceof Promise);
 });
 
+test("the emitter writes the units' export once, last, on a line of its own, as evaluating a module takes it", async () => {
+  const { codegen } = await counted();
+  for (const [swf, units] of [
+    [unitSwf(8), 1],
+    [mainSwf(8), 0],
+  ] as const) {
+    const read = readSwf(swf);
+    const module = codegen.compileActionsModule(read.bytes, readActions(read));
+    const exports = module.match(/^export .*$/gm) ?? [];
+    assert.equal(exports[0], "export default function (rt) {");
+    assert.equal(exports.length, 1 + units);
+    assert.equal(module.split("\nexport function units(").length, 1 + units);
+    if (units > 0) {
+      assert.equal(exports[1], "export function units(rt) {");
+      assert.ok(module.lastIndexOf("\nexport ") === module.indexOf("\nexport function units("));
+    }
+  }
+});
+
 test("the module's units, SWF 5 functions' among them, run in place of the units compiled", async () => {
   for (const version of [4, 8]) {
     const swf = unitSwf(version);

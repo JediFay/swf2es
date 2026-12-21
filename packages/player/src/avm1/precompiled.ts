@@ -154,7 +154,11 @@ function whole(entry: CachedModule): boolean {
 }
 
 const EXPORT = "export default ";
-/** The units' export, on a line of its own: a string literal holds no line break. */
+/**
+ * The units' export, on a line of its own, as no string literal holds a
+ * line break, and the module's last (codegen's emit/module.zig; the
+ * player's avm1/precompiled test holds the emitter to it).
+ */
 const UNITS = "\nexport function units(";
 
 /**
@@ -167,7 +171,11 @@ function evaluated(module: string): avm1.Factory {
     throw new Error("swf2es: not an AVM1 module");
   }
 
-  const body = module.slice(EXPORT.length).replace(UNITS, "\nfunction units(");
+  const units = module.lastIndexOf(UNITS);
+  const body =
+    units < 0
+      ? module.slice(EXPORT.length)
+      : `${module.slice(EXPORT.length, units)}\nfunction units(${module.slice(units + UNITS.length)}`;
   const name = `swf2es-avm1-module-${++modules}.js`;
   return new Function(`"use strict"; return ${body}//# sourceURL=${name}\n`)();
 }
