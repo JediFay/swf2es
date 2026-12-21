@@ -52,6 +52,12 @@ export function containerNatives(s: Scripting): avm2.Natives {
   };
   /** `d` put at `index` of `c`; `moved` if it is in `c`'s list already. */
   const add = (c: Container, v: Value, d: DisplayObject, index: number, moved: boolean): Value => {
+    // An AVM1Movie stays in its Loader under a root of SWF 10 or later, as Flash refuses it
+    // (the corpus's mixed_avm/avm2_loads_avm1_v10; one of SWF 9 takes it, avm2_loads_avm1_v9).
+    if (d instanceof MovieClip && d.avm1Root && (s.root?.library.version ?? 10) > 9) {
+      throw s.rt.error("ArgumentError", 2180);
+    }
+
     // Adding an ancestor, or itself, would make a cycle.
     for (let o: DisplayObject | null = c; o; o = o.parent) {
       if (o === d) {

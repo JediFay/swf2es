@@ -1,6 +1,7 @@
 // The AS3 host of an AVM1 movie that names its root and levels: a Loader
 // named ldr loads root.swf, and once the movie has run a while, how many
-// children the Loader has, as a level the movie loads would add one.
+// children the Loader has, as a level the movie loads would add one, and
+// whether the movie may be moved out of its Loader.
 package
 {
 	import flash.display.Loader;
@@ -27,6 +28,17 @@ package
 			{
 				removeEventListener(Event.ENTER_FRAME, frame);
 				trace("as3:children " + ldr.numChildren + " " + ldr.content.name);
+				var added:String = "added";
+				try
+				{
+					addChild(ldr.content);
+				}
+				catch (e:ArgumentError)
+				{
+					added = "error " + e.errorID;
+				}
+
+				trace("as3:addChild " + added + " " + ldr.numChildren + " " + numChildren);
 			}
 		}
 	}

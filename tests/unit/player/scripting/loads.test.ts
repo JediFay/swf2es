@@ -1076,9 +1076,8 @@ function avm1Movie(source: string): Uint8Array {
   });
 }
 
-test("a loaded AVM1 movie's root is _root, with no levels, as Flash names them", {
-  skip,
-}, async () => {
+/** What scripts/LoadedAvm1Root.as and HOSTED_ROOT trace in 16 frames under a root of `version`. */
+async function hostedRoot(version: number): Promise<string[]> {
   const lines: string[] = [];
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
@@ -1101,7 +1100,7 @@ test("a loaded AVM1 movie's root is _root, with no levels, as Flash names them",
   });
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
   const player = new Player(
-    bare(compiler(out)("LoadedAvm1Root"), 1, "LoadedAvm1Root", 320, 240),
+    bare(compiler(out)("LoadedAvm1Root"), 1, "LoadedAvm1Root", 320, 240, version),
     scripting,
   );
   try {
@@ -1111,24 +1110,37 @@ test("a loaded AVM1 movie's root is _root, with no levels, as Flash names them",
       player.tick();
     }
 
-    assert.deepEqual(lines, [
-      "1 this _root | _root _root | _level0 undefined | _level1 undefined | _parent undefined",
-      "1 a _root.a | /a | _root.a | _root.a.b | /a/b | _root.a.b",
-      "1 root / | _root | undefined | _root.a | _root.a | undefined",
-      // The Loader's depth, -0xf000, less AVM1's bias (the corpus's mixed_avm/avm2_loads_avm1).
-      "1 depth -77824 1",
-      "1 loadClip false false",
-      "child _root _root",
-      "6 this _root | _root _root | _level0 undefined | _level1 undefined | _parent undefined",
-      "6 a _root.a | /a | _root.a | _root.a.b | /a/b | _root.a.b",
-      "6 root / | _root | undefined | _root.a | _root.a | undefined",
-      "6 level undefined undefined 78 undefined hello",
-      "6 ref _root.a true a",
-      "as3:children 1 renamed",
-    ]);
+    return lines;
   } finally {
     player.destroy();
   }
+}
+
+test("a loaded AVM1 movie's root is _root, with no levels, as Flash names them", {
+  skip,
+}, async () => {
+  assert.deepEqual(await hostedRoot(10), [
+    "1 this _root | _root _root | _level0 undefined | _level1 undefined | _parent undefined",
+    "1 a _root.a | /a | _root.a | _root.a.b | /a/b | _root.a.b",
+    "1 root / | _root | undefined | _root.a | _root.a | undefined",
+    // The Loader's depth, -0xf000, less AVM1's bias (the corpus's mixed_avm/avm2_loads_avm1).
+    "1 depth -77824 1",
+    "1 loadClip false false",
+    "child _root _root",
+    "6 this _root | _root _root | _level0 undefined | _level1 undefined | _parent undefined",
+    "6 a _root.a | /a | _root.a | _root.a.b | /a/b | _root.a.b",
+    "6 root / | _root | undefined | _root.a | _root.a | undefined",
+    "6 level undefined undefined 78 undefined hello",
+    "6 ref _root.a true a",
+    "as3:children 1 renamed",
+    // A root of SWF 10 or later keeps the movie in its Loader (mixed_avm/avm2_loads_avm1_v10).
+    "as3:addChild error 2180 1 1",
+  ]);
+});
+
+test("a root of SWF 9 moves a loaded AVM1 movie out of its Loader", { skip }, async () => {
+  // As the corpus's mixed_avm/avm2_loads_avm1_v9 traces it.
+  assert.deepEqual((await hostedRoot(9)).slice(-1), ["as3:addChild added 0 2"]);
 });
 
 /**
