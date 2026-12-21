@@ -23,7 +23,7 @@ import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";
 import { webSocketSecureSocketHost, webSocketSocketHost } from "@swf2es/player-hosts/websocket";
 import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
 import type { RelativeUrls } from "./attributes.js";
-import type { LoaderFactory } from "./loader.js";
+import type { LoadingScreenFactory } from "./loading-screen.js";
 import type { Logger, LogLevel, LogLineLevel } from "./logging.js";
 import type { Stage3DSurfaceFactory, Stage3DSurfaceLoader } from "./stage3d.js";
 
@@ -200,12 +200,14 @@ export interface Configuration {
   /**
    * What an element shows over its player while a SWF loads: swf2es's
    * mark and a bar of the SWF's bytes by default (true), nothing (false),
-   * or a loader of the page's own, a factory that fills a container for
-   * each load and hears its progress. An element's child in
-   * slot="loader" takes the place of either, and its `loader` attribute
-   * decides for itself.
+   * or a screen of the page's own, a factory that fills a container for
+   * each load and hears its progress. It fades in only once a load has
+   * taken a moment, on the SWF's background colour once it is read, and
+   * on nothing under wmode="transparent". An element's child in
+   * slot="loading-screen" takes the place of either, and its
+   * `loadingscreen` attribute decides for itself.
    */
-  loader?: boolean | LoaderFactory;
+  loadingScreen?: boolean | LoadingScreenFactory;
   /**
    * How much the players write: "off", nothing; "error", what a SWF threw
    * and nothing caught; "warn", also what the player could not do;

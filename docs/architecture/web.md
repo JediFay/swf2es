@@ -236,18 +236,29 @@ ahead of time are found only at the version they were compiled at
 
 ### Loading screen and logging
 
-`loader.ts` shows a screen over the stage from the moment a load starts
-until the SWF plays, fails or another load replaces it: the default is
-swf2es's mark and a bar of the SWF's bytes, as Ruffle's splash shows its
-own. It sits in a `loader` slot, so a page's child in `slot="loader"`
-takes its place and keeps the page's CSS. A `configure({ loader })`
-factory fills a fresh container for each load, a light-DOM child in the
-same slot, which the page's CSS reaches as well,
-and its `LoaderView` hears progress and removal; what that code throws is
-reported as uncaught without stopping the load. `fetchMovie` reads the
-SWF's body through the same `FetchProgress` a SWF's loads use, and the
-element fires `progress` from it whether a screen shows or not. The
-`loader` attribute decides per element, as `unmuteprompt` does.
+`loading-screen.ts` shows a screen over the stage from the moment a load
+starts until the SWF plays, fails or another load replaces it: the
+default is swf2es's mark and a bar of the SWF's bytes, as Ruffle's splash
+shows its own. The whole screen fades in only after 150 ms, so a load
+that is done by then shows nothing, and it sits on the stage's colour:
+`bgcolor`, or the SWF's SetBackgroundColor once `readSwf` has run (before
+the compile, most of a large SWF's wait), or Canvas before that, with
+text dark or light against it; under `wmode="transparent"` it has no
+background. It sits in a `loading-screen` slot, so a page's child in
+`slot="loading-screen"` takes its place and keeps the page's CSS. A
+`configure({ loadingScreen })` factory fills a fresh container in the
+slot's fallback, in the shadow root, for each load, so the element's
+children never change; a page's slotted child added later takes its
+place, as fallback content gives way. Its `LoadingScreen` hears progress
+and removal; what that code throws is reported as uncaught without
+stopping the load. `fetchMovie` reads the SWF's body through the same
+`FetchProgress` a SWF's loads use, and the element fires `progress` from
+it whether a screen shows or not. A `Content-Length` the bytes outrun, as
+a cross-origin gzip'd response's whose `Content-Encoding` is not exposed,
+turns the total to 0 for the rest of the load. The `loadingscreen`
+attribute decides per element, as `unmuteprompt` does, mid-load too. The
+built-in bar is the progressbar, so a page's slotted content keeps its own
+semantics, and the element's internals say it is busy while it loads.
 
 `logging.ts` is the one way out for what the element and its SWFs write:
 traces at info, what the player could not do at warn, uncaught errors at

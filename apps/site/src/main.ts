@@ -87,7 +87,7 @@ configure({
   relativeUrls: "movie",
   interpolate: switches.choices().interpolate,
   // The page shows its own loading state, which says what loads.
-  loader: false,
+  loadingScreen: false,
 });
 
 // --- The console panel --------------------------------------------------

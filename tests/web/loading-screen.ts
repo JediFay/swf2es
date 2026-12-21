@@ -1,11 +1,15 @@
 // The element's loading screen and its logging in Chrome: swf2es's splash
-// shows while a SWF loads, with the bytes' progress, and goes once it
-// plays; a child in slot="loader", a configured factory, loader="false" and
-// configure({ loader: false }) each take its place. Traces, warnings and
-// each load's steps reach the console or the page's logger by logLevel, a
-// level and those before it or a list of levels alone, "off" writing nothing, and a logger that throws stops no SWF.
+// shows while a SWF loads, unseen for its first moment, on the SWF's colour
+// once read and on nothing under wmode="transparent", with the bytes'
+// progress, and goes once it plays or fails; a child in
+// slot="loading-screen", a configured factory, loadingscreen="false" and
+// configure({ loadingScreen: false }) each take its place. Traces, warnings
+// and each load's steps reach the console or the page's logger by
+// logLevel, a level and those before it or a list of levels alone, "off"
+// writing nothing, a logger without a level skipping it, a logger that
+// throws stopping no SWF, and a value that is no level warned of once.
 //
-//   node tests/web/loader.ts
+//   node tests/web/loading-screen.ts
 import assert from "node:assert/strict";
 import { flashAssembler, script } from "../avm1-script.ts";
 import { withPage } from "../player/chrome.ts";
@@ -39,7 +43,8 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
   evaluate<string>(`(async () => {
     const { configure } = await import("@swf2es/web");
     configure({ cache: false });
-    const url = URL.createObjectURL(new Blob([Uint8Array.from(${JSON.stringify([...bytes])})]));
+    const swf = Uint8Array.from(${JSON.stringify([...bytes])});
+    const url = URL.createObjectURL(new Blob([swf]));
     function check(ok, message) {
       if (!ok) throw new Error(message);
     }
@@ -54,32 +59,45 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       e.preventDefault();
     });
 
-    /** A player on the page playing the SWF, what showed as it started, and its progress events. */
-    async function play(attributes = {}, child = null) {
+    /**
+     * A player on the page playing \`source\`: what showed as it started, its
+     * opacity then, its background before and after the SWF was read, and
+     * its progress events.
+     */
+    async function play(attributes = {}, child = null, source = url) {
       const p = document.createElement("swf2es-player");
       p.setAttribute("allowscriptaccess", "always");
       for (const [name, value] of Object.entries(attributes)) p.setAttribute(name, value);
       if (child) p.append(child);
       const progress = [];
       p.addEventListener("progress", (e) => progress.push([e.loaded, e.total, e.lengthComputable]));
-      p.src = url;
       document.body.append(p);
-      const loader = p.shadowRoot.querySelector(".loader");
-      const shown = !!loader && !loader.hidden;
-      const slot = loader?.querySelector("slot");
+      const children = p.children.length;
+      const loading = p.load(source);
+      const screen = p.shadowRoot.querySelector(".loading");
+      const shown = !!screen && !screen.hidden;
+      const opacity = screen ? getComputedStyle(screen).opacity : null;
+      const background = screen ? getComputedStyle(screen).backgroundColor : null;
+      const slot = screen?.querySelector("slot");
       const showing = slot ? (slot.assignedElements()[0] ?? slot.firstElementChild) : null;
-      await p.ready;
-      const after = !loader || loader.hidden;
+      const sameChildren = p.children.length === children;
+      let failed = null;
+      await loading.catch((error) => { failed = error; });
+      const after = !screen || screen.hidden;
+      const stage = screen?.style.getPropertyValue("--swf2es-stage") ?? "";
       p.destroy();
       p.remove();
-      return { shown, showing, after, progress };
+      return { shown, opacity, background, showing, sameChildren, after, stage, progress, failed };
     }
 
     try {
       const plain = await play();
       check(plain.shown && plain.showing?.className === "splash", "default splash shows as it loads");
+      check(plain.opacity === "0", "nothing shows before the delay: " + plain.opacity);
       check(plain.showing.textContent.includes("swf2es"), "splash names swf2es");
+      check(plain.showing.querySelector("[role=progressbar]"), "the bar is the progressbar");
       check(plain.after, "splash goes once the SWF plays");
+      check(plain.stage === "#336699", "the SWF's colour once read: " + plain.stage);
       const last = plain.progress.at(-1);
       check(last && last[0] === ${bytes.length} && last[1] === ${bytes.length} && last[2],
         "progress reaches the SWF's length: " + JSON.stringify(plain.progress));
@@ -87,30 +105,71 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       check(lines.some((l) => l.startsWith("warn swf2es:") && l.includes('"destroy"')), "warnings on its warn: " + lines);
       check(!lines.some((l) => l.startsWith("debug")), "no debug lines at the default level");
 
+      const clear = await play({ wmode: "transparent" });
+      check(clear.background === "rgba(0, 0, 0, 0)", "nothing behind it when transparent: " + clear.background);
+      const colored = await play({ bgcolor: "#102030" });
+      check(colored.background === "rgb(16, 32, 48)" && colored.stage === "#102030", "bgcolor before the SWF's");
+
       const own = document.createElement("div");
-      own.slot = "loader";
+      own.slot = "loading-screen";
       own.textContent = "page's own";
       const slotted = await play({}, own);
       check(slotted.shown && slotted.showing === own && slotted.after, "a slotted child takes the splash's place");
 
       const told = [];
+      let made = 0;
       let removed = 0;
       configure({
-        loader(container) {
+        loadingScreen(container) {
+          made++;
           container.textContent = "factory's";
           return { progress: (loaded, total) => told.push([loaded, total]), remove: () => removed++ };
         },
       });
-      const made = await play();
-      check(made.shown && made.showing.textContent === "factory's" && made.after, "a factory fills the container");
-      check(removed === 1 && told.at(-1)?.[0] === ${bytes.length}, "the factory's view hears progress and removal");
+      const fromFactory = await play();
+      check(fromFactory.shown && fromFactory.showing.textContent === "factory's" && fromFactory.after,
+        "a factory fills the container");
+      check(fromFactory.sameChildren, "the element gains no child for a factory");
+      check(removed === 1 && told.at(-1)?.[0] === ${bytes.length}, "the factory's screen hears progress and removal");
 
-      const refused = await play({ loader: "false" });
-      check(!refused.shown && refused.progress.length > 0, "loader=false shows none, progress still fires");
-      configure({ loader: false });
-      check(!(await play()).shown, "loader: false shows none");
-      check((await play({ loader: "true" })).showing?.className === "splash", "loader=true takes a configured none back");
-      configure({ loader: true });
+      const broken = await play({}, null, new Uint8Array([1, 2, 3]));
+      check(broken.failed && broken.after && made === 2 && removed === 2, "a failed load takes its screen away");
+      const p = document.createElement("swf2es-player");
+      document.body.append(p);
+      const first = p.load(url);
+      await p.load(url);
+      await first;
+      check(made === 4 && removed === 4, "a replaced load's screen goes once: " + made + " " + removed);
+      p.destroy();
+      p.remove();
+
+      const refused = await play({ loadingscreen: "false" });
+      check(!refused.shown && refused.progress.length > 0, "loadingscreen=false shows none, progress still fires");
+      configure({ loadingScreen: false });
+      check(!(await play()).shown, "loadingScreen: false shows none");
+      check((await play({ loadingscreen: "true" })).showing?.className === "splash", "loadingscreen=true takes a configured none back");
+      const late = document.createElement("swf2es-player");
+      late.setAttribute("loadingscreen", "false");
+      document.body.append(late);
+      const lateLoad = late.load(url);
+      late.setAttribute("loadingscreen", "true");
+      check(!late.shadowRoot.querySelector(".loading").hidden, "loadingscreen=true mid-load shows it");
+      await lateLoad;
+      late.remove();
+      configure({ loadingScreen: true });
+
+      configure({
+        fetch: async (request, signal, progress) => {
+          progress?.open({ status: 200, headers: [] }, 10);
+          progress?.data(swf);
+          return { status: 200, headers: [], bytes: swf };
+        },
+      });
+      const outrun = await play();
+      configure({ fetch: undefined });
+      check(outrun.progress.every(([loaded, total]) => total === 0 || loaded <= total),
+        "progress never passes its total: " + JSON.stringify(outrun.progress));
+      check(outrun.progress.at(-1)?.[2] === false, "a total the bytes outran is unknown");
 
       lines.length = 0;
       configure({ logLevel: "warn" });
@@ -136,12 +195,16 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       configure({ logLevel: [] });
       await play();
       check(lines.length === 0, "an empty list writes nothing: " + lines);
+      configure({ logLevel: "verbose" });
+      await play();
+      const typos = lines.filter((l) => l.startsWith("warn swf2es: logLevel"));
+      check(typos.length === 1 && lines.includes("log hello from the SWF"), "a level that is none is warned of once: " + lines);
+      lines.length = 0;
 
       const logged = [];
       configure({
         logLevel: "debug",
         logger: {
-          error: (m) => logged.push("error " + m),
           warn: (m) => logged.push("warn " + m),
           info: (m) => { logged.push("info " + m); throw new Error("logger failed"); },
           debug: (m) => logged.push("debug " + m),
@@ -154,11 +217,11 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       check(logged.some((l) => l.startsWith("debug") && l.endsWith(" plays")), "debug says it plays: " + logged);
       check(logged.some((l) => l.startsWith("warn swf2es:")), "the page's logger hears warnings");
       check(lines.length === 0, "a logger keeps lines off the console");
-      check(pageErrors.includes("logger failed"), "a throwing logger is reported: " + pageErrors);
+      check(pageErrors.length === 1 && pageErrors[0] === "logger failed", "a throwing logger is reported, a missing level skipped: " + pageErrors);
       return "ok";
     } finally {
       Object.assign(console, console_);
-      configure({ loader: true, logLevel: "info", logger: null });
+      configure({ loadingScreen: true, logLevel: "info", logger: null, fetch: undefined });
     }
   })()`),
 );

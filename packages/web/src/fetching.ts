@@ -13,7 +13,7 @@ import type { Session } from "./element.js";
 /**
  * The SWF at `url`, by the embedder's fetch where it gave one, and the URL a
  * redirect took it to; `progress` hears its bytes so far against their
- * total, 0 where the server gave none.
+ * total, 0 where the server gave none or more came than it said.
  */
 export async function fetchMovie(
   url: string,
@@ -29,6 +29,11 @@ export async function fetchMovie(
     },
     data(chunk) {
       loaded += chunk.length;
+      // A compressed body's length, where the browser hides its encoding, is not what comes.
+      if (loaded > total) {
+        total = 0;
+      }
+
       progress(loaded, total);
     },
   };

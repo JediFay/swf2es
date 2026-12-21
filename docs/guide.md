@@ -295,7 +295,7 @@ See the [full interface](#configuration-reference) and
 | `allownetworking` | `all`, `internal` or `none` for networking and page access. |
 | `base`, `relativeurls` | Where the SWF's relative asset URLs resolve. |
 | `cache` | `false` disables the module cache for this element. |
-| `loader` | `false` hides the [loading screen](#loading-screen) for this element, `true` shows it. |
+| `loadingscreen` | `false` hides the [loading screen](#loading-screen) for this element, `true` shows it. |
 
 Capture, audio, fullscreen, API-version and worker attributes are
 described below and in [Worker settings](#workers).
@@ -442,23 +442,33 @@ While a SWF downloads and its code compiles, the player shows the swf2es
 mark and a progress bar over the stage. It goes away once the SWF plays,
 fails, or another load replaces it.
 
-Put your own markup in its place with a child in the `loader` slot. Your
-page's CSS styles it, and the element's `progress` events drive it:
+It only fades in once a load has taken 150 ms, so a fast or cached load
+shows nothing. It sits on the stage's colour: the element's `bgcolor`, or
+the SWF's own background once the player has read it, or the browser's
+light or dark background before then. Under `wmode="transparent"` it has
+no background, and the page shows through.
+
+Put your own markup in its place with a child in the `loading-screen`
+slot. Your page's CSS styles it, and the element's `progress` events
+drive it:
 
 ```html
 <swf2es-player src="game.swf">
-  <div slot="loader" class="my-loader">Loading the game…</div>
+  <div slot="loading-screen" class="my-loading">Loading the game…</div>
 </swf2es-player>
 ```
 
 Or give a factory to `configure()`. It gets an empty container over the
-stage for each load, a child of the element in the `loader` slot, so your
-CSS reaches it too. It returns what should hear that load's progress:
+stage for each load and returns what should hear that load's progress.
+The container is inside the element's shadow root, so style what you put
+in it inline or with `adoptedStyleSheets`. The element's own children
+don't change.
 
 ```js
 configure({
-  loader(container) {
+  loadingScreen(container) {
     const bar = document.createElement("progress");
+    bar.style.cssText = "place-self: center; width: 60%";
     container.append(bar);
     return {
       progress(loaded, total) {
@@ -472,24 +482,29 @@ configure({
 });
 ```
 
-`configure({ loader: false })` shows nothing on any player, and
-`loader="false"` turns it off for one element. `loader="true"` brings the
-built-in screen back for an element when the page turned it off. A slotted
-child still wins over both the built-in screen and a factory.
+`total` is 0 when the size isn't known: the server sent no length, or
+more bytes came than it said, as with a compressed response whose
+encoding the browser hides.
 
-The built-in screen takes the element's `bgcolor`, or the browser's light
-or dark background. Change its look with custom properties on the
-element:
+`configure({ loadingScreen: false })` shows nothing on any player, and
+`loadingscreen="false"` turns it off for one element. `loadingscreen="true"`
+brings the built-in screen back for an element when the page turned it
+off. Either attribute takes effect mid-load too. A slotted child wins over
+both the built-in screen and a factory.
+
+Change the built-in screen's look with custom properties on the element:
 
 ```css
 swf2es-player {
-  --swf2es-loader-background: #101418;
-  --swf2es-loader-color: #e8e8e8;
-  --swf2es-loader-accent: #ff7a1a;
+  --swf2es-loading-screen-background: #101418;
+  --swf2es-loading-screen-color: #e8e8e8;
+  --swf2es-loading-screen-accent: #ff7a1a;
 }
 ```
 
-The screen's container is exposed as `::part(loader)` too.
+The screen is exposed as `::part(loading-screen)` too. While a SWF
+loads, the element reports itself busy to assistive technology, and the
+built-in bar is a progressbar with its percentage.
 
 ### Logging
 
@@ -770,7 +785,7 @@ configure(options);
 
 The full interface has the following shape. `Stage3DSurfaceFactory`,
 `Stage3DSurfaceLoader`, `RelativeUrls`, `SocketProxy`, `WindowFullScreen`,
-`LoaderFactory`, `LoaderView`, `LogLevel`, `LogLineLevel` and `Logger` are exported by `@swf2es/web`; the other named types are exported by
+`LoadingScreenFactory`, `LoadingScreen`, `LogLevel`, `LogLineLevel` and `Logger` are exported by `@swf2es/web`; the other named types are exported by
 `@swf2es/player`. See the
 [typed source](../packages/web/src/config.ts) for each field's contract.
 
@@ -801,7 +816,7 @@ interface Configuration {
   interpolate?: boolean;
   bitmapResolution?: "stage" | "display";
   drawer?: "gpu" | "auto";
-  loader?: boolean | LoaderFactory;
+  loadingScreen?: boolean | LoadingScreenFactory;
   logLevel?: LogLevel | readonly LogLineLevel[];
   logger?: Logger | null;
   build?: string;
