@@ -89,15 +89,21 @@ export class Symbols {
       if (t.code === tags.SymbolClass) {
         for (const [id, name] of readSymbolClass(swf.bytes, t)) {
           const qualified = qualify(name);
+          const character = library.characters.get(id);
           // A character keeps the class first bound to it, as in Flash: a later
           // frame's SymbolClass that binds the id again, as a preloader's second
           // frame binding its program's own document class to 0, changes neither
           // the root's class nor what places of it make (the symbol-class-rebound
           // case). The class is still bound to the character, for a script's new.
-          if (!library.classes.has(id)) {
-            library.classes.set(id, qualified);
+          // An id no character has binds the root, as 0 does: Flash Player 32
+          // and adl make the first class bound to 0 or to no character the
+          // document class, one bound to no character before 0 included (the
+          // corpus's symbol_class_root_not_zero).
+          const bound = character === undefined ? 0 : id;
+          if (!library.classes.has(bound)) {
+            library.classes.set(bound, qualified);
           }
-          const character = library.characters.get(id);
+
           if (character) {
             const abc = this.s.rt.definingAbc(qualified, domain);
             let byName = abc ? this.symbols.get(abc) : this.unbound;

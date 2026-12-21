@@ -14,7 +14,16 @@ import {
 } from "../../../../packages/player/dist/display/timeline.js";
 import type { DecodedSound } from "../../../../packages/player/dist/media/audio.js";
 import { Scripting } from "../../../../packages/player/dist/scripting.js";
-import { BitWriter, end, showFrame, swf, tag } from "../../../swf-writer.ts";
+import {
+  BitWriter,
+  end,
+  fileAttributes,
+  showFrame,
+  sprite,
+  swf,
+  symbolClass,
+  tag,
+} from "../../../swf-writer.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -138,4 +147,60 @@ test("a SWF with an unused embedded sound starts without decoding it", async () 
   assert.equal(character?.type, "sound");
   await scripting.symbols.soundClip(character as SoundCharacter);
   assert.equal(decodes, 1);
+});
+
+test("the first class bound to 0 or to an id no character has is the document class", async () => {
+  const wasm = await WebAssembly.compile(
+    await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
+  );
+  const scripting = new Scripting(await createCodegen(wasm), {});
+  /** The classes a SWF's SymbolClass tags bind, with sprite 5 defined first. */
+  const bound = (...symbols: [number, string][][]) => {
+    const bytes = swf({
+      version: 15,
+      width: 10,
+      height: 10,
+      frameCount: 1,
+      tags: [
+        fileAttributes(true),
+        sprite(5, 1, [showFrame(), end()]),
+        ...symbols.map(symbolClass),
+        showFrame(),
+        end(),
+      ],
+    });
+    const parsed = readSwf(bytes);
+    const library = readLibrary(parsed);
+    scripting.symbols.bind(parsed, library);
+    return [...library.classes].sort((a, b) => a[0] - b[0]);
+  };
+
+  // As Flash Player 32's debug projector and adl construct the root.
+  assert.deepEqual(bound([[2, "A"]]), [[0, "A"]]);
+  assert.deepEqual(bound([[5, "A"]]), [[5, "A"]]);
+  assert.deepEqual(
+    bound([
+      [3, "B"],
+      [0, "A"],
+    ]),
+    [[0, "B"]],
+  );
+  assert.deepEqual(
+    bound([
+      [0, "A"],
+      [3, "B"],
+    ]),
+    [[0, "A"]],
+  );
+  assert.deepEqual(bound([[3, "B"]], [[0, "A"]]), [[0, "B"]]);
+  assert.deepEqual(
+    bound([
+      [5, "A"],
+      [3, "B"],
+    ]),
+    [
+      [0, "B"],
+      [5, "A"],
+    ],
+  );
 });
