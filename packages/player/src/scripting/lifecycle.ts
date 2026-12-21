@@ -70,11 +70,14 @@ export class Lifecycle {
   }
 
   /**
-   * The children whose removal is being told of, by the error Flash throws
-   * at a script that removes one again from a listener meanwhile: #2094
-   * while a script's removal tells of it, #2025 while the timeline's does.
+   * The children whose removal is being told of, each inside a listener of
+   * the one before, and the error Flash throws at a script that removes one
+   * again from a listener meanwhile: #2094 while a script's removal tells of
+   * it, #2025 while the timeline's does. Arrays, mostly of one, not a Map,
+   * which makes its table anew every few removals to be rid of those deleted.
    */
-  private readonly leaving = new Map<DisplayObject, number>();
+  private readonly leaving: DisplayObject[] = [];
+  private readonly leavingErrors: number[] = [];
 
   constructor(private readonly s: Scripting) {}
 
@@ -122,7 +125,7 @@ export class Lifecycle {
 
     this.dispatch(display.object, "added", true);
     if (checkedAt === parentage.changes ? attached : this.onStage(display)) {
-      this.eachObject(display, (o) => this.dispatch(o, "addedToStage", false));
+      this.dispatchUnder(display, "addedToStage");
     }
   }
 
@@ -173,8 +176,9 @@ export class Lifecycle {
    * Flash throws, and the first removal goes on.
    */
   remove(display: DisplayObject): void {
-    const error = this.leaving.get(display);
-    if (error !== undefined) {
+    const at = this.leaving.indexOf(display);
+    if (at >= 0) {
+      const error = this.leavingErrors[at];
       throw this.s.rt.error(error === 2025 ? "ArgumentError" : "Error", error);
     }
 
@@ -189,23 +193,25 @@ export class Lifecycle {
    */
   private telling(display: DisplayObject, error: number): void {
     // Told of again inside its own telling: the outer one's error holds until it ends.
-    if (this.leaving.has(display)) {
+    if (this.leaving.includes(display)) {
       this.tell(display);
       return;
     }
 
-    this.leaving.set(display, error);
+    this.leaving.push(display);
+    this.leavingErrors.push(error);
     try {
       this.tell(display);
     } finally {
-      this.leaving.delete(display);
+      this.leaving.pop();
+      this.leavingErrors.pop();
     }
   }
 
   private tell(display: DisplayObject): void {
     this.dispatch(display.object, "removed", true);
     if (this.onStage(display)) {
-      this.eachObject(display, (o) => this.dispatch(o, "removedFromStage", false));
+      this.dispatchUnder(display, "removedFromStage");
     }
 
     if (this.s.air) {
@@ -401,14 +407,12 @@ export class Lifecycle {
     }
   }
 
-  private eachObject(display: DisplayObject, f: (o: AsObject) => void): void {
-    if (display.object) {
-      f(display.object);
-    }
-
-    if (display instanceof Container) {
+  /** An event of `type` from `display`, then from each under it, parents first. */
+  private dispatchUnder(display: DisplayObject, type: string): void {
+    this.dispatch(display.object, type, false);
+    if (display instanceof Container && display.children.length > 0) {
       for (const child of [...display.children]) {
-        this.eachObject(child, f);
+        this.dispatchUnder(child, type);
       }
     }
   }

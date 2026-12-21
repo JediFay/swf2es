@@ -11,6 +11,7 @@ import { containerEngine } from "../../../../oracle/oracle.ts";
 import {
   advancing,
   Container,
+  type DisplayObject,
   type MovieClip,
 } from "../../../../packages/player/dist/display/display.js";
 import type { AdvanceWatch } from "../../../../packages/player/dist/display/displayobject.js";
@@ -34,6 +35,13 @@ try {
 const wasm = await WebAssembly.compile(
   await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
 );
+
+/** A script's container, empty. */
+function made(): Container {
+  const d = new Container();
+  d.object = { $display: d } as unknown as avm2.AsObject;
+  return d;
+}
 
 test("an orphan plays for a while, then stops where it is until put back", { skip }, async () => {
   // One held stops too, as the player cannot see what holds it, and carries
@@ -106,11 +114,6 @@ test("one taken off and put back again and again is one orphan, aged from its la
   const lifecycle = new Lifecycle(scripting);
   const layer = new Container();
   stage.addChildAt(layer, 0);
-  const made = () => {
-    const d = new Container();
-    d.object = { $display: d } as unknown as avm2.AsObject;
-    return d;
-  };
   const others = Array.from({ length: 1000 }, made);
   for (const o of others) {
     lifecycle.orphan(o);
@@ -149,11 +152,6 @@ test("one orphaned while the frame's orphans are walked neither skips nor repeat
   // As a script run from that walk could, were one to run there: the list is not swept under it.
   const scripting = { frames: 0, air: false, stage: new Container(), broadcastSets: [] };
   const lifecycle = new Lifecycle(scripting as unknown as Scripting);
-  const made = () => {
-    const d = new Container();
-    d.object = { $display: d } as unknown as avm2.AsObject;
-    return d;
-  };
   // The timeline's, each dropped by the walk.
   const taken = Array.from({ length: 300 }, made);
   for (const d of taken) {
@@ -188,4 +186,53 @@ test("one orphaned while the frame's orphans are walked neither skips nor repeat
   const found: unknown[] = [];
   lifecycle.eachOrphanRoot((d) => found.push(d));
   assert.deepEqual(found, [...orphanedMeanwhile].reverse());
+});
+
+test("a child removed again from a listener of its own removal throws by who removes it, the outer first", () => {
+  const thrown: [string, number][] = [];
+  const removed: DisplayObject[] = [];
+  const scripting = {
+    frames: 0,
+    air: false,
+    stage: new Container(),
+    broadcastSets: [],
+    rt: {
+      error(name: string, id: number) {
+        thrown.push([name, id]);
+        return new Error(name);
+      },
+    },
+  } as unknown as Scripting;
+  const lifecycle = new Lifecycle(scripting);
+  const parent = made();
+  const [first, second] = [made(), made()];
+  parent.addChildAt(first, 0);
+  parent.addChildAt(second, 1);
+  // What `first`'s listeners do, in place of an event's dispatch.
+  const tell = (lifecycle as unknown as { tell(d: DisplayObject): void }).tell.bind(lifecycle);
+  (lifecycle as unknown as { tell(d: DisplayObject): void }).tell = (d) => {
+    removed.push(d);
+    if (d === first) {
+      lifecycle.remove(second);
+      assert.throws(() => lifecycle.remove(first));
+    } else {
+      assert.throws(() => lifecycle.remove(first));
+      assert.throws(() => lifecycle.remove(second));
+    }
+
+    tell(d);
+  };
+
+  lifecycle.remove(first);
+  assert.deepEqual(removed, [first, second]);
+  assert.deepEqual(parent.children, []);
+  parent.addChildAt(first, 0);
+  parent.addChildAt(second, 1);
+  thrown.length = 0;
+  lifecycle.removing(first, true);
+  assert.deepEqual(thrown, [
+    ["ArgumentError", 2025],
+    ["Error", 2094],
+    ["ArgumentError", 2025],
+  ]);
 });
