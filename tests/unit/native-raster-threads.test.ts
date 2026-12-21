@@ -539,6 +539,62 @@ function recordedDraws() {
   return { draws, kernel };
 }
 
+test("a bitmap only the caller's instance still holds is shared from there", () => {
+  const { draws, kernel } = recordedDraws();
+  const quad = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
+  const texture: RasterTexture = {
+    id: 1,
+    generation: 1,
+    version: 1,
+    width: 1,
+    height: 1,
+    pixels: Uint8Array.of(255, 0, 0, 255),
+    fill: 0,
+  };
+  const lazy: Step = (kernel) =>
+    kernel.fill(
+      quad,
+      new Uint32Array(4).fill(~0),
+      Uint32Array.of(0, 1, 2, 0, 2, 3),
+      identityRow(),
+      0,
+      0,
+      quad,
+      texture,
+    );
+  try {
+    assert.equal(drawScene(kernel, onePixel, [lazy])[0], 0xffff0000);
+    // As the CPU backend leaves a bitmap whose bytes only its owner can make again. A shared
+    // copy that is current is used as it is, and one let go of is made from the instance's.
+    texture.pixels = null;
+    texture.load = () => assert.fail("asked the owner for pixels the instance holds");
+    assert.equal(drawScene(kernel, onePixel, [lazy])[0], 0xffff0000);
+    assert.equal(draws[1]?.textures[0].pixels, draws[0]?.textures[0].pixels);
+
+    // The pool's copy goes, the instance's stays.
+    (kernel as unknown as { pool: { drop(id: number): void } }).pool.drop(1);
+    assert.equal(drawScene(kernel, onePixel, [lazy])[0], 0xffff0000);
+    assert.deepEqual(
+      new Uint8Array(draws[2]?.textures[0].pixels as SharedArrayBuffer),
+      Uint8Array.of(255, 0, 0, 255),
+    );
+    assert.equal(kernel.threadBands, 3);
+
+    // Changed, it is read from the owner once, by the caller.
+    let loads = 0;
+    texture.version = 2;
+    texture.load = () => {
+      loads++;
+      return Uint8Array.of(0, 0, 255, 255);
+    };
+    assert.equal(drawScene(kernel, onePixel, [lazy])[0], 0xff0000ff);
+    assert.equal(loads, 1);
+    assert.equal(kernel.threadBands, 4);
+  } finally {
+    kernel.dispose();
+  }
+});
+
 test("spare uploads are bounded, counted, released and reused only at the same size", () => {
   const { draws, kernel } = recordedDraws();
   const part = (id: number, side: number) =>

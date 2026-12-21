@@ -271,8 +271,6 @@ export class CpuBackend implements Backend {
   private readonly stage = new Float32Array(4);
   /** Owners to ask for pixels only after the whole plan passed the feature probe. */
   private readonly needed: number[] = [];
-  /** Only a shared, single-threaded draw can use the instance's copy alone. */
-  private readonly reuse: boolean;
   private sources: Textures | null = null;
   private readonly load = (id: number): Uint8Array | null => {
     const bytes = this.sources?.read(id)?.pixels;
@@ -299,7 +297,6 @@ export class CpuBackend implements Backend {
 
     this.textureLimit = textureLimit;
     this.drains = drainsRegistries;
-    this.reuse = !this.drains && !kernel.threads;
     this.kernel = new RasterKernel(kernel);
     this.outputs = new LayerOutputs(this.kernel);
   }
@@ -1849,7 +1846,8 @@ export class CpuBackend implements Backend {
       : (data.pixels as Uint8Array | null);
     // Retain no owner or upload bytes. After the draw, load can get
     // the same version back should an instance be discarded mid-draw.
-    texture.load = this.reuse && data.recover && !data.ramp && data.pixels ? this.load : undefined;
+    texture.load =
+      !this.drains && data.recover && !data.ramp && data.pixels ? this.load : undefined;
     texture.fill = data.fill ?? 0;
     return texture;
   }

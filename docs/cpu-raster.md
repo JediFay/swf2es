@@ -1217,8 +1217,8 @@ one outside the safe integer range starts no threads.
   evicts idle textures first. This lets a new scene take the room.
   With five or more competing requests between uses a texture can
   still be evicted each time.
-  Lazy textures whose pixels may exist only in the caller's instance
-  still keep the draw on the caller.
+  A lazy texture, whose bytes only its owner can make again, is copied
+  from the caller's instance, which has them once the draw is set up.
 - **How many workers.** If the higher allowance covers the shared copy
   and only some of the workers, post the draw to that many in readiness
   order. Allow for workers still starting. Each shared texture records
