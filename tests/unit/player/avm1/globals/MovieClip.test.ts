@@ -531,3 +531,37 @@ test("a clip a script made empty is on frame 0 however it is sent", async () => 
   );
   assert.deepEqual(lines, ["0 1 1", "0", "1"]);
 });
+
+test("a clip an image was loaded into is on frame 1, and on 0 again once unloaded", async () => {
+  // As the corpus's movieclip_state_values has it.
+  const played = await play(
+    `var c = createEmptyMovieClip("c", 1);
+c.loadMovie("image.png");
+var frames = 0;
+this.onEnterFrame = function () {
+  frames++;
+  // unloadMovie takes effect once the frame has played.
+  if (frames != 2) {
+    trace(c._currentframe + " " + c._totalframes);
+  }
+  if (frames == 1) {
+    c.unloadMovie();
+  } else if (frames == 3) {
+    delete this.onEnterFrame;
+  }
+};`,
+    {
+      fetch: files({
+        "image.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      }),
+      decodeImage: async () => ({ width: 2, height: 3, rgba: new Uint8Array(24).fill(255) }),
+    },
+  );
+
+  for (let i = 0; i < 3; i++) {
+    await played.deliver();
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played), ["1 1", "0 0"]);
+});
