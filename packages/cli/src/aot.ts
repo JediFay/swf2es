@@ -228,8 +228,7 @@ export function compileAhead(
 export function compileActionsAhead(codegen: Codegen, input: Avm1Input): ActionsModule {
   const { bytes, actions } = input;
   const hash = sha256(bytes);
-  const key =
-    codegen.identity === null ? null : sha256Text(actionsKey(codegen, hash, actions.version));
+  const key = codegen.identity === null ? null : sha256Text(actionsKey(codegen, hash, actions));
   const module = codegen.compileActionsModule(bytes, actions);
   return { module, hash, key, blocks: actions.blocks.length };
 }

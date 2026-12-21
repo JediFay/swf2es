@@ -51,7 +51,7 @@ export async function findActions(
 
   try {
     const key = await sha256(
-      textEncoder.encode(actionsKey(codegen, await sha256(bytes), actions.version)),
+      textEncoder.encode(actionsKey(codegen, await sha256(bytes), actions)),
     );
     const factory = await read(cache, key);
     if (factory !== null) {

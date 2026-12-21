@@ -55,7 +55,9 @@ the log's lengths, and for an ABC its lazy flag. An AVM1 SWF's manifest
 lists no library nor ABC but an `avm1` entry, added without a new
 version since a reader of the others' entries need not know it: its
 module, the SHA-256 of the SWF's decompressed bytes, how many blocks it
-has, and, from a compiler with an identity, its key (`actionsKey`) and
+has, and, from a compiler with an identity, its key (`actionsKey`, which
+names the blocks' ranges too, as format lists them, so that a reader that
+lists them otherwise finds no module whose entries are other blocks') and
 length. The key is the one the
 player's module cache looks the module up by when it loads the input as
 its main movie, with the same libraries (see Caching modules): codegen's
@@ -278,8 +280,8 @@ so a SWF that loads the same precompiled child again and again into
 An AVM1 SWF's module, the manifest's `avm1` entry, is answered by its
 key with no log, `log` "" and `lengths` `[length, 0]`: AVM1 links to
 nothing, so its module fixes nothing in codegen's domain, and its key
-(`actionsKey`) names only the compiler, the SWF's version and the SHA-256
-of its decompressed bytes. The player's AVM1 (`Avm1`'s `moduleCache`,
+(`actionsKey`) names only the compiler, the SWF's version, the SHA-256
+of its decompressed bytes and its blocks' ranges. The player's AVM1 (`Avm1`'s `moduleCache`,
 `player/src/avm1/precompiled.ts`) asks for it wherever a SWF's actions
 may wait for it: before the main movie's first frame's actions, as a
 movie `loadMovie` or `MovieClipLoader` loads arrives, as an ImportAssets'

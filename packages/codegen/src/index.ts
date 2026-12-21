@@ -139,12 +139,16 @@ export interface ModuleUnit extends CompiledUnit {
 /**
  * The text of the module cache key of a SWF's AVM1 module, whose UTF-8's
  * SHA-256 is the key: the compiler's identity, the SWF's version, which
- * picks the operations its code calls, and `hash`, the SHA-256 of the
- * SWF's decompressed bytes, which hold its blocks. An AVM1 module links to
- * nothing, so nothing else goes in.
+ * picks the operations its code calls, `hash`, the SHA-256 of the SWF's
+ * decompressed bytes, which hold its blocks, and the blocks' ranges, by
+ * which the module's entries are numbered: format's readActions lists
+ * them, not the compiler, so a reader that lists them otherwise finds no
+ * module whose entries are other blocks'. An AVM1 module links to nothing,
+ * so nothing else goes in.
  */
-export function actionsKey(codegen: Codegen, hash: string, version: number): string {
-  return JSON.stringify({ compiler: codegen.identity, avm1: version, swf: hash });
+export function actionsKey(codegen: Codegen, hash: string, actions: ActionBlocks): string {
+  const blocks = actions.blocks.map(({ offset, length }) => `${offset}+${length}`).join(",");
+  return JSON.stringify({ compiler: codegen.identity, avm1: actions.version, swf: hash, blocks });
 }
 
 /**
