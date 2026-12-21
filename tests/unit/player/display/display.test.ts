@@ -1267,3 +1267,100 @@ test("a child put back on its parent's list as it is removed from its depth coun
   parent.removeChild(child);
   assert.equal(parent.blendsWithin, 0);
 });
+
+test("a child is placed before the first of a greater depth, whatever put the others there", () => {
+  // Against a scan from the first child, as the list is found by halves where it is in order:
+  // children a script added have no depth, scripts reorder them, and an AVM1 clip kept for its
+  // unload handler is given another depth where it is.
+  let state = 7;
+  const random = (n: number) => {
+    state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+    return (state >> 8) % n;
+  };
+  const halves = { scans: 0, ordered: 0 };
+  for (let round = 0; round < 200; round++) {
+    const parent = new Container();
+    const keeping = round % 4 === 3;
+    parent.library = {
+      avm1: {
+        keeps: (child: DisplayObject) => keeping && (child.depth ?? 0) > 0 && random(3) === 0,
+      },
+    } as unknown as typeof parent.library;
+    // Some rounds are the timeline's alone, and stay in order but for those kept.
+    const kinds = round % 8 < 4 ? 3 : 7;
+    for (let step = 0; step < 120; step++) {
+      const { children } = parent;
+      switch (random(kinds)) {
+        case 0:
+        case 1: {
+          const depth = random(60) + 1;
+          const child = new Shape();
+          // As removeAtDepth leaves the list before the child goes on it.
+          const was = parent.depths.get(depth);
+          parent.removeAtDepth(depth);
+          assert.ok(was === undefined || was.depth !== depth);
+          const expected = [...children];
+          const at = expected.findIndex((c) => c.depth !== null && c.depth > depth);
+          expected.splice(at < 0 ? expected.length : at, 0, child);
+          const ordered = (parent as unknown as { inDepthOrder: boolean }).inDepthOrder;
+          halves[ordered ? "ordered" : "scans"]++;
+          parent.placeAtDepth(child, depth);
+          // Not deepEqual, whose message would print the trees.
+          assert.ok(
+            children.length === expected.length && children.every((c, i) => c === expected[i]),
+            `round ${round}, step ${step}: ${children.map((c) => c.depth)}`,
+          );
+          assert.ok(parent.depths.get(depth) === child);
+          break;
+        }
+        case 2:
+          parent.removeAtDepth(random(60) + 1);
+          break;
+        case 3:
+          parent.addChildAt(new Shape(), random(children.length + 1));
+          break;
+        case 4:
+          if (children.length > 0) {
+            parent.removeChild(children[random(children.length)]);
+          }
+
+          break;
+        case 5:
+          if (children.length > 1) {
+            parent.swapChildren(
+              children[random(children.length)],
+              children[random(children.length)],
+            );
+          }
+
+          break;
+        case 6:
+          if (children.length > 0) {
+            parent.addChildAt(children[random(children.length)], random(children.length));
+          }
+      }
+
+      assert.equal(new Set(children).size, children.length);
+    }
+  }
+
+  assert.ok(halves.scans > 100 && halves.ordered > 1000, JSON.stringify(halves));
+});
+
+test("children swapped are out of depth order until a scan finds them in it again", () => {
+  const parent = new Container();
+  const ordered = () => (parent as unknown as { inDepthOrder: boolean }).inDepthOrder;
+  const [a, b] = [new Shape(), new Shape()];
+  parent.placeAtDepth(a, 1);
+  parent.placeAtDepth(b, 5);
+  parent.swapChildren(a, b);
+  assert.equal(ordered(), false);
+  const c = new Shape();
+  parent.placeAtDepth(c, 3);
+  assert.deepEqual(parent.children, [c, b, a]);
+  parent.removeChild(b);
+  parent.removeChild(a);
+  parent.placeAtDepth(a, 2);
+  assert.deepEqual(parent.children, [a, c]);
+  assert.equal(ordered(), true);
+});
