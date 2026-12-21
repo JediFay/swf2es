@@ -16,6 +16,7 @@ import {
   Runtime,
   set,
   type Value,
+  VERSION_6,
   VERSION_7,
 } from "../../../packages/runtime/dist/avm1/index.js";
 
@@ -465,4 +466,30 @@ test("a path's variable, read, lets go of the object it was found on", async () 
   gc();
   // A boolean: a failure printing the kept object would format the whole runtime it reaches.
   assert.ok(found.deref() === undefined, "a path's variable kept the object it was found on");
+});
+
+test("new gives an object the prototype its SWF sees, none where it is hidden", () => {
+  // As TextField's: Flash Player 32 traces a SWF 5's new TextField() as
+  // [type Object], its __proto__ undefined, where a SWF 6's has the prototype.
+  const proto = new Avm1Object(rt.realm.objectProto);
+  const constr = rt.realm.classOf(
+    proto,
+    (self) => self,
+    () => undefined,
+    VERSION_6,
+  );
+  const five = rt.realm.construct(constr, [], 5) as Avm1Object;
+  assert.equal(get(five, "__proto__", 6), undefined);
+  assert.equal(get(five, "toString", 5), undefined);
+  const six = rt.realm.construct(constr, [], 6) as Avm1Object;
+  assert.equal(get(six, "__proto__", 6), proto);
+
+  // A script's prototype that is no object is kept as it is (Flash Player 32).
+  const fn = rt.realm.classOf(
+    new Avm1Object(rt.realm.objectProto),
+    (self) => self,
+    () => undefined,
+  );
+  set(fn, "prototype", 5, 8);
+  assert.equal(get(rt.realm.construct(fn, [], 8) as Avm1Object, "__proto__", 8), 5);
 });
