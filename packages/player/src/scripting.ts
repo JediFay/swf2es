@@ -5,7 +5,11 @@
 // construction of what timelines placed. The runtime allocates every
 // DisplayObject through a hook that takes the display object the player
 // has pending, when the player constructs a timeline child's class, or
-// makes one for a `new`. The rest is in parts it holds, in scripting/:
+// makes one for a `new`. The frame's work is in scripting/ as free
+// functions taking the Scripting, which keeps the methods others call:
+// a frame's phases and a goto's cycle (frame.ts), the rounds of frame
+// scripts (frame-scripts.ts) and the construction of what timelines
+// placed (construct.ts). The rest is in parts it holds, in scripting/:
 // the SWFs' code, what SymbolClass binds, display objects' comings and
 // goings, loads and timers.
 

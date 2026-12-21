@@ -79,7 +79,7 @@ export const BUTTON = 2;
 
 /**
  * Mark `o` as having a frame script due at or under it: it and everything a
- * round of frame scripts (Scripting.frameScriptRound) walks to reach it, its
+ * round of frame scripts (scripting/frame-scripts.ts' frameScriptRound) walks to reach it, its
  * parents and the buttons it is a state of, up to a clip or button marked
  * already, whose own were marked with it. A container of no frames is
  * climbed through even when marked: a walk of a button being made passes

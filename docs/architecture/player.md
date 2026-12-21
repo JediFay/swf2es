@@ -22,7 +22,11 @@ and the player's paths in this document are relative to it:
   (`@swf2es/player/worker`, with the primordial's messages in `workers/protocol.ts`);
   `player.ts` runs a SWF,
   `scripting.ts` connects it to the runtime and the compiler, with its
-  parts in `scripting/`: `code.ts` compiles and links the SWFs' code
+  parts in `scripting/`: `frame.ts` runs a frame's phases and a goto's
+  cycle, `frame-scripts.ts` the rounds of frame scripts, `construct.ts`
+  makes what timelines placed alive, `api-version.ts` picks the API
+  version the SWFs run at, `connections.ts` keeps the hosts' sockets
+  for destroy to close, `code.ts` compiles and links the SWFs' code
   into their application domains and tells whose code runs, `sha256.ts`
   names the ABCs it compiles, `events.ts` dispatches events to AS3
   listeners, `lifecycle.ts` tells display objects they were added or
@@ -112,7 +116,11 @@ sounds and the channels' state, a display object's root.
 `Scripting` (`scripting.ts`) is the runtime with playerglobal registered,
 the display object its `create` hook takes, and the frame: its events,
 frame scripts, gotos' cycles and the construction of what timelines
-placed. What else scripts need that keeps state of its own is a part it
+placed, each in a module of its own in `scripting/` (`frame.ts`,
+`frame-scripts.ts`, `construct.ts`) as free functions given the
+`Scripting`, which keeps the methods the natives and the player call
+(`frame`, `runFrameScripts`, `gotoCycle`, `construct`), each calling into
+them. What else scripts need that keeps state of its own is a part it
 holds, a class in `scripting/` given the `Scripting` for what they
 share: `code`, `symbols`, `lifecycle`, `loads`, `timers` and `workers`. The natives
 and the player reach a part through it, as `s.loads.requestLoad`; the

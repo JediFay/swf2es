@@ -790,7 +790,7 @@ at once, so a request and its answer wait no more than they did, and
 only the tail of a burst waits; and the player hands a socket's bytes,
 and a WebSocket's messages, to the SWF only at its next frame anyway
 (`Loads.deferHostEvent`, run by `completeLoads` as the frame begins:
-`packages/player/src/scripting/loads.ts`, `scripting.ts`).
+`packages/player/src/scripting/loads.ts`, `scripting/frame.ts`).
 
 ## WebSockets
 
