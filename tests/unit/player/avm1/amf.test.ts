@@ -241,16 +241,34 @@ test("a typed object's alias is read with no class to look it up, and the value 
   assert.equal(reader.value(), "z");
 });
 
-test("an XML object written as its text takes its place among the references, as Flash's remoting", () => {
-  // The corpus's amf0_serde_suite: from 1 here, the array 1, the XML 2 and the object 3,
-  // each one's second sight its reference.
+test("an XML object a call writes takes a place among its references below an object alone, as Flash's", () => {
+  // Flash Player 32's LocalConnection: an XML argument, or one in an array of arguments, takes
+  // no place, one below an object does; from 1 here, the array of arguments 1. Written with
+  // the XML a property, the object after it is 3 and the second sight of it a reference to 3.
   const xml = new avm1.Avm1Object(realm.objectProto);
   const other = new avm1.Avm1Object(realm.objectProto);
-  const w = new Writer(none, 8, null, { xmlText: (o) => (o === xml ? "<a />" : null), first: 1 });
-  w.value(realm.newArray([xml, other, other, xml], 8));
+  const xmlText = (o: avm1.Avm1Object) => (o === xml ? "<a />" : null);
+  const written = (v: avm1.Value) => {
+    const w = new Writer(none, 8, null, { xmlText, first: 1 });
+    w.value(v);
+    return Buffer.from(w.finish());
+  };
 
   assert.deepEqual(
-    Buffer.from(w.finish()),
-    Buffer.from(h("0a 00 00 00 04 0f 00 00 00 05 3c 61 20 2f 3e 03 00 00 09 07 00 03 07 00 02")),
+    written(realm.newArray([xml, other, other], 8)),
+    Buffer.from(h("0a 00 00 00 03 0f 00 00 00 05 3c 61 20 2f 3e 03 00 00 09 07 00 02")),
+  );
+  const holder = realm.newObject(8);
+  holder.define("x", xml, 0);
+  holder.define("a", other, 0);
+  holder.define("b", other, 0);
+  assert.deepEqual(
+    written(holder),
+    Buffer.from(
+      h(
+        "03 00 01 78 0f 00 00 00 05 3c 61 20 2f 3e 00 01 61 03 00 00 09 " +
+          "00 01 62 07 00 03 00 00 09",
+      ),
+    ),
   );
 });

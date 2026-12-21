@@ -61,6 +61,8 @@ export class Writer {
   /** The values a remoting value may still write (MAX_VALUES). */
   private left = MAX_VALUES;
   private depth = 0;
+  /** How many objects, not arrays, the value being written is inside. */
+  private objects = 0;
 
   constructor(
     /** The name Object.registerClass gave a constructor, which an object of is written typed. */
@@ -271,7 +273,10 @@ export class Writer {
 
     const xml = this.remoting?.xmlText(o) ?? null;
     if (xml !== null) {
-      this.xml(o, xml);
+      // Below an object, an XML takes a place among a call's references; an argument's, or an
+      // array's of arguments, takes none (Flash Player 32's LocalConnection, from AVM1 to
+      // AVM1 and AS3; the corpus's amf0_serde_suite, whose XML is a property).
+      this.xml(o, xml, this.objects > 0);
       return;
     }
 
@@ -286,7 +291,7 @@ export class Writer {
     if (this.remoting === null) {
       const text = this.xmlDocument?.(o) ?? null;
       if (text !== null) {
-        this.xml(o, text);
+        this.xml(o, text, true);
         return;
       }
 
@@ -322,17 +327,30 @@ export class Writer {
       }
     }
 
-    this.properties(o);
+    const object = !o.array;
+    if (object) {
+      this.objects++;
+    }
+
+    try {
+      this.properties(o);
+    } finally {
+      if (object) {
+        this.objects--;
+      }
+    }
+
     this.bytes(0, 0, OBJECT_END);
   }
 
   /**
-   * An XML object as its text, which takes a place among the references
-   * as an object does, and a second sight of it a reference so (Flash
-   * Player 32's .sol files; the corpus's amf0_serde_suite over remoting).
+   * An XML object as its text; `counted`, it takes a place among the
+   * references as an object does, and a second sight of it is a reference
+   * (Flash Player 32's .sol files; the corpus's amf0_serde_suite over
+   * remoting).
    */
-  private xml(o: Obj, text: string): void {
-    const seen = this.references.get(o);
+  private xml(o: Obj, text: string, counted: boolean): void {
+    const seen = counted ? this.references.get(o) : undefined;
     if (seen !== undefined) {
       this.byte(REFERENCE);
       this.u16(seen);
@@ -343,7 +361,10 @@ export class Writer {
       throw new RangeError("AMF0 message too large");
     }
 
-    this.references.set(o, this.nextReference++);
+    if (counted) {
+      this.references.set(o, this.nextReference++);
+    }
+
     const b = encoder.encode(text);
     this.byte(XML);
     this.u32(b.length);
