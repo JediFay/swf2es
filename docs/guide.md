@@ -534,8 +534,8 @@ configure({ logLevel: ["error", "info"] });
 ```
 
 An empty array writes nothing, like `"off"`. A value that isn't a level
-gets one console warning, and a misspelt single level falls back to
-`"info"`.
+gets one console warning a page, however often `configure` is called
+with it, and a misspelt single level falls back to `"info"`.
 
 To send the lines somewhere else, give a `logger` with a method for each
 level you want. A level it has no method for isn't written. `console`

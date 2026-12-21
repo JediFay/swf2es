@@ -37,7 +37,21 @@ const BIT: Record<LogLineLevel, number> = { error: 1, warn: 2, info: 4, debug: 8
 /** What a configuration writes, worked out once for each one configure() makes. */
 let settled: { config: Readonly<Configuration>; mask: number; logger: Logger } | null = null;
 
-/** The levels `logLevel` writes, as a mask; a value it does not know said once, as configure() takes it. */
+/**
+ * The warnings given for values of `logLevel` that are no level, each once a
+ * page: every configure() makes a new configuration, which a page may call
+ * again and again with the same `logLevel`.
+ */
+const warned = new Set<string>();
+
+function warnOnce(message: string): void {
+  if (!warned.has(message)) {
+    warned.add(message);
+    console.warn(message);
+  }
+}
+
+/** The levels `logLevel` writes, as a mask; a value it does not know warned of once a page. */
 function mask(logLevel: Configuration["logLevel"]): number {
   if (logLevel === undefined) {
     return BIT.error | BIT.warn | BIT.info;
@@ -49,7 +63,7 @@ function mask(logLevel: Configuration["logLevel"]): number {
       if (LINE_LEVELS.includes(level as LogLineLevel)) {
         bits |= BIT[level as LogLineLevel];
       } else {
-        console.warn(`swf2es: logLevel has no level ${JSON.stringify(level)}`);
+        warnOnce(`swf2es: logLevel has no level ${JSON.stringify(level)}`);
       }
     }
 
@@ -62,7 +76,7 @@ function mask(logLevel: Configuration["logLevel"]): number {
 
   const at = LINE_LEVELS.indexOf(logLevel as LogLineLevel);
   if (at < 0) {
-    console.warn(`swf2es: logLevel ${JSON.stringify(logLevel)} is no level, "info" used`);
+    warnOnce(`swf2es: logLevel ${JSON.stringify(logLevel)} is no level, "info" used`);
     return BIT.error | BIT.warn | BIT.info;
   }
 

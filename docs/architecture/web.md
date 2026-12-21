@@ -265,10 +265,11 @@ traces at info, what the player could not do at warn, uncaught errors at
 error and the steps of a load at debug. `logLevel` is a threshold, or a
 list of the levels to write and no others, worked out into a mask once
 for each configuration `configure` makes, so a line costs a comparison
-and a bit test; a value it does not know is warned of then. A `logger`
-may leave out levels, which are then not written. The default logger keeps
-`trace()` on `console.log`, where the site's console and the desktop
-app's `--trace` look for it. The player itself takes `print` for the
+and a bit test; a value it does not know is warned of then, once a page
+for each such value, which a page may configure again and again. A
+`logger` may leave out levels, which are then not written. The default
+logger keeps `trace()` on `console.log`, where the site's console and
+the desktop app's `--trace` look for it. The player itself takes `print` for the
 runtime and AVM1 and a `warn` for `Scripting`, which Context3D's
 translated errors and what a SWF caught but the player did not support
 go through, and a background worker posts its warnings to the primordial

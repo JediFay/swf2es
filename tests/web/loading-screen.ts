@@ -7,7 +7,8 @@
 // and each load's steps reach the console or the page's logger by
 // logLevel, a level and those before it or a list of levels alone, "off"
 // writing nothing, a logger without a level skipping it, a logger that
-// throws stopping no SWF, and a value that is no level warned of once.
+// throws stopping no SWF, and a value that is no level warned of once a
+// page, however often it is configured.
 //
 //   node tests/web/loading-screen.ts
 import assert from "node:assert/strict";
@@ -199,6 +200,19 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       await play();
       const typos = lines.filter((l) => l.startsWith("warn swf2es: logLevel"));
       check(typos.length === 1 && lines.includes("log hello from the SWF"), "a level that is none is warned of once: " + lines);
+      lines.length = 0;
+      // Each configure() makes a new configuration: the same bad value is still warned of once.
+      configure({ cache: false });
+      await play();
+      configure({ logLevel: "verbose" });
+      await play();
+      configure({ logLevel: ["info", "loud"] });
+      await play();
+      configure({ logLevel: ["loud"] });
+      await play();
+      const again = lines.filter((l) => l.startsWith("warn swf2es: logLevel"));
+      check(again.length === 1 && again[0].includes('"loud"'),
+        "each value that is no level is warned of once a page: " + lines);
       lines.length = 0;
 
       const logged = [];
