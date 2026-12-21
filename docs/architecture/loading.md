@@ -186,8 +186,10 @@ reach these loaded movies as Flash Player 32 sends them (input.md,
 "Keyboard and focus"). Wheel routing into them remains incomplete.
 `AVM1Movie`'s `call` and `addCallback` throw #2014 as Flash Player 32's
 do with any movie it loads (the `avm1-movie` player case), after its
-argument counts; their #1063's text names no method yet ("on function",
-where Flash's debugger player names `flash.display::AVM1Movie/call()`).
+argument counts, whose #1063 names `flash.display::AVM1Movie/call()` as
+Flash's debugger player does. The movie's root is at the depth Flash puts
+it under its Loader, -0xf000 (`getDepth()` -77824), and a root of SWF 10
+or later refuses to move it to another container (#2180).
 
 `LocalConnection` uses one native broker (`player/src/localconnection.ts`)
 shared by a player's AS3 and loaded AVM1 movies. A standalone AVM1 player
