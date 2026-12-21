@@ -61,6 +61,15 @@ export interface PlayerJob {
   draw?: boolean;
   /** getTimer and timers by the wall clock, as a benchmark times itself, not by the frames. */
   realTime?: boolean;
+  /**
+   * Its SharedObjects kept in memory from these files, by key, rather than
+   * in the page's localStorage, and what they come to given back in the
+   * result's `storage`; "previous" for those the job before it ended with,
+   * as a SWF played again finds what it saved (corpus/run.ts's two runs).
+   */
+  storage?: Record<string, Uint8Array> | "previous";
+  /** The time zone its dates are in, by IANA name, rather than the machine's. */
+  timezone?: string;
 }
 
 /** How to run jobs: a time each job's scripts may take, a listener for each result, and more directories to serve. */
@@ -107,6 +116,8 @@ export interface PlayerResult {
   drawer: DrawerResult | null;
   /** What stopped the player, if anything. */
   error: string | null;
+  /** The SharedObjects' files after the run, by key, for a job given `storage`; null otherwise. */
+  storage: Record<string, Uint8Array> | null;
 }
 
 /** What a call to the page answers when the page's renderer died before answering. */
@@ -484,6 +495,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
     async (evaluate, send, fresh) => {
       const results: PlayerResult[] = [];
       let run = 0;
+      let zone = "";
       // A document a job crashed or left running is of no use to the next.
       let stale = false;
       for (const [index, job] of jobs.entries()) {
@@ -494,6 +506,15 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
         }
 
         run++;
+        // An empty id gives the machine's zone back.
+        const timezone = job.timezone ?? "";
+        if (timezone !== zone) {
+          await send("Emulation.setTimezoneOverride", { timezoneId: timezone });
+          zone = timezone;
+        }
+
+        const storage =
+          job.storage === "previous" ? (results[index - 1]?.storage ?? {}) : job.storage;
         let value:
           | {
               images: Record<string, string>;
@@ -501,6 +522,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               gl: string;
               drawer: DrawChecks<string> | null;
               error: string | null;
+              storage: Record<string, string> | null;
             }
           | undefined;
         let exception: string | null = null;
@@ -523,6 +545,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               apiVersion: job.apiVersion,
               draw: job.draw,
               realTime: job.realTime,
+              storage: storage ? base64s(storage) : undefined,
             })})`,
           );
           // The timeout stops a script that runs on, not one awaiting what never comes.
@@ -566,6 +589,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
           gl: value?.gl ?? "unknown",
           drawer: value?.drawer ? drawerResult(value.drawer) : null,
           error,
+          storage: value?.storage ? bytesOf(value.storage) : storage ? {} : null,
         };
         results.push(result);
         options.onResult?.(index, result);
@@ -576,6 +600,18 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
     options.gpu ?? false,
     // V8's collector at hand, for a SWF's System.gc (page.ts, collect).
     { ...options, args: ["--js-flags=--expose-gc", ...(options.args ?? [])] },
+  );
+}
+
+function base64s(files: Record<string, Uint8Array>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(files).map(([key, bytes]) => [key, Buffer.from(bytes).toString("base64")]),
+  );
+}
+
+function bytesOf(files: Record<string, string>): Record<string, Uint8Array> {
+  return Object.fromEntries(
+    Object.entries(files).map(([key, text]) => [key, new Uint8Array(Buffer.from(text, "base64"))]),
   );
 }
 
