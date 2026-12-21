@@ -398,6 +398,32 @@ test("a background worker's warnings reach the primordial's host", { skip }, asy
   assert.match(warned[0] ?? "", /SharedObject.*send.*\(caught by the SWF\)$/);
 });
 
+test("a call on a NetConnection never connected sends nothing and goes on, in a worker too", {
+  skip,
+}, async () => {
+  const call = (who: string): string => {
+    return `      var C:Class = getDefinitionByName("flash.net.NetConnection") as Class;
+      var c:Object = new C();
+      try {
+        c.call("hello", null, 1);
+        trace("${who} after the call");
+      } catch (e:Error) {
+        trace("${who} caught " + describe(e));
+      }`;
+  };
+  const { lines, uncaught, warned } = await play(
+    "UnconnectedCall",
+    `${call("primordial")}
+      w = WorkerDomain.current.createWorker(loaderInfo.bytes);
+      w.start();`,
+    call("worker"),
+  );
+
+  assert.deepEqual(uncaught, []);
+  assert.deepEqual(warned, []);
+  assert.deepEqual(lines, ["primordial after the call", "worker after the call"]);
+});
+
 test("a background worker that terminates itself is terminated on the primordial", {
   skip,
 }, async () => {
