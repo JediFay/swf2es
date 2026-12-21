@@ -212,6 +212,64 @@ test("a SharedObject of AMF3 shares one writer's tables across its properties, n
   ]);
 });
 
+test("a SharedObject writes what for-in finds, an XMLDocument as its text and NaN as Flash Player 32 does", {
+  skip,
+}, async () => {
+  const abcs = compileScripts(
+    [
+      script(
+        "SharedFlashWays",
+        `import flash.xml.XMLDocument;
+      for each (var encoding:uint in [3, 0]) {
+        var so:SharedObject = SharedObject.getLocal("ways" + encoding);
+        so.objectEncoding = encoding;
+        so.data.hidden = 1; so.data.setPropertyIsEnumerable("hidden", false);
+        so.data.fn = function():void {};
+        so.data.doc = new XMLDocument("<a b='1'>t</a>");
+        so.data.nan = NaN;
+        trace(so.flush(), so.size);
+      }
+      var only:SharedObject = SharedObject.getLocal("hiddenOnly");
+      only.data.h = 1; only.data.setPropertyIsEnumerable("h", false);
+      trace(only.flush(), only.size);`,
+      ),
+      script(
+        "SharedFlashWaysRead",
+        `import flash.xml.XMLDocument;
+      for each (var name:String in ["ways3", "ways0"]) {
+        var d:Object = SharedObject.getLocal(name).data;
+        trace(d.doc is XMLDocument, d.doc, isNaN(d.nan), "hidden" in d, "fn" in d);
+      }`,
+      ),
+    ],
+    out,
+  );
+  const { stored, storage } = mapStorage();
+  const url = "http://example.test/main.swf";
+
+  // Flash Player 32's bytes: AMF3's XMLDocument marker 07, and avmplus' NaN, 7FFFFFFF E0000000.
+  const amf3 = "07646f63 07 1d 3c6120623d2231223e743c2f613e 00 076e616e 05 7fffffffe0000000 00";
+  const amf0 = [
+    "0003 646f63 0f 0000000e 3c6120623d2231223e743c2f613e 00",
+    "0003 6e616e 00 7fffffffe0000000 00",
+  ].join(" ");
+  const file3 = fromHex(`${solHeader("ways3", 3, fromHex(amf3).length)} ${amf3}`);
+  const file0 = fromHex(`${solHeader("ways0", 0, fromHex(amf0).length)} ${amf0}`);
+  assert.deepEqual(await run(abcs.get("SharedFlashWays") as Uint8Array, url, storage), [
+    `flushed ${file3.length}`,
+    `flushed ${file0.length}`,
+    "flushed 0",
+  ]);
+  assert.deepEqual(stored.get("example.test/main.swf/ways3#amf3"), file3);
+  assert.deepEqual(stored.get("example.test/main.swf/ways0"), file0);
+  assert.ok(!stored.has("example.test/main.swf/hiddenOnly#amf3"));
+
+  assert.deepEqual(await run(abcs.get("SharedFlashWaysRead") as Uint8Array, url, storage), [
+    `true <a b="1">t</a> true false false`,
+    `true <a b="1">t</a> true false false`,
+  ]);
+});
+
 test("an AMF3 save of swf2es 0.1.16, under the key alone with tables for each value, reads back as it was written", {
   skip,
 }, async () => {

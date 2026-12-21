@@ -119,7 +119,15 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
     b.write(header);
     const w3 = amf3 ? new avm2.Amf3Writer(s.rt, b) : null;
     const w0 = amf3 ? null : new amf0.Writer(s.rt, b);
+    // Flash writes what for-in finds, functions left out, as it does an object's properties.
+    const hidden: Set<string> | undefined = o.$data.$dontEnum;
+    let written = 0;
     for (const [key, value] of entries) {
+      if (hidden?.has(key) || value?.$f) {
+        continue;
+      }
+
+      written++;
       if (w3) {
         w3.string(String(key));
         w3.value(value);
@@ -129,6 +137,10 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
       }
 
       b.write(END);
+    }
+
+    if (written === 0) {
+      return new Uint8Array(0);
     }
 
     const file = b.buffer.slice(0, b.length);
