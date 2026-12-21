@@ -927,6 +927,17 @@ drawing (as with Chromium's own `--enable-unsafe-swiftshader`). A second start
 with `--software-gl`, which hands its SWF to the app already open, says that
 app keeps drawing as it started.
 
+Large draws into a BitmapData that the player makes on the CPU are shared
+with Web Workers, 3 by default and `--raster-threads=N` for another count
+([Threads](../cpu-raster.md#threads)). The page is isolated, so they can
+share memory, and their script is `@swf2es/player-hosts`' own, served
+from `/modules/` like the page's modules, which `script-src 'self'` takes
+for a worker too. The page sets them on `RenderView` before its first
+movie, inside the app alone: `configure` has no option for them, as a page
+elsewhere is seldom isolated. Each movie starts its own with its first
+such draw, and they end with it. If that import fails, the page draws
+alone.
+
 ## Running and testing
 
 `pnpm install` leaves Electron's binary undownloaded (pnpm's
@@ -1009,6 +1020,10 @@ Xvfb with no switch of the test's for the GPU: it has no WebGL 2, takes no
 SwiftShader and says to pass `--software-gl`; then with `--software-gl` a
 SWF plays and draws on SwiftShader, which a second start does not claim; it
 skips where there is no Xvfb, or where the Xvfb's GL is a GPU's.
+`tests/desktop/raster-threads.ts` watches the page's workers through DevTools:
+none before a movie's first large draw, the default's or the switch's count
+after, none left when the movie goes, the same pixels with 0, 3 and 5 and with
+2 under `--software-gl`, and a count that does not read stopping the app.
 `tests/desktop/stage3d.ts` drives the native View menu through the main
 process's test-only inspector: Stage3D on for a fresh profile and for the
 opt-in's old settings, a stored off's fallback without fetching the backend,

@@ -91,6 +91,13 @@ fetch-electron` does so ahead, for the tests.
   remembers the choice in `settings.json` (`sharpBitmaps`) and restarts the
   current movie when it changes, and `--bitmap-resolution=display` or
   `--bitmap-resolution=stage` sets it for one run, till the menu is used.
+- **Raster threads.** Where the player draws a display object into a
+  BitmapData on the CPU, as it does when the SWF reads the pixels back, a
+  large draw is shared among the player's thread and 3 more, or fewer on
+  a machine with under 4 cores. They start with a movie's first such
+  draw and end with the movie. `--raster-threads=7` takes another count for
+  one run, from 0, none, to 16. The pixels are the same at any count; each
+  thread takes 6 to 18 MB once it draws.
 - **Theme.** View › Theme is System, the default, Light or Dark: the app's
   pages, the element's performance meter and context menu, and the URL
   dialog follow it, as `prefers-color-scheme`, and so do the title bar and

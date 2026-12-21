@@ -302,6 +302,27 @@ test("every source map of the installed packages finds its sources", () => {
   assert.ok(maps > 0);
 });
 
+test("the scripts of the web's workers are packed with all they import", () => {
+  const hosts = packed.find((p) => p.name === "player-hosts") as Packed;
+  const seen = new Set<string>();
+  // The desktop app serves them from this package, so one left out would only cost it its threads.
+  const pending = ["dist/thread/player-hosts/web-raster-thread.js"];
+  for (let file = pending.pop(); file; file = pending.pop()) {
+    if (seen.has(file)) {
+      continue;
+    }
+
+    seen.add(file);
+    assert.ok(hosts.files.has(`package/${file}`), file);
+    const text = readFileSync(join(installed("player-hosts"), file), "utf8");
+    for (const [, to] of text.matchAll(/(?:from|import)\s*\(?"(\.[^"]+)"/g)) {
+      pending.push(join(dirname(file), to));
+    }
+  }
+
+  assert.ok(seen.size > 1);
+});
+
 test("the desktop app's tarball is what npm is to publish: its command, the app and its pages", async () => {
   const dir = join(root, "apps/desktop");
   assert.ok(existsSync(join(dir, "dist/launch/launch.js")), "apps/desktop is not built");

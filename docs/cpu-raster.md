@@ -1317,6 +1317,20 @@ the trials send a draw to whichever is faster, and threads change little.
 What a read earns per millisecond is as it was, for want of a scene that
 a steeper slope helped.
 
+In the desktop app with `--software-gl`, playing the first scene at 24
+fps (medians of 7 runs in turn, 4 s each):
+
+| `--raster-threads` | script ms a frame | fps | CPU ms a frame, all processes | page's process, MB |
+|---|---|---|---|---|
+| 0 | 79.4 | 12.4 | 980 | 189 |
+| 1 | 44.6 | 21.9 | 107 | 206 |
+| 3 | 28.1 | 23.6 | 133 | 223 |
+| 7 | 29.9 | 23.5 | 260 | 264 |
+
+Most of the CPU time saved is SwiftShader's, which draws on every core. On
+the RTX 4060 the app left every draw of both scenes to WebGL, whose reads
+are fast enough, started no thread and gained nothing.
+
 **Large bitmap fills in node.** On a Ryzen 9 9950X3D with Node 24 and
 three workers, repeatedly drawing a 2048 × 2048 bitmap into 512 × 512
 at four samples a side took 8.4 ms against 31.2 ms with the one-byte

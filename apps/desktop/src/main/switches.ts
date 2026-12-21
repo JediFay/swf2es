@@ -4,8 +4,8 @@
 // what opens an AIR application's WebSockets, and --allow-socket, each said
 // on stderr as the app starts; --no-http-cache;
 // --flashvars and --param, the SWF's embedding (embedding.ts); --software-gl and --interpolate;
-// --api-version (api-version.ts); --bitmap-resolution (bitmap-resolution.ts); and --theme
-// (theme.ts).
+// --api-version (api-version.ts); --bitmap-resolution (bitmap-resolution.ts); --raster-threads
+// (raster-threads.ts); and --theme (theme.ts).
 import { allowedSocketsArgument, describeAllowedSockets } from "./allowed-sockets.ts";
 import { apiVersionArgument } from "./api-version.ts";
 import { bitmapResolutionArgument } from "./bitmap-resolution.ts";
@@ -13,6 +13,7 @@ import { embeddingArguments } from "./embedding.ts";
 import { Network } from "./network.ts";
 import { policyIgnoredHosts, policyIgnoredNotice, unverifiedHosts } from "./network-rules.ts";
 import { describeProxy, proxyArgument } from "./proxy.ts";
+import { rasterThreadsArgument } from "./raster-threads.ts";
 import { themeArgument } from "./theme.ts";
 import type { WebSocketOptions } from "./websocket-connections.ts";
 
@@ -57,6 +58,18 @@ export let bitmapResolutionOverride = bitmaps.bitmapResolution;
 export function bitmapResolutionChosen(): void {
   bitmapResolutionOverride = null;
 }
+
+/**
+ * --raster-threads=N: how many threads besides the page's draw large draws into bitmaps, for this
+ * run, null for as many as suit the machine; one that does not read stops the app.
+ */
+const threaded = rasterThreadsArgument(own.slice(1));
+if ("error" in threaded) {
+  process.stderr.write(`swf2es: ${threaded.error}\n`);
+  process.exit(2);
+}
+
+export const rasterThreads = threaded.rasterThreads;
 
 /**
  * --theme=system|light|dark: the app's look for this run, over View › Theme's, which it leaves

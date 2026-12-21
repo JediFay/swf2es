@@ -2,6 +2,7 @@
 // to do when nothing plays.
 // It reaches the shell only through window.swf2esDesktop (shared/api.ts).
 import type { CaptureHost } from "@swf2es/player";
+import type { RasterThreadHost } from "@swf2es/player/cpu";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
 import type { AirLaunch, DesktopApi, LibraryState, OpenedMovie } from "../shared/api.js";
 import { embeddingAttributes } from "../shared/embedding.js";
@@ -70,6 +71,30 @@ desktop.capture.onStop((epoch) => {
     desktop.capture.stopped(epoch);
   });
 });
+
+/**
+ * The threads the player draws large draws into bitmaps on besides the page's, `threads` or, for
+ * null, as many as suit the machine (webRasterThreads). Set on the renderer rather than given to
+ * `configure`, as a web page has none; a movie starts them with its first such draw. What fails
+ * here leaves those draws to the page's thread, the same pixels.
+ */
+async function useRasterThreads(threads: number | null): Promise<void> {
+  if (threads === 0) {
+    return;
+  }
+
+  try {
+    const [{ RenderView }, { webRasterThreads }] = await Promise.all([
+      import("@swf2es/player/scene"),
+      import("@swf2es/player-hosts/workers"),
+    ]);
+    // Not in the player's published types, being no page's to set.
+    (RenderView as unknown as { rasterThreads: RasterThreadHost | null }).rasterThreads =
+      webRasterThreads({ threads: threads ?? undefined });
+  } catch (error) {
+    console.warn("swf2es: large draws into bitmaps are drawn on one thread.", error);
+  }
+}
 
 /** A playerglobal.abc the user chose, which the shell serves, in place of swf2es's own. */
 function useLibraries(state: LibraryState): void {
@@ -218,6 +243,8 @@ if (state.stage3D) {
 
 fitMovie ??= state.fitMovie;
 useLibraries(state.libraries);
+// Before a movie plays, whose renderer reads them as it is made.
+await useRasterThreads(state.rasterThreads);
 started = true;
 const movie = pending === undefined ? state.movie : pending;
 if (movie) {
