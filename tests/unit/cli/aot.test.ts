@@ -360,9 +360,16 @@ test("an AVM1 SWF compiles to one module of its action blocks, without libraries
     module: "avm1.js",
     sha256: sha(read.bytes),
     blocks: 2,
-    key: sha(actionsKey(codegen, sha(read.bytes), 6)),
+    key: sha(actionsKey(codegen, sha(read.bytes), readActions(read))),
     length: module.length,
   });
+  // The blocks' ranges number the module's entries: listed otherwise, another key.
+  const listed = readActions(read);
+  const reversed = { version: 6, blocks: [...listed.blocks].reverse() };
+  assert.notEqual(
+    actionsKey(codegen, sha(read.bytes), reversed),
+    actionsKey(codegen, sha(read.bytes), listed),
+  );
 
   // AVM1 has no API versions: --air is a mistake in the command line.
   const air = swf2es(path, "-o", `${out}avm1-air/`, "-q", "--air");

@@ -39,7 +39,7 @@ import {
 } from "@swf2es/player";
 import { RenderView } from "@swf2es/player/scene";
 import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";
-import { precompiledModules } from "@swf2es/player-hosts/precompiled";
+import { chainCaches, precompiledModules } from "@swf2es/player-hosts/precompiled";
 import { webRasterThreads, webWorkerHost } from "@swf2es/player-hosts/workers";
 import {
   type Commands,
@@ -3499,8 +3499,87 @@ async function precompiledSwf(
   }
 }
 
+/**
+ * Play an AVM1 SWF, at `url`, for `frames` frames, from the modules the
+ * swf2es command wrote beside each of `manifests`, its own and those of the
+ * SWFs it loads, imported from their URLs or evaluated; with none, compiled
+ * as it runs. What it loads is fetched from beside `url`.
+ */
+async function precompiledAvm1Swf(
+  url: string,
+  manifests: string[],
+  importModules: boolean,
+  frames: number,
+): Promise<PrecompiledRun> {
+  const trace: string[] = [];
+  const uncaught: unknown[] = [];
+  let compiled = 0;
+  let evalRefused = false;
+  // Out of DevTools' call, which lets code evaluate what the page's policy refuses.
+  await new Promise((r) => setTimeout(r, 0));
+  try {
+    new Function("return 1")();
+  } catch {
+    evalRefused = true;
+  }
+
+  try {
+    const swfUrl = new URL(url, location.href).href;
+    const bytes = new Uint8Array(await (await fetch(swfUrl)).arrayBuffer());
+    const codegen = await createCodegen(
+      await WebAssembly.compileStreaming(fetch("/codegen/codegen.wasm")),
+    );
+    const blocks = codegen.compileActionBlocks.bind(codegen);
+    const unit = codegen.compileActionUnit.bind(codegen);
+    codegen.compileActionBlocks = (b, actions, indices) => {
+      compiled += indices.length;
+      return blocks(b, actions, indices);
+    };
+    codegen.compileActionUnit = (b, actions, u) => {
+      compiled++;
+      return unit(b, actions, u);
+    };
+    const avm1 = new Avm1(codegen, {
+      print: (line) => trace.push(line),
+      onUncaught: (error) => uncaught.push(error),
+      realTime: null,
+      audio: null,
+      url: swfUrl,
+      fetch: async (request) => {
+        const response = await fetch(request.url);
+        const ok = response.ok;
+        return {
+          bytes: ok ? new Uint8Array(await response.arrayBuffer()) : null,
+          status: response.status,
+          headers: [],
+        };
+      },
+      moduleCache:
+        manifests.length > 0
+          ? chainCaches(...manifests.map((m) => precompiledModules(m, { importModules })))
+          : null,
+    });
+    const player = new Player(bytes, null, avm1);
+    await player.start();
+    for (let frame = 2; frame <= frames && uncaught.length === 0; frame++) {
+      await avm1.settled();
+      avm1.network();
+      player.tick();
+    }
+
+    if (uncaught.length > 0) {
+      throw uncaught[0];
+    }
+
+    return { trace, compiled, evalRefused, image: null, error: null };
+  } catch (e) {
+    return { trace, compiled, evalRefused, image: null, error: describe(e, null) };
+  }
+}
+
 const page = globalThis as unknown as {
   precompiledSwf: typeof precompiledSwf;
+  precompiledAvm1Swf: typeof precompiledAvm1Swf;
   moduleCacheSwf: typeof moduleCacheSwf;
   runSwf: typeof runSwf;
   benchSwf: typeof benchSwf;
@@ -3521,6 +3600,7 @@ const page = globalThis as unknown as {
 };
 page.runSwf = runSwf;
 page.precompiledSwf = precompiledSwf;
+page.precompiledAvm1Swf = precompiledAvm1Swf;
 page.moduleCacheSwf = moduleCacheSwf;
 page.benchSwf = benchSwf;
 page.playSwf = playSwf;

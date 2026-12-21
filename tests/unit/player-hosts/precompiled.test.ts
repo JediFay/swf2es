@@ -426,3 +426,41 @@ test("a precompiled module deleted is not answered again", { skip }, async () =>
   await cache.delete(key);
   assert.equal(await cache.get(key), undefined);
 });
+
+test("an AVM1 SWF's module is answered by its key, with no log, read by a URL of its key", async () => {
+  const swf = w.swf({
+    version: 8,
+    width: 10,
+    height: 10,
+    frameCount: 1,
+    tags: [w.doAction([0x96, 4, 0, 0, 0x68, 0x69, 0, 0x26, 0]), w.showFrame(), w.end()],
+  });
+  mkdirSync(out, { recursive: true });
+  writeFileSync(`${out}avm1.swf`, swf);
+  const dir = `${out}avm1/`;
+  const r = spawnSync(process.execPath, [cli, `${out}avm1.swf`, "-o", dir, "-q"], {
+    encoding: "utf8",
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const manifest = pathToFileURL(`${dir}manifest.json`);
+  const { key, module, length } = JSON.parse(readFileSync(`${dir}manifest.json`, "utf8")).avm1;
+  const text = readFileSync(dir + module, "utf8");
+  assert.match(text, /V\.trace\(cx, "hi"\)/);
+
+  const asked: string[] = [];
+  const read = (url: URL) => {
+    asked.push(url.href);
+    return readText(url);
+  };
+  assert.equal(precompiledModules(manifest, { read }).holdsAvm1, true);
+  const evaluated = await precompiledModules(manifest, { read }).get(key);
+  assert.deepEqual(evaluated, { module: text, log: "", lengths: [length, 0] });
+  const imported = await precompiledModules(manifest, { read, importModules: true }).get(key);
+  const url = `${pathToFileURL(dir + module).href}?${key}`;
+  assert.deepEqual(imported, { module: "", log: "", lengths: [length, 0], url });
+  // The manifest twice and the module once: no log is read.
+  assert.deepEqual(
+    asked.filter((u) => !u.endsWith("manifest.json")),
+    [url],
+  );
+});

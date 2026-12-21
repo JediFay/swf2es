@@ -35,7 +35,10 @@ a command given the same libraries in the same order. A file that ends inside a 
 An AVM1 SWF, whose FileAttributes lacks the ActionScript 3 flag, compiles
 to one module of its action blocks, `avm1.js`, and takes no library
 (`compileActionsAhead`): the player runs its code as AVM1 and never
-compiles its DoABCs.
+compiles its DoABCs. The player reads it in place of compiling the SWF's
+blocks and units as they run (see Modules compiled ahead of time in the
+player); `tests/conformance/determinism-avm1.ts` holds each block's and
+unit's code byte for byte to what the JIT compiles.
 
 It writes a module per ABC, `abc-<n>.js` (`lib-<n>.js` for the libraries
 with `--emit-libraries`), beside it `abc-<n>.log`, what its compile fixed
@@ -52,7 +55,9 @@ the log's lengths, and for an ABC its lazy flag. An AVM1 SWF's manifest
 lists no library nor ABC but an `avm1` entry, added without a new
 version since a reader of the others' entries need not know it: its
 module, the SHA-256 of the SWF's decompressed bytes, how many blocks it
-has, and, from a compiler with an identity, its key (`actionsKey`) and
+has, and, from a compiler with an identity, its key (`actionsKey`, which
+names the blocks' ranges too, as format lists them, so that a reader that
+lists them otherwise finds no module whose entries are other blocks') and
 length. The key is the one the
 player's module cache looks the module up by when it loads the input as
 its main movie, with the same libraries (see Caching modules): codegen's
@@ -272,6 +277,38 @@ module and its frames name. Each such import is a module the page keeps,
 so a SWF that loads the same precompiled child again and again into
 `new ApplicationDomain(null)` grows the page's memory with each load.
 
+An AVM1 SWF's module, the manifest's `avm1` entry, is answered by its
+key with no log, `log` "" and `lengths` `[length, 0]`: AVM1 links to
+nothing, so its module fixes nothing in codegen's domain, and its key
+(`actionsKey`) names only the compiler, the SWF's version, the SHA-256
+of its decompressed bytes and its blocks' ranges. The player's AVM1 (`Avm1`'s `moduleCache`,
+`player/src/avm1/precompiled.ts`) asks for it wherever a SWF's actions
+may wait for it: before the main movie's first frame's actions, as a
+movie `loadMovie` or `MovieClipLoader` loads arrives, as an ImportAssets'
+SWF is read, and as an AS3 `Loader`'s AVM1 SWF from a URL arrives, the
+movie's VM then given the AS3 player's cache. Not as one from bytes
+(`loadBytes`) arrives, as its readiness is the call's own where nothing
+else waits for it, and a lookup would put it frames later: its blocks
+compile as they run. The module is the whole SWF's: its default export,
+given the runtime, gives each block's regions, the bodies of the
+functions it defines among them, and gives the runtime its units
+(`rt.adoptUnits`), so nothing of the SWF compiles and codegen holds no
+copy of it. Each call of the factory gives arrays of its own, which
+identify the code as its SWF's, as the JIT's placeholders do. Imported, or
+evaluated by a `Function` once with its `units` export a declaration, it
+is used only if it gives as many blocks as the SWF has; an entry not
+whole or that does not load is deleted, as an ABC's is, and the blocks
+compile as they run. Nothing goes into a cache, as the JIT compiles a
+block at a time, never the module, so an IndexedDB cache never holds an
+AVM1 module. So the player asks only a cache that says it may hold one,
+`ModuleCache.holdsAvm1`, which `precompiledModules` does and a chain does
+if any member does; any other, `@swf2es/web`'s IndexedDB cache among
+them, is not asked, and no SWF is hashed for it. Where there is nothing
+to ask, no such cache, a compiler without an identity or a SWF without
+blocks, the lookup is no promise, so the movie's scripts start in the
+same call as without one. `@swf2es/web`'s element gives an AVM1 main
+movie no cache at all.
+
 Measured in headless Chrome on the SWF above, each run a new browser on
 one profile, so that IndexedDB and the HTTP cache persist and V8's code
 cache with it, medians of nine, interleaved, to its first frame drawn,
@@ -303,4 +340,9 @@ module the cache lacks is compiled and its evaluation refused
 (`EvalError`), the load failing: a child SWF loaded into a context the
 command did not compile for, or a module of another compiler's. The
 renderer builds no code at run time; `tests/player/precompiled.ts` plays a
-SWF under that policy and draws it as without one.
+SWF under that policy and draws it as without one. An AVM1 SWF plays there
+from its module, imported, and so do the SWFs it loads from theirs; one
+the cache lacks has its blocks' compiles refused as they run, each block
+an uncaught `EvalError`. The test plays one that defines a function, runs
+a later frame's script and loads a child, with nothing compiled and the
+traces the JIT gives without the policy.

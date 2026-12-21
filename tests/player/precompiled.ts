@@ -2,14 +2,18 @@
 // command, its libraries with it, plays from them through
 // player-hosts/precompiled with nothing compiled, evaluated or imported;
 // and imported, on a page whose Content-Security-Policy has no
-// 'unsafe-eval', where evaluating them fails. The keys and fallbacks are
-// tested in node (tests/unit/player-hosts/precompiled.test.ts).
+// 'unsafe-eval', where evaluating them fails. So does an AVM1 SWF and the
+// SWF it loads, each from its own module. The keys and fallbacks are
+// tested in node (tests/unit/player-hosts/precompiled.test.ts and
+// tests/unit/player/avm1/precompiled.test.ts).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { flashAssembler, script } from "../avm1-script.ts";
+import * as w from "../swf-writer.ts";
 import { bare } from "./cases.ts";
-import { playPrecompiled } from "./chrome.ts";
+import { playAvm1Precompiled, playPrecompiled } from "./chrome.ts";
 import { libraryAbcs, libraryFiles } from "./libraries.ts";
 import { compileScripts } from "./scripts.ts";
 import { importMapSource } from "./serve.ts";
@@ -176,4 +180,78 @@ assert.deepEqual(otherRun.trace, ["primordial 10"]);
 // Evaluated under that policy, a module is refused, and so is its compile.
 const refused = await playPrecompiled(swf, dir, false, 3, csp);
 assert.match(refused.error ?? "", /EvalError/);
+
+// An AVM1 SWF: a function its first frame defines, called there and in a
+// later frame's script, and a child SWF it loads into a clip, which defines
+// and calls its own; each compiled by the command into a folder of its own.
+const as1 = (source: string) => w.doAction([...script(source, 8)(flashAssembler()).end().bytes()]);
+const avm1Swf = (frames: string[]) =>
+  w.swf({
+    version: 8,
+    width: 10,
+    height: 10,
+    frameRate: 24,
+    frameCount: frames.length,
+    tags: [...frames.flatMap((source) => [as1(source), w.showFrame()]), w.end()],
+  });
+const avm1Dir = `${out}avm1/`;
+mkdirSync(avm1Dir, { recursive: true });
+for (const [name, bytes] of [
+  [
+    "main",
+    avm1Swf([
+      `function twice(x) { return x * 2; }
+trace("main " + twice(3));
+var holder = createEmptyMovieClip("holder", 1);
+holder.loadMovie("child.swf");`,
+      `trace("frame 2 " + twice(5));`,
+      `trace("frame 3 " + holder.inc(1)); stop();`,
+    ]),
+  ],
+  ["child", avm1Swf([`function inc(n) { return n + 1; } trace("child " + inc(41));`])],
+] as const) {
+  writeFileSync(`${avm1Dir}${name}.swf`, bytes);
+  const r = spawnSync(
+    process.execPath,
+    [cli, `${avm1Dir}${name}.swf`, "-o", `${avm1Dir}${name}`, "-q"],
+    {
+      encoding: "utf8",
+    },
+  );
+  assert.equal(r.status, 0, r.stderr);
+}
+
+const avm1Expected = ["main 6", "child 42", "frame 2 10", "frame 3 2"];
+const avm1Jit = await playAvm1Precompiled(avm1Dir, "main.swf", [], false, 3);
+assert.equal(avm1Jit.error, null);
+assert.ok(avm1Jit.compiled > 0);
+assert.deepEqual(avm1Jit.trace, avm1Expected);
+
+for (const [importModules, policy] of [
+  [false, undefined],
+  [true, csp],
+] as const) {
+  const run = await playAvm1Precompiled(
+    avm1Dir,
+    "main.swf",
+    ["main", "child"],
+    importModules,
+    3,
+    policy,
+  );
+  assert.equal(run.error, null, `importModules: ${importModules}`);
+  assert.equal(run.evalRefused, policy !== undefined);
+  assert.equal(run.compiled, 0);
+  assert.deepEqual(run.trace, avm1Jit.trace);
+}
+
+// Without its modules under that policy, its blocks' compiles are refused; with the
+// main movie's alone, the child's.
+const avm1Refused = await playAvm1Precompiled(avm1Dir, "main.swf", [], true, 3, csp);
+assert.match(avm1Refused.error ?? "", /EvalError/);
+assert.deepEqual(avm1Refused.trace, []);
+const childRefused = await playAvm1Precompiled(avm1Dir, "main.swf", ["main"], true, 3, csp);
+assert.match(childRefused.error ?? "", /EvalError/);
+assert.equal(childRefused.trace[0], "main 6");
+assert.ok(!childRefused.trace.includes("child 42"));
 console.log("precompiled modules: ok");

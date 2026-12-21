@@ -139,8 +139,11 @@ only once a SWF asks for a context.
 A page with a Content-Security-Policy allows, in `script-src`, the CDN's
 origin, `'wasm-unsafe-eval'` and `'unsafe-eval'`: the player evaluates
 the JavaScript it compiles a SWF's ActionScript to, so without
-`'unsafe-eval'` only modules compiled ahead of time play
-([below](#compile-ahead-of-time)). Flash Workers also need `worker-src`
+`'unsafe-eval'` only modules compiled ahead of time play, ActionScript 3's
+and AVM1's (ActionScript 1 and 2) alike, and only in a player the page
+sets up itself, a `Scripting` or an `Avm1` given `precompiledModules`
+([below](#compile-ahead-of-time)): the element takes no precompiled
+modules. Flash Workers also need `worker-src`
 with the CDN's origin and `blob:` ([Workers](#workers)):
 
 ```
@@ -1256,6 +1259,13 @@ movie, the version from the SWF's header, or a SWF version, that of the
 root that loads it. A player at another version compiles the modules
 itself. In a checkout, `node packages/cli/dist/main.js` is the command.
 
+An AVM1 SWF (ActionScript 1 and 2) compiles to one module, `avm1.js`,
+which takes no library, so `--lib`, `--air` and `--api` do not apply:
+
+```sh
+swf2es movie.swf -o movie.swf2es
+```
+
 ### Use precompiled modules
 
 The player reads them as a module cache. Chain an IndexedDB cache behind
@@ -1281,6 +1291,31 @@ const player = new Player(await bytes("movie.swf"), scripting);
 await player.start(); // nothing compiled: every module came from movie.swf2es
 ```
 
+An AVM1 SWF's player is an `Avm1`, given the cache the same way. Each SWF
+it loads with `loadMovie` or imports has a module of its own, compiled
+by the command too and chained in:
+
+```js
+import { createCodegen } from "@swf2es/codegen";
+import { Avm1, Player } from "@swf2es/player";
+import { chainCaches, precompiledModules } from "@swf2es/player-hosts/precompiled";
+
+const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+const codegen = await createCodegen(await WebAssembly.compileStreaming(fetch("/codegen.wasm")));
+const avm1 = new Avm1(codegen, {
+  url: new URL("movie.swf", location.href).href,
+  moduleCache: chainCaches(
+    precompiledModules("/movie.swf2es/manifest.json", { importModules: true }),
+    precompiledModules("/child.swf2es/manifest.json", { importModules: true }),
+  ),
+});
+const player = new Player(await bytes("movie.swf"), null, avm1);
+await player.start(); // its actions came from movie.swf2es, child.swf's will from child.swf2es
+```
+
+The element (`swf2es-player`) does not take precompiled modules; an AVM1
+SWF there compiles its blocks as they first run.
+
 ### Matching domains and API versions
 
 A module the command wrote is found only for the SWF in the position it
@@ -1290,6 +1325,14 @@ nothing else, as the main movie or by a `Loader` into
 compiled with `--emit-libraries`, every module is imported rather than
 evaluated, so the page runs under `script-src 'self' 'wasm-unsafe-eval'`,
 without `'unsafe-eval'`.
+
+An AVM1 SWF's module has neither domains nor API versions: it is found
+for the SWF's bytes wherever the SWF plays, as the main movie, loaded by
+`loadMovie` or `MovieClipLoader`, imported, or loaded by an ActionScript 3
+`Loader` from a URL. One that `Loader.loadBytes` loads compiles as it
+runs. With `importModules`, an AVM1 SWF whose modules, and those of the
+SWFs it loads, were all compiled runs under that same policy.
+
 To draw the player, see `RenderView` (`@swf2es/player/scene`,
 `packages/player/src/scene/view.ts`) and how the element uses it
 (`packages/web/src/playback.ts`).

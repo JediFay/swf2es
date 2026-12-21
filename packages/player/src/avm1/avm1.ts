@@ -50,6 +50,7 @@ import {
   defaultStorage,
   type ExternalInterfaceHost,
   type FetchHost,
+  type ModuleCache,
   type Navigate,
   type PlatformCapabilities,
   platformCapabilities,
@@ -122,6 +123,7 @@ import { Avm1Input } from "./input.js";
 import { MovieLoads, queryVariables } from "./loads.js";
 import { Avm1Net, textFor } from "./net.js";
 import { asciiLower, atPath, childByName, pathOf, under } from "./paths.js";
+import { findActions, precompiledBlocks } from "./precompiled.js";
 import {
   ActionQueue,
   BLOCK,
@@ -306,6 +308,15 @@ export interface Avm1Options {
    * page's XML invocations whatever arguments come with them.
    */
   externalInterface?: ExternalInterfaceHost;
+  /**
+   * Where the SWF's module may be, and those of the SWFs it loads and
+   * imports, as the swf2es command compiles them ahead of time
+   * (player-hosts' precompiledModules): each asked for by its key before
+   * the SWF's first frame's actions, and imported or evaluated in place of
+   * compiling its blocks as they run. Without one, or for a SWF it does not
+   * hold, they compile as they run. Nothing is stored in it.
+   */
+  moduleCache?: ModuleCache | null;
 }
 
 /**
@@ -405,6 +416,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    */
   private readonly codeBytes = new WeakMap<avm1.Blocks, Uint8Array>();
   private readonly codeLive = new Set<Uint8Array>();
+  /** Where the modules of its SWFs compiled ahead of time are looked up. */
+  private readonly moduleCache: ModuleCache | null;
   private readonly swfs = new WeakMap<Library, Avm1Swf>();
   /** The levels, the main SWF's root level 0, by number, and each one's number. */
   private readonly levels = new Map<number, MovieClip>();
@@ -559,6 +572,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.drawing = options.drawing ?? { drawer: null };
     this.deferLocalTo = options.deferLocal ?? null;
     this.storage = options.storage ?? defaultStorage();
+    this.moduleCache = options.moduleCache ?? null;
     this.net = new Avm1Net(
       options.fetch ?? null,
       options.socket ?? null,
@@ -575,6 +589,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       decode,
       this.capture.session,
       this.deviceFonts,
+      (bytes, list) => this.findModule(bytes, list),
     );
     this.external = new ExternalCalls(this, options.externalInterface ?? null);
     this.media = new Avm1Sounds(this, this.audio, options.mixer ?? null);
@@ -945,8 +960,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    */
   async load(swf: Swf): Promise<void> {
     const ready = this.capture.session.prepareActions(swf, this.main.list);
-    if (ready) {
-      await ready;
+    const found = this.findModule(swf.bytes, this.main.list);
+    if (ready || found) {
+      await Promise.all([ready, found]);
       if (this.destroyed) {
         return;
       }
@@ -1081,14 +1097,26 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     const ready = this.capture.session.prepareActions(swf, list);
-    if (ready) {
-      await ready;
+    const found = this.findModule(swf.bytes, list);
+    if (ready || found) {
+      await Promise.all([ready, found]);
     }
 
     return this.lazyBlocks(swf.bytes, list);
   }
 
+  /** The module of the SWF of `bytes` looked up for lazyBlocks; null where there is nothing to ask. */
+  private findModule(bytes: Uint8Array, list: ActionList | null): Promise<void> | null {
+    return findActions(this.codegen, this.moduleCache, bytes, list);
+  }
+
+  /** A SWF's blocks: from its module compiled ahead of time, if one was found, else compiled as they run. */
   private lazyBlocks(bytes: Uint8Array, list: ActionList): avm1.Blocks {
+    const precompiled = precompiledBlocks(this.codegen, bytes, list, this.rt);
+    if (precompiled !== null) {
+      return precompiled;
+    }
+
     const blocks = lazyBlocks(this.codegen, bytes, list, this.rt);
     this.codeBytes.set(blocks, bytes);
     this.codeLive.add(bytes);

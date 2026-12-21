@@ -868,6 +868,7 @@ export function globalWebSocketHost(): WebSocketHost | null {
  * A module as a ModuleCache keeps it: its source, what compiling it fixed
  * in the compiler's domain (Codegen.compileModuleLogged), which the player
  * replays in place of compiling it, and the two's lengths, which it checks.
+ * An AVM1 SWF's module fixes nothing there: its log is "", of length 0.
  */
 export interface CachedModule {
   module: string;
@@ -897,6 +898,13 @@ export interface ModuleCache {
    * of time asks for every one, so that none is compiled.
    */
   readonly minBytes?: number;
+  /**
+   * Whether it may hold AVM1 modules, as the swf2es command's
+   * (precompiledModules): only then does the player hash an AVM1 SWF to
+   * ask for its module. The player never stores one, so a cache of what it
+   * compiled has none.
+   */
+  readonly holdsAvm1?: boolean;
   /** The module stored under `key`, if any. */
   get(key: string): Promise<CachedModule | undefined>;
   /** Store `entry` under `key`; a store that is full may evict others, or refuse it. */
