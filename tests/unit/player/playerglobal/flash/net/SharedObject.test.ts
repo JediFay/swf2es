@@ -306,6 +306,37 @@ test("getLocal's paths and objectEncoding are Flash Player 32's", { skip }, asyn
   );
 });
 
+test("a save swf2es kept under a directory named with a slash at its end is moved, or dropped once the save in its place is read", {
+  skip,
+}, async () => {
+  const abcs = compileScripts(
+    [
+      script(
+        "SharedWrite",
+        `var so:SharedObject = SharedObject.getLocal("p", "/games"); so.data.v = 7; so.flush();`,
+      ),
+      script("SharedRead", `trace(SharedObject.getLocal("p", "/games/").data.v);`),
+    ],
+    out,
+  );
+  const { stored, storage } = mapStorage();
+  const url = "http://example.test/games/main.swf";
+  await run(abcs.get("SharedWrite") as Uint8Array, url, storage);
+  const file = stored.get("example.test/games/p#amf3") as Uint8Array;
+  assert.ok(file);
+
+  // As swf2es 0.1.63 kept getLocal("p", "/games/"): moved.
+  stored.clear();
+  stored.set("example.test/games//p#amf3", file);
+  assert.deepEqual(await run(abcs.get("SharedRead") as Uint8Array, url, storage), ["7"]);
+  assert.deepEqual([...stored.keys()], ["example.test/games/p#amf3"]);
+
+  // Both kept: the save in its place wins, and the old one goes.
+  stored.set("example.test/games//p#amf3", Uint8Array.of(1, 2, 3));
+  assert.deepEqual(await run(abcs.get("SharedRead") as Uint8Array, url, storage), ["7"]);
+  assert.deepEqual([...stored.keys()], ["example.test/games/p#amf3"]);
+});
+
 test("an AMF3 save of swf2es 0.1.16, under the key alone with tables for each value, reads back as it was written", {
   skip,
 }, async () => {

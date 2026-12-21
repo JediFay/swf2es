@@ -283,11 +283,19 @@ export function sharedObjectClass(host: SharedObjectHost): {
       }
 
       // swf2es 0.1.63 and earlier kept a directory named with a slash at its end apart, under
-      // the path as named: move what it kept there.
+      // the path as named: move what it kept there, or drop it once the save that has taken
+      // its place has been read.
       const named = explicitPath ? (args[1] as string) : own;
-      if (stored === null && named !== path && named.startsWith("/")) {
-        const legacyKey = `${domain}${named}/${name}${secure ? "#secure" : ""}`;
-        if (!legacyKey.split("/").some((part) => part.startsWith("."))) {
+      const legacyKey = `${domain}${named}/${name}${secure ? "#secure" : ""}`;
+      let stale: string | null = null;
+      if (
+        named !== path &&
+        named.startsWith("/") &&
+        !legacyKey.split("/").some((part) => part.startsWith("."))
+      ) {
+        if (stored !== null) {
+          stale = readStorage(host.storage, legacyKey) === null ? null : legacyKey;
+        } else {
           stored = readStorage(host.storage, legacyKey);
           if (stored !== null) {
             try {
@@ -302,6 +310,15 @@ export function sharedObjectClass(host: SharedObjectHost): {
       }
 
       const read = stored && deserialize(host, stored, v);
+      if (read && stale !== null) {
+        try {
+          host.storage.remove(stale);
+          dropAmf3(host.storage, stale);
+        } catch {
+          // Left for the next time it is opened.
+        }
+      }
+
       const data = read ? read.data : realm.newObject(v);
       // Read-only, as Flash's: a script that sets it leaves the data as it was.
       o.define("data", data, avm1.DONT_DELETE | avm1.READ_ONLY);

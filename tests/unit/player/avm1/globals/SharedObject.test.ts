@@ -503,6 +503,25 @@ test("a save swf2es kept under a directory named with a slash at its end is foun
   assert.deepEqual([...stored.keys()], ["example.test/games/p"]);
 });
 
+test("a save under a directory named with a slash at its end is dropped once the save in its place is read", async () => {
+  const { stored, storage } = memory();
+  const url = "http://example.test/games/game.swf";
+  await play(
+    `var so = SharedObject.getLocal("p", "/games"); so.data.v = 8; so.flush();`,
+    storage,
+    url,
+  );
+  stored.set("example.test/games//p", Uint8Array.of(1, 2, 3));
+
+  const { lines } = await play(
+    `trace(SharedObject.getLocal("p", "/games/").data.v);`,
+    storage,
+    url,
+  );
+  assert.deepEqual(lines, ["8"]);
+  assert.deepEqual([...stored.keys()], ["example.test/games/p"]);
+});
+
 test("loaded AVM1 child SWF keys SharedObject by its own URL and only migrates same-origin default saves", async () => {
   const { stored, storage } = memory();
   // Seed a save written previously under the main SWF's own path.
