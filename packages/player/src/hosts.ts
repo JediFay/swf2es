@@ -868,6 +868,7 @@ export function globalWebSocketHost(): WebSocketHost | null {
  * A module as a ModuleCache keeps it: its source, what compiling it fixed
  * in the compiler's domain (Codegen.compileModuleLogged), which the player
  * replays in place of compiling it, and the two's lengths, which it checks.
+ * An AVM1 SWF's module fixes nothing there: its log is "", of length 0.
  */
 export interface CachedModule {
   module: string;

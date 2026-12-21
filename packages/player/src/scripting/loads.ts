@@ -9,6 +9,7 @@ import { avm2 } from "@swf2es/runtime";
 import { Avm1, getUrlNavigate } from "../avm1/avm1.js";
 import type { StageHost } from "../avm1/globals/Stage.js";
 import { Avm1Imports, type Gathered } from "../avm1/imports.js";
+import { findActions } from "../avm1/precompiled.js";
 import { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeImageFile, decodeImages, hasUndecoded, imageFormat } from "../bitmap/images.js";
 import { type Container, MovieClip, rootOf, unloads } from "../display/display.js";
@@ -613,6 +614,8 @@ export class Loads {
       (at) => this.s.imports.read(at),
       this.s.decodeImage,
       this.s.captureSession,
+      undefined,
+      (bytes, list) => findActions(this.s.codegen, this.s.moduleCache, bytes, list),
     ).gather(swf, url);
   }
 
@@ -1211,6 +1214,8 @@ export class Loads {
         decodeImages(library, this.s.decodeImage),
         this.avm1Imports(swf, load.url ?? this.ownerUrl(load.loader)),
         this.s.captureSession.prepareActions(swf, library.actions),
+        // Its module, if the swf2es command compiled it, for its VM as its scripts start.
+        findActions(this.s.codegen, this.s.moduleCache, swf.bytes, library.actions ?? null),
       ]);
       return () => this.complete(load, swf, library, null, null, imports);
     }
@@ -1495,6 +1500,7 @@ export class Loads {
         fileHost: s.fileHost,
         decodeImage: s.decodeImage,
         externalInterface: s.externalInterface ?? undefined,
+        moduleCache: s.moduleCache,
         // The page's base, as its loads take it, else its own URL.
         navigate: getUrlNavigate(s.navigate, s.base ?? load.url ?? s.url),
         fsCommand: s.fsCommand ?? undefined,

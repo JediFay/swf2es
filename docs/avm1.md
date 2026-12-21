@@ -95,6 +95,18 @@ placeholder is replaced, so defined functions and ExternalInterface
 still know the code's SWF by it. AVM1 needs no domain: a block links to
 nothing at compile time.
 
+Given a module cache (`Avm1Options.moduleCache`), such as
+`precompiledModules` of the command's output, the player asks it for
+each SWF's module by that key before the SWF's actions first run, and
+where it holds one, takes every block, function body and unit from it,
+imported from its URL or evaluated, and compiles nothing of the SWF
+(`player/src/avm1/precompiled.ts`): imported, the SWF plays on a page
+whose Content-Security-Policy has no `'unsafe-eval'`. The main movie, the
+SWFs `loadMovie` and ImportAssets bring and those an AS3 `Loader` loads
+from a URL are each found by their own key; one loaded from bytes by AS3
+compiles as it runs (docs/architecture/modules.md, "Modules compiled
+ahead of time in the player").
+
 A block needs the whole SWF, which its backward jumps may reach, so the
 wrapper copies a SWF into Wasm once and holds it (`actionsHold`) for the
 four SWFs it compiled last: a copy for each block cost some 2 ms a block
