@@ -16,14 +16,13 @@ import type { As3 } from "./as3/types.js";
 import { decodeImage, type ImageDecode } from "./bitmap/images.js";
 import { walkChecks } from "./display/advance.js";
 import {
-  BitmapObject,
   BUTTON,
-  ButtonObject,
+  type ButtonObject,
   buttonStates,
   CLIP,
   Container,
   type DisplayObject,
-  MovieClip,
+  type MovieClip,
   OTHER,
   scriptChildren,
   scriptWork,
@@ -89,6 +88,12 @@ import { Clipboard } from "./scripting/clipboard.js";
 import { Code } from "./scripting/code.js";
 import { trackConnection } from "./scripting/connections.js";
 import {
+  bindLibrary,
+  constructChild,
+  constructPending,
+  constructScriptPlaced,
+} from "./scripting/construct.js";
+import {
   BroadcastTargets,
   dispatchTo,
   type EventFields,
@@ -113,18 +118,6 @@ export { airLibrary, builtinLibrary, playerglobalLibrary };
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
-
-/** AS3 classes placed children are instances of when SymbolClass binds none. */
-const DEFAULT_CLASS = {
-  shape: "flash.display::Shape",
-  morph: "flash.display::MorphShape",
-  sprite: "flash.display::MovieClip",
-  button: "flash.display::SimpleButton",
-  bitmap: "flash.display::Bitmap",
-  text: "flash.text::TextField",
-  static: "flash.text::StaticText",
-  video: "flash.media::Video",
-};
 
 /**
  * Where playerglobal's Rectangle and Point keep their fields: the slots of
@@ -254,19 +247,19 @@ export class Scripting {
   readonly onUncaught: ((error: unknown) => void) | null;
   /** Errors kept for the frame's end: all, without onUncaught, else those it threw. */
   private uncaught: unknown[] = [];
-  /** Children frames played on placed, to be made alive in the frame's construct phase. */
-  private readonly toConstruct: {
+  /** @internal Children frames played on placed, to be made alive in the frame's construct phase. */
+  readonly toConstruct: {
     display: DisplayObject;
     character: DisplayCharacter;
     library: Library;
   }[] = [];
-  /** What gotos placed before version 10 as a frame script ran, made alive once it returns. */
-  private readonly scriptPlaced: {
+  /** @internal What gotos placed before version 10 as a frame script ran, made alive once it returns. */
+  readonly scriptPlaced: {
     placed: { display: DisplayObject; character: DisplayCharacter }[];
     library: Library;
   }[] = [];
-  /** The children of the gotos under way placed and not yet made alive, each goto's in order. */
-  private readonly placing: {
+  /** @internal The children of the gotos under way placed and not yet made alive, each goto's in order. */
+  readonly placing: {
     placed: { display: DisplayObject; character: DisplayCharacter }[];
     library: Library;
   }[] = [];
@@ -314,8 +307,8 @@ export class Scripting {
   readonly memory: (() => MemoryUsage) | null;
   /** What System.exit asks for, with its code: a host that can end the player; none by default. */
   readonly exit: ((code: number) => void) | null;
-  /** What plays every library's timeline and button sounds. */
-  private readonly timelineSounds = timelineSoundsOf(soundHostOf(this));
+  /** @internal What plays every library's timeline and button sounds. */
+  readonly timelineSounds = timelineSoundsOf(soundHostOf(this));
   /** The host's fetch of a URL's bytes, for Loader.load, aborted when the load is closed or replaced; null where there is none. */
   fetch: FetchHost | null = null;
   /** Decodes the images of a SWF's JPEG tags as it is linked; the browser's by default, or Wuffs' where there is none (images.ts' decodeImage), null for none. */
@@ -782,61 +775,7 @@ export class Scripting {
 
   /** SymbolClass: bind the SWF's characters to their classes, in its library, and the library to this. */
   bind(swf: Swf, library: Library): void {
-    this.symbols.bind(swf, library);
-
-    library.construct = (display, character) => this.construct(display, character, library);
-    library.uncaught = (error) => this.reportUncaught(error, library);
-    library.constructLater = (display, character) => {
-      // Its class is ready as the frame plays, its script run, as the frame's
-      // tags have it in Flash; only the instance waits (`delayed_symbolclass`).
-      const own = libraryOf(character, library);
-      const name = own.classes.get(character.id);
-      if (name) {
-        this.rt.classNamed(name, own.domain ?? null);
-      }
-
-      this.toConstruct.push({ display, character, library: own });
-    };
-    library.constructPlaced = (placed) => {
-      const goto = { placed, library };
-      // Before version 10, what another frame script's goto places is made
-      // once that script returns, as adl has it (`late-scripts-9`).
-      if (this.inFrameScript !== null && (library.version ?? 10) <= 9) {
-        this.scriptPlaced.push(goto);
-        return;
-      }
-
-      this.placing.push(goto);
-      try {
-        this.constructGoto(goto);
-      } finally {
-        this.placing.splice(this.placing.indexOf(goto), 1);
-      }
-    };
-    // Flash names what a timeline places as it places it, before any
-    // constructor runs, a field's initializer's among them, and what a
-    // clip's first frame places, depth first: instance1, instance2, ... in
-    // that order, the named ones taking none: a clip has its own first
-    // frame placed then, as Flash Player 32 numbered them.
-    library.placed = (display) => {
-      if (display.name === "") {
-        display.name = `instance${++this.instances}`;
-      }
-
-      if (display instanceof MovieClip) {
-        display.timelineChild = true;
-        display.placeFirstFrame();
-      }
-    };
-    library.passedOver = (count) => {
-      this.instances += count;
-    };
-    library.removing = (display, byTimeline) => this.lifecycle.removing(display, byTimeline);
-    library.placedSymbol = (className) =>
-      this.symbols.placedSymbol(className, library.domain ?? this.mainDomain);
-    library.classFont = (className) =>
-      this.symbols.classFont(className, library.domain ?? this.mainDomain);
-    library.sounds = this.timelineSounds;
+    bindLibrary(this, swf, library);
   }
 
   /**
@@ -846,139 +785,7 @@ export class Scripting {
    * frame is entered by Sprite's constructChildren on the way.
    */
   construct(display: DisplayObject, character: DisplayCharacter, timeline: Library): void {
-    // An imported character is its own SWF's: its class is bound by its id
-    // there, and its states are of that SWF's characters.
-    const library = libraryOf(character, timeline);
-    // Flash exposes placed metadata only after the child's constructor returns.
-    const bytes = display.metaData;
-    display.metaData = null;
-    const metaData = bytes === null ? null : this.readMetaData(bytes);
-
-    // Its first frame's children are there before its constructor runs, made alive in its
-    // super(), and named after it, as what a button's states hold is (library.placed).
-    if (display instanceof MovieClip) {
-      if (display.name === "") {
-        display.name = `instance${++this.instances}`;
-      }
-
-      display.timelineChild = true;
-      display.placeFirstFrame();
-    }
-
-    const name = library.classes.get(character.id) ?? DEFAULT_CLASS[character.type];
-    const domain = library.domain ?? null;
-    // Flash gives the parent a property of the child's instance name, which
-    // a sealed class without it refuses: ReferenceError #1056, as Flash.
-    const named = (object: avm2.AsObject) => {
-      const parent = display.parent?.object;
-      if (parent && display.timelineNamed) {
-        this.rt.setProperty(parent, avm2.qname(avm2.publicNs, display.name), object);
-      }
-    };
-    // A button's states are made before its constructor runs, as Flash has
-    // them; in a SWF after 9, one whose up state has a clip has a frame run
-    // then too: the frame scripts due on the display list, the orphans and
-    // what scripts made, the button's states up, over, down, hit among them
-    // (`button-frame-order`, Ruffle's frame_script_button_order). Its parent
-    // has its property by then, as scripts there find it (`simplebutton_symbolclass`).
-    if (display instanceof ButtonObject && character.type === "button") {
-      // Named before its states, as Flash names an object when it is made.
-      if (display.name === "") {
-        display.name = `instance${++this.instances}`;
-      }
-
-      this.makeButtonStates(display, character, library);
-      if ((library.version ?? 10) > 9 && hasClip(display.upState)) {
-        const cls = this.rt.classNamed(name, domain);
-        this.pending = display;
-        let object: avm2.AsObject | null;
-        try {
-          object = this.rt.allocate(cls);
-        } finally {
-          this.pending = null;
-        }
-
-        // A name the parent refuses is thrown once the button is constructed, as another child's is.
-        let refused: { error: unknown } | null = null;
-        if (object) {
-          try {
-            named(object);
-          } catch (error) {
-            refused = { error };
-          }
-        }
-
-        display.firstScripts = true;
-        // What is placed and not yet alive is made first, as a frame's
-        // construct phase makes it: the frame's other children, and those
-        // of the gotos under way, which their parents' listeners look for.
-        this.constructPending();
-        for (const goto of [...this.placing]) {
-          this.constructGoto(goto);
-        }
-
-        this.broadcast("frameConstructed");
-        this.runFrameScripts(this.stage ?? display, display);
-        this.broadcast("exitFrame");
-        if (object) {
-          this.rt.constructSuper(cls, object);
-          if (bytes !== null) {
-            object.$metaData = metaData;
-          }
-
-          if (refused) {
-            throw refused.error;
-          }
-
-          this.lifecycle.added(display);
-          return;
-        }
-      }
-    }
-
-    const object =
-      character.type === "bitmap" && display instanceof BitmapObject
-        ? this.constructBitmap(display, name, domain)
-        : this.constructAs(display, this.rt.classNamed(name, domain));
-    if (bytes !== null) {
-      object.$metaData = metaData;
-    }
-
-    named(object);
-    this.lifecycle.added(display);
-  }
-
-  private readMetaData(raw: Uint8Array): avm2.Value {
-    const bytes = new avm2.Bytes(this.rt, {});
-    bytes.write(raw);
-    bytes.position = 0;
-
-    return new avm2.Amf3Reader(this.rt, bytes).value();
-  }
-
-  /**
-   * A bitmap a timeline placed: a Bitmap, or the Bitmap subclass bound to
-   * it. A class extending BitmapData bound to it is its data's, made with
-   * (1, 1) where PlaceObject3 has HasImage; without it Flash constructs
-   * the class as a display object's and refuses it, TypeError 2022.
-   */
-  private constructBitmap(
-    display: BitmapObject,
-    name: string,
-    domain: avm2.Domain | null,
-  ): AsObject {
-    const cls = this.rt.classNamed(name, domain);
-    if (!extendsClass(cls, "flash.display::BitmapData")) {
-      return this.constructAs(display, cls);
-    }
-
-    if (!display.hasImage) {
-      this.rt.construct(cls);
-      throw this.rt.error("TypeError", 2022, `${name.replace(/^.*::/, "")}$`);
-    }
-
-    const data = this.rt.construct(cls, 1, 1);
-    return this.constructAs(display, this.rt.classNamed("flash.display::Bitmap"), data);
+    constructChild(this, display, character, timeline);
   }
 
   /** Construct `cls` for `display`: the allocation hook takes it as the instance's other face. */
@@ -1377,7 +1184,7 @@ export class Scripting {
       this.inFrameScript = outer;
     }
 
-    this.constructScriptPlaced(placed);
+    constructScriptPlaced(this, placed);
     if (o.queuedGoto === null) {
       return false;
     }
@@ -1388,7 +1195,7 @@ export class Scripting {
     o.gotoFrame(frame);
     // A goto of its own happens once its script returned: what it places
     // is made at once, though another clip's script is running around it.
-    this.constructScriptPlaced(placed);
+    constructScriptPlaced(this, placed);
     try {
       this.gotoCycle(o);
     } catch (error) {
@@ -1396,19 +1203,6 @@ export class Scripting {
     }
 
     return true;
-  }
-
-  /** What gotos placed as a frame script ran, from `from` on, made alive now that it returned. */
-  private constructScriptPlaced(from: number): void {
-    while (this.scriptPlaced.length > from) {
-      const goto = this.scriptPlaced.splice(from, 1)[0];
-      this.placing.push(goto);
-      try {
-        this.constructGoto(goto);
-      } finally {
-        this.placing.splice(this.placing.indexOf(goto), 1);
-      }
-    }
   }
 
   /**
@@ -1846,52 +1640,12 @@ export class Scripting {
     this.cycles++;
     try {
       // What frames placed and has yet to be made alive is made first.
-      this.constructPending();
+      constructPending(this);
       this.broadcast("frameConstructed");
       this.runFrameScripts(this.stage);
       this.broadcast("exitFrame");
     } finally {
       this.cycles--;
-    }
-  }
-
-  /**
-   * The construct phase: what the frames placed is made alive after
-   * ENTER_FRAME, before frameConstructed, or as a goto's cycle begins;
-   * until then a script finds it in numChildren but getChildAt gives null
-   * (`instantiation_on_enter_frame`). One taken off since is never made,
-   * and one at a time: a constructor that throws is reported, and the rest
-   * are still made.
-   */
-  private constructPending(): void {
-    for (let next = this.toConstruct.shift(); next; next = this.toConstruct.shift()) {
-      if (!next.display.object && next.display.parent) {
-        try {
-          this.construct(next.display, next.character, next.library);
-        } catch (error) {
-          this.reportUncaught(error, next.library);
-        }
-      }
-    }
-  }
-
-  /**
-   * The children a goto placed made alive, in order, each once: taken off
-   * the list as it is made, so that a button's early frame among them that
-   * makes the rest first leaves none to make again. A constructor that
-   * throws is reported, and the rest are still made, as in Flash.
-   */
-  private constructGoto(goto: (typeof this.placing)[number]): void {
-    for (let next = goto.placed.shift(); next; next = goto.placed.shift()) {
-      if (next.display.object || !next.display.parent) {
-        continue;
-      }
-
-      try {
-        this.construct(next.display, next.character, goto.library);
-      } catch (error) {
-        this.reportUncaught(error, goto.library);
-      }
     }
   }
 
@@ -1949,7 +1703,7 @@ export class Scripting {
       this.loads.tickAvm1();
     }
 
-    this.constructPending();
+    constructPending(this);
 
     const ends = [...this.loads.frameEnds.splice(0), ...this.loads.completeLoads()];
     this.broadcast("frameConstructed");
@@ -2031,23 +1785,4 @@ function settle(o: DisplayObject, due: boolean): void {
       o.orphanEntry.due = due;
     }
   }
-}
-
-/** Whether `cls` is the class named `name` or extends it. */
-function extendsClass(cls: AsObject, name: string): boolean {
-  for (let t: { name: string; base: unknown } | null = cls.$it; t; t = t.base as typeof t) {
-    if (t.name === name) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-/** Whether a button's state is a clip or holds one among its own children. */
-function hasClip(state: DisplayObject | null): boolean {
-  return (
-    state instanceof MovieClip ||
-    (state instanceof Container && state.children.some((c) => c instanceof MovieClip))
-  );
 }
