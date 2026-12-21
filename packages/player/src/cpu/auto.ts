@@ -1,11 +1,14 @@
 // The browser loads this chunk for the automatic drawer, the default in WebGL views.
+import type { RasterThreadHost } from "@swf2es/native/render";
 import { CpuBackend } from "@swf2es/render/cpu";
 import { DrawChoice } from "../scene/choice.js";
 
-export function automatic(limit: number) {
+/** The CPU's side of the drawer, for textures of at most `limit`, its large draws on `threads` too. */
+export function automatic(limit: number, threads: RasterThreadHost | null) {
   const backend = new CpuBackend({
     textureLimit: limit > 0 ? Math.min(32768, limit) : undefined,
     drainsRegistries: false,
+    threads: threads ?? undefined,
   });
   const choice = new DrawChoice();
   let idle = 0;

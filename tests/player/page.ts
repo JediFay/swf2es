@@ -138,13 +138,33 @@ if (new URLSearchParams(location.search).has("checked")) {
 // compared and the GPU's kept; under ?drawer=auto the view chooses. Whichever draws, a CheckingDrawer around it counts the draws
 // (check-drawer.ts), passing every call through. chrome.ts's `drawer` option sets it.
 const DRAWER = new URLSearchParams(location.search).get("drawer") ?? "gpu";
-// Under ?threads=N the CPU's drawer draws every draw's bands on N Web Workers besides the page's
-// thread, however small the draw (chrome.ts's `threads`): the pixels must be the same.
+// Under ?threads=N the CPU's drawer, or the view's automatic one, draws every draw's bands on N Web
+// Workers besides the page's thread, however small the draw (chrome.ts's `threads`): the pixels must
+// be the same. A bench shares only the draws large enough to, as an app does.
 const THREADS = Number(new URLSearchParams(location.search).get("threads") ?? 0);
+const rasterThreads = (minSamples?: number) =>
+  webRasterThreads({
+    url: "/worker/player-hosts/web-raster-thread.js",
+    threads: THREADS,
+    minSamples,
+  });
+/** The automatic drawer's threads (RenderView.rasterThreads), which its types leave out. */
+const views = RenderView as unknown as {
+  rasterThreads: ReturnType<typeof webRasterThreads> | null;
+};
 let cpuDigest = 0x811c9dc5;
 if (!["gpu", "cpu", "check", "auto"].includes(DRAWER)) {
   throw new Error(`?drawer=${DRAWER}: not gpu, cpu, check or auto`);
 }
+
+if (DRAWER === "auto" && THREADS) {
+  views.rasterThreads = rasterThreads(0);
+}
+
+/** The CPU's side of `view`'s automatic drawer, which its types leave out. */
+const companionOf = (view: RenderView) =>
+  (view as unknown as { companion: { startThreads(): Promise<number>; threadBands: number } })
+    .companion;
 
 /**
  * The drawer of BitmapData's draws for `surface`'s page under DRAWER, and the
@@ -161,13 +181,7 @@ async function drawerFor(
   const { cpuDrawer } = await import("@swf2es/player/cpu");
   const gl = surface.gl;
   const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-  const threads = THREADS
-    ? webRasterThreads({
-        url: "/worker/player-hosts/web-raster-thread.js",
-        threads: THREADS,
-        minSamples: 0,
-      })
-    : undefined;
+  const threads = THREADS ? rasterThreads(0) : undefined;
   const cpu = cpuDrawer({ textureLimit: Math.min(limit, 32768), threads });
   if (THREADS && (await cpu.startThreads()) !== THREADS) {
     throw new Error(`fewer than ${THREADS} of the CPU drawer's threads loaded`);
@@ -876,6 +890,9 @@ async function runSwf(
     const automatic = surface.drawerCounts;
     if (automatic) {
       checking.checks.automatic = automatic;
+      if (THREADS) {
+        checking.checks.threadBands = companionOf(surface).threadBands;
+      }
     }
 
     surface.destroy();
@@ -941,6 +958,11 @@ async function surfaceFor(
     throw new Error("the automatic drawer did not load");
   }
 
+  if (DRAWER === "auto" && THREADS && (await companionOf(view).startThreads()) !== THREADS) {
+    view.destroy();
+    throw new Error(`fewer than ${THREADS} of the automatic drawer's threads loaded`);
+  }
+
   view.quality = player.quality;
   // The SWF's frame, which starts where its header says.
   view.setViewport(player.originX, player.originY, player.width, player.height);
@@ -953,9 +975,15 @@ async function surfaceFor(
 // Leave the checking drawer and pixel digest out of the timings.
 async function benchCpu(view: RenderView) {
   const { cpuDrawer } = await import("@swf2es/player/cpu");
-  return cpuDrawer({
+  const cpu = cpuDrawer({
     textureLimit: Math.min(view.gl.getParameter(view.gl.MAX_TEXTURE_SIZE), 32768),
+    threads: THREADS ? rasterThreads() : undefined,
   });
+  if ((await cpu.startThreads()) !== THREADS) {
+    throw new Error(`fewer than ${THREADS} of the CPU drawer's threads loaded`);
+  }
+
+  return cpu;
 }
 
 interface Bench {
@@ -1706,6 +1734,10 @@ async function benchSwf(
     const scripting = await scriptingFor(bytes, [], null, uncaught);
     const player = new Player(bytes, scripting);
     const morphs = measureMorphs ? morphMetrics(player) : null;
+    if (DRAWER === "auto" && THREADS) {
+      views.rasterThreads = rasterThreads();
+    }
+
     // Its drawing buffer not kept: a bench's frames are read not.
     const view = await surfaceFor(player, 1, 1, 1, antialias, false);
     document.body.replaceChildren(view.canvas);
@@ -2096,6 +2128,10 @@ async function playSwf(
     const player = new Player(bytes, scripting);
     const morphs = morphMetrics(player);
     const meter = firstUses(links);
+    if (DRAWER === "auto" && THREADS) {
+      views.rasterThreads = rasterThreads();
+    }
+
     const made = performance.now();
     const view = await surfaceFor(player, 1, 1, 1, false, false, undefined, bitmapResolution);
     const renderer = performance.now() - made;

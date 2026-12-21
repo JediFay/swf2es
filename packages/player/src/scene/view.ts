@@ -6,7 +6,7 @@
 // (walk.ts, snapshots.ts and the rest), free functions of the view, so
 // that the class keeps one shape however it is split.
 import { type ColorTransform, IDENTITY, type Matrix } from "@swf2es/format";
-import { Tessellator } from "@swf2es/native/render";
+import { type RasterThreadHost, Tessellator } from "@swf2es/native/render";
 import {
   type Backend,
   Commands,
@@ -179,6 +179,14 @@ interface PassState {
 export class RenderView implements Drawer {
   /** Whether views made from here on check their spans where not told (RenderViewOptions' `checked`). */
   static checkSpans = false;
+  /**
+   * The threads the automatic drawer of views made from here on draws its
+   * large draws on besides the page's (docs/cpu-raster.md, "Threads"); none
+   * where null. Each view starts its own with its first such draw, and ends
+   * them with itself. Set by the desktop app, a web page's views having none.
+   * @internal
+   */
+  static rasterThreads: RasterThreadHost | null = null;
   /** View pixels a stage pixel, before the resolution: a host showing the stage larger. */
   scale = 1;
   /**
@@ -480,7 +488,10 @@ export class RenderView implements Drawer {
             if (this.destroyed) {
               return false;
             }
-            const { backend, choice, frame } = automatic(this.backend.textureLimit);
+            const { backend, choice, frame } = automatic(
+              this.backend.textureLimit,
+              RenderView.rasterThreads,
+            );
             this.companion = backend;
             this.paints.choice = choice;
 

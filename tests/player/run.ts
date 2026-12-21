@@ -72,11 +72,8 @@ const drawer = drawerArg as "cpu" | "check" | "auto" | undefined;
 // With --threads N, the CPU's drawer draws every draw's bands on N threads besides the page's.
 const threadsAt = args.indexOf("--threads");
 const threads = threadsAt < 0 ? 0 : Number(args[threadsAt + 1]);
-if (
-  threadsAt >= 0 &&
-  !((drawer === "cpu" || drawer === "check") && Number.isInteger(threads) && threads > 0)
-) {
-  throw new Error("--threads takes a count of threads, with --drawer cpu or check");
+if (threadsAt >= 0 && !(drawer && Number.isInteger(threads) && threads > 0)) {
+  throw new Error("--threads takes a count of threads, with --drawer");
 }
 
 const updateFloors = args.includes("--update-floors");
