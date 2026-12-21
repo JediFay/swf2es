@@ -252,8 +252,10 @@ element fires `progress` from it whether a screen shows or not. The
 `logging.ts` is the one way out for what the element and its SWFs write:
 traces at info, what the player could not do at warn, uncaught errors at
 error and the steps of a load at debug. `logLevel` is a threshold, or a
-list of the levels to write and no others. `configure`'s `logLevel` and
-`logger` are read as each line is written. The default logger keeps
+list of the levels to write and no others, worked out into a mask once
+for each configuration `configure` makes, so a line costs a comparison
+and a bit test; a value it does not know is warned of then. A `logger`
+may leave out levels, which are then not written. The default logger keeps
 `trace()` on `console.log`, where the site's console and the desktop
 app's `--trace` look for it. The player itself takes `print` for the
 runtime and AVM1 and a `warn` for `Scripting`, which Context3D's

@@ -518,27 +518,28 @@ levels one by one, pass an array. This writes errors and the SWF's
 configure({ logLevel: ["error", "info"] });
 ```
 
-An empty array writes nothing, like `"off"`.
+An empty array writes nothing, like `"off"`. A value that isn't a level
+gets one console warning, and a misspelt single level falls back to
+`"info"`.
 
-To send the lines somewhere else, give a `logger` with one method a level.
-`console` works as one, `trace()` then landing on `console.info`:
+To send the lines somewhere else, give a `logger` with a method for each
+level you want. A level it has no method for isn't written. `console`
+works as one, `trace()` then landing on `console.info`:
 
 ```js
 configure({
   logLevel: "debug",
   logger: {
     error: (message) => myLog.push(["error", message]),
-    warn: (message) => myLog.push(["warn", message]),
     info: (message) => myLog.push(["info", message]),
-    debug: (message) => myLog.push(["debug", message]),
   },
 });
 ```
 
-Both apply to every player on the page, read as each line is written, so
-you can change them while a SWF plays. A background worker's lines come
-through the same logger. An error thrown by your logger is reported on the
-page and doesn't stop the SWF.
+Both apply to every player on the page and take effect at the next line,
+so you can change them while a SWF plays. A background worker's lines
+come through the same logger. An error thrown by your logger is reported
+on the page and doesn't stop the SWF.
 
 ### Sound and unmute
 
@@ -769,7 +770,7 @@ configure(options);
 
 The full interface has the following shape. `Stage3DSurfaceFactory`,
 `Stage3DSurfaceLoader`, `RelativeUrls`, `SocketProxy`, `WindowFullScreen`,
-`LoaderFactory`, `LoaderView`, `LogLevel`, `LineLevel` and `Logger` are exported by `@swf2es/web`; the other named types are exported by
+`LoaderFactory`, `LoaderView`, `LogLevel`, `LogLineLevel` and `Logger` are exported by `@swf2es/web`; the other named types are exported by
 `@swf2es/player`. See the
 [typed source](../packages/web/src/config.ts) for each field's contract.
 
@@ -801,7 +802,7 @@ interface Configuration {
   bitmapResolution?: "stage" | "display";
   drawer?: "gpu" | "auto";
   loader?: boolean | LoaderFactory;
-  logLevel?: LogLevel | readonly LineLevel[];
+  logLevel?: LogLevel | readonly LogLineLevel[];
   logger?: Logger | null;
   build?: string;
   fullScreen?: WindowFullScreen | null;

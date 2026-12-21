@@ -124,11 +124,13 @@ async function play(
   primordial: string,
   background: string,
   options: { frames?: number; workerHost?: WorkerHost; blocking?: boolean; base?: string } = {},
-): Promise<{ lines: string[]; uncaught: string[]; scripting: Scripting }> {
+): Promise<{ lines: string[]; uncaught: string[]; warned: string[]; scripting: Scripting }> {
   const lines: string[] = [];
   const uncaught: string[] = [];
+  const warned: string[] = [];
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
+    warn: (message) => warned.push(message),
     realTime: null,
     // An AS3 error is no JavaScript Error: its own text.
     onUncaught: (error) =>
@@ -189,7 +191,7 @@ ${background}
       player.tick();
     }
 
-    return { lines, uncaught, scripting };
+    return { lines, uncaught, warned, scripting };
   } finally {
     scripting.destroy();
   }
@@ -375,6 +377,25 @@ test("a terminated worker is let go, its channels' undelivered messages with it"
     "after false terminated 1",
   ]);
   assert.equal(held(scripting), 0);
+});
+
+test("a background worker's warnings reach the primordial's host", { skip }, async () => {
+  const { lines, uncaught, warned } = await play(
+    "WorkerWarns",
+    `      w = WorkerDomain.current.createWorker(loaderInfo.bytes);
+      w.start();`,
+    `      try {
+        var Shared:Object = getDefinitionByName("flash.net.SharedObject");
+        Shared.getLocal("worker").send("hello");
+      } catch (e:Error) {
+        trace("caught in the worker");
+      }`,
+  );
+
+  assert.deepEqual(uncaught, []);
+  assert.deepEqual(lines, ["caught in the worker"]);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0] ?? "", /SharedObject.*send.*\(caught by the SWF\)$/);
 });
 
 test("a background worker that terminates itself is terminated on the primordial", {

@@ -24,7 +24,7 @@ import { webSocketSecureSocketHost, webSocketSocketHost } from "@swf2es/player-h
 import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
 import type { RelativeUrls } from "./attributes.js";
 import type { LoaderFactory } from "./loader.js";
-import type { LineLevel, Logger, LogLevel } from "./logging.js";
+import type { Logger, LogLevel, LogLineLevel } from "./logging.js";
 import type { Stage3DSurfaceFactory, Stage3DSurfaceLoader } from "./stage3d.js";
 
 /** A flash.net.Socket's host and port, and the WebSocket relay that reaches it, as Ruffle's socketProxy lists them. */
@@ -211,12 +211,13 @@ export interface Configuration {
    * and nothing caught; "warn", also what the player could not do;
    * "info", also the SWFs' trace() (the default); "debug", also each
    * load's steps. A list writes the levels it names and no others, an
-   * empty one nothing. Read as each line is written.
+   * empty one nothing. A value it does not know is warned of once.
    */
-  logLevel?: LogLevel | readonly LineLevel[];
+  logLevel?: LogLevel | readonly LogLineLevel[];
   /**
-   * Where the lines go, a method a level: the console by default, info on
-   * its log, where a SWF's trace() always went.
+   * Where the lines go, a method a level, a level without one not written:
+   * the console by default, info on its log, where a SWF's trace() always
+   * went.
    */
   logger?: Logger | null;
   /** The page's build, a short commit or a version, which the context menu's About item names. */
