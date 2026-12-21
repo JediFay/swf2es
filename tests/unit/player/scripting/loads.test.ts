@@ -1030,6 +1030,7 @@ function show(p) {
 var a = createEmptyMovieClip("a", 1);
 a.createEmptyMovieClip("b", 1);
 show("1");
+trace("1 depth " + getDepth() + " " + a.getDepth());
 loadMovieNum("level.swf", 1);
 loadVariablesNum("vars.txt", 0);
 loadVariablesNum("vars.txt", 1);
@@ -1114,6 +1115,8 @@ test("a loaded AVM1 movie's root is _root, with no levels, as Flash names them",
       "1 this _root | _root _root | _level0 undefined | _level1 undefined | _parent undefined",
       "1 a _root.a | /a | _root.a | _root.a.b | /a/b | _root.a.b",
       "1 root / | _root | undefined | _root.a | _root.a | undefined",
+      // The Loader's depth, -0xf000, less AVM1's bias (the corpus's mixed_avm/avm2_loads_avm1).
+      "1 depth -77824 1",
       "1 loadClip false false",
       "child _root _root",
       "6 this _root | _root _root | _level0 undefined | _level1 undefined | _parent undefined",
