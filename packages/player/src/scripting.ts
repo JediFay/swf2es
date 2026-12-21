@@ -753,15 +753,6 @@ export class Scripting {
   }
 
   /**
-   * Stop for good, as a page that takes its player away needs: the open
-   * SharedObjects are written, as Flash wrote them as a SWF went, the sounds
-   * stop and the audio host closes, the open Sockets and WebSockets close,
-   * and the fetches under way are aborted. Left open, a connection kept
-   * receiving and queueing for a player no one plays, and its listeners
-   * kept the player alive. What arrives after is never delivered, as no
-   * frame plays again (Player.destroy).
-   */
-  /**
    * Stop for good, as Flash Player's projector exits at what it cannot
    * play: the sounds and the AVM1 movies here, the frames, the events and
    * the loads where each sees `halted`. What is drawn stays, and destroy
@@ -774,6 +765,15 @@ export class Scripting {
     this.workers.stopAll();
   }
 
+  /**
+   * Stop for good, as a page that takes its player away needs: the open
+   * SharedObjects are written, as Flash wrote them as a SWF went, the sounds
+   * stop and the audio host closes, the open Sockets and WebSockets close,
+   * and the fetches under way are aborted. Left open, a connection kept
+   * receiving and queueing for a player no one plays, and its listeners
+   * kept the player alive. What arrives after is never delivered, as no
+   * frame plays again (Player.destroy).
+   */
   destroy(): void {
     this.onStageLayout = null;
     this.afterFrame = null;
