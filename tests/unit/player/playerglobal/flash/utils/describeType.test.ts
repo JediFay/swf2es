@@ -38,8 +38,8 @@ test("describeType of undefined is #1010; of null, the null type", { skip }, asy
   );
   const described = rt.call(describe, null, null) as avm2.AsObject;
   // A name read of an XML is its children's: the method is the prototype's.
-  const prototype = rt.prop(rt.classNamed("XML"), "prototype") as avm2.AsObject;
-  const toXMLString = rt.prop(prototype, "toXMLString") as avm2.AsObject;
+  const prototype = rt.getProperty(rt.classNamed("XML"), rt.publicName("prototype"));
+  const toXMLString = rt.getProperty(prototype, rt.publicName("toXMLString")) as avm2.AsObject;
   assert.equal(
     rt.call(toXMLString, described),
     '<type name="null" isDynamic="false" isFinal="true" isStatic="false"/>',

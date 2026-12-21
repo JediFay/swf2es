@@ -191,16 +191,16 @@ test("a throw nothing caught ends the call, and is told to a host that asks, unl
   assert.equal(rt.disabled, false);
 
   // A value whose text throws a new one each time is told a bounded number of times.
-  told.length = 0;
+  let counted = 0;
   const forever: Host = {
     ...host,
     uncaught: (value) => {
-      told.push(value);
+      counted++;
       throw new Avm1Throw((value as number) + 1);
     },
   };
   rt.call(rt.activation([], [], {}, rt.newObject(), forever), throwing(0));
-  assert.equal(told.length, 64);
+  assert.equal(counted, 64);
 
   // A host that does not ask, as the release player's, hears of none.
   const release: Host = { ...host, uncaught: undefined };
