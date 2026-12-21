@@ -3,11 +3,13 @@
 // once read and on nothing under wmode="transparent", with the bytes'
 // progress, and goes once it plays or fails; a child in
 // slot="loading-screen", a configured factory, loadingscreen="false" and
-// configure({ loadingScreen: false }) each take its place. Traces, warnings
-// and each load's steps reach the console or the page's logger by
+// configure({ loadingScreen: false }) each take its place, the attribute
+// toggled mid-load hiding the same screen and showing it again. Traces,
+// warnings and each load's steps reach the console or the page's logger by
 // logLevel, a level and those before it or a list of levels alone, "off"
 // writing nothing, a logger without a level skipping it, a logger that
-// throws stopping no SWF, and a value that is no level warned of once.
+// throws stopping no SWF, and a value that is no level warned of once a
+// page, however often it is configured.
 //
 //   node tests/web/loading-screen.ts
 import assert from "node:assert/strict";
@@ -81,13 +83,16 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       const slot = screen?.querySelector("slot");
       const showing = slot ? (slot.assignedElements()[0] ?? slot.firstElementChild) : null;
       const sameChildren = p.children.length === children;
+      const box = p.shadowRoot.querySelector(".box");
+      const busy = box.getAttribute("aria-busy") === "true";
       let failed = null;
       await loading.catch((error) => { failed = error; });
       const after = !screen || screen.hidden;
+      const idle = !box.hasAttribute("aria-busy");
       const stage = screen?.style.getPropertyValue("--swf2es-stage") ?? "";
       p.destroy();
       p.remove();
-      return { shown, opacity, background, showing, sameChildren, after, stage, progress, failed };
+      return { shown, opacity, background, showing, sameChildren, after, stage, progress, failed, busy, idle };
     }
 
     try {
@@ -97,6 +102,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       check(plain.showing.textContent.includes("swf2es"), "splash names swf2es");
       check(plain.showing.querySelector("[role=progressbar]"), "the bar is the progressbar");
       check(plain.after, "splash goes once the SWF plays");
+      check(plain.busy && plain.idle, "the player is busy while it loads, and no longer once it plays");
       check(plain.stage === "#336699", "the SWF's colour once read: " + plain.stage);
       const last = plain.progress.at(-1);
       check(last && last[0] === ${bytes.length} && last[1] === ${bytes.length} && last[2],
@@ -104,6 +110,29 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       check(lines.includes("log hello from the SWF"), "trace on the console's log: " + lines);
       check(lines.some((l) => l.startsWith("warn swf2es:") && l.includes('"destroy"')), "warnings on its warn: " + lines);
       check(!lines.some((l) => l.startsWith("debug")), "no debug lines at the default level");
+
+      // A page's subclass keeps attachInternals() for itself, and plays.
+      class Subclassed extends customElements.get("swf2es-player") {
+        constructor() {
+          super();
+          this.internals = this.attachInternals();
+          this.internals.ariaLabel = "a page's player";
+        }
+      }
+      customElements.define("swf2es-subclassed", Subclassed);
+      const sub = document.createElement("swf2es-subclassed");
+      check(sub.internals instanceof ElementInternals, "a subclass attaches the element's internals");
+      document.body.append(sub);
+      lines.length = 0;
+      const subLoad = sub.load(url);
+      check(sub.shadowRoot.querySelector(".box").getAttribute("aria-busy") === "true",
+        "a subclass's player is busy while it loads");
+      await subLoad;
+      check(sub.internals.ariaLabel === "a page's player" && sub.internals.ariaBusy === null,
+        "the element leaves the subclass's internals as it set them");
+      check(lines.includes("log hello from the SWF"), "a subclass plays: " + lines);
+      sub.destroy();
+      sub.remove();
 
       const clear = await play({ wmode: "transparent" });
       check(clear.background === "rgba(0, 0, 0, 0)", "nothing behind it when transparent: " + clear.background);
@@ -142,6 +171,32 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       check(made === 4 && removed === 4, "a replaced load's screen goes once: " + made + " " + removed);
       p.destroy();
       p.remove();
+
+      // Taken away and given back mid-load, the factory's screen hides and comes back, made once.
+      const toggled = document.createElement("swf2es-player");
+      document.body.append(toggled);
+      const toggledLoad = toggled.load(url);
+      const toggledScreen = toggled.shadowRoot.querySelector(".loading");
+      const container = toggledScreen.querySelector(".custom");
+      toggled.setAttribute("loadingscreen", "false");
+      check(toggledScreen.hidden && made === 5 && removed === 4,
+        "loadingscreen=false mid-load hides the factory's screen, not removed: " + made + " " + removed);
+      toggled.setAttribute("loadingscreen", "true");
+      check(!toggledScreen.hidden && toggledScreen.querySelector(".custom") === container,
+        "loadingscreen=true mid-load shows the same container again");
+      toggled.setAttribute("loadingscreen", "false");
+      toggled.setAttribute("loadingscreen", "true");
+      await toggledLoad;
+      check(made === 5 && removed === 5 && toggledScreen.hidden,
+        "the factory is called once a load and its screen removed once: " + made + " " + removed);
+      toggled.setAttribute("loadingscreen", "false");
+      await toggled.load(url);
+      check(made === 5 && removed === 5, "turned off, a later load calls no factory");
+      toggled.setAttribute("loadingscreen", "true");
+      await toggled.load(url);
+      check(made === 6 && removed === 6, "turned back on, the next load makes its own");
+      toggled.destroy();
+      toggled.remove();
 
       const refused = await play({ loadingscreen: "false" });
       check(!refused.shown && refused.progress.length > 0, "loadingscreen=false shows none, progress still fires");
@@ -199,6 +254,19 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       await play();
       const typos = lines.filter((l) => l.startsWith("warn swf2es: logLevel"));
       check(typos.length === 1 && lines.includes("log hello from the SWF"), "a level that is none is warned of once: " + lines);
+      lines.length = 0;
+      // Each configure() makes a new configuration: the same bad value is still warned of once.
+      configure({ cache: false });
+      await play();
+      configure({ logLevel: "verbose" });
+      await play();
+      configure({ logLevel: ["info", "loud"] });
+      await play();
+      configure({ logLevel: ["loud"] });
+      await play();
+      const again = lines.filter((l) => l.startsWith("warn swf2es: logLevel"));
+      check(again.length === 1 && again[0].includes('"loud"'),
+        "each value that is no level is warned of once a page: " + lines);
       lines.length = 0;
 
       const logged = [];

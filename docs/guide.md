@@ -492,8 +492,10 @@ encoding the browser hides.
 `configure({ loadingScreen: false })` shows nothing on any player, and
 `loadingscreen="false"` turns it off for one element. `loadingscreen="true"`
 brings the built-in screen back for an element when the page turned it
-off. Either attribute takes effect mid-load too. A slotted child wins over
-both the built-in screen and a factory.
+off. Either attribute takes effect mid-load too: turned off and on again,
+the same screen hides and comes back, so a factory is called once for
+each load. A slotted child wins over both the built-in screen and a
+factory.
 
 Change the built-in screen's look with custom properties on the element:
 
@@ -506,8 +508,10 @@ swf2es-player {
 ```
 
 The screen is exposed as `::part(loading-screen)` too. While a SWF
-loads, the element reports itself busy to assistive technology, and the
-built-in bar is a progressbar with its percentage.
+loads, the player inside the element reports itself busy to assistive
+technology, and the built-in bar is a progressbar with its percentage.
+The element leaves its `ElementInternals` alone, so a subclass of it can
+still call `attachInternals()`.
 
 ### Logging
 
@@ -537,8 +541,8 @@ configure({ logLevel: ["error", "info"] });
 ```
 
 An empty array writes nothing, like `"off"`. A value that isn't a level
-gets one console warning, and a misspelt single level falls back to
-`"info"`.
+gets one console warning a page, however often `configure` is called
+with it, and a misspelt single level falls back to `"info"`.
 
 To send the lines somewhere else, give a `logger` with a method for each
 level you want. A level it has no method for isn't written. `console`

@@ -126,6 +126,8 @@ export class LoadingOverlay {
   #bar: HTMLDivElement | null = null;
   /** The page's screen of the load showing, null for the default's or none. */
   #screen: LoadingScreen | null = null;
+  /** Whether the slot holds the load's view, shown or concealed, kept until the load ends. */
+  #view = false;
   /** The bytes told so far, for a screen shown once the load is under way. */
   #loaded = 0;
   #total = 0;
@@ -146,9 +148,16 @@ export class LoadingOverlay {
   /**
    * Shown for a load: the page's child in the slot, else `factory`'s, else
    * the default; `fresh` for a new load, else the one under way, its bytes
-   * so far kept.
+   * so far kept and the view it concealed shown again, so that a factory is
+   * called once a load.
    */
   show(factory: LoadingScreenFactory | null, fresh: boolean): void {
+    if (!fresh && this.#view) {
+      this.#root.hidden = false;
+      this.progress(this.#loaded, this.#total);
+      return;
+    }
+
     this.#close();
     if (fresh) {
       this.#loaded = 0;
@@ -170,6 +179,7 @@ export class LoadingOverlay {
       this.#root.hidden = false;
     }
 
+    this.#view = true;
     this.progress(this.#loaded, this.#total);
   }
 
@@ -216,12 +226,19 @@ export class LoadingOverlay {
     return !this.#root.hidden;
   }
 
+  /** Hidden for the rest of a load, its view kept for show() to bring back. */
+  conceal(): void {
+    this.#root.hidden = true;
+  }
+
+  /** Gone with its load: the page's screen told so, and its view let go. */
   hide(): void {
-    if (this.#root.hidden) {
+    if (!this.#view) {
       return;
     }
 
     this.#close();
+    this.#view = false;
     this.#root.hidden = true;
     this.#slot.replaceChildren();
     this.#bar = null;

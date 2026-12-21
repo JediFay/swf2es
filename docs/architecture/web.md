@@ -256,19 +256,24 @@ stopping the load. `fetchMovie` reads the SWF's body through the same
 it whether a screen shows or not. A `Content-Length` the bytes outrun, as
 a cross-origin gzip'd response's whose `Content-Encoding` is not exposed,
 turns the total to 0 for the rest of the load. The `loadingscreen`
-attribute decides per element, as `unmuteprompt` does, mid-load too. The
+attribute decides per element, as `unmuteprompt` does, mid-load too,
+where taken away and given back it conceals the load's view and shows
+the same one again, so a factory is called at most once a load. The
 built-in bar is the progressbar, so a page's slotted content keeps its own
-semantics, and the element's internals say it is busy while it loads.
+semantics, and the player's box in the shadow root is `aria-busy` while it
+loads; not the element's internals, which `attachInternals()` gives once
+and a page's subclass may want.
 
 `logging.ts` is the one way out for what the element and its SWFs write:
 traces at info, what the player could not do at warn, uncaught errors at
 error and the steps of a load at debug. `logLevel` is a threshold, or a
 list of the levels to write and no others, worked out into a mask once
 for each configuration `configure` makes, so a line costs a comparison
-and a bit test; a value it does not know is warned of then. A `logger`
-may leave out levels, which are then not written. The default logger keeps
-`trace()` on `console.log`, where the site's console and the desktop
-app's `--trace` look for it. The player itself takes `print` for the
+and a bit test; a value it does not know is warned of then, once a page
+for each such value, which a page may configure again and again. A
+`logger` may leave out levels, which are then not written. The default
+logger keeps `trace()` on `console.log`, where the site's console and
+the desktop app's `--trace` look for it. The player itself takes `print` for the
 runtime and AVM1 and a `warn` for `Scripting`, which Context3D's
 translated errors and what a SWF caught but the player did not support
 go through, and a background worker posts its warnings to the primordial
