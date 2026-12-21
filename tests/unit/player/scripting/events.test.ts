@@ -24,6 +24,24 @@ try {
   skip = (e as Error).message;
 }
 
+/** What the SWF of class `name` with `source` traces as it starts. */
+async function traced(name: string, source: string): Promise<string[]> {
+  const lines: string[] = [];
+  const scripting = new Scripting(
+    await createCodegen(
+      await WebAssembly.compile(
+        await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
+      ),
+    ),
+    { print: (line) => lines.push(line), realTime: null },
+  );
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(bare(compiler(out)(name, source), 1, name), scripting);
+  await player.start();
+  player.destroy();
+  return lines;
+}
+
 test("an event nothing hears is no one's, and goes out again as it is", { skip }, async () => {
   const source = `package {
     import flash.display.Sprite;
@@ -79,19 +97,7 @@ test("an event nothing hears is no one's, and goes out again as it is", { skip }
       }
     }
   }`;
-  const lines: string[] = [];
-  const scripting = new Scripting(
-    await createCodegen(
-      await WebAssembly.compile(
-        await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
-      ),
-    ),
-    { print: (line) => lines.push(line), realTime: null },
-  );
-  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
-  const player = new Player(bare(compiler(out)("Clone", source), 1, "Clone"), scripting);
-  await player.start();
-  player.destroy();
+  const lines = await traced("Clone", source);
 
   // As adl and Flash Player 32's debug projector trace it.
   assert.deepEqual(lines, [
@@ -106,5 +112,90 @@ test("an event nothing hears is no one's, and goes out again as it is", { skip }
     "none again: null",
     "in listener target [object EventDispatcher]",
     "after stopper: [object EventDispatcher]",
+  ]);
+});
+
+test("a text line's mirror hears mouseOver and mouseOut though nothing listens for the moves", {
+  skip,
+}, async () => {
+  const source = `package {
+    import flash.display.Sprite;
+    import flash.events.*;
+    import flash.text.engine.*;
+    public class Mirrors extends Sprite {
+      private var line:TextLine;
+      private function make():EventDispatcher {
+        var mirror:EventDispatcher = new EventDispatcher();
+        var format:ElementFormat = new ElementFormat(new FontDescription("_sans"), 20);
+        line = new TextBlock(new GroupElement(new <ContentElement>[
+          new TextElement("link", format, mirror), new TextElement("plain", format)])).createTextLine();
+        addChild(line);
+        return mirror;
+      }
+      private function hear(e:Event):void { trace("  " + e.type + " " + (e.target == line)); }
+      private function at(type:String, atom:int):void {
+        var e:Event = new MouseEvent(type, true, false, line.getAtomCenter(atom), -1);
+        line.dispatchEvent(e);
+        trace(type + " " + e.target);
+      }
+      public function Mirrors() {
+        var mirror:EventDispatcher = make();
+        mirror.addEventListener("mouseOver", hear);
+        mirror.addEventListener("mouseOut", hear);
+        trace("the line");
+        at("mouseMove", 0);
+        at("mouseMove", 6);
+        at("mouseMove", 0);
+        at("rollOut", 0);
+        at("mouseDown", 0);
+
+        trace("a child of the line");
+        mirror = make();
+        mirror.addEventListener("mouseOver", hear);
+        mirror.addEventListener("mouseOut", hear);
+        var kid:Sprite = new Sprite();
+        line.addChild(kid);
+        kid.y = -1;
+        kid.x = line.getAtomCenter(0);
+        kid.dispatchEvent(new MouseEvent("mouseMove", true, false, 0, 0));
+        kid.x = line.getAtomCenter(6);
+        kid.dispatchEvent(new MouseEvent("mouseMove", true, false, 0, 0));
+
+        // The regions follow the pointer before anything listens.
+        trace("a listener added over the region");
+        mirror = make();
+        trace(line.hasEventListener("mouseMove") + " " + line.hasEventListener("rollOut") + " " +
+          line.hasEventListener("mouseOver") + " " + line.hasEventListener("mouseDown"));
+        at("mouseMove", 0);
+        mirror.addEventListener("mouseOver", hear);
+        at("mouseMove", 0);
+        at("mouseMove", 6);
+        at("mouseMove", 0);
+      }
+    }
+  }`;
+
+  // As adl and Flash Player 32's debug projector trace it.
+  assert.deepEqual(await traced("Mirrors", source), [
+    "the line",
+    "  mouseOver true",
+    "mouseMove [object TextLine]",
+    "  mouseOut true",
+    "mouseMove [object TextLine]",
+    "  mouseOver true",
+    "mouseMove [object TextLine]",
+    "  mouseOut true",
+    "rollOut [object TextLine]",
+    "mouseDown null",
+    "a child of the line",
+    "  mouseOver true",
+    "  mouseOut true",
+    "a listener added over the region",
+    "true true false false",
+    "mouseMove [object TextLine]",
+    "mouseMove [object TextLine]",
+    "mouseMove [object TextLine]",
+    "  mouseOver true",
+    "mouseMove [object TextLine]",
   ]);
 });

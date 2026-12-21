@@ -59,8 +59,14 @@ export function hears(list: readonly Listener[] | undefined): boolean {
   return false;
 }
 
-/** An event mirror contributes its own listeners to the line, even
- * after the line becomes invalid and no longer forwards events. */
+/**
+ * An event mirror contributes its own listeners to the line, even after
+ * the line becomes invalid and no longer forwards events. A line with a
+ * mirror always hears mouseMove and rollOut, of which it makes its
+ * mirrors' mouseOver and mouseOut, and whose regions follow the pointer
+ * though none listens yet: Flash's hasEventListener is true of the two and
+ * their events are the line's (adl and Flash Player 32).
+ */
 export function listens(o: AsObject, type: string): boolean {
   if (hears(o.$listeners?.get(type))) {
     return true;
@@ -68,8 +74,10 @@ export function listens(o: AsObject, type: string): boolean {
 
   const regions = o.$mirrorRegions?.$a;
   if (regions) {
+    const follows = type === "mouseMove" || type === "rollOut";
     for (let i = 0; i < regions.length; i++) {
-      if (hears(regions[i]?.$mirror?.$listeners?.get(type))) {
+      const mirror = regions[i]?.$mirror;
+      if (mirror && (follows || hears(mirror.$listeners?.get(type)))) {
         return true;
       }
     }
