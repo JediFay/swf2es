@@ -23,6 +23,7 @@ import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";
 import { webSocketSecureSocketHost, webSocketSocketHost } from "@swf2es/player-hosts/websocket";
 import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
 import type { RelativeUrls } from "./attributes.js";
+import type { LineLevel, Logger, LogLevel } from "./logging.js";
 import type { Stage3DSurfaceFactory, Stage3DSurfaceLoader } from "./stage3d.js";
 
 /** A flash.net.Socket's host and port, and the WebSocket relay that reaches it, as Ruffle's socketProxy lists them. */
@@ -195,6 +196,19 @@ export interface Configuration {
   bitmapResolution?: "stage" | "display";
   /** Choose between GPU and CPU for BitmapData draws by default. Set "gpu" to force WebGL. */
   drawer?: "gpu" | "auto";
+  /**
+   * How much the players write: "off", nothing; "error", what a SWF threw
+   * and nothing caught; "warn", also what the player could not do;
+   * "info", also the SWFs' trace() (the default); "debug", also each
+   * load's steps. A list writes the levels it names and no others, an
+   * empty one nothing. Read as each line is written.
+   */
+  logLevel?: LogLevel | readonly LineLevel[];
+  /**
+   * Where the lines go, a method a level: the console by default, info on
+   * its log, where a SWF's trace() always went.
+   */
+  logger?: Logger | null;
   /** The page's build, a short commit or a version, which the context menu's About item names. */
   build?: string;
   /**

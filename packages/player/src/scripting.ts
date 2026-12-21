@@ -246,6 +246,8 @@ export class Scripting {
    * it ends.
    */
   readonly onUncaught: ((error: unknown) => void) | null;
+  /** Where the player's warnings go: what it could not do for a SWF. */
+  readonly warn: (message: string) => void;
   /** @internal Errors kept for the frame's end: all, without onUncaught, else those it threw. */
   uncaught: unknown[] = [];
   /** @internal Children frames played on placed, to be made alive in the frame's construct phase. */
@@ -595,6 +597,12 @@ export class Scripting {
        * the hook throws is thrown so too.
        */
       onUncaught?: (error: unknown) => void;
+      /**
+       * Where the player's warnings go, those of what a SWF's catch
+       * swallowed among them where onUnsupported is not given: the
+       * console's warn by default.
+       */
+      warn?: (message: string) => void;
     } = {},
   ) {
     this.localConnections = options.localConnections ?? new LocalConnections();
@@ -629,6 +637,7 @@ export class Scripting {
         }
       : null;
     this.onUncaught = options.onUncaught ?? null;
+    this.warn = options.warn ?? ((message) => console.warn(message));
     this.captureSession = new CaptureSession(options.capture ?? null);
     this.deviceFonts = options.deviceFonts;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
@@ -682,7 +691,7 @@ export class Scripting {
       { ...avm2.builtinHooks(), ...playerHooks(this) },
       {
         // What a SWF's catch swallowed is still said, as an uncaught one is.
-        onUnsupported: (message) => console.warn(`${message} (caught by the SWF)`),
+        onUnsupported: (message) => this.warn(`${message} (caught by the SWF)`),
         ...options,
         apiVersion,
       },

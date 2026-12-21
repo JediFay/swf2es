@@ -50,6 +50,7 @@ import {
 import { externalInterfaceHost, type PageBridge, type PageValue } from "./external.js";
 import { fetchFor, fetchMovie } from "./fetching.js";
 import { scaleMode } from "./layout.js";
+import { log } from "./logging.js";
 import {
   isMeterCorner,
   METER_STYLE,
@@ -741,7 +742,9 @@ export class Swf2esPlayerElement extends ElementBase {
       } else if (source === null) {
         throw new Error("swf2es: nothing to play");
       } else if (typeof source === "string" || source instanceof URL) {
-        ({ bytes, url } = await fetchMovie(new URL(source, pageUrl).href, session.abort.signal));
+        const href = new URL(source, pageUrl).href;
+        log("debug", `swf2es: loading ${href}`);
+        ({ bytes, url } = await fetchMovie(href, session.abort.signal));
         fetched = url;
       } else {
         // A copy: the page may reuse its buffer; its URL is `base`'s, else the page's.
@@ -757,6 +760,10 @@ export class Swf2esPlayerElement extends ElementBase {
       }
 
       const swf = readSwf(bytes);
+      log(
+        "debug",
+        `swf2es: ${url} is ${isAs3(swf) ? "ActionScript 3" : "ActionScript 1 or 2"}, SWF ${swf.header.version}, ${bytes.length} bytes`,
+      );
       // A SWF with no code still needs its VM for the input its buttons and fields take.
       // So does one with a sound of its own, which its VM's SoundHost plays, and one that
       // imports from another SWF, whose code it links. The page can also
@@ -892,6 +899,7 @@ export class Swf2esPlayerElement extends ElementBase {
           socket: offline ? undefined : socketHost(),
           sendToUrl: !internal,
           onUncaught: (error) => this.#report(session, error),
+          print: (line) => log("info", line),
           // Asked of the calling SWF, as for an AS3 SWF: a child from another origin is not the main one.
           fsCommand: (command, args, callers) => {
             if (callers.every(allows)) {
@@ -968,6 +976,7 @@ export class Swf2esPlayerElement extends ElementBase {
       }
 
       playback.run();
+      log("debug", `swf2es: ${url} plays`);
       ready.resolve();
       dispatch(this, new Event("load"));
     } catch (error) {
@@ -976,6 +985,7 @@ export class Swf2esPlayerElement extends ElementBase {
       }
 
       this.#release();
+      log("debug", `swf2es: ${String(error)}`);
       ready.reject(error);
       dispatch(this, new CustomEvent("error", { detail: { error } }));
     }
@@ -1068,6 +1078,8 @@ export class Swf2esPlayerElement extends ElementBase {
         }
       },
       onUncaught: (error) => this.#report(session, error),
+      print: (line) => log("info", line),
+      warn: (message) => log("warn", message),
       fullScreen: this.#fullScreen(session),
       apiVersion: apiVersion(attribute(this, "apiversion"), configuration().apiVersion),
       swfVersion,
@@ -1310,7 +1322,8 @@ export class Swf2esPlayerElement extends ElementBase {
     if (call) {
       // Never over what the element is or does, its own methods or the DOM's.
       if ((name in this || RESERVED.has(name)) && !session.callbacks.has(name)) {
-        console.warn(
+        log(
+          "warn",
           `swf2es: the SWF's ExternalInterface callback "${name}" is the element's own; left out`,
         );
         return;
@@ -1355,7 +1368,7 @@ export class Swf2esPlayerElement extends ElementBase {
       rt?.stackOf(error as never) ?? null,
     );
     if (line !== null) {
-      console.error(line);
+      log("error", line);
     }
   }
 

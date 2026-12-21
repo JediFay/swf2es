@@ -234,6 +234,20 @@ root was another, such as one a wrapper of another version loaded; and
 ahead of time are found only at the version they were compiled at
 (`--api`; see [precompilation](../guide.md#compile-ahead-of-time)).
 
+### Logging
+
+`logging.ts` is the one way out for what the element and its SWFs write:
+traces at info, what the player could not do at warn, uncaught errors at
+error and the steps of a load at debug. `logLevel` is a threshold, or a
+list of the levels to write and no others. `configure`'s `logLevel` and
+`logger` are read as each line is written. The default logger keeps
+`trace()` on `console.log`, where the site's console and the desktop
+app's `--trace` look for it. The player itself takes `print` for the
+runtime and AVM1 and a `warn` for `Scripting`, which Context3D's
+translated errors and what a SWF caught but the player did not support
+go through, and a background worker posts its warnings to the primordial
+as it posts its traces.
+
 ### Performance meter
 
 The player's context menu has a "Show stats" item ("Hide stats" while it

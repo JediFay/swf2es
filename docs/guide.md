@@ -433,6 +433,55 @@ Events include `load`, `error` and `fscommand`. With Stage3D enabled,
 `stagelayout` reports changes to `scaleMode` and `align` in `event.detail`.
 Call `movie.destroy()` when the player is no longer needed.
 
+### Logging
+
+The player writes a SWF's `trace()` output, its warnings and the errors a
+SWF threw and nothing caught. By default they go to the browser console,
+`trace()` on `console.log` as before. Pick how much you want with
+`logLevel`:
+
+```js
+configure({ logLevel: "warn" });
+```
+
+| `logLevel` | Writes |
+| --- | --- |
+| `off` | Nothing. |
+| `error` | Uncaught errors from the SWF. |
+| `warn` | Those, and what the player couldn't do for the SWF. |
+| `info` | Those, and the SWF's `trace()`. The default. |
+| `debug` | Those, and each load's steps. |
+
+A single level writes it and everything above it in the table. To pick
+levels one by one, pass an array. This writes errors and the SWF's
+`trace()`, but no warnings:
+
+```js
+configure({ logLevel: ["error", "info"] });
+```
+
+An empty array writes nothing, like `"off"`.
+
+To send the lines somewhere else, give a `logger` with one method a level.
+`console` works as one, `trace()` then landing on `console.info`:
+
+```js
+configure({
+  logLevel: "debug",
+  logger: {
+    error: (message) => myLog.push(["error", message]),
+    warn: (message) => myLog.push(["warn", message]),
+    info: (message) => myLog.push(["info", message]),
+    debug: (message) => myLog.push(["debug", message]),
+  },
+});
+```
+
+Both apply to every player on the page, read as each line is written, so
+you can change them while a SWF plays. A background worker's lines come
+through the same logger. An error thrown by your logger is reported on the
+page and doesn't stop the SWF.
+
 ### Sound and unmute
 
 Browsers hold sound until a click or keypress. The player shows a
@@ -661,8 +710,8 @@ configure(options);
 ```
 
 The full interface has the following shape. `Stage3DSurfaceFactory`,
-`Stage3DSurfaceLoader`, `RelativeUrls`, `SocketProxy` and `WindowFullScreen`
-are exported by `@swf2es/web`; the other named types are exported by
+`Stage3DSurfaceLoader`, `RelativeUrls`, `SocketProxy`, `WindowFullScreen`,
+`LogLevel`, `LineLevel` and `Logger` are exported by `@swf2es/web`; the other named types are exported by
 `@swf2es/player`. See the
 [typed source](../packages/web/src/config.ts) for each field's contract.
 
@@ -693,6 +742,8 @@ interface Configuration {
   interpolate?: boolean;
   bitmapResolution?: "stage" | "display";
   drawer?: "gpu" | "auto";
+  logLevel?: LogLevel | readonly LineLevel[];
+  logger?: Logger | null;
   build?: string;
   fullScreen?: WindowFullScreen | null;
   air?: {

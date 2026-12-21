@@ -3,6 +3,7 @@
 import { type Swf, tags } from "@swf2es/format";
 import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
 import { workerHostForPlayer } from "./config.js";
+import { log } from "./logging.js";
 
 /** The bytes of "WorkerDomain", the class a SWF's ActionScript names to start a worker. */
 const WORKER_DOMAIN = new TextEncoder().encode("WorkerDomain");
@@ -50,7 +51,7 @@ export async function workersOrNone(ahead: boolean): Promise<WebWorkerHost | nul
   try {
     return await workerHostForPlayer(ahead);
   } catch (error) {
-    console.warn(`swf2es: workers are off, as their host did not load: ${error}`);
+    log("warn", `swf2es: workers are off, as their host did not load: ${error}`);
     return null;
   }
 }

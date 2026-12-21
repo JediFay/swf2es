@@ -5,6 +5,7 @@
 // keeps the origin's other data, apart from other sites'. The elements that
 // play one application share its items.
 import type { EncryptedStoreHost } from "@swf2es/player";
+import { log } from "./logging.js";
 
 const DATABASE = "swf2es-air-items";
 const VERSION = 1;
@@ -123,7 +124,7 @@ export class AirItems implements EncryptedStoreHost {
       await done(tx);
     } catch (e) {
       // A quota, say: the items are still in memory while the page plays.
-      console.warn(`swf2es: the AIR application's EncryptedLocalStore could not be kept: ${e}`);
+      log("warn", `swf2es: the AIR application's EncryptedLocalStore could not be kept: ${e}`);
     }
   }
 }
