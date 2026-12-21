@@ -778,22 +778,11 @@ async function runSwf(
     }
   };
   const kept = files ? memoryStorage(files) : null;
-  let played: Player | null = null;
-  // What the SWF's SharedObjects come to, as Flash leaves them when it closes: what scripts
-  // changed and never flushed written too.
-  const saved = () => {
-    if (!kept) {
-      return null;
-    }
-
-    try {
-      played?.saveSharedObjects();
-    } catch {
-      // A SWF stopped by an error keeps what it had written.
-    }
-
-    return kept.files();
-  };
+  // What the SWF's SharedObjects come to as it played: what its scripts flushed. Flash's
+  // references were taken from a Flash Player stopped after the test's frames, not closed,
+  // so what a script changed after its last flush is not in them (the corpus's
+  // amf0_serde_suite deletes properties after it flushes, which a closing Flash writes).
+  const saved = () => kept?.files() ?? null;
   try {
     scripting = await scriptingFor(bytes, trace, url, uncaught, {
       air,
@@ -808,7 +797,6 @@ async function runSwf(
       scripting,
       await avm1For(bytes, trace, uncaught, url, logFetch, socket, kept?.storage),
     );
-    played = player;
     // A host draws a pixel a stage pixel, not the grid of samples a capture averages.
     const n = draw ? 1 : (GRID[quality] ?? 4);
     const shownAt = shown ? zoom : 1;
