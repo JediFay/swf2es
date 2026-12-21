@@ -6,3 +6,7 @@ packages:
 # `pnpm --filter @swf2es/desktop fetch-electron` fetches it for those who run the app.
 ignoredBuiltDependencies:
   - electron
+# monaco-editor, the site's playground editor, pins a DOMPurify with known bypasses of its
+# template option (GitHub's advisories, fixed in 3.5.0); dropped once monaco-editor moves on.
+overrides:
+  dompurify: 3.5.1
