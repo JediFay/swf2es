@@ -221,6 +221,16 @@
 // image. The last tile of a row and of a column is cut short, so that one
 // object is drawn at up to four sizes. It gives each capture's tick.
 //
+// --small-draws N plays instead a script that draws N new objects of
+// --parts P shapes (4), each into a small new bitmap of its own, every
+// --burst-every B frames (120), the first of them included, and then copies
+// one of those bitmaps onto a sheet every --every K frames (3), as a game
+// may draw its icons once and copy from each as it is first needed:
+// the CPU needs the pixels then, which WebGL gives back once it is through
+// with its frames. --at-once copies each as it is drawn, --shown shows them
+// in Bitmaps and never reads one. --backdrop B moves B gradient ellipses the
+// stage's size behind it all: with --pipelined a readback waits for them.
+//
 // --stamps N plays instead a stage-sized BitmapData shown in a Bitmap,
 // into which a script draws N small shapes each frame, each at a place of
 // its own, and never reads it, as a game stamps its blood and decals into
@@ -333,6 +343,7 @@
 //     | --readback N [--opaque] [--readback-width W] [--readback-cycle RU...] [--readback-fresh]
 //     | --blended-draws N [--icons K] [--parts P] [--paint solid|gradient|bitmap] [--filtered K] [--kept] [--backdrop B] [--shown] [--layer [--trail]] [--in MODE]
 //     | --tiles N [--every K] [--tile-scale S] [--tile-size P]
+//     | --small-draws N [--parts P] [--burst-every B] [--every K] [--at-once | --shown] [--backdrop B]
 //     | --avatar N [--filtered K] [--pose-frames N] [--changing] [--node [--threads 0,1,3,7] [--runs R] [--digest]]
 //     | --triangles N [--culled] | --redraw N | --burst N [--every K] | --vectors N | --text N [--normal | --device [--still]]
 //     | --deck N [--paint solid|gradient|bitmap] [--ratio-change] [--deck-turn T]
@@ -477,6 +488,8 @@ const tiles = option("tiles", 0);
 const tilesEvery = Math.max(1, option("every", 6));
 const tileScale = Math.max(1, option("tile-scale", 5));
 const tileSize = Math.max(1, option("tile-size", 512));
+const smallDraws = option("small-draws", 0);
+const burstsEvery = Math.max(1, option("burst-every", 120));
 const avatar = option("avatar", 0);
 const poseFrames = option("pose-frames", 0);
 if ((poseFrames | 0) !== poseFrames || poseFrames < 0) {
@@ -1395,6 +1408,45 @@ function tilesSwf(parts: number): Uint8Array {
     .replaceAll("EVERY", String(tilesEvery))
     .replaceAll("SCALE", String(tileScale))
     .replaceAll("TILE", String(tileSize));
+  const abc = compiler()(name, source);
+  libraryAbcs();
+  return w.swf({
+    width: WIDTH,
+    height: HEIGHT,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0x102040),
+      w.doAbc(abc, name),
+      w.symbolClass([[0, "Main"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/** The small draws' class (--small-draws): new objects drawn into small bitmaps, read later. */
+const SMALL_DRAWS_SOURCE = readFileSync(
+  new URL("./scripts/BenchSmallDraws.as.template", import.meta.url),
+  "utf8",
+);
+
+/** The small draws (--small-draws): `count` new objects drawn once each, their bitmaps read later. */
+function smallDrawsSwf(count: number): Uint8Array {
+  const parts = option("parts", 4);
+  const every = Math.max(1, option("every", 3));
+  const backdrop = option("backdrop", 0);
+  const atOnce = args.includes("--at-once");
+  const show = args.includes("--shown");
+  const name = `BenchSmallDraws${count}P${parts}B${burstsEvery}E${every}D${backdrop}${atOnce ? "Once" : ""}${show ? "Shown" : ""}`;
+  const source = SMALL_DRAWS_SOURCE.replaceAll("DRAWS", String(count))
+    .replaceAll("PARTS", String(parts))
+    .replaceAll("BURST", String(burstsEvery))
+    .replaceAll("EVERY", String(every))
+    .replaceAll("BACKDROP", String(backdrop))
+    .replaceAll("AT_ONCE", String(atOnce))
+    .replaceAll("SHOWN", String(show));
   const abc = compiler()(name, source);
   libraryAbcs();
   return w.swf({
@@ -3088,7 +3140,9 @@ const swf =
                                                             ? blendedDrawsSwf(blendedDraws, icons)
                                                             : tiles > 0
                                                               ? tilesSwf(tiles)
-                                                              : synthetic();
+                                                              : smallDraws > 0
+                                                                ? smallDrawsSwf(smallDraws)
+                                                                : synthetic();
 if (args.includes("--write-swf")) {
   writeFileSync(args[args.indexOf("--write-swf") + 1], swf);
   process.exit(0);
@@ -3205,7 +3259,9 @@ const summary = {
                                                           ? `${blendedDraws} objects of ${option("parts", 40)} parts and ${icons} icons drawn into ${args.includes("--layer") ? "one bitmap" : "bitmaps"} in ${drawnIn} a frame and ${args.includes("--shown") ? "shown" : "read"}, ${args.includes("--kept") ? "the same" : "new"} each time${args.includes("--backdrop") ? `, over ${option("backdrop", 0)} ellipses` : ""}`
                                                           : tiles > 0
                                                             ? `a scene of ${tiles} parts drawn at ${tileScale}x in tiles of ${tileSize}, each read, every ${tilesEvery} frames`
-                                                            : shapes,
+                                                            : smallDraws > 0
+                                                              ? `${smallDraws} new objects drawn into small bitmaps every ${burstsEvery} frames, ${args.includes("--shown") ? "shown" : args.includes("--at-once") ? "each read at once" : "read one by one later"}`
+                                                              : shapes,
   ...(drawer ? { drawer, threads: rasterThreads } : {}),
   ...(readback > 0 ? { readbackWidth, readbackCycle, readbackFresh, readbackAdd } : {}),
   ...(blendedDraws >= 0
@@ -3214,6 +3270,13 @@ const summary = {
   // Every capture, the first ones too, in which the drawer learns.
   ...(tiles > 0
     ? { captures: result.tick.filter((_, i) => i % tilesEvery === 0).map((t) => Math.round(t)) }
+    : {}),
+  // The frames that drew a burst of small draws, and all the ticks, which wait for the reads.
+  ...(smallDraws > 0
+    ? {
+        bursts: result.tick.filter((_, i) => i % burstsEvery === 0).map((t) => Math.round(t)),
+        tickMean: Math.round((tick.reduce((a, b) => a + b, 0) / tick.length) * 100) / 100,
+      }
     : {}),
   counts: result.counts,
   heapMb: result.heap.map((b) => Math.round(b / 1e5) / 10),
@@ -3363,6 +3426,10 @@ if (args.includes("--json")) {
     console.log(
       `  first   ${WARMUP} ticks: median ${ms(summary.learning.median)}  max ${ms(summary.learning.max)}`,
     );
+  }
+
+  if (summary.bursts) {
+    console.log(`  bursts  ${summary.bursts.join(" ")} ms; tick mean ${ms(summary.tickMean ?? 0)}`);
   }
 
   if (summary.captures) {
