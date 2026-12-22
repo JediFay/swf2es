@@ -524,7 +524,7 @@ export class DrawChoice {
     samples: number,
     mode: number,
   ): void {
-    this.blended.wrote(o, store, samples, mode, store.version + 1);
+    this.blended.wrote(o, store, samples, mode, store.version + 1, false);
     this.snapshotsBlended = true;
     store.drawnByChoice = true;
   }
@@ -561,7 +561,7 @@ export class DrawChoice {
       }
     }
 
-    this.blended.wrote(o, store, samples, mode, store.version);
+    this.blended.wrote(o, store, samples, mode, store.version, true);
   }
 
   /** The CPU composited `pixels` of a snapshot in a blend mode in `ms`. */
@@ -819,7 +819,7 @@ export class DrawChoice {
   read(store: BitmapStore, ms: number, totalMs = ms): void {
     // Not one for the CPU to composite a draw it was given: that says nothing of what scripts read.
     if (!store.drawnByChoice) {
-      this.blended.read(store);
+      this.blended.read(store, totalMs);
     }
 
     this.timeComposited(store, totalMs);

@@ -3,40 +3,51 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BitmapStore, type GpuCopy } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { scroll } from "../../../../packages/player/dist/bitmap/ops.js";
 import { BitmapObject } from "../../../../packages/player/dist/display/bitmapobject.js";
 import { DrawChoice } from "../../../../packages/player/dist/scene/choice.js";
 import { ADD, SCREEN } from "../../../../packages/render/dist/index.js";
 
-const SAMPLES = 40_000;
+const SAMPLES = 80_000;
+/** Few enough for a draw to be taken for a read one till it is known. */
+const SMALL = 40_000;
 
 const store = () => new BitmapStore(4, 4, true, 0);
 const object = () => new BitmapObject(store());
 
-/** A draw into `into` as blendStore and drawObject make it; whether WebGL kept it. */
+/** `into` drawn into by WebGL, whose reading back takes `ms`. */
+function onGpu(choice: DrawChoice, into: BitmapStore, ms: number): void {
+  const copy: GpuCopy = {
+    version: -1,
+    read: () => {
+      choice.read(into, ms);
+      return new Uint32Array(into.width * into.height);
+    },
+    copy: () => true,
+    fill: () => true,
+    destroy: () => {},
+  };
+  into.drawnOnGpu(copy);
+}
+
+/** A draw into `into` as blendStore and drawObject make it, a read of it `ms`; whether WebGL kept it. */
 function draw(
   choice: DrawChoice,
   o: BitmapObject,
   into: BitmapStore,
   mode = ADD,
   samples = SAMPLES,
+  ms = 0.2,
 ): boolean {
   if (!choice.leavesBlended(o, into, into.width * into.height, samples, mode)) {
+    choice.startSnapshot();
     void into.pixels;
     into.changed();
+    into.drawnByChoice = false;
     return false;
   }
 
-  const copy: GpuCopy = {
-    version: -1,
-    read: () => {
-      choice.read(into, 1);
-      return new Uint32Array(16);
-    },
-    copy: () => false,
-    fill: () => false,
-    destroy: () => {},
-  };
-  into.drawnOnGpu(copy);
+  onGpu(choice, into, ms);
   choice.wroteBlended(o, into, 16, samples, mode, 1, 0);
   return true;
 }
@@ -168,7 +179,7 @@ test("snapshots shown unread go back to WebGL, once the next frame could have re
       () => o,
       (s) => choice.source(s),
     ),
-    "sssssssw",
+    "ssssswww",
   );
   assert.equal(
     frames(
@@ -216,7 +227,8 @@ test("a read draw goes to WebGL where that draws its snapshots, and the store is
       choice.wroteBlended(o, into, pixels, samples, ADD, 1, 0);
       choice.read(into, 1);
     } else {
-      choice.snapshotTime(o, samples, 1, choice.prefersSnapshot(o, samples, 1), 1);
+      const cpu = choice.prefersSnapshot(o, samples, 1);
+      choice.snapshotTime(o, samples, 1, cpu, 1, choice.startSnapshot());
     }
 
     return left;
@@ -235,7 +247,7 @@ test("a read draw goes to WebGL where that draws its snapshots, and the store is
 
 test("reads that wait longer than the CPU would draw give the draws back to it", () => {
   const choice = new DrawChoice();
-  const samples = 40_000;
+  const samples = SAMPLES;
   const into = new BitmapStore(200, 200, true, 0);
   const o = object();
   // The CPU takes 20 ms, WebGL `gpu`, and compositing on the CPU 4 more: which way each of `n` draws goes, d composited by WebGL.
@@ -252,7 +264,7 @@ test("reads that wait longer than the CPU would draw give the draws back to it",
         ways += "d";
       } else {
         const cpu = choice.prefersSnapshot(o, samples, 1);
-        choice.snapshotTime(o, samples, 1, cpu, cpu ? 20 : gpu);
+        choice.snapshotTime(o, samples, 1, cpu, cpu ? 20 : gpu, choice.startSnapshot());
         choice.snapshotComposited(samples, 4);
         ways += cpu ? "c" : "g";
       }
@@ -264,4 +276,179 @@ test("reads that wait longer than the CPU would draw give the draws back to it",
   // The first unknown, three on the CPU, WebGL's trials, then composited.
   assert.match(went(40, 15), /^dcccgd+$/);
   assert.match(went(100, 50), /^d+c+g?c+$/);
+});
+
+test("a small draw of nothing known is a snapshot till a few were shown unread", () => {
+  const choice = new DrawChoice();
+  assert.equal(draw(choice, object(), store(), ADD, SMALL), false);
+  let went = "";
+  for (let i = 0; i < 12; i++) {
+    choice.frame();
+    const s = store();
+    went += draw(choice, object(), s, ADD, SMALL) ? "w" : "s";
+    choice.source(s);
+  }
+
+  assert.match(went, /^s{4,6}w+$/);
+});
+
+/** `n` frames of ten objects drawn into one kept bitmap after `clear`, shown, and read in the first `read`. */
+function cleared(clear: (choice: DrawChoice, s: BitmapStore) => void, n: number, read: number) {
+  const choice = new DrawChoice();
+  const parts = Array.from({ length: 10 }, object);
+  const layer = new BitmapStore(64, 64, true, 0);
+  layer.setPixel32(1, 1, 0xff112233);
+  let went = "";
+  for (let i = 0; i < n; i++) {
+    choice.frame();
+    clear(choice, layer);
+    went += parts.map((o) => draw(choice, o, layer)).every((on) => on) ? "w" : "s";
+    if (i < read) {
+      layer.getPixel32(3, 3);
+    }
+
+    choice.source(layer);
+  }
+
+  return went;
+}
+
+test("a bitmap the CPU clears each frame goes back to WebGL once no script reads it", () => {
+  const all = { x: 0, y: 0, width: 64, height: 64 };
+  const part = { x: 0, y: 0, width: 64, height: 60 };
+  const from = new BitmapStore(64, 64, true, 0);
+  from.setPixel32(2, 2, 0x80112233);
+  const clears = {
+    fill: (s: BitmapStore) => s.fillRect(all, 0),
+    "part filled": (s: BitmapStore) => s.fillRect(part, 0),
+    copy: (s: BitmapStore) => s.copyPixels(from, all, 0, 0, false),
+    "copy of itself": (s: BitmapStore) => s.copyPixels(s, part, 0, 4, false),
+    scroll: (s: BitmapStore) => scroll(s, 1, 2),
+  };
+  for (const [name, clear] of Object.entries(clears)) {
+    assert.match(
+      cleared((_, s) => clear(s), 40, 1),
+      /^ws{2,8}w+$/,
+      name,
+    );
+  }
+});
+
+test("a bitmap whose pixels an operation of the CPU's takes each frame keeps to snapshots", () => {
+  const all = { x: 0, y: 0, width: 64, height: 64 };
+  const from = new BitmapStore(64, 64, true, 0);
+  from.setPixel32(2, 2, 0x80112233);
+  const other = new BitmapStore(64, 64, true, 0);
+  const takes = {
+    "blending copy": (s: BitmapStore) => s.copyPixels(from, all, 0, 0, true),
+    source: (s: BitmapStore) => other.copyPixels(s, all, 0, 0, false),
+    pixel: (s: BitmapStore) => s.setPixel32(1, 1, 5),
+  };
+  for (const [name, take] of Object.entries(takes)) {
+    assert.match(
+      cleared((_, s) => take(s), 40, 1),
+      /^ws+$/,
+      name,
+    );
+  }
+});
+
+test("a readback the CPU's compositing causes is no script's read", () => {
+  // A plain draw below each frame, which WebGL has: the first snapshot over it reads it back.
+  assert.match(
+    cleared((choice, s) => onGpu(choice, s, 5), 40, 5),
+    /^ws{6,20}w+$/,
+  );
+});
+
+test("nor is a plain draw the CPU makes over those it composited", () => {
+  const choice = new DrawChoice();
+  const o = object();
+  const layer = store();
+  let went = "";
+  for (let i = 0; i < 40; i++) {
+    choice.frame();
+    went += draw(choice, o, layer) ? "w" : "s";
+    if (i === 0) {
+      reads(layer);
+    }
+
+    if (!layer.newerOnGpu) {
+      layer.drawnByChoice = true;
+      void layer.pixels;
+      layer.changed();
+      layer.drawnByChoice = false;
+    }
+
+    choice.source(layer);
+  }
+
+  assert.match(went, /^ws{4,8}w+$/);
+});
+
+test("a plain draw over blended ones WebGL has goes there too", () => {
+  const choice = new DrawChoice();
+  const o = object();
+  const layer = new BitmapStore(64, 64, true, 0);
+  for (let i = 0; i < 3; i++) {
+    choice.prefers(o, layer, SMALL);
+    onGpu(choice, layer, 20);
+    choice.wrote(o, layer, false, SMALL, 1);
+    layer.getPixel32(1, 1);
+  }
+
+  assert.equal(choice.prefers(o, layer, SMALL), true);
+  assert.equal(draw(choice, object(), layer), true);
+  assert.equal(choice.prefers(o, layer, SMALL), false);
+});
+
+/**
+ * Frames of twenty draws of one icon into new bitmaps, every `every`-th read past the first
+ * `unread` frames, `ms` for the frame's first: how many of the draws since WebGL had.
+ */
+function partlyRead(every: number, ms: number, frames: number, unread = 0): number {
+  const choice = new DrawChoice();
+  const icon = object();
+  let had = 0;
+  let drawn = 0;
+  for (let i = 0; i < unread + frames; i++) {
+    choice.frame();
+    let wait = ms;
+    for (let k = 0; k < 20; k++) {
+      const s = new BitmapStore(48, 48, true, 0);
+      const left = draw(choice, icon, s, ADD, SMALL, wait);
+      if (i >= unread) {
+        had += left ? 1 : 0;
+        drawn++;
+        if (drawn % every === 0) {
+          wait = left ? 0.1 : wait;
+          s.getPixel32(3, 3);
+        }
+      }
+
+      choice.source(s);
+    }
+  }
+
+  return had;
+}
+
+test("draws of which some are read are snapshots where those reads wait longer than the others save", () => {
+  // Behind a busy stage a read waits 15 ms, twenty icons' snapshots take 1.
+  assert.equal(partlyRead(2, 15, 200) <= 60, true, "half");
+  assert.equal(partlyRead(20, 15, 200) <= 60, true, "one in twenty");
+  assert.equal(partlyRead(2, 2, 200) <= 60, true, "half, on an idle stage");
+  assert.equal(partlyRead(60, 15, 200) <= 200, true, "one every three frames");
+  assert.equal(partlyRead(2, 2, 200, 500) <= 100, true, "half, after none for long");
+  // Read once a frame for a tenth of what the others save, they are left there.
+  assert.equal(partlyRead(20, 0.1, 200) >= 3_500, true, "for little");
+  assert.equal(partlyRead(Number.POSITIVE_INFINITY, 15, 200) >= 3_800, true, "none");
+});
+
+test("a snapshot is a blended draw's once", () => {
+  const choice = new DrawChoice(0, () => 0, false);
+  assert.equal(choice.leavesBlended(object(), store(), 16, SMALL, ADD), false);
+  assert.equal(choice.startSnapshot(), true);
+  // As one taken from the cache, which times nothing.
+  assert.equal(choice.startSnapshot(), false);
 });
