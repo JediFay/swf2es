@@ -72,10 +72,9 @@ jobs:
           pnpm --filter @swf2es/desktop --prod --legacy deploy deploy-desktop
           cp -r apps/desktop/dist deploy-desktop/dist
           cp -r apps/desktop/static deploy-desktop/static
-          cd deploy-desktop
           node -e '
             const fs = require("fs");
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const pkg = JSON.parse(fs.readFileSync("deploy-desktop/package.json", "utf8"));
             pkg.devDependencies = { ...pkg.devDependencies, electron: pkg.dependencies.electron };
             delete pkg.dependencies.electron;
             for (const [k, v] of Object.entries(pkg.dependencies || {})) {
@@ -89,10 +88,11 @@ jobs:
               files: ["dist/**/*", "static/**/*", "package.json"],
               win: { target: "portable" }
             };
-            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
+            fs.writeFileSync("deploy-desktop/package.json", JSON.stringify(pkg, null, 2));
           '
-          npm install --no-save --no-package-lock electron-builder@25.1.8
-          ./node_modules/.bin/electron-builder --win portable --publish never
+          mkdir -p /d/eb-tool
+          npm --prefix /d/eb-tool install --no-save --no-package-lock electron-builder@25.1.8
+          /d/eb-tool/node_modules/.bin/electron-builder --projectDir=deploy-desktop --win portable --publish never
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
