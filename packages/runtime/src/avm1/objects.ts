@@ -798,7 +798,23 @@ export function set(o: Avm1Object, name: string, value: Value, version: number):
     arraySet(o, name, value, version);
   }
 
-  if (o.watchers !== null && o.watchers.length > 0) {
+  if (o.watchers !== null) {
+    setWatched(o, o.watchers, name, value, version, early);
+  } else {
+    store(o, name, value, version, early);
+  }
+}
+
+/** A set of an object that has watchers, or whose properties a host follows. */
+function setWatched(
+  o: Avm1Object,
+  watchers: Watchers,
+  name: string,
+  value: Value,
+  version: number,
+  early: boolean,
+): void {
+  if (watchers.length > 0) {
     try {
       value = watched(o, name, stored(o, name, version), value, version);
     } catch (error) {
@@ -813,9 +829,7 @@ export function set(o: Avm1Object, name: string, value: Value, version: number):
   }
 
   store(o, name, value, version, early);
-  if (o.watchers !== null) {
-    o.watchers.changed?.(name);
-  }
+  o.watchers?.changed?.(name);
 }
 
 /**

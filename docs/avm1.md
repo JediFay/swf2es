@@ -1673,10 +1673,9 @@ whose hook is running: one the SWF wraps in another runs it once.
 
 To follow the names, each object the lookup passes has a `watchers` list,
 an empty one where the SWF has no watch on it, with a `changed` that `set`,
-`delete`, `addProperty`, an unload and a placed clip's class call. An object
-no hook follows pays a null check of `watchers` after a set's store and
-after a delete, beside the one a set makes before it: too little to
-measure. Not followed are `ASSetPropFlags`, which can hide a function from
+`delete`, `addProperty`, an unload and a placed clip's class call. A set
+looks at `watchers` once as it is, so an object no hook follows pays for a
+delete's null check alone. Not followed are `ASSetPropFlags`, which can hide a function from
 a SWF's version or show it, and what an array's natives (`shift`, `push`,
 `length`) do to its elements; the next set of the name finds the function
 there then.
