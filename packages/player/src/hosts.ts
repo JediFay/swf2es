@@ -443,6 +443,31 @@ export interface Drawer {
     ct: ColorTransformValues,
   ): boolean;
   /**
+   * `o` the same, tinted by `ct` where given, then composited into `store`
+   * at (x, y) in a blend mode other than normal, as `drawBitmap` composites
+   * a drawing's snapshot, left where drawn as `drawInto`'s is. False if
+   * nothing was drawn, as where a script reads the pixels and the drawer
+   * would sooner have a snapshot: the caller then composites one. A drawer without
+   * it has every such draw snapshot.
+   */
+  drawBlended?(
+    store: BitmapStore,
+    o: DisplayObject,
+    m: Affine,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    samples: number,
+    ct: ColorTransformValues | null,
+    blend: string,
+  ): boolean;
+  /**
+   * The caller composited `pixels` of a snapshot in `ms` in a blend mode that
+   * `drawBlended` left it: what a drawer that chooses goes by, if it does.
+   */
+  snapshotComposited?(pixels: number, ms: number): void;
+  /**
    * Whether the renderer follows draws into stores (`drawn`): where it keeps
    * them at the display's resolution too (RenderViewOptions' `bitmapResolution`).
    */

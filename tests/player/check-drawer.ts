@@ -184,9 +184,16 @@ export class CheckingDrawer implements Drawer {
     return this.into([store, o, m, x, y, width, height, samples], ct);
   }
 
+  /** As drawTinted, the blend left to the drawer too, whose snapshot the CPU composites otherwise. */
+  drawBlended(...args: Parameters<NonNullable<Drawer["drawBlended"]>>): boolean {
+    const [store, o, m, x, y, width, height, samples, ct, blend] = args;
+    return this.into([store, o, m, x, y, width, height, samples], ct, blend);
+  }
+
   private into(
     args: Parameters<Drawer["drawInto"]>,
     ct: Parameters<NonNullable<Drawer["drawTinted"]>>[8] | null,
+    blend = "normal",
   ): boolean {
     const [store, o, m, x, y, width, height, samples] = args;
     this.pending = null;
@@ -198,9 +205,12 @@ export class CheckingDrawer implements Drawer {
       this.compare(pixels, [o, m, width, height, samples]);
     }
 
-    const drawn = ct
-      ? (this.drawer.drawTinted?.(store, o, m, x, y, width, height, samples, ct) ?? false)
-      : this.drawer.drawInto(store, o, m, x, y, width, height, samples);
+    const drawn =
+      blend !== "normal"
+        ? (this.drawer.drawBlended?.(store, o, m, x, y, width, height, samples, ct, blend) ?? false)
+        : ct
+          ? (this.drawer.drawTinted?.(store, o, m, x, y, width, height, samples, ct) ?? false)
+          : this.drawer.drawInto(store, o, m, x, y, width, height, samples);
     if (!drawn) {
       this.pending = { o, m: { ...m }, width, height, samples, pixels };
     }

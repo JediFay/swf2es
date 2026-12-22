@@ -1207,6 +1207,15 @@ function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<str
 
     return drawn;
   };
+  const blended = drawer.drawBlended?.bind(drawer);
+  drawer.drawBlended = (...args) => {
+    const drawn = blended?.(...args) ?? false;
+    if (drawn) {
+      samples(args[5], args[6], args[7]);
+    }
+
+    return drawn;
+  };
   const snapshot = drawer.snapshot.bind(drawer);
   drawer.snapshot = (...args) => {
     samples(args[2], args[3], args[4]);

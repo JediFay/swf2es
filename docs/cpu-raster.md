@@ -140,7 +140,7 @@ the image, even when it was inside a filter reused from an earlier frame.
 
 `snapshot` returns premultiplied
 ARGB directly. A colour transform or an outer blend mode other than
-normal takes this path. The player composites the snapshot with
+normal takes this path on the CPU. The player composites the snapshot with
 `drawBitmap` (`bitmap/composite.ts`, the "drawing" kind).
 
 For plain source over, `drawInto` can composite the resolved bands over
@@ -195,7 +195,8 @@ a new bitmap with a tint. The view saves the untinted source after a CPU
 draw of at least 1 ms or a successful WebGL selection. It skips CPU
 refusals and checked draws. A hit returns a copy and leaves the timing
 history alone. The caller still applies the current tint and blend.
-A tinted draw in the normal blend mode goes through `drawTinted`, which
+A draw in another blend mode comes here only where WebGL does not keep it
+([below](#draws-in-a-blend-mode)). A tinted draw in the normal blend mode goes through `drawTinted`, which
 chooses as `drawInto` does: on WebGL it tints in the over pass and leaves
 the result in the store's texture, with nothing read back and nothing
 saved; on the CPU it tints as it composites, and saves and reuses the
@@ -324,7 +325,8 @@ reference would distort the CPU timing.
 #### New objects
 
 A snapshot is what `BitmapData.draw` takes for a blend mode other than
-normal, and for the few draws `drawInto` and `drawTinted` refuse. A script
+normal where a script reads the pixels ([below](#draws-in-a-blend-mode)),
+and for the few draws `drawInto` and `drawTinted` refuse. A script
 may draw a new object each time, as a parent made anew around the same art,
 which then never has a trial of its own. So the same trials, with the same
 three draws, holds and waits, are kept for each **kind** of snapshot as
@@ -395,6 +397,59 @@ Over 3,400 frames of one heavy object each, unpaced, the CPU drew the first
 three and then one, a pause of 650 ms after 3,074 frames, over two minutes
 at 24 a second. An object kept for 700 frames had 21 such pauses before and
 now has the first three.
+
+#### Draws in a blend mode
+
+WebGL composites a draw in a blend mode other than normal in the store's
+texture (`drawBlended`), which waits for nothing as long as nobody needs the
+pixels on the CPU. Where a script reads them, or does something to them that
+the CPU does, as a trail faded by `colorTransform` before it is drawn on
+again, a snapshot may be better: the trials above choose who draws it. So the
+choice is first by whether draws are read (`scene/blended-draws.ts`).
+
+- An object's draws are left on WebGL until all of them so far were read, be
+  it one, or three were and three quarters of the last 8 to 16; then they are
+  snapshots until four have been shown unread, and three quarters as well. So
+  a bitmap read now and then stays on WebGL.
+- A read counts for every draw into the store since it was last read or
+  shown. Twenty icons drawn into a layer that is read once a frame are
+  twenty draws read: the CPU draws them all in less than the readback takes.
+- A snapshot's result shown is unread only once the next frame's scripts
+  have run, as a trail's read comes then.
+- A new object starts as the others new of its blend mode and samples (to a
+  power of two) did.
+- A read draw whose snapshot WebGL would draw is composited there too, in
+  place of reading the snapshot back: that saves the CPU's compositing, some
+  5 ms at 512 by 650. Only a draw of over 4096 pixels, as a smaller snapshot
+  is cheap to composite and may be kept, into a store of at most twice as
+  many, as all of the store is read back. Its read is timed for the trials,
+  less what the CPU would have taken to composite (`snapshotComposited`),
+  so that they go on, and may give the draws back.
+- Where WebGL runs on the CPU (`WebGLBackend.software`: SwiftShader,
+  llvmpipe, softpipe, WARP) every one is a snapshot: 20 icons of 48 by 48
+  shown took 15 ms a frame composited by SwiftShader, 5 by the rasterizer.
+
+Medians of a frame in ms from `bench.ts --blended-draws --drawer auto`, three
+runs in turn of 60 frames on an RTX 4060, while every one was a snapshot and
+now. A disc is an ellipse of up to 580 by 600 pixels filled with a gradient:
+
+| Drawn each frame | Options | Snapshots | Now |
+| --- | --- | --- | --- |
+| 20 icons, each shown | `0 --icons 20 --shown` | 4.8 | 3.4 |
+| 20 icons in one bitmap, shown | `0 --icons 20 --shown --layer` | 5.1 | 2.8 |
+| 4 discs, each shown | `4 --parts 1 --shown` | 15.3 | 2.3 |
+| 4 discs multiplied, each shown | `4 --parts 1 --shown --in multiply` | 19.0 | 2.1 |
+| 4 discs erased from one bitmap | `4 --parts 1 --shown --layer --in erase` | 13.2 | 1.2 |
+| 20 icons, each read | `0 --icons 20` | 3.6 | 3.9 |
+| 4 discs, each read | `4 --parts 1` | 10.6 | 10.5 |
+| 8 ellipses over one bitmap, read | `1 --parts 8` | 9.2 | 3.5 |
+| 20 icons on a fading trail | `0 --icons 20 --shown --layer --trail` | 5.6 | 5.8 |
+
+What it gets wrong: the first read of each kind and of each kept object
+waits for the GPU, whatever the CPU would have taken: once over 100 ms,
+where a heavy stage was still being drawn. And nothing times an unread draw,
+so on a slow GPU that does not say it is software the draws of small objects
+may take it longer than they would the CPU, as plain ones may.
 
 Run the hardware checks in a built checkout using the pinned Chrome:
 
