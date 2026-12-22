@@ -174,11 +174,24 @@ const { value, exception } = await withPage(
       return view;
     };
     const options = { width: 64, height: 64, checked: false };
+    const still = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+    // The view's context lost and given back.
+    const loseContext = async (view) => {
+      const canvas = view.gl.canvas;
+      const told = (event) => new Promise((resolve) => canvas.addEventListener(event, () => setTimeout(resolve, 0), { once: true }));
+      const extension = view.gl.getExtension("WEBGL_lose_context");
+      const lost = told("webglcontextlost");
+      extension.loseContext();
+      await lost;
+      const restored = told("webglcontextrestored");
+      extension.restoreContext();
+      await restored;
+    };
 
     const view = watched(new RenderView({ ...options, drawer: "gpu" }));
     const info = view.gl.getExtension("WEBGL_debug_renderer_info");
     const renderer = info ? view.gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unknown";
-    const counts = { onGpu: {}, kept: 0, clipped: 0, tinted: 0, opaque: 0 };
+    const counts = { onGpu: {}, kept: 0, clipped: 0, tinted: 0, opaque: 0, holed: 0 };
     for (let i = 0; i < ${cases}; i++) {
       const mode = MODES[i % MODES.length];
       const opaque = below(4) === 0;
@@ -194,17 +207,27 @@ const { value, exception } = await withPage(
       const samples = pick(1, 2, 4);
       const actual = copy(destination);
       const expected = copy(destination);
+      // An opaque bitmap with a hole: it holds alpha that is not to be seen, which a texture cannot.
+      const holed = opaque && below(3) === 0;
+      if (holed) {
+        const hole = image(width, height, false);
+        for (const store of [actual, expected]) {
+          drawDisplayObject(snapshots(view), store, hole, still, null, "erase", null, 1);
+        }
+        assert(actual.holdsAlpha, "case " + i + " holds no alpha");
+      }
+      const version = actual.version;
       reads = 0;
       drawDisplayObject(view, actual, o, m, ct, mode, clip, samples);
       const onGpu = actual.newerOnGpu;
       const drawnReads = reads;
       drawDisplayObject(snapshots(view), expected, o, m, ct, mode, clip, samples);
-      const drew = expected.version > 0;
-      const what = "case " + i + ", " + mode + " " + JSON.stringify({ m, ct, clip, samples, opaque });
+      const drew = expected.version > version;
+      const what = "case " + i + ", " + mode + " " + JSON.stringify({ m, ct, clip, samples, opaque, holed });
       assert(actual.version === expected.version, what + ": version " + actual.version + " against " + expected.version);
       const wrong = differs(actual, expected);
       assert(!wrong, what + ": " + wrong);
-      const refused = (opaque && (mode === "alpha" || mode === "erase")) || (ct && ct.gMul > 1e6);
+      const refused = holed || (opaque && (mode === "alpha" || mode === "erase")) || (ct && ct.gMul > 1e6);
       assert(onGpu === (drew && !refused), what + ": on the GPU " + onGpu);
       if (onGpu) {
         assert(drawnReads === 0, what + ": read back " + drawnReads + " times");
@@ -214,6 +237,7 @@ const { value, exception } = await withPage(
         counts.opaque += opaque ? 1 : 0;
       } else if (drew) {
         counts.kept++;
+        counts.holed += holed ? 1 : 0;
       }
     }
     for (const mode of MODES) {
@@ -225,7 +249,6 @@ const { value, exception } = await withPage(
     const from = image(SIDE, SIDE, false);
     const onto = new BitmapStore(SIDE, SIDE, true, 0, pixels(SIDE, SIDE, false));
     const solid = new BitmapStore(SIDE, SIDE, false, 0, pixels(SIDE, SIDE, true));
-    const still = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
     const images = (drawer, mode, destination, ct = null) => {
       const store = copy(destination);
       drawDisplayObject(drawer, store, from, still, ct, mode, null, 1);
@@ -247,6 +270,16 @@ const { value, exception } = await withPage(
         }
       }
     }
+
+    // Again in a context given back, whose programs are new.
+    await loseContext(view);
+    for (const mode of ["normal", ...MODES]) {
+      const actual = images(view, mode, onto);
+      assert(actual.newerOnGpu, mode + " left the GPU after a lost context");
+      const wrong = differs(actual, references[mode] ?? images(snapshots(view), mode, onto));
+      assert(!wrong, mode + " after a lost context: " + wrong);
+    }
+    assert(view.gl.getError() === 0, "a WebGL error after a lost context");
     view.destroy();
 
     // Each formula changed: the images must tell.
@@ -276,7 +309,7 @@ const { value, exception } = await withPage(
       }
     }
 
-    // The automatic drawer: the first draw read, then snapshots; shown unread for a while, WebGL again.
+    // The automatic drawer: small draws and read are snapshots; shown unread for a while, WebGL again.
     // An image one to one, which the CPU and WebGL draw alike on any machine.
     const auto = watched(new RenderView({ ...options, drawer: "auto" }));
     assert(await auto.drawerReady, "no automatic drawer");
@@ -318,9 +351,12 @@ const { value, exception } = await withPage(
     for (const check of later) {
       check();
     }
+    // What draws may be another renderer in the context given back, as this told otherwise is.
+    await loseContext(auto);
+    assert(auto.paints.choice.software === auto.webgl.software, "not told what draws after a lost context");
     auto.destroy();
-    assert(habit.read === "gsssssss", "read draws went " + habit.read);
-    assert(habit.fresh === "gsssssss", "new objects' read draws went " + habit.fresh);
+    assert(habit.read === "ssssssss", "read draws went " + habit.read);
+    assert(habit.fresh === "ssssssss", "new objects' read draws went " + habit.fresh);
     assert(/^s{4,20}g{4,}$/.test(habit.shown), "shown draws went " + habit.shown);
     return JSON.stringify({ renderer, changed, ...counts });
   })()`),
@@ -332,6 +368,6 @@ const counts = JSON.parse(value as string);
 const onGpu = Object.values(counts.onGpu as Record<string, number>).reduce((a, b) => a + b, 0);
 console.log(
   `${counts.renderer}: blended draws: ${onGpu} on the GPU unread (${counts.tinted} tinted, ` +
-    `${counts.clipped} clipped, ${counts.opaque} opaque), ${counts.kept} left to the CPU, all as the ` +
+    `${counts.clipped} clipped, ${counts.opaque} opaque), ${counts.kept} left to the CPU (${counts.holed} into holed ones), all as the ` +
     `CPU composites them; ${counts.changed} formulas changed, each noticed`,
 );
