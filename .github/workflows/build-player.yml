@@ -32,7 +32,9 @@ jobs:
 
       - name: Build monorepo
         shell: bash
-        run: pnpm build
+        run: |
+          export PATH="/c/Windows/System32:$PATH"
+          pnpm build
 
       - name: Isolate @swf2es/desktop for packaging
         shell: bash
