@@ -3,7 +3,10 @@
 // into a clip.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ClipEvent } from "@swf2es/format";
 import type { FetchRequest } from "../../../../../packages/player/dist/hosts.js";
+import { flashAssembler, script } from "../../../../avm1-script.ts";
+import * as w from "../../../../swf-writer.ts";
 import { play, take } from "../network.ts";
 
 test("toString encodes the variables newest first, and decode unescapes as unescape does", async () => {
@@ -96,6 +99,61 @@ this.loadVariables("vars.txt", "GET");`,
   await played.deliver();
   assert.deepEqual(take(played), ["data Hurray The test"]);
   assert.match(asked[0], /^file:\/\/\/t\/vars\.txt\?/);
+});
+
+test("a main SWF 5 reads a file's bytes whatever its byte order mark, up to the first zero", async () => {
+  // Flash Player 32's projector; adl, whose main SWF is AS3's, reads the marks (avm1-loaded-text-*).
+  const files: Record<string, number[]> = {
+    utf8: [0x3c, 0x61, 0x3e, 0xc3, 0xa9],
+    marked: [0xef, 0xbb, 0xbf, 0x3c, 0x61],
+    utf16le: [0xff, 0xfe, 0x3c, 0, 0x61, 0],
+    utf16be: [0xfe, 0xff, 0, 0x3c, 0, 0x61],
+    latin1: [0x26, 0x76, 0x3d, 0xe9],
+  };
+  const played = await play(
+    Object.keys(files)
+      .map(
+        (name) => `var ${name}_ = new XML(); ${name}_.onData = function (s) {
+  var codes = [];
+  for (var i = 0; i < s.length; i++) { codes.push(s.charCodeAt(i)); }
+  trace("${name} " + codes.join(","));
+};
+${name}_.load("${name}");`,
+      )
+      .join("\n") + `into.loadVariables("wide");`,
+    {
+      fetch: async ({ url }) => {
+        const name = url.slice(url.lastIndexOf("/") + 1);
+        const bytes = files[name] ?? [0xff, 0xfe, 0x26, 0, 0x76, 0, 0x3d, 0, 0x31, 0];
+        return { bytes: Uint8Array.from(bytes), status: 200, headers: [] };
+      },
+    },
+    5,
+    [
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.place({
+        depth: 1,
+        character: 1,
+        name: "into",
+        clipActions: w.clipActions(5, [
+          {
+            events: ClipEvent.data,
+            actions: [...script(`trace("v " + this.v);`, 5)(flashAssembler()).end().bytes()],
+          },
+        ]),
+      }),
+    ],
+  );
+
+  await played.deliver();
+  assert.deepEqual(take(played), [
+    "utf8 60,97,62,195,169",
+    "marked 239,187,191,60,97",
+    "utf16le 255,254,60",
+    "utf16be 254,255",
+    "latin1 38,118,61,233",
+    "v ",
+  ]);
 });
 
 test("a delivery whose setter runs past the script timeout is caught in it, and nothing escapes the frame", async () => {

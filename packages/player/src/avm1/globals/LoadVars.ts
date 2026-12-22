@@ -10,10 +10,9 @@
 import { avm1 } from "@swf2es/runtime";
 import type { FetchResult } from "../../hosts.js";
 import type { Pieces } from "../../pieces.js";
-import { type Avm1Net, type NetRequest, textFor } from "../net.js";
+import { type Avm1Net, loadedText, type NetRequest } from "../net.js";
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
@@ -24,6 +23,8 @@ export interface LoadHost {
   readonly net: Avm1Net;
   /** The SWF's version, which a load's callbacks run by. */
   readonly version: number;
+  /** Whether AS3 loaded it. */
+  readonly hosted: boolean;
   /** `o[name](...args)`, as a callback between frames runs it. */
   callback(o: Obj, name: string, args: Value[]): void;
   /** getURL's page: `url` in `window`, with `form`'s variables. */
@@ -43,11 +44,6 @@ function setHidden(o: Obj, name: string, value: Value, version: number): void {
   } else {
     o.define(name, value, HIDDEN);
   }
-}
-
-/** The text of a load's answer as Flash reads it: UTF-8, a BOM dropped, bad bytes replaced. */
-function textOf(bytes: Uint8Array): string {
-  return textDecoder.decode(bytes);
 }
 
 /** `request` loaded for `target`, by LoadVars' and XML's rules (above). */
@@ -101,7 +97,7 @@ export function startLoad(
       }
 
       const data =
-        result.bytes !== null && length > 0 ? textFor(textOf(result.bytes), v) : undefined;
+        result.bytes !== null && length > 0 ? loadedText(result.bytes, v, host.hosted) : undefined;
       host.callback(target, "onData", [data]);
     },
     pieces,

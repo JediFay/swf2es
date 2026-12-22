@@ -50,9 +50,9 @@ host has told it as held as well as after, the SWF hearing it as ever.
 
 Relative URLs resolve as Flash Player's plug-in (PepperFlash 32)
 resolved them, one base for the whole player: AS3's and AVM1's, the
-loaded SWFs' as the main one's, their loads, network requests and
-getURL's windows alike (`attributes.ts`'s `relativeBase`). Without
-`base` it is the page's URL, not the SWF's: a page at /page/ playing
+loaded SWFs' as the main one's, their loads, network requests, AVM1's
+ImportAssets and getURL's windows alike (`attributes.ts`'s
+`relativeBase`). Without `base` it is the page's URL, not the SWF's: a page at /page/ playing
 /swf/main.swf has `loadMovie("child.swf")` and `new
 URLRequest("child.swf")` load /page/child.swf. `base="."` is the SWF's
 directory, and any other `base` resolves against the page's URL

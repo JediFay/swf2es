@@ -262,7 +262,7 @@
   "avm1/form_loader_encoding_1": {"matched":1,"lines":1,"traced":1,"error":null},
   "avm1/form_loader_encoding_2": {"matched":3,"lines":3,"traced":3,"error":null},
   "avm1/form_loader_encoding_3": {"matched":1,"lines":3,"traced":3,"error":null},
-  "avm1/form_loader_encoding_4": {"matched":1,"lines":3,"traced":3,"error":null},
+  "avm1/form_loader_encoding_4": {"matched":3,"lines":3,"traced":3,"error":null},
   "avm1/frame_size_translated_negative": {"matched":21,"lines":21,"traced":21,"error":null},
   "avm1/frame_size_translated_positive": {"matched":21,"lines":21,"traced":21,"error":null},
   "avm1/function_as_function": {"matched":36,"lines":36,"traced":36,"error":null},

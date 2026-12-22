@@ -121,7 +121,7 @@ import { xmlSocketClass } from "./globals/XMLSocket.js";
 import { Avm1Imports, type Gathered } from "./imports.js";
 import { Avm1Input } from "./input.js";
 import { MovieLoads, queryVariables } from "./loads.js";
-import { Avm1Net, textFor } from "./net.js";
+import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
 import { asciiLower, atPath, childByName, pathOf, under } from "./paths.js";
 import { findActions, precompiledBlocks } from "./precompiled.js";
 import {
@@ -142,7 +142,6 @@ import { Avm1Swf, handlersOf, NO_HANDLERS, readRootFrames, stopOf } from "./swf.
 import { defaultClock, Timers } from "./timers.js";
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 let windows1252: TextDecoder | undefined;
 
 /**
@@ -368,13 +367,16 @@ export function getUrlNavigate(navigate: Navigate | null, swfUrl: string): Avm1N
   };
 }
 
-/** A place's clip actions and the events of those Flash cannot read (Place.actions and corrupt). */
+/**
+ * A place's clip actions and the events of those Flash cannot read
+ * (Place.actions and corrupt), with the SWF whose timeline has the place:
+ * an imported clip's is the importer's, not the clip's own.
+ */
 interface ClipActions {
+  swf: Avm1Swf;
   actions: number[] | null;
   corrupt: number;
 }
-
-const NO_CLIP_ACTIONS: ClipActions = { actions: null, corrupt: 0 };
 
 /** The AS2 methods a clip's events call from SWF 6, by the event's bit. */
 const METHODS = new Map<number, string>([
@@ -594,6 +596,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.capture = new Avm1Capture(this, options.capture ?? null, options.captureSession);
     this.imports = new Avm1Imports(
       (url) => this.readImport(url),
+      this.net.base,
       decode,
       this.capture.session,
       this.deviceFonts,
@@ -877,6 +880,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     this.swfs.set(library, swf);
+    const noActions: ClipActions = { swf, actions: null, corrupt: 0 };
     library.avm1 = {
       legacyHtmlFontCap: this.standalone && swf.version < 12,
       placing: (display, places, place) => {
@@ -886,7 +890,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
           const corrupt = places.corrupt(place);
           this.places.set(
             display,
-            actions === null && corrupt === 0 ? NO_CLIP_ACTIONS : { actions, corrupt },
+            actions === null && corrupt === 0 ? noActions : { swf, actions, corrupt },
           );
         }
       },
@@ -1491,13 +1495,13 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     this.clips.push(d);
-    // The SWF that places or makes it, whose clip actions it runs: its place is in its
-    // parent's timeline, of the SWF the clip's character is.
+    // The SWF that places or makes it, whose clip actions it runs.
     native.swf = this.swfOf(d);
     const place = this.places.get(d);
     const source = this.scriptClips.handed.get(d);
     if (place !== undefined) {
       this.places.delete(d);
+      native.swf = place.swf;
       native.corrupt = place.corrupt;
       native.handlers = handlersOf(place.actions, native.swf);
       this.corruptPlace(d, place.corrupt);
@@ -1944,8 +1948,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /**
    * loadVariables and loadVariablesNum: the variables at `url` set on
    * `into` between frames, then a clip's onData and its data event, as
-   * Ruffle's load_form_into_object has them. A SWF up to 5 reads the text
-   * as Windows-1252, a later one as UTF-8.
+   * Ruffle's load_form_into_object has them. A main SWF up to 5 reads the
+   * text as Windows-1252, a later one as XML's and LoadVars' loads do.
    */
   loadVariables(into: DisplayObject, url: string, form: avm1.UrlForm | null): void {
     // Nothing loads into the root of a movie an AS3 Loader holds (Flash Player 32).
@@ -1964,9 +1968,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
 
       const v = this.swfVersion;
-      const decoder = v <= 5 ? windows1252Decoder() : textDecoder;
-      const text = decoder.decode(result.bytes);
-      for (const [name, value] of parseForm(textFor(text, v), v)) {
+      const text =
+        v <= 5 && !this.hosted
+          ? textFor(windows1252Decoder().decode(untilZero(result.bytes)), v)
+          : loadedText(result.bytes, v, this.hosted);
+      for (const [name, value] of parseForm(text, v)) {
         avm1.set(face, name, value, v);
       }
 
