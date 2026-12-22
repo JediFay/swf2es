@@ -125,11 +125,7 @@ const { values, positionals } = parseArgs({
   },
 });
 const runs = Number(values.runs);
-const drawer = values.drawer === "gpu" ? undefined : values.drawer;
-if (drawer !== undefined && drawer !== "cpu" && drawer !== "auto") {
-  console.log("--drawer takes gpu, cpu or auto");
-  process.exit(1);
-}
+const drawer = drawerOf(values.drawer);
 
 const ruffle = values.ruffle ? resolve(values.ruffle) : undefined;
 const players = values.only
@@ -408,6 +404,20 @@ function avm1Swf(bench: string): Uint8Array {
 }
 
 const framesOf = (bench: string) => BENCHES[bench].frames?.[0] ?? BENCHES[bench].played ?? 2;
+
+/** --drawer as runPlayer takes it, which draws with WebGL unless told otherwise. */
+function drawerOf(name: string): "cpu" | "auto" | undefined {
+  switch (name) {
+    case "gpu":
+      return undefined;
+    case "cpu":
+    case "auto":
+      return name;
+    default:
+      console.log("--drawer takes gpu, cpu or auto");
+      process.exit(1);
+  }
+}
 
 // A benchmark of frames has them drawn, multisampled, as a host draws them: Flash draws its too.
 async function playSwf2es(swf: Uint8Array, bench: string): Promise<string[]> {
