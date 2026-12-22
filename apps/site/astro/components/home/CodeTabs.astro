@@ -1,0 +1,102 @@
+---
+// A window of code with a tab to a snippet, each with a line on what it does and a button that
+// copies it.
+import { Code } from "astro:components";
+import Arrow from "./Arrow.astro";
+import Copy from "./Copy.astro";
+
+interface Snippet {
+  id: string;
+  label: string;
+  note: string;
+  lang: "html" | "shellscript" | "ts";
+  code: string;
+  /** Where the guide says more of it. */
+  guide: string;
+}
+
+interface Props {
+  /** What the snippets are, which names the tab list. */
+  label: string;
+  snippets: Snippet[];
+}
+
+const { label, snippets } = Astro.props;
+---
+
+<div class="window">
+  <div class="bar-tabs" role="tablist" aria-label={label}>
+    {
+      snippets.map((snippet, i) => (
+        <button
+          type="button"
+          role="tab"
+          id={`tab-${snippet.id}`}
+          aria-selected={i === 0 ? "true" : "false"}
+          aria-controls={`code-${snippet.id}`}
+          tabindex={i === 0 ? 0 : -1}
+        >
+          {snippet.label}
+        </button>
+      ))
+    }
+  </div>
+  {
+    snippets.map((snippet, i) => (
+      <div
+        id={`code-${snippet.id}`}
+        role="tabpanel"
+        aria-labelledby={`tab-${snippet.id}`}
+        hidden={i !== 0}
+      >
+        <div class="note">
+          <p>
+            {snippet.note}{" "}
+            <a href={snippet.guide} aria-label={`In the guide: ${snippet.label}`}>In the guide <Arrow /></a>
+          </p>
+          <Copy text={snippet.code} label={`Copy the code: ${snippet.label}`} />
+        </div>
+        <Code code={snippet.code} lang={snippet.lang} theme="css-variables" />
+      </div>
+    ))
+  }
+</div>
+
+<style>
+  .bar-tabs {
+    display: flex;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--swf2es-border);
+    scrollbar-width: none;
+  }
+
+  .bar-tabs button {
+    flex: none;
+  }
+
+  .note {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.375rem 0.375rem 0 1.125rem;
+    font-size: 0.875rem;
+  }
+
+  .note p {
+    padding-top: 0.625rem;
+  }
+
+  .note a {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .note a:hover {
+    color: var(--swf2es-link);
+  }
+
+  .window :global(pre) {
+    padding-top: 0.75rem;
+  }
+</style>
