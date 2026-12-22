@@ -90,7 +90,11 @@ function append(paths: Path[], kind: number, points: readonly number[]): void {
 
 export class Drawing {
   readonly layers: ShapeLayer[] = [];
-  /** Counts the changes to `layers`, which change in place: what is kept of them goes by it. */
+  /**
+   * Counts the changes to `layers`, which change in place: what is kept of
+   * them all goes by it, and what is kept of one by its own (ShapeLayer's),
+   * the count as it last changed. Only the last layer ever changes.
+   */
   version = 0;
   /** The bounds without lines and with them, as of a version: a 9-slice's owner asks on every change. */
   private kept: ({ version: number; r: Rect | null; reported: Rect | null } | null)[] = [
@@ -156,7 +160,7 @@ export class Drawing {
       this.fillStart = last.fills.length;
       last.fills.push(this.fill);
     } else {
-      this.fillLayer = { fills: [this.fill], strokes: [] };
+      this.fillLayer = { version: this.version, fills: [this.fill], strokes: [] };
       this.fillStart = 0;
       this.layers.push(this.fillLayer);
     }
@@ -199,11 +203,11 @@ export class Drawing {
 
     if (from > 0) {
       layer.fills.length = from;
+      this.changed();
     } else {
       this.layers.pop();
+      this.version++;
     }
-
-    this.version++;
   }
 
   /**
@@ -220,7 +224,7 @@ export class Drawing {
     this.lineStyle(line);
     this.collapsed ||= collapsesGradient(paint);
     (this.stroke as Stroke).paint = paint;
-    this.version++;
+    this.changed();
   }
 
   /**
@@ -235,7 +239,7 @@ export class Drawing {
     }
 
     stroke.paint = paint;
-    this.version++;
+    this.changed();
   }
 
   /** A stroke from here on with `line`, or none for null; the one before it ends either way. */
@@ -254,7 +258,7 @@ export class Drawing {
 
     let layer = this.layers[this.layers.length - 1];
     if (!layer) {
-      layer = { fills: [], strokes: [] };
+      layer = { version: this.version, fills: [], strokes: [] };
       this.layers.push(layer);
     }
 
@@ -370,7 +374,7 @@ export class Drawing {
    * the pen, and none it draws is closed with a line, as in Flash.
    */
   drawPath(commands: readonly number[], data: readonly number[], winding: Winding): void {
-    this.version++;
+    this.changed();
     if (this.fill && this.fillLayer && this.fill.winding !== winding) {
       if (this.fill.contours.some((c) => c.length > 3)) {
         this.fill = { fill: this.fill.fill, contours: [], winding };
@@ -574,6 +578,7 @@ export class Drawing {
     };
     const own = parts(kept);
     const layer: ShapeLayer = {
+      version: this.version,
       fills: own.fills,
       strokes: own.stroke ? [own.stroke] : [],
       extent: e,
@@ -593,7 +598,7 @@ export class Drawing {
       return;
     }
 
-    const next: ShapeLayer = { fills: [], strokes: [] };
+    const next: ShapeLayer = { version: this.version, fills: [], strokes: [] };
     this.layers.push(next);
     this.resumed = next;
     if (fill) {
@@ -643,6 +648,7 @@ export class Drawing {
     this.clear();
     for (const layer of other.layers) {
       this.layers.push({
+        version: this.version,
         fills: layer.fills.map((f) => ({ ...f, contours: f.contours.map((c) => c.slice()) })),
         strokes: layer.strokes.map((s) => ({
           line: s.line,
@@ -716,10 +722,21 @@ export class Drawing {
     }
 
     // Always the layer's last.
-    this.version++;
     layer.strokes.pop();
     if (!layer.fills.length && !layer.strokes.length) {
       this.layers.pop();
+      this.version++;
+    } else {
+      this.changed();
+    }
+  }
+
+  /** The last layer, the only one ever written into, changed, and the drawing with it. */
+  private changed(): void {
+    this.version++;
+    const last = this.layers[this.layers.length - 1];
+    if (last) {
+      last.version = this.version;
     }
   }
 
@@ -765,13 +782,13 @@ export class Drawing {
 
   /** A contour or stroke path begins at the pen. */
   private begin(paths: Path[]): void {
-    this.version++;
+    this.changed();
     paths.push([MOVE, this.x, this.y]);
   }
 
   /** `points` added to the open contour and path with `kind`, copied: they may be scratch. */
   private command(kind: number, points: readonly number[]): void {
-    this.version++;
+    this.changed();
     this.unclose();
     if (this.stroke?.path && !this.inPath) {
       this.restroke(false);
@@ -851,7 +868,7 @@ export class Drawing {
   /** The closing line taken off, for the contour or the line style to go on. */
   private unclose(): void {
     if (this.closing) {
-      this.version++;
+      this.changed();
       this.spareClose = this.closing.closes?.pop() ?? null;
       this.closing = null;
     }
@@ -874,7 +891,7 @@ export class Drawing {
       stroke.closes = stroke.closes ?? [];
       stroke.closes.push(close);
       this.closing = stroke;
-      this.version++;
+      this.changed();
     }
   }
 }

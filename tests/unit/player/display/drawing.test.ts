@@ -4,7 +4,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
-import { facing, LINE, MOVE } from "../../../../packages/player/dist/display/shapes.js";
+import {
+  facing,
+  LINE,
+  MOVE,
+  type ShapeLayer,
+} from "../../../../packages/player/dist/display/shapes.js";
+import { numbers, randomCommand } from "./random-drawing.ts";
 
 const red = { type: "solid" as const, color: 0xffff0000 };
 
@@ -443,4 +449,33 @@ test("a gradient set on a line strokes on from the pen with it; a bitmap only wh
   const copy = new Drawing();
   copy.copyFrom(b);
   assert.equal(copy.layers[1].strokes[0].paint, bitmap);
+});
+
+test("a layer's version moves on with every change of it, and only the last layers' ever do", () => {
+  const written = (layer: ShapeLayer) =>
+    JSON.stringify({ ...layer, version: 0 }, (_, value) =>
+      value instanceof BitmapStore ? "image" : value,
+    );
+  for (let seed = 1; seed <= 200; seed++) {
+    const random = numbers(seed);
+    const d = new Drawing();
+    const known = new Map<ShapeLayer, { version: number | undefined; content: string }>();
+    for (let i = 0; i < 80; i++) {
+      const before = d.layers.map((layer) => layer.version);
+      randomCommand(d, random);
+      if (random() < 0.4) {
+        continue;
+      }
+
+      for (const [k, layer] of d.layers.entries()) {
+        const { version } = layer;
+        const content = written(layer);
+        const last = known.get(layer);
+        assert.ok(version !== undefined && version <= d.version);
+        assert.ok(last?.version !== version || last.content === content, `seed ${seed}, ${i}`);
+        assert.ok(!last || k >= before.length - 2 || before[k] === version, `seed ${seed}, ${i}`);
+        known.set(layer, { version, content });
+      }
+    }
+  }
 });

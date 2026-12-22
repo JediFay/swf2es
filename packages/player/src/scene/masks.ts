@@ -124,10 +124,9 @@ export class Masks {
     const ty = pb * m.tx + pd * m.ty + pty;
     const shape = o instanceof ShapeObject ? o.drawn() : null;
     const version = o.drawing ? o.drawing.version : 0;
-    const cover = o.drawing
+    const layers = o.drawing
       ? maskLayers(facing(o.drawing.layers, a * d - b * c < 0, version), version, a, b, c, d, least)
-      : null;
-    const layers = cover?.layers ?? shape?.layers ?? null;
+      : (shape?.layers ?? null);
     // A mask's drawing drawn again lets go of its old layers too.
     if (o.drawing && layers) {
       this.parts.dropUndrawn(o, layers, version);
@@ -138,8 +137,7 @@ export class Masks {
     let row = -1;
     if (layers) {
       for (let i = 0; i < layers.length; i++) {
-        const changed = cover?.versions?.[i] ?? version;
-        for (const part of this.parts.partsOf(layers[i], changed, o.drawing !== null)) {
+        for (const part of this.parts.partsOf(layers[i], o.drawing !== null)) {
           // A mesh of a bitmap disposed of draws nothing, as it is drawn, and so masks nothing.
           if (part.mesh?.image.disposed) {
             continue;

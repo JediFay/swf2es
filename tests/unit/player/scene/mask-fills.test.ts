@@ -72,7 +72,7 @@ function numbers(): () => number {
 }
 
 const masked = (d: Drawing, a = 1, b = 0, c = 0, e = 1) =>
-  maskLayers(d.layers, d.version, a, b, c, e, 1).layers;
+  maskLayers(d.layers, d.version, a, b, c, e, 1);
 
 /** How many contours that hold something each fill of each layer has. */
 const shape = (layers: ShapeLayer[]) =>
@@ -341,9 +341,8 @@ test("a mask grown by a fill tessellates that one's layer again, not the thousan
   // As the mask's walk draws it (scene/masks.ts).
   const drawn = (d: Drawing) => {
     tessellated = 0;
-    const { layers, versions } = maskLayers(d.layers, d.version, 1, 0, 0, 1, 1);
-    for (const [i, layer] of layers.entries()) {
-      parts.partsOf(layer, versions?.[i] ?? d.version, true);
+    for (const layer of masked(d)) {
+      parts.partsOf(layer, true);
     }
 
     return tessellated;

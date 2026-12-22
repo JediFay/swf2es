@@ -1,6 +1,6 @@
 // The geometries the view draws shapes, bitmaps and glyphs with (RenderView),
 // made once and kept while drawn: a shape layer's parts, each for its
-// drawing's version, a drawing used as a mask's apart; a bitmap's quad of
+// layer's version, a drawing used as a mask's apart; a bitmap's quad of
 // each size; a glyph's fill. A drawing drawn again lets go of the parts
 // of the layers it no longer draws (dropUndrawn). A layer slow to tessellate
 // keeps its triangles past its geometries' expiry, to add them again
@@ -51,7 +51,7 @@ export interface MadePart extends PartPaint {
   flat: boolean;
 }
 
-/** A layer's parts as made, for its drawing's version, as a drawing changes its layers in place. */
+/** A layer's parts as made, for its version, as a drawing changes its last layer in place. */
 export interface Made {
   parts: MadePart[];
   version: number;
@@ -194,10 +194,11 @@ export class Parts {
   }
 
   /**
-   * `layer`'s parts, made if they were not, or one was let go of, or its
-   * drawing changed since; a drawing used as a mask's apart, filled non-zero.
+   * `layer`'s parts, made if they were not, or one was let go of, or it
+   * changed since; a drawing used as a mask's apart, filled non-zero.
    */
-  partsOf(layer: ShapeLayer, version: number, masking = false): Made["parts"] {
+  partsOf(layer: ShapeLayer, masking = false): Made["parts"] {
+    const version = layer.version ?? 0;
     const cache = masking ? this.maskMade : this.made;
     const made = cache.get(layer);
     // Additions and frame advances cannot invalidate handles; removals can, even mid-frame.
