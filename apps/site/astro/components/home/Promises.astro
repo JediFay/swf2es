@@ -1,0 +1,71 @@
+---
+// What swf2es does with a SWF, in four short parts.
+const promises = [
+  {
+    title: "ActionScript 3",
+    text: "Compiled as the SWF loads, checked against avmshell on Tamarin's tests.",
+    icon: "M13 3 5 14h6l-1 7 8-11h-6z",
+  },
+  {
+    title: "ActionScript 1 and 2",
+    text: "Timelines, clips, buttons and text fields, checked on Ruffle's AVM1 tests.",
+    icon: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5",
+  },
+  {
+    title: "Ahead of time",
+    text: "The swf2es command makes the same code before you ship.",
+    icon: "M5 8l4 4-4 4M12 16h7",
+  },
+  {
+    title: "Your files stay with you",
+    text: "A SWF is read in your browser, never uploaded.",
+    icon: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z",
+  },
+];
+---
+
+<section class="band panel">
+  <div class="wrap fours rise">
+    {
+      promises.map((promise) => (
+        <div>
+          <h2>
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path d={promise.icon} />
+            </svg>
+            {promise.title}
+          </h2>
+          <p>{promise.text}</p>
+        </div>
+      ))
+    }
+  </div>
+</section>
+
+<style>
+  .wrap {
+    padding-block: 2.75rem;
+  }
+
+  h2 {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    margin-bottom: 0.5rem;
+    font-size: 1.0625rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  svg {
+    flex: none;
+    fill: none;
+    stroke: var(--swf2es-brand);
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+
+  p {
+    font-size: 0.875rem;
+  }
+</style>

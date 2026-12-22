@@ -157,8 +157,8 @@ copyFileSync(
 for (const file of ["LICENSE", "ThirdPartyNotices.txt"]) {
   copyFileSync(join(here, "node_modules/monaco-editor", file), join(licenses, `monaco-${file}`));
 }
-// The site's typefaces, Geist and Geist Mono, which the pages serve, each with its notice.
-for (const font of ["geist", "geist-mono"]) {
+// The site's typefaces, Inter and JetBrains Mono, which the pages serve, each with its notice.
+for (const font of ["inter", "jetbrains-mono"]) {
   copyFileSync(
     join(here, `node_modules/@fontsource-variable/${font}/LICENSE`),
     join(licenses, `${font}-OFL-1.1.txt`),
