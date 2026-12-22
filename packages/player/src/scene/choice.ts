@@ -8,6 +8,7 @@ import { BlendedDraws } from "./blended-draws.js";
 import { LargeDraws } from "./large-draws.js";
 import type { Paints } from "./paints.js";
 import { SnapshotCache } from "./snapshot-cache.js";
+import { Stamps } from "./stamps.js";
 
 // See docs/benchmarks.md. A pair of reads then a run of uploads kept
 // choosing the wrong backend for both halves at 2 and 8.
@@ -347,6 +348,7 @@ interface Write {
 
 export class DrawChoice {
   readonly cache = new SnapshotCache();
+  readonly stamps = new Stamps();
   private readonly snapshots = new WeakMap<DisplayObject, Trials>();
   /** Snapshots' trials by kind (kindOf), for the objects with nothing settled of their own. */
   private readonly kinds = new Map<number, Trials>();

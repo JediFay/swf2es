@@ -55,7 +55,8 @@ export function takeSnapshot(
         if (timed) {
           const ms = performance.now() - start;
           choice.snapshotTime(o, area, entries, true, ms, blended);
-          keep = ms >= 1;
+          // One drawn just so before is likely to be again.
+          keep = ms >= 1 || (blended && choice.stamps.repeated);
         }
         return cpu;
       }
