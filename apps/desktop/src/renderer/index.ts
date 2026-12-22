@@ -1,7 +1,7 @@
 // The desktop app's page: one <swf2es-player> filling the window, and what
 // to do when nothing plays.
 // It reaches the shell only through window.swf2esDesktop (shared/api.ts).
-import type { CaptureHost } from "@swf2es/player";
+import { type CaptureHost, defaultStorage } from "@swf2es/player";
 import type { RasterThreadHost } from "@swf2es/player/cpu";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
 import type { AirLaunch, DesktopApi, LibraryState, OpenedMovie } from "../shared/api.js";
@@ -10,6 +10,7 @@ import { airHosts, airPath } from "./air.js";
 import { captureStopped, shellCapture } from "./capture.js";
 import { shellFiles } from "./files.js";
 import { windowFullScreen } from "./full-screen.js";
+import { localSaves, shownUrl } from "./local-movie.js";
 import { shellFetch } from "./network.js";
 import { shellSocketHost } from "./sockets.js";
 import { shellWebSocketHost } from "./websockets.js";
@@ -23,6 +24,8 @@ declare global {
 const desktop = window.swf2esDesktop;
 /** The AIR application playing, whose local URLs are read through the shell; null for a SWF. */
 let airLaunch: AirLaunch | null = null;
+/** Where the shell serves the local SWF playing; null for a remote one and an AIR application. */
+let localMovie: string | null = null;
 
 configure({
   // Modules in four times a web page's 64 MiB: the app was installed to
@@ -31,15 +34,19 @@ configure({
   fileHost: shellFiles(desktop.files),
   sockets: shellSocketHost(desktop.sockets),
   webSockets: shellWebSocketHost(desktop.webSockets),
-  fetch: shellFetch(desktop.network, () => {
-    const launch = airLaunch;
-    return launch
-      ? (url) => {
-          const path = airPath(launch, url);
-          return path === null ? null : desktop.air.read(path);
-        }
-      : null;
-  }),
+  fetch: shellFetch(
+    desktop.network,
+    () => {
+      const launch = airLaunch;
+      return launch
+        ? (url) => {
+            const path = airPath(launch, url);
+            return path === null ? null : desktop.air.read(path);
+          }
+        : null;
+    },
+    () => localMovie,
+  ),
   loadPolicyFile: (url) => desktop.network.loadPolicyFile(url),
   fullScreen: windowFullScreen(desktop.fullScreen),
 });
@@ -128,7 +135,7 @@ function embed(params: OpenedMovie["params"]): void {
   const attributes = embeddingAttributes(params);
   embedded = attributes.map(([name]) => name);
   for (const [name, value] of attributes) {
-    player.setAttribute(name, value);
+    player.setAttribute(name, name === "base" ? shownUrl(value) : value);
   }
 }
 
@@ -141,19 +148,22 @@ function play(movie: OpenedMovie): void {
   captureHosts.set(epoch, capture);
   player.removeAttribute("allowcapture");
   airLaunch = movie.air ?? null;
+  const local = movie.sandbox === "localWithFile" || movie.sandbox === "localWithNetwork";
+  localMovie = local ? movie.url : null;
   configure({
     capture,
     sandboxType: movie.sandbox,
     // No page here: the SWFs' relative URLs resolve against their own, as Flash's projector did.
     relativeUrls: "movie",
     air: movie.air ? airHosts(movie.air, desktop.air) : null,
+    storage: local ? localSaves(defaultStorage()) : null,
   });
   showFailure(null);
   embed(movie.params);
   welcome.hidden = true;
   player.hidden = false;
   updateFit();
-  player.load(movie.url).then(
+  player.load(shownUrl(movie.url)).then(
     () => {
       if (generation === loadGeneration) {
         player.focus();
