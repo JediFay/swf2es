@@ -45,14 +45,15 @@ export function takeSnapshot(
   let keep = false;
   const pixels = drawAlone(view, o, m, width, height, samples, (n) => {
     const area = width * height * n * n;
+    const entries = view.scene.length;
     const start = timed ? performance.now() : 0;
-    const companion = !choice || choice.prefers(o, null, area) ? view.companion : null;
+    const companion = !choice || choice.prefersSnapshot(o, area, entries) ? view.companion : null;
     if (companion) {
       const cpu = snapshotOnCpu(view, companion, o, width, height, n);
       if (cpu) {
         if (timed) {
           const ms = performance.now() - start;
-          choice.snapshotTime(o, area, true, ms);
+          choice.snapshotTime(o, area, entries, true, ms);
           keep = ms >= 1;
         }
         return cpu;
@@ -67,7 +68,7 @@ export function takeSnapshot(
     const gpu = snapshotOnBackend(view, width, height, n);
     if (timed && !view.backend.lost && !view.backend.stale) {
       if (!companion) {
-        choice.snapshotTime(o, area, false, performance.now() - start);
+        choice.snapshotTime(o, area, entries, false, performance.now() - start);
       }
 
       // A changed source can move to WebGL and then settle again. A

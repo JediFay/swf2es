@@ -247,9 +247,9 @@ counts as shown once the GPU takes the draw.
   3,072), and a GPU win ends the wait. A trial pays a synchronous readback, which waits for the GPU's
   whole queue: on some systems (ANGLE over Direct3D 11 among them) tens of
   milliseconds however small the draw, so a losing trial repeated is a
-  repeated stall. Only the object's own trials count, and snapshots and
-  draws into stores each keep their own; another object's reads say
-  nothing about what this one's would cost. The wait is the object's, not
+  repeated stall. Snapshots and draws into stores each keep their own, and
+  only an object's own trials count once it has had one; until then a
+  snapshot goes by those of its kind ([below](#new-objects)). The wait is the object's, not
   the trial's, so a trial made anew for a new size waits too. Three CPU
   draws in a row more than twice as slow as the lost trial measured end it,
   as one may be a pause.
@@ -315,6 +315,61 @@ the stage displays a CPU result, it uploads the final pixels then. A key that
 returned to WebGL after unread uploads still needs readbacks to switch again.
 Checked runs use the existing eligibility rules because drawing their extra
 reference would distort the CPU timing.
+
+#### New objects
+
+A snapshot is what `BitmapData.draw` takes for a blend mode other than
+normal, and for the few draws `drawInto` and `drawTinted` refuse. A script
+may draw a new object each time, as a parent made anew around the same art,
+which then never has a trial of its own. So the same trials, with the same
+three draws, holds and waits, are kept for each **kind** of snapshot as
+well: those within the same power of two of samples and the same power of
+two of entries in the planned scene list. An object goes by its kind's
+trial until it has had one of its own, or its last CPU draw took under
+2 ms, which keeps it on the CPU whatever its kind does. From then on its
+CPU draws count for itself alone; WebGL's count for the kind's trial too.
+Snapshots past 6 Mi samples are `LargeDraws`' ([below](#threads)).
+
+What this gets wrong:
+
+- The first three slow draws of each kind are still the CPU's, so a script
+  that draws one heavy object of each size once never gains.
+- A trial against a GPU far behind waits for its queue, for two or three
+  draws at first and again after each hold and wait, ever less often. New
+  objects never did so before.
+- A kind says nothing of paints or of how much its parts overlap. Where
+  light and heavy new objects of one kind take turns, no three slow draws
+  come in a row and all stay on the CPU. Where a kind has gone to WebGL
+  and its objects then grow light, they wait for its readbacks till the
+  next CPU draw is timed, 3,072 draws later at most.
+- An object that changes size or parts steadily starts a kind anew at each
+  power of two.
+- Refused draws count for nothing, so a new object the CPU can never draw
+  still costs the attempt each time, unless its kind is on WebGL.
+
+A script's ms a frame before kinds had trials and after, on the i9-13900H:
+medians of 3 runs in turn, or the slower of 2 (the slowest frame's in
+brackets), without the first ten frames, in which the drawer learns. Busy is 1,200
+gradient ellipses the stage's size drawn behind, nothing waiting for them
+but a readback. The heavy object is 40 gradient ellipses at 580 by 600.
+
+| new objects a frame, by `--blended-draws` | RTX 4060, before | after | SwiftShader, before | after |
+|---|---|---|---|---|
+| one heavy | 591.5 (599) | 20.0 (24) | 591.3 (598) | 242.6 (259) |
+| the same, the object kept | 26.9 (33) | 22.9 (28) | 240.9 (263) | 244.6 (259) |
+| one of 8 ellipses | 120.8 (139) | 8.3 (12) | 120.6 (133) | 68.6 (98) |
+| one of 1 ellipse | 15.5 (18) | 2.2 (16) | 15.5 (20) | 15.6 (28) |
+| one of 1 ellipse, the GPU busy | 15.7 (29) | 15.5 (268) | | |
+| one of 1 ellipse in one colour | 3.3 (7) | 3.3 (6) | 3.3 (7) | 3.3 (7) |
+| the same, the GPU busy | 3.4 (11) | 3.3 (48) | | |
+| 20 icons | 2.6 (5) | 2.6 (5) | 2.7 (7) | 2.6 (7) |
+| 20 icons, the GPU busy | 2.7 (10) | 2.6 (9) | 2.7 (7) | 2.7 (6) |
+| one heavy and 20 icons | 596.1 (602) | 13.4 (17) | 597.4 (614) | 241.1 (253) |
+| the same, the GPU busy | 598.8 (601) | 35.7 (38) | | |
+
+SwiftShader's busy stage has 10 ellipses. The slowest frames of 268 and
+48 ms are trials' draws against the busy GPU, which the bench lets fall up
+to 30 frames behind.
 
 Run the hardware checks in a built checkout using the pinned Chrome:
 
@@ -1334,8 +1389,8 @@ The GPU kept every draw and no thread started. The changing bitmap is too
 large to share, so the CPU drew three alone under SwiftShader, at 640 ms,
 and WebGL had the rest.
 
-Smaller draws keep their one-thread rule, which has the same gap: under
-6 Mi an object not yet timed starts on the CPU.
+Smaller draws start on the CPU, and a new object's go by what others of
+its kind took ([above](#new-objects)).
 
 What the higher ceiling is worth, measured before a draw had to earn it,
 which now leaves the first two scenes' first draws to WebGL. Medians of

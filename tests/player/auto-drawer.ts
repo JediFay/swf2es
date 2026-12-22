@@ -122,15 +122,15 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       const choice = direct.paints.choice;
       const key = object();
       const slow = () => {
-        assert(choice.prefers(key, null, 20), "early snapshot trial");
-        choice.snapshotTime(key, 20, true, 3);
+        assert(choice.prefersSnapshot(key, 20, 1), "early snapshot trial");
+        choice.snapshotTime(key, 20, 1, true, 3);
       };
       for (let i = 0; i < 3; i++) {
         slow();
       }
       for (let i = 0; i < 2; i++) {
-        assert(!choice.prefers(key, null, 20), "missing snapshot trial");
-        choice.snapshotTime(key, 20, false, 20);
+        assert(!choice.prefersSnapshot(key, 20, 1), "missing snapshot trial");
+        choice.snapshotTime(key, 20, 1, false, 20);
       }
 
       direct.companion.trySnapshotArgb = () => null;
@@ -139,24 +139,24 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       for (let i = 0; i < 3; i++) {
         slow();
       }
-      assert(!choice.prefers(key, null, 20), "refused snapshot kept the CPU hold");
+      assert(!choice.prefersSnapshot(key, 20, 1), "refused snapshot kept the CPU hold");
 
       // A GPU that keeps losing its trials, each of which reads back, is tried less and less
       // often: each lost trial doubles the CPU draws before the next. A win starts again.
       const cycle = (o, gpuMs) => {
         let draws = 0;
-        while (choice.prefers(o, null, 20)) {
-          choice.snapshotTime(o, 20, true, 3);
+        while (choice.prefersSnapshot(o, 20, 1)) {
+          choice.snapshotTime(o, 20, 1, true, 3);
           draws++;
           assert(draws < 10_000, "never tried the GPU again");
         }
         // The probes, and where the GPU won, the GPU's hold.
-        for (let gpu = 0; !choice.prefers(o, null, 20); gpu++) {
+        for (let gpu = 0; !choice.prefersSnapshot(o, 20, 1); gpu++) {
           assert(gpu < 10_000, "trial never settled");
-          choice.snapshotTime(o, 20, false, gpuMs);
+          choice.snapshotTime(o, 20, 1, false, gpuMs);
         }
         // The draw that ended the trial was the hold's first.
-        choice.snapshotTime(o, 20, true, 3);
+        choice.snapshotTime(o, 20, 1, true, 3);
         return draws;
       };
       const losing = object();
@@ -177,7 +177,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       const dropped = object();
       cycle(dropped, 30);
       const first = cycle(dropped, 30);
-      choice.snapshotTime(dropped, 40, true, 3);
+      choice.snapshotTime(dropped, 40, 1, true, 3);
       cycle(dropped, 30);
       const kept = cycle(dropped, 30);
       assert(kept > first * 1.8, "a new trial lost the streak: " + kept + " after " + first);
@@ -193,15 +193,15 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         cycle(paused, 30);
       }
       let rearm = 0;
-      while (choice.prefers(grown, null, 20)) {
-        choice.snapshotTime(grown, 20, true, 10);
+      while (choice.prefersSnapshot(grown, 20, 1)) {
+        choice.snapshotTime(grown, 20, 1, true, 10);
         assert(++rearm < 120, "a slower CPU kept its wait");
       }
       // One slow draw among the usual ones leaves the wait.
-      choice.snapshotTime(paused, 20, true, 10);
+      choice.snapshotTime(paused, 20, 1, true, 10);
       for (let i = 0; i < 300; i++) {
-        assert(choice.prefers(paused, null, 20), "one slow draw ended the wait");
-        choice.snapshotTime(paused, 20, true, 3);
+        assert(choice.prefersSnapshot(paused, 20, 1), "one slow draw ended the wait");
+        choice.snapshotTime(paused, 20, 1, true, 3);
       }
 
       // A size that moves, which makes the trial anew each time, is held by the wait all the same.
@@ -211,8 +211,8 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       }
       for (let i = 0; i < 300; i++) {
         const size = i % 40 < 20 ? 20 : 40;
-        assert(choice.prefers(tween, null, size), "a new size started a trial in the wait");
-        choice.snapshotTime(tween, size, true, 3);
+        assert(choice.prefersSnapshot(tween, size, 1), "a new size started a trial in the wait");
+        choice.snapshotTime(tween, size, 1, true, 3);
       }
     } finally {
       direct.destroy();
@@ -469,13 +469,14 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       assert(counts.cpu === 4 && counts.gpu === 1 && counts.reused === 11, "lost the WebGL trial");
 
       // A refused CPU attempt can mean a source is still loading. Its
-      // fallback must not prevent the next attempt.
+      // fallback must not prevent the next attempt. Twice the size, as
+      // new objects of the clip's kind are in the trial it has begun.
       const cpu = icons.companion;
       const attempt = cpu.trySnapshotArgb;
       cpu.trySnapshotArgb = () => null;
-      const fallback = icons.snapshot(art, m, 5, 4, 1);
+      const fallback = icons.snapshot(art, m, 10, 8, 1);
       cpu.trySnapshotArgb = attempt;
-      same({ readable: icons.snapshot(art, m, 5, 4, 1) }, fallback);
+      same({ readable: icons.snapshot(art, m, 10, 8, 1) }, fallback);
       assert(icons.drawerCounts.cpu === counts.cpu + 1, "kept a refused snapshot");
 
       const before = take();
@@ -493,6 +494,56 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     } finally {
       delete performance.now;
       icons.destroy();
+    }
+
+    // A new object each time, 50 ms on the CPU and 5 on WebGL by the clock:
+    // the fourth goes to WebGL. What draws take a lost context does not
+    // count, or their 500 ms would send the rest back.
+    const news = new RenderView({ ...auto, checked: false });
+    assert(await news.drawerReady, "no drawer for new objects");
+    let clock = 0;
+    let gpuCost = 5;
+    Object.defineProperty(performance, "now", { configurable: true, value: () => clock });
+    try {
+      const costs = (on, name, cost) => {
+        const draw = on[name];
+        on[name] = function(...args) {
+          clock += cost();
+          return draw.apply(this, args);
+        };
+      };
+      costs(news.companion, "trySnapshotArgb", () => 50);
+      costs(news.backend, "snapshot", () => gpuCost);
+      const drawn = (count) => {
+        const { cpu, gpu } = news.drawerCounts;
+        let last;
+        for (let i = 0; i < count; i++) {
+          const parent = new Container();
+          parent.addChildAt(art, 0);
+          last = news.snapshot(parent, m, 5, 4, 1);
+        }
+        return { pixels: last, cpu: news.drawerCounts.cpu - cpu, gpu: news.drawerCounts.gpu - gpu };
+      };
+      const slow = drawn(3);
+      const fast = drawn(20);
+      assert(slow.cpu === 3 && fast.gpu === 20, "new objects stayed on the CPU: " + fast.cpu);
+      same({ readable: fast.pixels }, slow.pixels);
+      const lose = news.gl.getExtension("WEBGL_lose_context");
+      const lost = event(news, "webglcontextlost");
+      lose.loseContext();
+      await lost;
+      gpuCost = 500;
+      assert(!drawn(20).pixels.some(Boolean), "drew into a lost context");
+      const restored = event(news, "webglcontextrestored");
+      lose.restoreContext();
+      await restored;
+      gpuCost = 5;
+      const again = drawn(20);
+      assert(again.gpu === 20, "a lost context's draws counted against WebGL: " + again.cpu);
+      same({ readable: again.pixels }, slow.pixels);
+    } finally {
+      delete performance.now;
+      news.destroy();
     }
 
     const view = new RenderView(options);
