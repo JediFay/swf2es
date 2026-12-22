@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import { graphicsData } from "../../../../packages/player/dist/display/graphicsdata.js";
+import { axis, sliceLayers } from "../../../../packages/player/dist/display/scale9.js";
 import {
   facing,
   LINE,
@@ -542,6 +543,52 @@ test("a layer drawn already takes no more past a few dozen fills, lines or a lin
     assert.ok(Math.max(...many(drawn)) <= 64, `${name}: ${many(drawn)}`);
     assert.ok(atOnce.layers.length <= 2, name);
   }
+});
+
+test("a painted line drawn on between frames stays one stroke, as its paint is sliced by them all", () => {
+  const gradient = {
+    type: "gradient" as const,
+    radial: false,
+    stops: [
+      { ratio: 0, color: 0xffff0000 },
+      { ratio: 255, color: 0xff0000ff },
+    ],
+    focal: 0,
+    spread: 0,
+    linearRgb: false,
+    matrix: { a: 0.06, b: 0, c: 0, d: 0.06, tx: 50, ty: 50 },
+  };
+  const line = {
+    width: 20,
+    color: 0xff000000,
+    startCap: 0,
+    endCap: 0,
+    join: 0,
+    miterLimit: 3,
+    noHScale: false,
+    noVScale: false,
+    pixelHinting: false,
+    noClose: false,
+    fill: null,
+  };
+  const slice = { x: axis(0, 20, 80, 100, 2), y: axis(0, 20, 80, 100, 2), key: "2x2" };
+  const sliced = (shown: boolean) => {
+    const d = new Drawing();
+    d.lineStyle(line);
+    d.lineGradient(gradient);
+    for (let i = 0; i < 100; i++) {
+      d.moveTo(i, (i * 37) % 100);
+      d.lineTo(i + 4, ((i * 37) % 100) + 3);
+      if (shown) {
+        d.shown();
+      }
+    }
+
+    return sliceLayers(d.layers, slice, null, d.version).flatMap(({ strokes }) =>
+      strokes.map(({ paint, paths }) => ({ paint, paths })),
+    );
+  };
+  assert.deepEqual(sliced(true), sliced(false));
 });
 
 test("a drawing reads back and measures the same however often it was drawn meanwhile", () => {

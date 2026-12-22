@@ -807,10 +807,12 @@ export class Drawing {
   /**
    * The line on in a layer after this one, where its paths are many and
    * drawn already: but for drawPath's, which are one, nothing tells its
-   * paths from those of two lines alike.
+   * paths from those of two lines alike. A painted line's are one too:
+   * sliced, its paint goes by the box around them all (scale9.ts).
    */
   private endLines(stroke: Stroke): void {
-    if (stroke.paths.length >= DRAWN_PIECES && !stroke.path && !this.fill && this.drawnOn()) {
+    const one = stroke.path || stroke.paint;
+    if (stroke.paths.length >= DRAWN_PIECES && !one && !this.fill && this.drawnOn()) {
       this.stroke = strokeOf(stroke.line, [], stroke.paint);
       this.beginLayer().strokes.push(this.stroke);
     }
