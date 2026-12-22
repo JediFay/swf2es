@@ -23,9 +23,11 @@ function coordinate(value: Value, version: number): number {
   return Number.isNaN(n) ? 0 : integer(n * 20) / 20;
 }
 
+/** A colour and its alpha in percent: before SWF 8 a whole one, as an int. */
 function color(rgb: Value, alpha: Value, version: number): number {
   const c = avm1.toNumber(rgb, version) & 0xffffff;
-  return ((alphaByte(avm1.toNumber(alpha, version)) << 24) | c) >>> 0;
+  const percent = avm1.toNumber(alpha, version);
+  return ((alphaByte(version < 8 ? percent | 0 : percent) << 24) | c) >>> 0;
 }
 
 /** Bounds before SWF 8 include control points and a line's full width. */

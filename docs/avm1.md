@@ -971,7 +971,8 @@ then broadcasts `onChanged(field)`; a script's does not broadcast it.
 undefined clearing the mask, and a path that finds nothing giving false,
 the mask left as it was. The drawing API, from SWF 6, draws into the
 same `Drawing` as AS3's: coordinates cut to twips, line widths to whole
-pixels, alpha a percentage. Bounds take in paths without a style; before
+pixels, alpha a percentage, before SWF 8 a whole one, as an int
+(`avm1-alphas`). Bounds take in paths without a style; before
 SWF 8 they are the control points padded by the whole line width, from
 SWF 8 the curves' extremes padded by half of it, grown with each segment.
 
