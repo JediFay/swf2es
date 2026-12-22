@@ -781,3 +781,175 @@ test("draws the CPU refuses leave their kind's trials as they were", () => {
     { cpu: 0, gpu: 90 },
   );
 });
+
+/** What each side takes for a draw into a tile: `cpu` and `gpu` ms for a whole one of 512 by 512. */
+interface Tiles {
+  cpu: number;
+  gpu: number;
+  /** The scene list's entries. */
+  entries?: number;
+}
+
+const TILE = 512;
+
+/** One object drawn into tiles in turn, `[width, height]`, each read at once: how many the CPU drew. */
+function drawTiles(
+  choice: DrawChoice,
+  key: BitmapObject,
+  tiles: readonly (readonly [number, number])[],
+  { cpu, gpu, entries = 0 }: Tiles,
+): number {
+  let drawn = 0;
+  for (const [width, height] of tiles) {
+    const dst = new BitmapStore(width, height, true, 0);
+    const samples = width * height * 16;
+    const share = (width * height) / TILE ** 2;
+    const onCpu = choice.prefers(key, dst, samples, undefined, entries);
+    drawn += onCpu ? 1 : 0;
+    choice.wrote(key, dst, onCpu, samples, onCpu ? cpu * share : 1);
+    if (!onCpu) {
+      // A smaller readback waits for less, but not in proportion.
+      choice.read(dst, (gpu - 1) * (0.3 + 0.7 * share));
+    }
+  }
+
+  return drawn;
+}
+
+/** The tiles of a picture, the last of each row and of each column cut short. */
+function picture(columns: number, rows: number, right: number, bottom: number) {
+  return Array.from({ length: columns * rows }, (_, i): [number, number] => [
+    i % columns === columns - 1 ? right : TILE,
+    i >= columns * (rows - 1) ? bottom : TILE,
+  ]);
+}
+
+test("a win of WebGL's holds for the tiles of a picture cut short at its edges", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  // 100 ms a tile on the CPU against 14: whatever the tiles' sizes, one draw tells.
+  const capture = () => drawTiles(choice, key, picture(10, 5, 192, 427), { cpu: 100.5, gpu: 14 });
+  assert.equal(capture(), 1);
+  for (let i = 0; i < 20; i++) {
+    assert.equal(capture(), 0);
+  }
+
+  // At 80 ms, no pause, it is asked again now and then.
+  const other = new DrawChoice();
+  let drawn = 0;
+  for (let i = 0; i < 20; i++) {
+    drawn += drawTiles(other, key, picture(10, 5, 192, 427), { cpu: 80, gpu: 14 });
+  }
+
+  assert(drawn > 1 && drawn <= 12, `${drawn} of 1000 tiles drawn on the CPU`);
+});
+
+test("a tile the CPU may win is tried without the others' verdict being lost", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  // The last column is 16 pixels wide: 3 ms on the CPU, less than its readback.
+  const tiles = picture(10, 5, 16, TILE);
+  const whole = tiles.filter(([width]) => width === TILE);
+  const times = { cpu: 100.5, gpu: 14 };
+  assert.equal(drawTiles(choice, key, whole.slice(0, 20), times), 1);
+  let narrow = 0;
+  for (let i = 0; i < 10; i++) {
+    for (const tile of tiles) {
+      const cpu = drawTiles(choice, key, [tile], times);
+      narrow += tile[0] === TILE ? 0 : cpu;
+      assert(tile[0] !== TILE || cpu === 0, "a whole tile went back to the CPU");
+    }
+  }
+
+  // All but a trial's two.
+  assert.equal(narrow, 48);
+});
+
+test("a win ends for every size once WebGL is slower in the mean", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  const tiles = picture(10, 5, 192, 427);
+  drawTiles(choice, key, tiles, { cpu: 100.5, gpu: 14 });
+  assert(drawTiles(choice, key, tiles, { cpu: 100.5, gpu: 400 }) >= 50 - 32);
+});
+
+test("a draw left unread does not lose WebGL's win", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  const tiles = picture(10, 5, 192, 427);
+  const times = { cpu: 100.5, gpu: 14 };
+  drawTiles(choice, key, tiles, times);
+  for (let i = 0; i < 10; i++) {
+    const shown = new BitmapStore(TILE, TILE, true, 0);
+    assert.equal(choice.prefers(key, shown, cap / 2), false);
+    choice.wrote(key, shown, false, cap / 2, 1);
+    assert.equal(drawTiles(choice, key, tiles, times), 0);
+  }
+});
+
+test("one CPU draw settles it only where it is plainly slower than WebGL just was", () => {
+  const after = (cpu: number, gpu: number) => {
+    const choice = new DrawChoice();
+    const tiles = Array.from({ length: 20 }, (): [number, number] => [TILE, TILE]);
+    return drawTiles(choice, new BitmapObject(store()), tiles, { cpu, gpu });
+  };
+  assert.equal(after(60, 14), 1);
+  // Not three times as slow, and nothing anyone would notice: as many as a trial takes.
+  assert.equal(after(40, 14), 3);
+  assert.equal(after(29, 14), 3);
+  // The faster CPU has all but WebGL's three reads and its two of the trial.
+  assert.equal(after(60, 200), 15);
+});
+
+test("what WebGL took long ago says nothing of a CPU draw grown slow", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  const tiles = (count: number) =>
+    Array.from({ length: count }, (): [number, number] => [TILE, TILE]);
+  assert.equal(drawTiles(choice, key, tiles(10), { cpu: 1, gpu: 14 }), 7);
+  // Its content has grown, for WebGL as well: three draws and a trial find that out.
+  assert.equal(drawTiles(choice, key, tiles(3), { cpu: 90, gpu: 300 }), 3);
+  assert.equal(drawTiles(choice, key, tiles(12), { cpu: 90, gpu: 300 }), 10);
+});
+
+test("the parts of a draw count against what its readbacks allow", () => {
+  const after = (entries: number, gpu: number) => {
+    const choice = new DrawChoice();
+    const tiles = Array.from({ length: 4 }, (): [number, number] => [TILE, TILE]);
+    return drawTiles(choice, new BitmapObject(store()), tiles, { cpu: 100, gpu, entries });
+  };
+  // 4 Mi samples: 11 ms of reading, and 13 more for 2,500 parts.
+  assert.equal(after(1, 14), 1);
+  assert.equal(after(2500, 14), 0);
+  assert.equal(after(2500, 30), 1);
+
+  // A small draw is worth trying however many it has.
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  assert.equal(
+    drawTiles(choice, key, Array(4).fill([48, 48]), { cpu: 1, gpu: 1.2, entries: 60 }),
+    1,
+  );
+});
+
+test("a draw the CPU refuses again is not asked for till a verdict would lapse", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  const asked: number[] = [];
+  for (let i = 0; i < 300; i++) {
+    // Tiles of two sizes: what cannot be drawn into one cannot into the other.
+    const dst = new BitmapStore(i % 5 ? 64 : 40, 64, true, 0);
+    const samples = dst.width * dst.height * 16;
+    if (choice.prefers(key, dst, samples)) {
+      asked.push(i);
+      choice.refusedDraw(key, dst, samples);
+    }
+
+    choice.wrote(key, dst, false, samples, 1);
+    choice.read(dst, 1);
+  }
+
+  // Three reads before the first, the refused draw's own one of the next, and the hold from the second on.
+  assert.deepEqual(asked.slice(0, 2), [3, 6]);
+  assert(asked[2] > 6 + 96 && asked.length <= 5, `asked at ${asked}`);
+});

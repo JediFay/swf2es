@@ -48,7 +48,11 @@ export function drawStore(
 
   const drawn = drawAlone(view, o, m, width, height, samples, (n) => {
     area = width * height * n * n;
-    if (choice && view.companion && choice.prefers(o, store, area, view.paints)) {
+    if (
+      choice &&
+      view.companion &&
+      choice.prefers(o, store, area, view.paints, view.scene.length)
+    ) {
       store.drawnByChoice = true;
       const output = choice.output(store, x, y);
       const fits = output.fits(width, height);
@@ -83,6 +87,8 @@ export function drawStore(
         cpu = true;
         return true;
       }
+
+      choice.refusedDraw(o, store, area);
     }
 
     const destination = handle ?? view.paints.storeTexture(store);

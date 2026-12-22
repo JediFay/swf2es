@@ -294,6 +294,31 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       stamps.destroy();
     }
 
+    // What the CPU keeps refusing, as art past the kernel's memory, is not planned for it
+    // again after every three reads. The choice hears of each draw's parts too.
+    const refusing = new RenderView({ ...auto, checked: false });
+    assert(await refusing.drawerReady, "no refusing drawer");
+    try {
+      let attempts = 0;
+      refusing.companion.trySnapshotArgb = () => (attempts++, null);
+      const { choice } = refusing.paints;
+      const prefers = choice.prefers;
+      const parts = new Set();
+      choice.prefers = function (o, dst, samples, paints, entries) {
+        parts.add(entries);
+        return prefers.call(this, o, dst, samples, paints, entries);
+      };
+      const key = object();
+      for (let i = 0; i < 80; i++) {
+        same(draw(refusing, key));
+      }
+
+      assert(attempts === 2, attempts + " attempts at a draw the CPU refuses");
+      assert(parts.size === 1 && parts.has(1), "parts told: " + [...parts]);
+    } finally {
+      refusing.destroy();
+    }
+
     // A rotating set of keys. A late read older than the last sixteen
     // writes must not tip the prior, and a GPU destination takes precedence.
     const history = new RenderView(auto);
