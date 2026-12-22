@@ -41,12 +41,15 @@ jobs:
             packages/codegen/dist-test
           key: zig-wasm-${{ runner.os }}-${{ hashFiles('tools/zig.ts', 'packages/codegen/zig/**') }}
 
-      - name: Build monorepo
-        shell: bash
+      - name: Build WASM
+        shell: pwsh
         run: |
-          export PATH="/c/Windows/System32:$PATH"
           node packages/native/build.ts --check
           pnpm --filter @swf2es/codegen build:wasm
+
+      - name: Build TypeScript & bundles
+        shell: bash
+        run: |
           npx tsc -b packages/*/tsconfig.json apps/*/tsconfig.json
           node packages/player-hosts/build-thread.ts
           node packages/swf2es/build.ts
