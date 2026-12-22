@@ -69,8 +69,9 @@ ${[...sections, ...rows].join("\n")}
 }
 
 const why = "Ruffle's bracketed figures are not comparable:";
-const ruffleOf = (text: string, name: string) =>
-  readBenchmarks(text).avm2.find((race) => race.name === name)?.ruffle;
+const raceOf = (text: string, name: string) =>
+  readBenchmarks(text).avm2.find((race) => race.name === name);
+const ruffleOf = (text: string, name: string) => raceOf(text, name)?.ruffle;
 
 test("the repository's own benchmarks read, with Ruffle's version", () => {
   const { avm2, run } = benchmarks(root);
@@ -86,12 +87,15 @@ test("Ruffle's figures are read, slower and faster than swf2es, and absent ones 
   assert.equal(ruffleOf(text, "Vector and Array indexing"), 50705);
   assert.equal(ruffleOf(text, "Typed calls and new"), null);
   assert.equal(ruffleOf(text, "BitmapData pixels"), null);
-  assert.throws(() => readBenchmarks(docs({ totals: { lz4: "fast" } })), /"fast" for Ruffle/);
+  assert.equal(raceOf(text, "LZ4 by Crossbridge")?.bracketed, false);
+  for (const cell of ["fast", "30 (4)", "(4", "(4]", "()"]) {
+    assert.throws(() => readBenchmarks(docs({ totals: { lz4: cell } })), /for Ruffle/);
+  }
 });
 
-test("a figure bracketed wholly or partly is not comparable, for the reason the docs give", () => {
+test("a figure bracketed wholly or partly keeps its time, marked, for the reason the docs give", () => {
   const text = docs({
-    totals: { lz4: "(4)", as3pb: "30 (4)" },
+    totals: { lz4: "(4)", as3pb: "[4,210]" },
     sections: [
       "| enumeration holey-in | 10 | 20 | [4] | 2.0× |",
       "| **primitives** | | | | |",
@@ -101,17 +105,19 @@ test("a figure bracketed wholly or partly is not comparable, for the reason the 
     brackets2: `${why} in lz4 and as3pb its\nchecksums differ; in enumeration, it runs at 0.5 the rate; in primitives it\nstops. More of it.`,
     brackets1: `${why} in int-arith it stops.`,
   });
+  assert.equal(ruffleOf(text, "LZ4 by Crossbridge"), 4);
+  assert.equal(ruffleOf(text, "Protobuf, AMF3 and JSON"), 4210);
   for (const name of [
     "LZ4 by Crossbridge",
     "Protobuf, AMF3 and JSON",
     "for-in and for each",
     "String and number methods",
   ]) {
-    assert.equal(ruffleOf(text, name), "not comparable");
+    assert.equal(raceOf(text, name)?.bracketed, true);
   }
 
   const { avm1, run } = readBenchmarks(text);
-  assert.equal(avm1[0].ruffle, "not comparable");
+  assert.deepEqual([avm1[0].ruffle, avm1[0].bracketed], [4, true]);
   assert.equal(run.avm1.brackets, "in int-arith, it stops");
   assert.equal(
     run.avm2.brackets,
