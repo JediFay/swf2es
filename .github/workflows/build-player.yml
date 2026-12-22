@@ -12,7 +12,7 @@ jobs:
     steps:
       - name: Prevent CRLF line-ending conversion
         run: git config --global core.autocrlf false
-        
+
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
@@ -31,12 +31,15 @@ jobs:
         run: pnpm install
 
       - name: Build monorepo
+        shell: bash
         run: pnpm build
 
       - name: Isolate @swf2es/desktop for packaging
+        shell: bash
         run: pnpm --filter @swf2es/desktop --prod deploy deploy-desktop
 
       - name: Package portable Windows EXE
+        shell: bash
         working-directory: deploy-desktop
         run: npx electron-builder --win portable --config.appId=dev.swf2es.desktop --config.productName=swf2es
 
