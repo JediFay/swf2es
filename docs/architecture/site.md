@@ -8,7 +8,19 @@ it needs. Its pages, under the base path:
 
 - `/` — the home page: what swf2es is, the way to the player and the
   guide, how it works, and its compatibility and benchmark figures, worked
-  out from the repository as the site builds. Its first section plays the
+  out from the repository as the site builds. The benchmark figures come from
+  the "AVM2 against Flash" and "AVM1 against Flash" tables of
+  [benchmarks.md](../benchmarks.md) (`benchmarks.ts`): Flash is the
+  comparison, and Ruffle's time a third, muted bar on Flash's and swf2es'
+  scale, cut where it runs past it. What the page says of the runs is read
+  there too: the "Medians of" paragraph, which names Ruffle's version, a
+  release or a nightly's date, in its first sentence or a later one, and
+  the sentence "Ruffle's bracketed figures are not comparable: in
+  <benchmark> it …; in <benchmark> its …", which must explain each total
+  or AVM1 section with a bracket and no other. The paragraph "Timed but not
+  among these totals: …" goes into the footnote whole. Ratios are rounded
+  down, so that none reads better than the medians. The build fails where
+  these do not read so. Its first section plays the
   Bounce demo when asked, by the browser build the player uses, over the function of
   `demos/Bounce.as` that draws each ball, read from the file as it builds. A link with `?swf=`, which
   the player took when it was the home page, goes on to `play/` with its

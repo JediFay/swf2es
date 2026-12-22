@@ -657,6 +657,11 @@ export class BroadcastTargets {
     return this.strong.has(o) || (this.weak.length > 0 && this.weakTargets.has(o));
   }
 
+  /** Whether any has weak listeners only, which each broadcast reads a WeakRef to, but for those found collected. */
+  get anyWeak(): boolean {
+    return this.weak.length > this.weakGone;
+  }
+
   /** Those listening and alive, in order, found first: a listener may add or remove others. */
   live(): AsObject[] {
     if (this.unsorted) {

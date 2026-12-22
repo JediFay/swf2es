@@ -2188,6 +2188,57 @@ function settlesSoon(promise: Promise<unknown>): Promise<boolean> {
   ]).finally(() => clearTimeout(timer));
 }
 
+test("an AVM1 SWF a Loader loads imports against the page's base, as its loads go, else its own URL", {
+  skip,
+}, async () => {
+  const compile = compiler(out);
+  const child = w.swf({
+    version: 8,
+    width: 10,
+    height: 10,
+    frameCount: 1,
+    tags: [w.importAssets("lib.swf", [[9, "box"]]), w.showFrame(), w.end()],
+  });
+  const main = as3Swf([
+    w.doAbc(
+      compile(
+        "LoadsImporter",
+        `package {
+          import flash.display.Loader;
+          import flash.display.MovieClip;
+          import flash.net.URLRequest;
+          public class Main extends MovieClip {
+            private var loader:Loader = new Loader();
+            public function Main() { loader.load(new URLRequest("sub/child.swf")); }
+          }
+        }`,
+      ),
+    ),
+    w.symbolClass([[0, "Main"]]),
+  ]);
+  for (const [base, wanted] of [
+    [undefined, ["http://a.test/sub/child.swf", "http://a.test/sub/lib.swf"]],
+    ["http://a.test/page/", ["http://a.test/page/sub/child.swf", "http://a.test/page/lib.swf"]],
+  ] as const) {
+    const { scripting, fetched } = await importingVm(
+      { "sub/child.swf": child, "page/sub/child.swf": child },
+      { base },
+    );
+    const player = new Player(main, scripting);
+    try {
+      await player.start();
+      for (let i = 0; i < 100 && fetched.length < 2; i++) {
+        player.tick();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+
+      assert.deepEqual(fetched, wanted);
+    } finally {
+      player.destroy();
+    }
+  }
+});
+
 test("two libraries that import each other are linked once each, and the importer starts", {
   skip,
 }, async () => {

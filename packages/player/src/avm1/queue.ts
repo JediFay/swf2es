@@ -292,6 +292,8 @@ export class ActionQueue {
         avm1.get(constr, "prototype", this.movie.swfOf(q.clip).version),
         avm1.DONT_ENUM | avm1.DONT_DELETE,
       );
+      // A hook the page made since the clip was placed finds the class's function.
+      face.watchers?.changed?.(null);
     }
 
     for (const block of q.blocks) {

@@ -587,6 +587,7 @@ export class Realm implements Boxer {
         arraySet(self, name, undefined, version);
       }
 
+      self.watchers?.changed?.(name);
       return true;
     });
     define("valueOf", DONT_ENUM | DONT_DELETE, (self) => self);

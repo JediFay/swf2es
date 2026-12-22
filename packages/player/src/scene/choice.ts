@@ -4,9 +4,11 @@
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import { BitmapOutput } from "../bitmap/output.js";
 import type { DisplayObject } from "../display/displayobject.js";
+import { BlendedDraws } from "./blended-draws.js";
 import { LargeDraws } from "./large-draws.js";
 import type { Paints } from "./paints.js";
 import { SnapshotCache } from "./snapshot-cache.js";
+import { Stamps } from "./stamps.js";
 
 // See docs/benchmarks.md. A pair of reads then a run of uploads kept
 // choosing the wrong backend for both halves at 2 and 8.
@@ -31,6 +33,24 @@ const PAUSE = 100;
  * kind may try WebGL. A trial can wait a hundred and more for a busy GPU.
  */
 const HEAVY_FRAME = 30;
+/**
+ * A read draw is composited on WebGL past as many pixels, which the CPU takes
+ * a tenth of a millisecond to composite and SnapshotCache may keep, into a
+ * store of at most as many times its own, all of which is read back.
+ */
+const COMPOSITED = 4096;
+const STORE_READ = 2;
+/** The most draws one read is shared by. */
+const TIMED = 64;
+
+/** A draw WebGL composited, until its store is read. */
+interface Timing {
+  readonly o: DisplayObject;
+  readonly pixels: number;
+  readonly samples: number;
+  readonly entries: number;
+  readonly ms: number;
+}
 
 // Small draws can pay off even for a fast read. Above that, allow more
 // samples only where readPixels has actually stalled the caller.
@@ -328,6 +348,7 @@ interface Write {
 
 export class DrawChoice {
   readonly cache = new SnapshotCache();
+  readonly stamps = new Stamps();
   private readonly snapshots = new WeakMap<DisplayObject, Trials>();
   /** Snapshots' trials by kind (kindOf), for the objects with nothing settled of their own. */
   private readonly kinds = new Map<number, Trials>();
@@ -345,7 +366,19 @@ export class DrawChoice {
   private walking = false;
   private usedCpu = false;
   private readonly large = new LargeDraws();
+  /** Which draws in blend modes other than normal scripts read. */
+  private readonly blended = new BlendedDraws();
+  /** The store WebGL last composited draws known to be read into, and those, which its read times. */
+  private composited: BitmapStore | null = null;
+  private compositedAt = 0;
+  private readonly timings: Timing[] = [];
+  /** What the CPU takes to composite a pixel of a snapshot in a blend mode, about its fastest. */
+  private pixelMs = 0;
+  /** Whether the next snapshot is such a draw's. */
+  private snapshotsBlended = false;
   private costlySource = false;
+  /** The store a draw goes into, whose texture taken for it shows nothing. */
+  into: BitmapStore | null = null;
   /** The frames the player has played, which kinds' waits count. */
   frames = 0;
   /** What the CPU's snapshots took this frame so far, and in the frame before. */
@@ -364,16 +397,25 @@ export class DrawChoice {
   /**
    * `most` is how many threads the host gives besides the caller's, and
    * `loaded` how many draw. That is asked only of a draw the CPU would
-   * take but for them, so that it may start them.
+   * take but for them, so that it may start them. `software` is whether
+   * WebGL runs on the CPU, which a context restored may do where the one
+   * lost did not.
    */
   constructor(
     private readonly most = 0,
     private readonly loaded: () => number = () => 0,
+    public software = false,
   ) {}
 
   /** A frame of the player begins, drawn or not. */
   frame(): void {
     this.frames++;
+    this.blended.frame();
+    // A script reads what it drew by the next frame's end, or not at all.
+    if (this.composited && this.frames - this.compositedAt > 1) {
+      this.forgetTimings();
+    }
+
     this.lastFrameMs = this.frameMs;
     this.frameMs = 0;
   }
@@ -429,6 +471,134 @@ export class DrawChoice {
     return !!trial && streak.wait === 0 && !(trial.tried && trial.similar(samples, 0, entries));
   }
 
+  /**
+   * Whether WebGL composites a draw in a blend mode other than normal into
+   * `store`, `pixels` of it: one no script is known to read, or one whose
+   * snapshot WebGL would draw, where reading the store back takes little
+   * more than the snapshot and saves compositing it on the CPU
+   * (composites). None where WebGL runs on the CPU, slower at a small draw
+   * than the rasterizer.
+   */
+  leavesBlended(
+    o: DisplayObject,
+    store: BitmapStore,
+    pixels: number,
+    samples: number,
+    mode: number,
+  ): boolean {
+    if (this.software) {
+      return false;
+    }
+
+    if (
+      !this.blended.reads(o, samples, mode) ||
+      (this.blended.snapshotsOnGpu(o, samples, mode) &&
+        pixels > COMPOSITED &&
+        store.width * store.height <= pixels * STORE_READ)
+    ) {
+      return true;
+    }
+
+    this.snapshotBlended(o, store, samples, mode);
+    return false;
+  }
+
+  /** Whether WebGL still composites such a draw, now planned as `entries` of a scene list. */
+  composites(
+    o: DisplayObject,
+    store: BitmapStore,
+    samples: number,
+    entries: number,
+    mode: number,
+  ): boolean {
+    if (!this.blended.reads(o, samples, mode) || !this.prefersSnapshot(o, samples, entries)) {
+      return true;
+    }
+
+    this.snapshotBlended(o, store, samples, mode);
+    return false;
+  }
+
+  /** The caller composites a snapshot of `o` instead: at the version that will leave. */
+  private snapshotBlended(
+    o: DisplayObject,
+    store: BitmapStore,
+    samples: number,
+    mode: number,
+  ): void {
+    this.blended.wrote(o, store, samples, mode, store.version + 1, false);
+    this.snapshotsBlended = true;
+    store.drawnByChoice = true;
+  }
+
+  /** A snapshot begins: whether it is of a draw in a blend mode other than normal (snapshotTime). */
+  startSnapshot(): boolean {
+    const blended = this.snapshotsBlended;
+    this.snapshotsBlended = false;
+    return blended;
+  }
+
+  /**
+   * WebGL composited such a draw in `ms`, planned as `entries`, after the
+   * store has its new version.
+   */
+  wroteBlended(
+    o: DisplayObject,
+    store: BitmapStore,
+    pixels: number,
+    samples: number,
+    mode: number,
+    entries: number,
+    ms: number,
+  ): void {
+    if (this.blended.reads(o, samples, mode)) {
+      if (this.composited !== store) {
+        this.forgetTimings();
+        this.composited = store;
+      }
+
+      this.compositedAt = this.frames;
+      if (this.timings.length < TIMED) {
+        this.timings.push({ o, pixels, samples, entries, ms });
+      }
+    }
+
+    this.blended.wrote(o, store, samples, mode, store.version, true);
+  }
+
+  /** The CPU composited `pixels` of a snapshot in a blend mode in `ms`. */
+  snapshotComposited(pixels: number, ms: number): void {
+    if (pixels > COMPOSITED) {
+      const each = ms / pixels;
+      // The first may be slow to run; a machine that has slowed is known in a few.
+      this.pixelMs = this.pixelMs ? Math.min(this.pixelMs * 1.25, each) : each;
+    }
+  }
+
+  /**
+   * `store` read in `ms`: what the draws WebGL composited into it took with
+   * their shares of that, less what compositing snapshots of them would
+   * have, as snapshots of WebGL's, so that the trials that chose it go on.
+   */
+  private timeComposited(store: BitmapStore, ms: number): void {
+    if (this.composited !== store) {
+      return;
+    }
+
+    const share = ms / this.timings.length;
+    for (const { o, pixels, samples, entries, ms: drawn } of this.timings) {
+      const taken = Math.max(0, drawn + share - pixels * this.pixelMs);
+      this.timeSnapshot(o, samples, entries, false, taken);
+    }
+
+    this.forgetTimings();
+  }
+
+  private forgetTimings(): void {
+    this.composited = null;
+    this.timings.length = 0;
+  }
+
   /** Whether the CPU makes a plain draw into `store`, which WebGL would leave on the GPU. */
   prefers(o: DisplayObject, store: BitmapStore, samples: number, paints?: Paints): boolean {
     let mode = this.modes.get(o);
@@ -458,15 +628,17 @@ export class DrawChoice {
     // A cold key can avoid uploading an entire recently edited CPU bitmap
     // for a small draw. Recheck the destination each time. A key that
     // switched to WebGL still needs ordinary readback evidence to return.
+    // One over what WebGL composited in a blend mode goes there too: the CPU would read that back.
     const eligible =
-      (mode.cpu && samples <= mode.budget && this.affords(samples)) ||
-      ((mode.last === 0 || mode.cpu) &&
-        !this.costlySource &&
-        samples <= 4096 &&
-        store.width * store.height >= LARGE_STORE &&
-        store.version > 0 &&
-        store.lastRead >= store.version - 1 &&
-        paints?.needsPixelUpload(store) === true);
+      !(store.newerOnGpu && this.blended.pending(store)) &&
+      ((mode.cpu && samples <= mode.budget && this.affords(samples)) ||
+        ((mode.last === 0 || mode.cpu) &&
+          !this.costlySource &&
+          samples <= 4096 &&
+          store.width * store.height >= LARGE_STORE &&
+          store.version > 0 &&
+          Math.max(store.lastRead, store.lastTaken) >= store.version - 1 &&
+          paints?.needsPixelUpload(store) === true));
     mode.testing = !!(
       eligible &&
       mode.trial?.similar(samples, store.width * store.height) &&
@@ -491,8 +663,29 @@ export class DrawChoice {
     this.snapshots.delete(o);
   }
 
-  /** What a snapshot of `o` took, its pixels in the caller's hands. */
-  snapshotTime(o: DisplayObject, samples: number, entries: number, cpu: boolean, ms: number): void {
+  /** What a snapshot of `o` took, its pixels in the caller's hands; `blended` as startSnapshot said. */
+  snapshotTime(
+    o: DisplayObject,
+    samples: number,
+    entries: number,
+    cpu: boolean,
+    ms: number,
+    blended = false,
+  ): void {
+    if (blended) {
+      this.blended.snapshot(cpu);
+    }
+
+    this.timeSnapshot(o, samples, entries, cpu, ms);
+  }
+
+  private timeSnapshot(
+    o: DisplayObject,
+    samples: number,
+    entries: number,
+    cpu: boolean,
+    ms: number,
+  ): void {
     if (cpu) {
       this.frameMs += ms;
     }
@@ -626,6 +819,12 @@ export class DrawChoice {
 
   /** R: a successful readPixels before the result was shown or changed. */
   read(store: BitmapStore, ms: number, totalMs = ms): void {
+    // Not one for the CPU to composite a draw it was given: that says nothing of what scripts read.
+    if (!store.drawnByChoice) {
+      this.blended.read(store, totalMs);
+    }
+
+    this.timeComposited(store, totalMs);
     const write = this.writes.get(store);
     if (!write?.gpu || write.version !== store.version) {
       return;
@@ -682,20 +881,32 @@ export class DrawChoice {
     ) {
       this.costlySource = true;
     }
-    const write = this.writes.get(store);
-    if (write?.version === store.version) {
+    if (this.writes.get(store)?.version === store.version || this.showsBlended(store)) {
       if (this.walking) {
         this.sources.push(store);
       } else {
-        this.shown(store, write);
+        this.shown(store);
       }
     }
   }
 
-  private shown(store: BitmapStore, write: Write): void {
+  private showsBlended(store: BitmapStore): boolean {
+    return store !== this.into && this.blended.pending(store);
+  }
+
+  private shown(store: BitmapStore): void {
+    if (this.showsBlended(store)) {
+      this.blended.shown(store);
+    }
+
+    const write = this.writes.get(store);
+    if (write?.version !== store.version) {
+      return;
+    }
+
     write.version = -1;
     // U: a CPU result uploaded with no intervening read of its pixels.
-    if (!write.gpu && store.lastRead !== store.version) {
+    if (!write.gpu && Math.max(store.lastRead, store.lastTaken) !== store.version) {
       this.uploads++;
       this.advance();
       this.score(write, 0);
@@ -720,13 +931,13 @@ export class DrawChoice {
     }
 
     for (const store of this.sources) {
-      const write = this.writes.get(store);
-      if (write?.version === store.version) {
-        if (this.usedCpu) {
+      if (this.usedCpu) {
+        const write = this.writes.get(store);
+        if (write?.version === store.version) {
           write.version = -1;
-        } else {
-          this.shown(store, write);
         }
+      } else {
+        this.shown(store);
       }
     }
 

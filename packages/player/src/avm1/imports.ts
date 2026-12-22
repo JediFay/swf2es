@@ -3,6 +3,10 @@
 // with them, then given to its VM (Avm1.installImports), where an imported
 // clip plays its own SWF's actions.
 //
+// Every import's URL resolves against the movie's base, as the movie's own
+// loads do, whichever SWF asks: the main one, one a load brought or an
+// imported one (Flash Player 32's projector and plug-in).
+//
 // Each import of a movie makes its own copy of what it imports, from bytes
 // read once, as Ruffle makes a movie of each ImportAssets: the copy goes
 // with the movie that imported it, and a later movie's import of the same
@@ -51,6 +55,8 @@ export class Avm1Imports {
   constructor(
     /** The SWF at a URL, fetched and read; null for one that failed or is no SWF. */
     private readonly read: (url: string) => Promise<Swf | null>,
+    /** Where the imports' URLs resolve (Avm1Net's base). */
+    private readonly base: string,
     private readonly decodeImage: ImageDecode | null,
     private readonly capture?: CaptureSession,
     private readonly deviceFonts?: DeviceFontProvider,
@@ -68,6 +74,7 @@ export class Avm1Imports {
       url,
       (at) => this.copy(at),
       () => false,
+      this.base,
     );
 
     return walkImports<Read, Avm1Imported>(
@@ -80,6 +87,7 @@ export class Avm1Imports {
 
         return { url: at, swf: file, library, exports: exportsOf(file, library), imports };
       },
+      this.base,
     );
   }
 

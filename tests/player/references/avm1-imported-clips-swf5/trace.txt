@@ -1,0 +1,40 @@
+main load local 
+main frame local
+main load box 
+library frame box
+library load inner 
+main load wrap 
+library wrap frame wrap
+library load deep 
+deep frame deep
+main frame 1 
+library enterFrame deep deep
+main enterFrame wrap 
+library enterFrame inner 
+main enterFrame box library
+main enterFrame local main
+main frame 2
+main load copy 
+library frame copy
+library load inner 
+library load deeper 
+deep frame deeper
+library enterFrame deeper deep
+library enterFrame inner 
+main enterFrame copy library
+library enterFrame deep deep
+main enterFrame wrap 
+library enterFrame inner 
+main enterFrame box library
+main enterFrame local main
+library enterFrame inner 
+main enterFrame copy library
+main frame 4
+main unload local main
+library unload inner 
+main unload box library
+library unload deep deep
+library unload deeper deep
+main unload wrap 
+library unload inner 
+main unload copy library

@@ -56,7 +56,7 @@ import { type BitmapBackend, drawAlone, drawTexels, runCpu, takeSnapshot } from 
 import { contextAt, plainParents, takeSpan } from "./span-walk.js";
 import { type Context, type ObjectSpan, Spans } from "./spans.js";
 import { StaleShapes } from "./stale-shapes.js";
-import { drawStore } from "./store-draws.js";
+import { blendStore, drawStore } from "./store-draws.js";
 import type { TextOmissions } from "./text.js";
 import { TextItems } from "./text-items.js";
 import { Videos } from "./videos.js";
@@ -492,6 +492,7 @@ export class RenderView implements Drawer {
             const { backend, choice, frame } = automatic(
               this.backend.textureLimit,
               RenderView.rasterThreads,
+              this.webgl?.software === true,
             );
             this.companion = backend;
             this.paints.choice = choice;
@@ -570,6 +571,11 @@ export class RenderView implements Drawer {
     this.displayBitmaps?.contextLost();
     this.forgetContext();
     this.backend.restore(this.geometries);
+    // The new one may be another renderer's, as where the GPU's process fell back on the CPU.
+    if (this.paints.choice) {
+      this.paints.choice.software = this.webgl?.software === true;
+    }
+
     this.textures.lost();
     this.keeps.lost();
   };
@@ -1085,6 +1091,35 @@ export class RenderView implements Drawer {
     ct: ColorTransformValues,
   ): boolean {
     return drawStore(this, store, o, m, x, y, width, height, samples, ct);
+  }
+
+  /**
+   * `o` drawn as `drawInto` draws it, tinted by `ct` where given, then
+   * composited in blend mode `blend` on the GPU, byte for byte as
+   * BitmapData.draw composites a snapshot on the CPU, where it stays as
+   * `drawInto`'s does. False, having drawn nothing, where `drawTinted` is,
+   * for erase and alpha into an opaque store, which leave it alpha
+   * (BitmapStore.holdsAlpha), and where the automatic drawer would
+   * sooner have a snapshot, as a script reads it (DrawChoice.leavesBlended).
+   */
+  drawBlended(
+    store: BitmapStore,
+    o: DisplayObject,
+    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    samples: number,
+    ct: ColorTransformValues | null,
+    blend: string,
+  ): boolean {
+    return blendStore(this, store, o, m, x, y, width, height, samples, ct, blend);
+  }
+
+  /** The CPU composited a snapshot in a blend mode (Drawer's `snapshotComposited`). */
+  snapshotComposited(pixels: number, ms: number): void {
+    this.paints.choice?.snapshotComposited(pixels, ms);
   }
 
   /** Whether draws into stores are followed (Drawer's `displayDraws`): under `bitmapResolution: "display"`. */

@@ -27,12 +27,13 @@ interface Entry {
  * clip's reference. In a scope of its own, as a closure made in `add`
  * would share that one's variables.
  */
-function stopper(entry: Entry): () => void {
+export function stopper(entry: { call: unknown; stopped?(): void }): () => void {
   const ref = new WeakRef(entry);
   return () => {
     const kept = ref.deref();
     if (kept !== undefined) {
       kept.call = null;
+      kept.stopped?.();
     }
   };
 }

@@ -140,6 +140,9 @@ node tests/player/leak.ts [--loads N] [--snapshots DIR] [mode...]   # load SWFs 
                               # churn), or bitmaps shown at the display's resolution dropped
                               # (bitmaps); the heap after a full collection must stay bounded, and
                               # codegen's memory must not grow (part of pnpm test)
+node tests/player/leak-node.ts [weak|vectors|kept...]   # the same headless in node: weak frame
+                              # listeners' objects, SWFs naming Vectors, and what each SWF loaded
+                              # into one kept domain adds (part of pnpm test)
 node packages/cli/dist/main.js compile file.swf [-o dir] [--lib x.abc ...] [--emit-libraries] [--air]
                               [--api latest|root|<SWF version>]   # AOT: the player's modules for the
                               # SWF, their logs and a manifest (by default against the libraries the
@@ -210,6 +213,13 @@ node tests/player/raster-blends.ts [--gpu] [cases, 1500]   # and its layers: eve
                               # alpha masks, nested, masked, colour-transformed, drawn straight,
                               # halved and held, across the target's sides and bands, through the
                               # CPU backend byte for byte, each formula mutated (part of pnpm test)
+node tests/player/blended-draws.ts [cases, 1300] [seed, 1] [--gpu]   # BitmapData.draw's blend modes
+                              # composited on the GPU against the CPU's (bitmap/composite.ts), byte
+                              # for byte, each formula mutated; which the automatic drawer leaves
+                              # there (part of pnpm test)
+node tests/player/repeated-draws.ts [cases, 200] [seed, 1]   # one object drawn into a bitmap again
+                              # and again from pixels kept, as drawn anew, in every blend mode; which
+                              # stamps the automatic drawer keeps so (part of pnpm test)
 node tests/player/raster-filters.ts [--gpu] [cases, 600]   # and its filtered layers: random chains
                               # of every filter it runs, held and nested, against the GPU's: one
                               # filter's within the checking drawer's bounds, chains' measured
@@ -266,6 +276,9 @@ node tests/player/bench.ts --readback N [--drawer gpu|auto|cpu] [--readback-widt
 node tests/player/bench.ts --blended-draws N [--icons K] [--kept] [--backdrop B --pipelined] --drawer auto [--gpu]
                               # N heavy and K small new objects a frame drawn into bitmaps in add and
                               # read, which the automatic drawer knows by their kind alone
+node tests/player/stamp-bench.ts [<checkout> ...] [--gpu] [--counts 10,100,1000] [--modes add] ...
+                              # a small object stamped so many times a frame into one bitmap: by size,
+                              # mode, place, object kept or new, shown or read, in built checkouts in turn
 node tests/player/bench.ts --avatar N [--filtered K] --node [--threads 0,1,3,7] [--digest]
                               # the CPU drawer alone with extra threads, checked by pixel hashes
 node tests/player/bench.ts --node --stage [--swf file.swf] [--resolution R] [--threads 0,3] [--digest]
@@ -394,6 +407,10 @@ node tests/bench/hooks/run.ts [--runs N] [--before DIR]   # a method called in a
                               # runtime's alone, then removed, with another class's untyped calls
                               # and method closures read and made; DIR, a built checkout, in turn
                               # with this one (one without hooks runs the same phases unhooked)
+node tests/bench/avm1-hooks.ts [runs, 7] [--before DIR]   # AVM1 calls, `new` and members while
+                              # another function of the same object is hooked from the page, against
+                              # none hooked and the hook removed, and the hooked one's own calls;
+                              # DIR, a built checkout, runs the unhooked case in turn
 node tests/bench/vector/run.ts [<dir A> <dir B>] [runs]   # indexed reads, writes, push and pop on
                               # Vectors of int, Number, String, Object and a class, and on Arrays,
                               # as the ones above

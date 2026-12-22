@@ -139,7 +139,27 @@ export class SnapshotCache {
     return true;
   }
 
+  /** Whether draws of `o` of `pixels` pixels could be kept, by their size and what it is alone. */
+  holds(o: DisplayObject, pixels: number): boolean {
+    return (
+      pixels <= PIXELS && o instanceof Container && (o.children.length > 0 || o.drawing !== null)
+    );
+  }
+
+  /** The pixels kept of a draw of `o` that would give the same: the caller's own copy. */
   get(
+    o: DisplayObject,
+    m: Matrix,
+    width: number,
+    height: number,
+    samples: number,
+    quality: string,
+  ): Uint32Array | null {
+    return this.peek(o, m, width, height, samples, quality)?.slice() ?? null;
+  }
+
+  /** As `get`, but the cache's own pixels, only to be read and only till the next draw. */
+  peek(
     o: DisplayObject,
     m: Matrix,
     width: number,
@@ -172,21 +192,14 @@ export class SnapshotCache {
       return null;
     }
 
-    // A caller owns the returned pixels and can edit them.
-    return slot.pixels.slice();
+    return slot.pixels;
   }
 
   /** Whether `save` would keep a draw of `o` of `pixels` pixels. */
   keeps(o: DisplayObject, m: Matrix, pixels: number, epoch: number): boolean {
     this.left = CHECKS;
     this.inks = 0;
-    return (
-      pixels <= PIXELS &&
-      o instanceof Container &&
-      (o.children.length > 0 || o.drawing !== null) &&
-      !isProjective(m) &&
-      this.unchanged(o, epoch)
-    );
+    return this.holds(o, pixels) && !isProjective(m) && this.unchanged(o, epoch);
   }
 
   save(

@@ -1,0 +1,77 @@
+main initialize local undefined
+main initialize box undefined
+library initialize inner undefined
+main initialize wrap undefined
+library initialize deep undefined
+main initialize box3 undefined
+library initialize inner undefined
+main construct local undefined
+main construct box undefined
+library construct inner undefined
+main construct wrap undefined
+library construct deep undefined
+main construct box3 undefined
+library construct inner undefined
+main load local undefined
+main frame local
+main load box undefined
+library frame box
+library load inner undefined
+main load wrap undefined
+library wrap frame wrap
+library load deep undefined
+deep frame deep
+main load box3 undefined
+library frame box3
+library load inner undefined
+main frame 1 library main
+library enterFrame inner undefined
+main enterFrame box3 library
+library enterFrame deep deep
+main enterFrame wrap undefined
+library enterFrame inner undefined
+main enterFrame box library
+main enterFrame local main
+main frame 2
+main construct copy undefined
+library construct deeper undefined
+library initialize inner undefined
+main initialize copy undefined
+library initialize inner undefined
+library initialize deeper undefined
+library construct inner undefined
+library construct inner undefined
+library frame attached
+library load inner undefined
+main load copy undefined
+library frame copy
+library load inner undefined
+library load deeper undefined
+deep frame deeper
+library enterFrame deeper deep
+library enterFrame inner undefined
+main enterFrame copy library
+library enterFrame inner undefined
+library enterFrame inner undefined
+main enterFrame box3 library
+library enterFrame deep deep
+main enterFrame wrap undefined
+library enterFrame inner undefined
+main enterFrame box library
+main enterFrame local main
+library enterFrame inner undefined
+main enterFrame copy library
+library enterFrame inner undefined
+main frame 4
+main unload local main
+library unload inner undefined
+main unload box library
+library unload deep deep
+library unload deeper deep
+main unload wrap undefined
+library unload inner undefined
+main unload box3 library
+library unload inner undefined
+main unload copy library
+library enterFrame inner undefined
+library enterFrame inner undefined

@@ -160,8 +160,10 @@ export interface Backend {
    * opaque store's texture. Drawn `margin` pixels wider each way, only what
    * lies within composited. With a `tint`, what was drawn is tinted as
    * BitmapData.draw's colour transform tints it, then composited; a tint
-   * the backend cannot draw exactly (tintFits) is refused. Whether it was
-   * drawn.
+   * the backend cannot draw exactly (tintFits) is refused. In a blend `mode`
+   * other than NORMAL it is composited as BitmapData.draw's is, to the byte;
+   * the texture of an opaque store takes neither ERASE nor ALPHA, which
+   * leave it alpha. Whether it was drawn.
    */
   drawIntoTexture(
     commands: Commands,
@@ -181,6 +183,7 @@ export interface Backend {
     opaque: boolean,
     margin?: number,
     tint?: Tint | null,
+    mode?: number,
   ): boolean;
   /** Texture `id`'s `width` by `height` texels read back, premultiplied RGBA; null where it cannot. */
   readTexture(id: number, width: number, height: number): Uint8Array | null;

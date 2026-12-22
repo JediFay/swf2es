@@ -5,6 +5,7 @@
 // drawn in perspective (display/perspective.ts).
 import type { Matrix as Linear } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
+import { coefficient } from "../../../bitmap/ops.js";
 import { bounds, boundsIn, toStage } from "../../../display/bounds.js";
 import {
   type DisplayObject,
@@ -127,6 +128,42 @@ export function colorOf(s: Scripting, o: AsObject): Color {
   };
 }
 
+/** A multiplier as a display object keeps it: cut to 256ths, in 16 bits. */
+export const keptMultiplier = (n: number): number => coefficient(n * 256) / 256;
+
+/** `c` as a display object keeps it, the offsets cut to whole numbers (the `color-transform-values` case). */
+function keptColor(c: Color): Color {
+  return {
+    rMul: keptMultiplier(c.rMul),
+    gMul: keptMultiplier(c.gMul),
+    bMul: keptMultiplier(c.bMul),
+    aMul: keptMultiplier(c.aMul),
+    rAdd: coefficient(c.rAdd),
+    gAdd: coefficient(c.gAdd),
+    bAdd: coefficient(c.bAdd),
+    aAdd: coefficient(c.aAdd),
+  };
+}
+
+const CHANNELS = [
+  ["rMul", "rAdd"],
+  ["gMul", "gAdd"],
+  ["bMul", "bAdd"],
+  ["aMul", "aAdd"],
+] as const;
+
+/** `child` under `parent` in the 16-bit fixed point Flash reports, each product rounded down. */
+function concatKept(parent: Color, child: Color): Color {
+  const c = { ...child };
+  for (const [mul, add] of CHANNELS) {
+    const m = parent[mul] * 256;
+    c[mul] = coefficient(Math.floor(child[mul] * m)) / 256;
+    c[add] = coefficient(Math.floor((child[add] * m) / 256) + parent[add]);
+  }
+
+  return c;
+}
+
 export function transformNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
   /** Each 3D object's own Matrix3D, while it shares the object's matrix (`matrix3D`). */
@@ -163,7 +200,7 @@ export function transformNatives(s: Scripting): avm2.Natives {
 
     set colorTransform(v: Value) {
       if (v) {
-        this.$display.colorTransform = colorOf(s, v as AsObject);
+        this.$display.colorTransform = keptColor(colorOf(s, v as AsObject));
         this.$display.touch();
         this.$display.invalidate(TRANSFORM);
       }
@@ -212,27 +249,26 @@ export function transformNatives(s: Scripting): avm2.Natives {
       return matrixObject(s, m);
     }
 
-    /** The color transform to the stage: multipliers multiplied, offsets carried through the parents' multipliers. */
+    /**
+     * The color transform to the stage, from the top down, as the order shows in what each
+     * product rounds; off the stage, the object's own.
+     */
     get concatenatedColorTransform(): Value {
-      const c = { ...(this.$display.colorTransform ?? IDENTITY_COLOR) };
-      for (let p = this.$display.parent; p && p !== s.stage; p = p.parent) {
-        const q = p.colorTransform;
-        if (!q) {
-          continue;
-        }
-
-        for (const [mul, , add] of [
-          ["rMul", 0, "rAdd"],
-          ["gMul", 0, "gAdd"],
-          ["bMul", 0, "bAdd"],
-          ["aMul", 0, "aAdd"],
-        ] as const) {
-          c[add] = c[add] * q[mul] + q[add];
-          c[mul] = c[mul] * q[mul];
+      const d = this.$display;
+      const own = d.colorTransform ?? IDENTITY_COLOR;
+      const colors: Color[] = [];
+      let p = d.parent;
+      for (; p && p !== s.stage; p = p.parent) {
+        if (p.colorTransform) {
+          colors.push(p.colorTransform);
         }
       }
 
-      return colorObject(s, c);
+      if (!p || colors.length === 0) {
+        return colorObject(s, own);
+      }
+
+      return colorObject(s, concatKept(colors.reduceRight(concatKept), own));
     }
 
     /**

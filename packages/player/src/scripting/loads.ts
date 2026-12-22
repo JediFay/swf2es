@@ -610,7 +610,7 @@ export class Loads {
   /**
    * What an AVM1 SWF a Loader loads imports, at `url`: gathered by a VM's
    * Avm1Imports of its own, as its clips are its VM's alone, the bytes
-   * read once with AS3's imports.
+   * read once with AS3's imports. Their URLs resolve where that VM's loads do.
    */
   private avm1Imports(swf: Swf, url: string): Promise<Gathered[]> {
     if (!definesImports(swf)) {
@@ -619,6 +619,7 @@ export class Loads {
 
     return new Avm1Imports(
       (at) => this.s.imports.read(at),
+      this.s.base ?? url,
       this.s.decodeImage,
       this.s.captureSession,
       undefined,

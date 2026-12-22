@@ -5,7 +5,7 @@
 // Function after one try, which gives a source's own error.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { evaluate } from "../../../../packages/player/dist/scripting/evaluate.js";
+import { type Evaluated, evaluate } from "../../../../packages/player/dist/scripting/evaluate.js";
 
 const prepare = Error.prepareStackTrace;
 Error.prepareStackTrace = (_error, sites) =>
@@ -63,4 +63,26 @@ test("a module whose script does not run is evaluated by a Function, and the nex
   assert.ok(!(third instanceof Promise));
   assert.throws(() => evaluate("export default function (rt) { +; }", "swf2es-4.js"), SyntaxError);
   assert.equal(appended, 1);
+});
+
+test("a module's source is evaluated without the hashes of the ABCs it was compiled after, which it is given", () => {
+  // As the compiler writes the end of a module, a string of its own naming the list before it.
+  const module = `export default function (rt) {
+  const s = ",\\n    linked: [";
+  const A = rt.abc({
+    hash: "h2",
+    linked: ["h0", "h1"],
+    names: s,
+  });
+  return A;
+}
+`;
+  const { factory } = evaluate(module, "swf2es-5.js") as Evaluated;
+  assert.doesNotMatch(String(factory), /h0|h1/);
+  const abc = factory({ abc: (desc: object) => desc } as never);
+  assert.deepEqual(abc, { hash: "h2", linked: ["h0", "h1"], names: ",\n    linked: [" });
+
+  // The first of a domain, after none.
+  const alone = evaluate(module.replace(`"h0", "h1"`, ""), "swf2es-6.js") as Evaluated;
+  assert.deepEqual(alone.factory({ abc: (desc: object) => desc } as never).linked, []);
 });

@@ -230,6 +230,7 @@ export async function playground({
   await until(has("Parked"));
   await click(x, y);
   await until(has("Blur on"));
+  await until(has("Intercepting toggleBlur"));
   await until(has("[14,4]"));
   await click(x, y);
   await until(has("Blur off"));

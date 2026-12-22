@@ -23,7 +23,24 @@ import type { Filters } from "../filters.js";
 import type { Geometries } from "../geometry.js";
 import type { Keeps } from "../keeps.js";
 import type { Rows } from "../rows.js";
-import { blendsDirect, NORMAL, readsBelow, type SceneList } from "../scene.js";
+import {
+  ADD,
+  ALPHA,
+  blendsDirect,
+  DARKEN,
+  DIFFERENCE,
+  ERASE,
+  INVERT,
+  LAYER,
+  LIGHTEN,
+  MULTIPLY,
+  NORMAL,
+  OVERLAY,
+  readsBelow,
+  SCREEN,
+  type SceneList,
+  SUBTRACT,
+} from "../scene.js";
 import type { Textures } from "../textures.js";
 import { GeometryAtlas } from "./atlas.js";
 import { Backdrops } from "./backdrops.js";
@@ -55,7 +72,7 @@ export type { Target } from "../backend.js";
  * layers (holds.ts), the composites (composite.ts) and the stage's way onto
  * the canvas (stage.ts).
  */
-/** compositeOver's program and its uniforms. */
+/** A program compositeOver draws with, and its uniforms (uMode: null in source over's). */
 interface OverProgram {
   program: WebGLProgram;
   at: WebGLUniformLocation | null;
@@ -64,6 +81,7 @@ interface OverProgram {
   tinted: WebGLUniformLocation | null;
   mul: WebGLUniformLocation | null;
   add: WebGLUniformLocation | null;
+  mode: WebGLUniformLocation | null;
 }
 
 /** A triangle over the viewport, of no attributes. */
@@ -74,13 +92,13 @@ void main() {
 }`;
 
 /**
- * Flash's source over on whole bytes (WebGLBackend.compositeOver), both textures read at the
- * pixel's own texel; tinted first where asked, as draw.zig's tint tints a drawn layer: each
- * channel unpremultiplied, multiplied by mul / 256 rounded down, offset, clamped, and
- * premultiplied again by the new alpha. Division rounds toward zero in GLSL, so a negative
- * product is floored by hand.
+ * A layer composited on whole bytes (WebGLBackend.compositeOver), both textures read at the
+ * pixel's own texel, by `composite` of `below`'s functions; tinted first where asked, as
+ * draw.zig's tint tints a drawn layer: each channel unpremultiplied, multiplied by mul / 256
+ * rounded down, offset, clamped, and premultiplied again by the new alpha. Division rounds
+ * toward zero in GLSL, so a negative product is floored by hand.
  */
-const OVER_FRAGMENT = `#version 300 es
+const overFragment = (below: string, composite: string) => `#version 300 es
 precision highp float;
 precision highp int;
 uniform sampler2D uSource;
@@ -108,6 +126,7 @@ ivec4 tint(ivec4 s) {
   ivec4 v = clamp(floor256(straight * uMul) + uAdd, 0, 255);
   return v.a == 255 ? v : ivec4((v.rgb * (v.a + 1)) >> 8, v.a);
 }
+${below}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy) - uAt;
   ivec4 s = ivec4(round(texelFetch(uSource, p + uFrom, 0) * 255.0));
@@ -116,13 +135,71 @@ void main() {
   }
 
   ivec4 d = ivec4(round(texelFetch(uBelow, p, 0) * 255.0));
-  ivec4 o = s.a == 255 ? s : s.a == 0 ? d : min(ivec4(255), s + ((d * (256 - s.a)) >> 8));
+  ivec4 o = ${composite};
   if (uOpaque) {
     o.a = 255;
   }
 
   finalColor = vec4(o) / 255.0;
 }`;
+
+/** Flash's source over, normal's and layer's. */
+const OVER_FRAGMENT = overFragment(
+  "",
+  "s.a == 255 ? s : s.a == 0 ? d : min(ivec4(255), s + ((d * (256 - s.a)) >> 8))",
+);
+
+/**
+ * BitmapData.draw's other blend modes, to the byte as the CPU's (blend and blendChannel in the
+ * player's bitmap/composite.ts): products kept in 255ths and floored once. What is negative
+ * there clamps to 0 whichever way it rounds. A clear source is no exception but for erase and
+ * alpha: overlay's high half takes 1 off what is below one, as on the CPU. A program of its
+ * own, as in one with source over's SwiftShader took 3 to 6 % longer at that.
+ */
+const BLEND_FRAGMENT = overFragment(
+  `uniform int uMode;
+ivec4 blended(ivec4 s, ivec4 d) {
+  int a = (s.a * 255 + d.a * (255 - s.a)) / 255;
+  ivec3 b = ivec3(0);
+  switch (uMode) {
+    case ${ERASE}:
+      return s.a == 0 ? d : (d * (255 - s.a)) / 255;
+    case ${ALPHA}:
+      return s.a == 0 ? d : (d * s.a) / 255;
+    case ${ADD}:
+      return min(ivec4(255), s + d);
+    case ${SUBTRACT}:
+      return ivec4(max(ivec3(0), d.rgb - s.rgb), min(255, s.a + d.a));
+    case ${SCREEN}:
+      return ivec4(((s.rgb + d.rgb) * 255 - s.rgb * d.rgb) / 255, a);
+    case ${INVERT}:
+      return ivec4(((255 - d.rgb) * s.a + d.rgb * (255 - s.a)) / 255, a);
+    case ${MULTIPLY}:
+      b = s.rgb * d.rgb;
+      break;
+    case ${LIGHTEN}:
+      b = max(s.rgb * d.a, d.rgb * s.a);
+      break;
+    case ${DARKEN}:
+      b = min(s.rgb * d.a, d.rgb * s.a);
+      break;
+    case ${DIFFERENCE}:
+      b = abs(s.rgb * d.a - d.rgb * s.a);
+      break;
+    default: {
+      ivec3 low = uMode == ${OVERLAY}
+        ? ivec3(lessThanEqual(2 * d.rgb, ivec3(d.a)))
+        : ivec3(lessThanEqual(2 * s.rgb, ivec3(s.a)));
+      b = low * (2 * s.rgb * d.rgb) +
+        (1 - low) * (s.a * d.a - 2 * (d.a - d.rgb) * (s.a - s.rgb) - 1);
+      break;
+    }
+  }
+
+  return ivec4(clamp((b + s.rgb * (255 - d.a) + d.rgb * (255 - s.a)) / 255, 0, 255), a);
+}`,
+  "blended(s, d)",
+);
 
 export class WebGLBackend implements Backend {
   readonly gl: WebGL2RenderingContext;
@@ -170,8 +247,12 @@ export class WebGLBackend implements Backend {
   private readonly aheadPlaces: number[] = [];
   /** The mask counts of the targets below the layers drawn into now, two numbers each. */
   private readonly below: number[] = [];
-  /** The program `compositeOver` draws with, linked ahead (programs); null till then and after a lost context. */
+  /**
+   * The programs `compositeOver` draws with, linked ahead (programs), but for a
+   * software WebGL's second; null till then and after a lost context.
+   */
   private overProgram: OverProgram | null = null;
+  private blendProgram: OverProgram | null = null;
   /** Framebuffers onto registry textures, drawn into or read, by texture id, with the texture they were made for. */
   private textureFramebuffers: ({ texture: WebGLTexture; framebuffer: WebGLFramebuffer } | null)[] =
     [];
@@ -305,6 +386,18 @@ export class WebGLBackend implements Backend {
   }
 
   /**
+   * Whether the context draws on the CPU, by its renderer's name: Chrome's
+   * SwiftShader, Mesa's llvmpipe or softpipe, or Windows' WARP. Not from a
+   * lost context, whose name is gone.
+   */
+  get software(): boolean {
+    const gl = this.gl;
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const name = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+    return /swiftshader|llvmpipe|softpipe|basic render/i.test(String(name));
+  }
+
+  /**
    * Whether frames wait (resume): the context was lost and is not back
    * yet, or work was given up on as lost before the browser said so.
    */
@@ -419,9 +512,19 @@ export class WebGLBackend implements Backend {
     // A lost context's programs went with it: all queued again.
     this.programs = new ProgramQueue(gl, this.state);
     this.overProgram = null;
-    this.programs.add("over", OVER_VERTEX, OVER_FRAGMENT, [TEXTURE_UNIT, LAYER_UNIT], (program) =>
-      this.overMade(program),
-    );
+    this.blendProgram = null;
+    const units = [TEXTURE_UNIT, LAYER_UNIT];
+    this.programs.add("over", OVER_VERTEX, OVER_FRAGMENT, units, (program) => {
+      this.overProgram = this.overMade(program);
+    });
+    // Where WebGL draws on the CPU, the automatic drawer composites no blends with it, and a
+    // link costs it some 60 ms: left to the first draw that needs it.
+    if (!this.software) {
+      this.programs.add("blend", OVER_VERTEX, BLEND_FRAGMENT, units, (program) => {
+        this.blendProgram = this.overMade(program);
+      });
+    }
+
     this.filters = new FilterRunner(
       gl,
       this.state,
@@ -799,7 +902,7 @@ export class WebGLBackend implements Backend {
    * `margin`, the commands are drawn that much wider each way, as filters
    * near the edge of a tile of a larger draw read past it, and only what
    * lies within the margin is composited. With a `tint`, the layer is
-   * tinted as it is composited (compositeOver).
+   * tinted as it is composited, and it blends by `mode` (compositeOver).
    */
   drawIntoTexture(
     commands: Commands,
@@ -819,6 +922,7 @@ export class WebGLBackend implements Backend {
     opaque: boolean,
     margin = 0,
     tint: Tint | null = null,
+    mode = NORMAL,
   ): boolean {
     if (!this.live || (tint !== null && !tintFits(tint))) {
       return false;
@@ -850,6 +954,7 @@ export class WebGLBackend implements Backend {
           opaque,
           margin,
           tint,
+          mode,
         );
       }
 
@@ -869,7 +974,8 @@ export class WebGLBackend implements Backend {
    * store's alpha 255 after. GL's own blending rounds where Flash floors,
    * a level apart: the destination's rectangle is copied into a layer of
    * its own first, and both read exactly. A `tint` tints the layer's
-   * texels first, as draw.zig tints a drawn layer in the CPU's draw.
+   * texels first, as draw.zig tints a drawn layer in the CPU's draw. Any
+   * other `mode` blends as BitmapData.draw does on the CPU (BLEND_FRAGMENT).
    */
   private compositeOver(
     layer: Layer,
@@ -881,13 +987,14 @@ export class WebGLBackend implements Backend {
     opaque: boolean,
     from = 0,
     tint: Tint | null = null,
+    mode = NORMAL,
   ): void {
     const gl = this.gl;
     const state = this.state;
     state.scissor(null);
     const below = this.pool.takeLayer(width, height);
     this.blit(into, x, y, below.framebuffer, 0, 0, width, height);
-    const over = this.overProgramMade();
+    const over = this.overProgramFor(mode);
     state.bindFramebuffer(into);
     state.viewport(x, y, width, height);
     state.colorMask(15);
@@ -904,6 +1011,10 @@ export class WebGLBackend implements Backend {
     gl.uniform2i(over.from, from, from);
     gl.uniform1i(over.opaque, opaque ? 1 : 0);
     gl.uniform1i(over.tinted, tint ? 1 : 0);
+    if (mode > LAYER) {
+      gl.uniform1i(over.mode, mode);
+    }
+
     if (tint) {
       gl.uniform4i(over.mul, tint[0], tint[1], tint[2], tint[3]);
       gl.uniform4i(over.add, tint[4], tint[5], tint[6], tint[7]);
@@ -912,23 +1023,35 @@ export class WebGLBackend implements Backend {
     this.pool.giveLayer(below);
   }
 
-  /** compositeOver's program: linked ahead, its link finished now if not yet, or linked now. */
-  private overProgramMade(): OverProgram {
+  /** compositeOver's program for `mode`: linked ahead, its link finished now if not yet, or linked now. */
+  private overProgramFor(mode: number): OverProgram {
+    if (mode > LAYER) {
+      if (!this.blendProgram && !this.programs.take("blend")) {
+        this.blendProgram = this.overLinked(BLEND_FRAGMENT);
+      }
+
+      return this.blendProgram as OverProgram;
+    }
+
     if (!this.overProgram && !this.programs.take("over")) {
-      const program = linkProgram(this.gl, OVER_VERTEX, OVER_FRAGMENT);
-      this.state.useProgram(program);
-      this.overMade(program);
+      this.overProgram = this.overLinked(OVER_FRAGMENT);
     }
 
     return this.overProgram as OverProgram;
   }
 
+  private overLinked(fragment: string): OverProgram {
+    const program = linkProgram(this.gl, OVER_VERTEX, fragment);
+    this.state.useProgram(program);
+    return this.overMade(program);
+  }
+
   /** compositeOver's program of `program`, linked and in use, its samplers told their units. */
-  private overMade(program: WebGLProgram): void {
+  private overMade(program: WebGLProgram): OverProgram {
     const gl = this.gl;
     gl.uniform1i(gl.getUniformLocation(program, "uSource"), TEXTURE_UNIT);
     gl.uniform1i(gl.getUniformLocation(program, "uBelow"), LAYER_UNIT);
-    this.overProgram = {
+    return {
       program,
       at: gl.getUniformLocation(program, "uAt"),
       from: gl.getUniformLocation(program, "uFrom"),
@@ -936,6 +1059,7 @@ export class WebGLBackend implements Backend {
       tinted: gl.getUniformLocation(program, "uTinted"),
       mul: gl.getUniformLocation(program, "uMul"),
       add: gl.getUniformLocation(program, "uAdd"),
+      mode: gl.getUniformLocation(program, "uMode"),
     };
   }
 
@@ -1268,10 +1392,14 @@ export class WebGLBackend implements Backend {
     }
 
     this.textureFramebuffers = [];
-    if (this.overProgram) {
-      this.gl.deleteProgram(this.overProgram.program);
-      this.overProgram = null;
+    for (const made of [this.overProgram, this.blendProgram]) {
+      if (made) {
+        this.gl.deleteProgram(made.program);
+      }
     }
+
+    this.overProgram = null;
+    this.blendProgram = null;
 
     this.ramps.destroy();
     this.gpu.destroy();

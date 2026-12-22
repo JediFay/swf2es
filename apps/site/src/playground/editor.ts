@@ -166,6 +166,7 @@ export function scriptEditor(container: HTMLElement, base: string, run: () => vo
           }
           declare module "@swf2es/player" {
             interface Scripting { rt: { describeType(): import("./inspect").TypeDescription } }
+            export type Avm1Type = import("./describe").Avm1Type;
           }
         `,
         },

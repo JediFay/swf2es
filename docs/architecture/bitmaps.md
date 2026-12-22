@@ -374,7 +374,21 @@ the CPU would give. A synchronous readback waits for all the GPU's queued
 work, which on some systems takes tens of milliseconds however small the
 draw: an icon drawn tinted into a bitmap and only shown is then never
 read back. A tint whose multipliers or offsets pass 2²² draws through the
-snapshot (`tintFits`), as does a drawer without `drawTinted`. The texture is
+snapshot (`tintFits`), as does a drawer without `drawTinted`.
+
+A draw in any other blend mode goes that way too (`RenderView.drawBlended`):
+the over pass reads what is below from its copy, and blends by the formulas
+of `bitmap/composite.ts`, products in 255ths floored once, so that its bytes
+are the CPU's (`tests/player/blended-draws.ts` compares them in every mode).
+It is still a snapshot, read back at once and composited on the CPU, where
+
+- erase or alpha goes into an opaque store, which it leaves holding alpha;
+- the tint passes 2²², the store holds alpha or is larger than a texture;
+- the automatic drawer has seen a script read what it draws, but for large
+  draws WebGL is faster at, or knows nothing yet of so small a draw, or WebGL
+  itself runs on the CPU ([below](#choosing-where-to-draw)).
+
+However it was drawn, the texture is
 then the store's newest pixels, its GPU copy (`GpuCopy`): shown as it
 is, with nothing read back nor uploaded, and kept however long it goes
 undrawn. The CPU's pixels are behind it till an operation reads them,
@@ -407,7 +421,9 @@ pixels without reading them costs an upload. After three consecutive
 readbacks for the same display object, the fastest sets how many
 samples the CPU may draw. Four successive uploads without a read send the work back to
 WebGL. A history across draws lets the choice work even for a script
-that creates a fresh display object every time. The
+that creates a fresh display object every time. A draw in a blend mode other
+than normal is left on WebGL while its pixels are not read, else goes by what
+is faster ([Draws in a blend mode](../cpu-raster.md#draws-in-a-blend-mode)). The
 [budget](../cpu-raster.md#2-where-it-plugs-in) caps the work at
 6 Mi samples per draw, or more where the host gives the view threads, as
 the desktop app's `--raster-threads` does, and WebGL is slow.

@@ -86,6 +86,11 @@ const MODES = new Map([
   ["alpha", ALPHA],
 ]);
 
+/** The number `blend` knows a mode by. */
+export function modeOf(name: string): number | undefined {
+  return MODES.get(name);
+}
+
 export type BitmapQuality = 1 | 2 | 4 | 8 | 16 | "best" | "8x8linear" | "16x16linear";
 
 let spare: DrawGrid | null = null;
@@ -974,7 +979,7 @@ function scaleFloored(d: number, k: number): number {
  * mode's mix. Every helper takes its operands as arguments, so a pixel
  * allocates nothing: a closure over them would take a context each call.
  */
-function blend(mode: number, s: number, d: number): number {
+export function blend(mode: number, s: number, d: number): number {
   if (mode === NORMAL || mode === LAYER) {
     return over(s, d);
   }

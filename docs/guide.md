@@ -62,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.64"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.65"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -80,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.64";
+import { configure } from "https://unpkg.com/swf2es@0.1.65";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -109,7 +109,7 @@ For a page with Flash `<object>` or `<embed>` tags, use this in
 `player.js` instead of creating a player yourself:
 
 ```js title="player.js"
-import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.64";
+import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.65";
 
 configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
 
@@ -127,7 +127,7 @@ plug-in detection and other options.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.64`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.65`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -671,7 +671,7 @@ SWFs get no Context3D unless the page turns Stage3D on: without it,
 #### Turn it on
 
 ```js
-import { configure } from "https://unpkg.com/swf2es@0.1.64";
+import { configure } from "https://unpkg.com/swf2es@0.1.65";
 
 configure({ stage3D: true });
 ```
@@ -730,7 +730,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.64/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.65/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -906,10 +906,10 @@ the page's scripts (`crossorigin` lets it load on a cross-origin isolated
 page whose policy is `require-corp`, too):
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.64/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.65/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.64";
+  import { watchFlash } from "https://unpkg.com/swf2es@0.1.65";
 
   watchFlash();
 </script>
@@ -1149,8 +1149,9 @@ unhook();
   as it was. Throwing a reference throws its object.
 - Methods of the Flash library that run as native code, such as
   `addChild`, the methods of `int`, `uint`, `Number`, `Boolean`, `String`
-  and `Namespace`, which compiled code calls directly on their values, and
-  AVM1 movies cannot be hooked.
+  and `Namespace`, which compiled code calls directly on their values,
+  cannot be hooked. For ActionScript 1 and 2, see
+  [below](#hook-a-function).
 
 Until the first hook, the player runs as it does without the scripting
 API: nothing checks whether a method is hooked. While a hook is on, its
@@ -1225,7 +1226,7 @@ that ActionScript called lets it through, ActionScript can catch the
 original.
 
 For a timeline with no ActionScript, set `preloadavm1="true"` before
-loading. `hook`, `describe` and `getDefinitionNames` are for AS3.
+loading.
 
 #### Classes and objects
 
@@ -1336,6 +1337,111 @@ movie.on(movie.root.loader, "onLoadInit", (clip) => clip.stop());
 - Listeners go with their object, and stay when `loadMovie` loads into the
   clip. If the timeline makes a new clip at the same path, listen to that
   one.
+
+#### Hook a function
+
+`movie.hook(target, name, hook)` runs `hook` in place of a function the SWF
+defines. `call.original` runs that function, with the same or other
+arguments, and what the hook returns is the call's result. It returns a
+function that removes this hook alone.
+
+```js
+const { ship } = movie.root;
+const unhook = movie.hook(ship, "toggleBlur", (call) => {
+  console.log("Intercepting toggleBlur");
+  return call.original(...call.args);
+});
+// later
+unhook();
+```
+
+Give a clip or another object to hook what it runs under that name, its own
+function or an inherited one. Give a class's name in `_global`, or its
+prototype, to hook a method for all its instances:
+
+```js
+movie.hook("game.Hero", "move", (call) => call.original(call.args[0] * 2));
+movie.hook("game.Hero", "static create", (call) => call.original("Ann"));
+movie.hook("game.Hero", "get hp", () => 100);
+movie.hook(movie.global.game, "Hero", (call) => call.original()); // the constructor
+```
+
+- `call.self` is ActionScript's `this`, `call.args` the arguments.
+- `"get hp"` and `"set hp"` name the getter and setter of a property made
+  by `addProperty` or AS2's `get` and `set`. `"static "` works with a
+  class's name. For the class by reference, leave it out:
+  `movie.hook(movie.global.game.Hero, "create", hook)`.
+- The function stays the same object to the SWF. A hook on `ship` runs for
+  every call on `ship`, by another name too: after
+  `ship.onRelease = ship.toggleBlur`, set before the hook or after, a click
+  runs it.
+- An inherited function belongs to all that inherit it, so a hook on `ship`
+  runs only for calls on `ship`.
+- A function that is `ship`'s own counts as its own wherever it is called.
+  If the SWF keeps the same function under other names too, a plain call of
+  it, or a call through another object such as a button it was given to as a
+  handler, runs the hook as well. The exception is an object that has it
+  under the same name as `ship`. Check `call.self` to tell the calls apart.
+- The hook follows the name. If a frame script makes the function again on
+  each loop, or the SWF replaces or deletes it, the function found there
+  next is hooked. The one before still runs the hook when it is called on
+  `ship`, and no longer when called alone or through another object.
+- A class hooked by its name is followed too: if the SWF makes the class or
+  its prototype again, the new one is hooked, and the instances of the last
+  one stay hooked. A hook on a reference, such as
+  `movie.global.game.Hero.prototype`, stays on that object. A clip the
+  timeline makes anew is another clip: hook that one, or its class.
+- To hook many clips that share a method, hook their class. Each hook on one
+  clip is looked at in every call of the shared method: with 100 clips
+  hooked one by one, a call takes about 3 µs instead of 0.3.
+- Run the function by `call.original`. `call.self.toggleBlur()` in its own
+  hook runs the hook again, without end. Flash stops all the scripts of a
+  movie that recurses too deep, and says nothing.
+- A clip of a loaded SWF finds its functions as that SWF's version does, so
+  up to SWF 6 the case of the name does not count.
+- Several hooks on one function run in the order you added them. Each one's
+  `original` calls the next.
+- A subclass's own method runs instead of the hooked one, and reaches the
+  hook when it calls `super`.
+- An exception the function throws reaches the hook as an `Error`. If the
+  hook throws it on, or another, ActionScript can catch it.
+- Only the SWF's own functions can be hooked. Flash's, such as
+  `gotoAndPlay` and `Array.prototype.push`, and those made by `movie.fn`
+  throw: the SWF runs `stop()` and others as instructions, not as calls.
+
+A movie without hooks runs as before. With one, other functions run as
+fast as ever. Setting a property takes a few nanoseconds longer on the
+objects the function was looked up on: the hooked one, the prototypes it
+inherits from and, for a class by its name, `_global` and its packages.
+Removing the hook gives most of that back.
+
+#### Look at objects and classes
+
+`movie.getDefinitionNames()` lists the functions the SWF put in `_global`,
+its classes among them, and their packages. A class appears once its code
+has run. `movie.describe(value)` gives a plain JavaScript snapshot of an
+object, a clip or a class:
+
+```js
+console.log(movie.getDefinitionNames()); // ["game", "game.Hero"]
+const type = movie.describe(movie.root.ship);
+console.log(type.type, type.name, type.bases); // "movieclip", "Ship", ["Ship", "MovieClip", "Object"]
+console.table(type.methods);
+console.table(movie.describe(movie.global.game.Hero).instance.methods);
+```
+
+- `methods` and `properties` hold what the object has now, its own (`own`)
+  and what it inherits, with the class whose prototype has it as
+  `declaredBy`. `native` marks Flash's own functions, which cannot be hooked.
+- ActionScript 1 and 2 keep no declarations at run time. A variable
+  appears once it is set, with the `typeof` its value has now. Parameters and
+  declared types are unknown.
+- No getter is called, so a getter's `type` is `null`.
+- An array's elements are left out.
+- A clip's named children are listed. Its built-in properties, such as
+  `_x`, are the same for every clip and are not.
+- A class that `_global` does not lead to has no name: `name` is `null`, or
+  that of the nearest class it extends that has one.
 
 ## ExternalInterface
 
@@ -1498,6 +1604,9 @@ The handle has `player` and `scripting` once ready, `frames` played,
   `ExternalInterface.available` is false.
 - `drawer` takes a renderer for `BitmapData.draw` of display objects;
   without one, that draw is not supported, and nothing else needs one.
+- `collectGarbage: false` never has V8 collect the whole heap between two
+  frames, which it does as the heap grows while the SWF has weak frame
+  listeners (below).
 - `fetch`, `socket`, `storage` (memory by default), `platform`,
   `quality`, `apiVersion`, `base` and `url` (the SWF's, where it is
   given as bytes) are as for `Scripting`.
@@ -1513,6 +1622,20 @@ browserMemory() })` or `Scripting`'s `memory` option: Chrome's
 `performance.memory` counts the whole page's heap, the player's caches
 and compiler among it, so a SWF that acts once `totalMemory` passes a
 mark may act sooner than in Flash.
+
+While the SWF has weak frame listeners, `playInNode` has V8 collect the
+whole heap between two frames as it grows (`collectGarbage`), since V8's
+own collections seldom free an object with a weak `ENTER_FRAME` listener,
+which each frame reads. It needs no `--expose-gc`. The thread stops for
+each, longer the larger its heap, whatever fills it: a tenth of a second
+or two with 200 to 350 MB in use, about half a second with 1 GB, three
+times in a row a second apart, and a thirtieth of the time at most. A
+host with much of its own in memory may play the SWF in a `worker_threads`
+Worker, whose heap is its own, or turn it off and let what such listeners
+hold grow.
+
+What a SWF loads into an `ApplicationDomain` it keeps stays, as in Flash:
+content that loads new SWFs into one for days grows with them.
 
 ### Sandboxes and policy files
 
