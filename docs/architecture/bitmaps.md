@@ -403,8 +403,9 @@ needed would wait once for each. So the first read of a bitmap of up to
 4 MiB at most, and from there with one wait. Their bytes are kept beside the
 textures, which stay the newest pixels, and a later read takes them unless
 the bitmap was changed since. A script that reads few of what it draws loses
-little: 2,048 may be fetched for nothing, then one for each read, until reads
-find their bitmaps fetched again. Every drawer reads so.
+little: 2,048 may be fetched for nothing, then at most one batch in nine reads,
+until reads find their bitmaps fetched again. Every drawer reads so, and each
+bitmap's share of a batch's wait is what the automatic one takes its read for.
 
 A scroll, a
 fill and a copy that only moves whole pixels or replaces them with a
