@@ -141,15 +141,38 @@ test("a GPU that won is held against one CPU draw now and then, and by all its o
     choice.snapshotTime(key, large, 1, cpu, cpu ? cpuMs : gpuMs);
   };
   for (let i = 0; i < 1000; i++) {
-    draw(400, 10);
+    draw(80, 2);
   }
 
-  // Three to start with, one after 96 more, then one each 400: a tenth of WebGL's 10 ms a draw.
+  // Three to start with, one after 96 more, then one each 400: a tenth of WebGL's 2 ms a draw.
   assert.equal(cpuDraws, 6);
 
   // Every fifth now waits for the GPU's queue: in the mean they take longer than the CPU.
   for (let i = 0; i < 16; i++) {
-    draw(400, i % 5 ? 10 : 10_000);
+    draw(80, i % 5 ? 2 : 2_000);
+  }
+
+  assert(choice.prefersSnapshot(key, large, 1));
+});
+
+test("a CPU draw long enough to see comes back once in 3,072", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  const at: number[] = [];
+  for (let i = 0; i < 6300; i++) {
+    const cpu = choice.prefersSnapshot(key, large, 1);
+    if (cpu) {
+      at.push(i);
+    }
+
+    choice.snapshotTime(key, large, 1, cpu, cpu ? 590 : 20);
+  }
+
+  assert.deepEqual(at, [0, 1, 2, 5 + 3072, 6 + 2 * 3072]);
+
+  // WebGL grown slower than that draw gives them back all the same.
+  for (let i = 0; i < 32; i++) {
+    choice.snapshotTime(key, large, 1, choice.prefersSnapshot(key, large, 1), 700);
   }
 
   assert(choice.prefersSnapshot(key, large, 1));
@@ -458,20 +481,48 @@ test("new objects slow on the CPU reach WebGL after three draws", () => {
     sides(98, () => heavy(400, 10)),
     { cpu: 0, gpu: 98 },
   );
-  // Then the CPU is tried once, and again only as often as adds a tenth to WebGL's 10 ms each.
+  // The CPU is tried again only once in 3,072, a pause each time.
+  sides(3072 - 96, () => heavy(400, 10));
   assert.equal(heavy(400, 10), "cpu");
   assert.deepEqual(
-    sides(400, () => heavy(400, 10)),
-    { cpu: 0, gpu: 400 },
+    sides(3072, () => heavy(400, 10)),
+    { cpu: 0, gpu: 3072 },
   );
-  assert.equal(heavy(400, 10), "cpu");
 
-  // Where they grow light, that one draw starts the count again, and a fast one ends it.
-  sides(400, () => heavy(400, 10));
+  // Where they have grown light, that one draw ends it.
   assert.deepEqual(
     sides(100, () => heavy(1, 10)),
     { cpu: 100, gpu: 0 },
   );
+});
+
+test("only a CPU draw that WebGL beats again ends a run of lost trials", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  // Each trial is won, and WebGL then as fast for so many draws before it slows.
+  const good = [20, 20, 150, 20, 20];
+  const waited: number[] = [];
+  let cpuRun = 0;
+  let gpuRun = 0;
+  for (let i = 0; i < 1500 && waited.length < good.length; i++) {
+    const cpu = choice.prefersSnapshot(key, large, 1);
+    if (cpu) {
+      cpuRun++;
+    } else {
+      if (cpuRun > 1) {
+        waited.push(cpuRun);
+        gpuRun = 0;
+      }
+
+      cpuRun = 0;
+      gpuRun++;
+    }
+
+    choice.snapshotTime(key, large, 1, cpu, cpu ? 50 : gpuRun > good[waited.length - 1] ? 500 : 5);
+  }
+
+  // The third outlasts its hold, so the loss after it is the first again.
+  assert.deepEqual(waited, [3, 98, 195, 98, 195]);
 });
 
 test("the size of a draw may move within its kind", () => {

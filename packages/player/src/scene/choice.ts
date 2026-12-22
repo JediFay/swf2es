@@ -24,6 +24,8 @@ const MOST_BACKOFF = 5;
 const WATCHED = 16;
 /** A GPU that wins again holds for so many draws that the CPU's one adds a tenth to them at most. */
 const RETRY_SHARE = 10;
+/** A CPU draw of more ms is a pause anyone sees: WebGL, having won, holds as long as it may. */
+const PAUSE = 100;
 
 // Small draws can pay off even for a fast read. Above that, allow more
 // samples only where readPixels has actually stalled the caller.
@@ -38,6 +40,12 @@ function readBudget(ms: number): number {
  */
 function ceiling(threads: number): number {
   return SAMPLE_BUDGET * Math.sqrt(1 + threads);
+}
+
+/** How many draws a WebGL that won holds for: `draws` within bounds, the most where the CPU pauses. */
+function holdFor(cpuMs: number, draws: number): number {
+  const most = HOLD << MOST_BACKOFF;
+  return cpuMs > PAUSE ? most : Math.min(Math.max(HOLD, draws), most);
 }
 
 /**
@@ -122,10 +130,11 @@ class DrawTrial {
 
   cpu(ms: number): void {
     // The GPU won until now, and would again: one slow draw is enough to know.
+    // It kept its verdict to the end, and only that ends a run of losses.
     if (this.wins >= 2 && this.gpuMs < ms * 0.8) {
-      const draws = Math.ceil((RETRY_SHARE * ms) / this.gpuMs);
       this.cpuMs = ms;
-      this.hold = Math.min(Math.max(HOLD, draws), HOLD << MOST_BACKOFF);
+      this.hold = holdFor(ms, Math.ceil((RETRY_SHARE * ms) / this.gpuMs));
+      this.streak.losses = 0;
       return;
     }
 
@@ -162,12 +171,12 @@ class DrawTrial {
 
       // Revisit even a winning GPU when the object's content changes in place. A GPU that keeps
       // losing is tried less and less often (Streak).
-      this.hold = HOLD;
       this.watched = 0;
       this.watchedMs = 0;
       if (this.wins < 2) {
         this.lost();
       } else {
+        this.hold = holdFor(this.cpuMs, HOLD);
         this.streak.wait = 0;
         this.streak.slower = 0;
       }
@@ -188,8 +197,8 @@ class DrawTrial {
   /**
    * A draw on the GPU that won. The first readback of several in a frame
    * waits for all the GPU has queued and the rest for nothing, so the trial
-   * may have seen the rest alone: their mean counts them both. Only a GPU
-   * that wins by it has ended a run of losses.
+   * may have seen the rest alone: their mean counts them both. A mean under
+   * the CPU's time ends no run of losses, as the first may have missed it too.
    */
   private watch(ms: number): void {
     if (!this.holding || this.wins < 2) {
@@ -203,8 +212,6 @@ class DrawTrial {
       this.watchedMs = 0;
       if (this.gpuMs > this.cpuMs) {
         this.lost();
-      } else {
-        this.streak.losses = 0;
       }
     }
   }
