@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/native",
-  "version": "0.1.64",
+  "version": "0.1.65",
   "description": "swf2es's WebAssembly modules: bitmap kernels, MP3, ADPCM and Nellymoser decoding, zlib and LZMA, fill and line tessellation, ATF textures, and PNG, JPEG and GIF decoding",
   "keywords": [
     "swf",
