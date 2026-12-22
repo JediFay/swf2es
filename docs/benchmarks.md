@@ -858,16 +858,17 @@ began on the CPU again:
 | Renderer | Drawer | Captures | Tiles on the CPU |
 | --- | --- | --- | --- |
 | RTX 4060 | auto, before | 933 5,104 6,220 6,172 6,182 6,241 | 102 of 300 |
-| RTX 4060 | auto | 463 484 790 1,009 947 961 | 0 of 300 |
+| RTX 4060 | auto | 506 733 985 1,006 1,011 1,019 | 0 of 300 |
 | RTX 4060 | gpu | 499 473 811 1,099 918 1,067 | 0 |
 | SwiftShader | auto, before | 2,449 2,098 2,093 2,044 | 65 of 72 |
-| SwiftShader | auto | 2,420 2,040 2,044 2,043 | 65 of 72 |
+| SwiftShader | auto | 2,495 2,073 2,010 2,015 | 60 of 72 |
 | SwiftShader | gpu | 2,731 2,694 2,673 2,669 | 0 |
 | SwiftShader | cpu | 2,097 2,033 2,026 2,008 | 72 |
 
 The RTX 4060's captures move with its clock, by up to twice, whichever
 draws. In another of three runs before, no three readbacks were slow till the
-last capture, which then took 5,871 ms after 876.
+last capture, which then took 5,871 ms after 876. Of three with the choice as
+it is, one drew a single tile on the CPU, in a capture of 1,181 ms.
 
 ## Small bitmaps drawn at once and read later
 
