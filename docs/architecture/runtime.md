@@ -143,7 +143,10 @@ child that found its own class keeps it when its parent defines the name
 later. A type, a coercion's or a base class's, is found the same way
 through caches of its own, as avmplus finds traits, so a class a child
 found by name is not the type it finds once its parent defines the name,
-and a class extending it is rejected, as avmplus rejects it. What a
+and a class extending it is rejected, as avmplus rejects it. A class
+SymbolClass binds is settled both ways as its SWF loads
+(`Runtime.definingAbc`), when Flash runs its script, so a symbol's member
+typed as another symbol's class keeps the SWF's own. What a
 name finds being kept, `Runtime.classNamed`, the player's lookup of a
 class by its qualified name, keeps the class in the domain
 (`Domain.named`) once its script has made it: the player names a class

@@ -1,0 +1,19 @@
+package
+{
+	import flash.display.MovieClip;
+
+	public dynamic class Piece@@ extends MovieClip
+	{
+		public const where:String = "@@WHERE";
+	}
+
+	public dynamic class Scene@@ extends MovieClip
+	{
+		public var piece:Piece@@;
+
+		public function Scene@@()
+		{
+			trace("  @@WHERE Scene@@", piece ? piece.where : piece);
+		}
+	}
+}
