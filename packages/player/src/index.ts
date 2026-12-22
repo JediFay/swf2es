@@ -82,7 +82,13 @@ export type {
   WorkerHost,
   WorkerThread,
 } from "./hosts.js";
-export { AMF3_KEY, browserClipboard, browserMemory, globalWebSocketHost } from "./hosts.js";
+export {
+  AMF3_KEY,
+  browserClipboard,
+  browserMemory,
+  defaultStorage,
+  globalWebSocketHost,
+} from "./hosts.js";
 export { bindActivation } from "./input/activation.js";
 export type { MenuItem } from "./input/context-menu.js";
 export type { FocusHighlight } from "./input/focus-highlight.js";

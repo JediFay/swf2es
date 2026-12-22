@@ -22,7 +22,7 @@
         "src/playground/preview.ts",
         "movie-types.ts"
       ],
-      "ignoreDependencies": ["@fontsource-variable/geist", "@fontsource-variable/geist-mono"]
+      "ignoreDependencies": ["@fontsource-variable/inter", "@fontsource-variable/jetbrains-mono"]
     },
     "packages/codegen": {
       "entry": ["stamp.ts"]

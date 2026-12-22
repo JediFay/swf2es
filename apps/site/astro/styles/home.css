@@ -1,15 +1,21 @@
 /*
- * The home page's look: one column of sections under the hero, each opened by a small mono
- * label in the accent, a large heading and a lead, then code windows, rows on hairlines, big
- * figures and bars. Its colours are the site's tokens (site.css), so it follows the theme.
+ * The home page's look: bands across the window, each with its own ground, opened by a small mono
+ * label in the accent, a heading and a lead, then code windows, cards and bars. Its colours are the
+ * site's tokens (site.css), so it follows the theme.
  */
+
+/* A band has room above its text already, so the 1.5rem Starlight leaves over a heading goes. Out of
+   the layer, as Starlight's own rule is. */
+:root {
+  scroll-padding-top: var(--sl-nav-height);
+}
 
 /* A layer of its own: above Starlight's, under the sections' own scoped rules. */
 @layer swf2es.home {
   :root {
-    --home-width: 75rem;
+    --home-width: 70rem;
     --home-pad: clamp(1.25rem, 4vw, 2rem);
-    --home-gap: clamp(6rem, 12vw, 10rem);
+    --home-gap: clamp(4rem, 8vw, 6rem);
   }
 
   .home {
@@ -19,16 +25,21 @@
   }
 
   /* Under the sections' own rules, which :where() leaves the more specific. */
-  .home :where(h1, h2, h3, p, ol, ul, dl, dd, figure, pre) {
+  .home :where(h1, h2, h3, p, ol, ul, figure, pre) {
     margin: 0;
   }
 
-  .home :where(h1, h2, h3, strong, dt) {
+  .home :where(ol, ul) {
+    padding: 0;
+    list-style: none;
+  }
+
+  .home :where(h1, h2, h3, strong) {
     color: var(--swf2es-text);
   }
 
   .home a {
-    color: inherit;
+    color: var(--swf2es-text);
     text-decoration: none;
   }
 
@@ -37,187 +48,304 @@
     font-family: var(--__sl-font-mono);
   }
 
-  .home a:focus-visible,
-  .home button:focus-visible,
+  .home :where(a, button, label):focus-visible,
   .home label:focus-within {
     outline: 2px solid var(--swf2es-link);
     outline-offset: 2px;
   }
 
-  /* The column every section sits in. */
-  .home-main {
-    max-width: var(--home-width);
+  /* A section across the window, and the column its content sits in. */
+  .band {
+    border-bottom: 1px solid var(--swf2es-line);
+  }
+
+  .band.panel {
+    background: var(--swf2es-panel);
+  }
+
+  .wrap {
+    max-width: calc(var(--home-width) + 2 * var(--home-pad));
     margin: 0 auto;
-    padding: 0 var(--home-pad);
+    padding: var(--home-gap) var(--home-pad);
   }
 
-  .home-section {
-    padding-top: var(--home-gap);
-    scroll-margin-top: var(--sl-nav-height);
+  /* Words beside what they are about. */
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+    align-items: start;
+    gap: 2.5rem;
   }
 
-  /* A section's opening: its label, its heading, and a lead beside or under it. */
+  .fours {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2.5rem;
+  }
+
+  /* A section's opening: its label, its heading and its lead. */
+  .intro {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1rem;
+  }
+
+  .intro.above {
+    max-width: 35rem;
+    margin-bottom: 3rem;
+  }
+
   .eyebrow {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
     color: var(--swf2es-brand);
-    font: 500 0.8125rem var(--__sl-font-mono);
+    font: 500 0.75rem var(--__sl-font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
 
   .home h2.title {
-    margin-top: 0.875rem;
-    font-size: clamp(2.25rem, 4.6vw, 3.25rem);
-    font-weight: 600;
-    letter-spacing: -0.04em;
-    line-height: 1.04;
+    font-size: clamp(1.875rem, 4vw, 2.375rem);
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1.1;
+    text-wrap: balance;
   }
 
-  .head-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 1.25rem 4rem;
-  }
-
-  .head-row > div {
-    flex: 1 1 32rem;
-  }
-
-  .head-row > p,
-  .home .lead {
-    color: var(--swf2es-muted);
-    font-size: 1.0625rem;
-    line-height: 1.6;
-  }
-
-  .head-row > p {
-    flex: 0 1 26rem;
-  }
-
-  /* A link on to more, in the accent, its arrow leaning where it leads. */
   .home .more {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    color: var(--swf2es-link);
     font-size: 0.9375rem;
-    font-weight: 500;
+    font-weight: 600;
   }
 
-  .home .more svg {
-    transition: translate 0.15s ease;
+  .home .more:hover {
+    color: var(--swf2es-link);
   }
 
-  .home .more:hover svg {
-    translate: 0.2rem 0;
+  .arrow {
+    display: inline-block;
+    margin-inline-start: 0.0625rem;
   }
 
   /* Buttons: the main one solid in the logo's blue, the other outlined on the page's card. */
+  .home .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.625rem;
+  }
+
   .home .button {
     display: inline-flex;
-    height: 3rem;
+    height: 2.875rem;
     align-items: center;
     gap: 0.5rem;
-    padding: 0 1.375rem;
+    padding: 0 1.125rem;
     border: 1px solid var(--swf2es-button);
-    border-radius: 0.625rem;
+    border-radius: 0.5rem;
     background: var(--swf2es-button);
     color: #fff;
     font-size: 0.9375rem;
-    font-weight: 500;
-    transition: opacity 0.15s ease;
+    font-weight: 600;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease;
   }
 
   .home .button:hover {
-    opacity: 0.88;
+    border-color: var(--swf2es-button-hover);
+    background: var(--swf2es-button-hover);
   }
 
   .home .button.quiet {
-    border-color: var(--swf2es-line);
+    border-color: var(--swf2es-edge);
     background: var(--swf2es-card);
     color: var(--swf2es-text);
   }
 
   .home .button.quiet:hover {
     border-color: var(--swf2es-muted);
-    opacity: 1;
   }
 
-  /* A window: a title bar with three dots over code, on the code's own ground. */
+  /* A card, its border lit as the pointer is on it. */
+  .card {
+    border: 1px solid var(--swf2es-border);
+    border-radius: 0.625rem;
+    background: var(--swf2es-panel);
+  }
+
+  /* A window of code: a title bar or tabs over it. */
   .window {
+    min-width: 0;
     overflow: hidden;
-    border: 1px solid var(--swf2es-line);
-    border-radius: 0.875rem;
+    border: 1px solid var(--swf2es-border);
+    border-radius: 0.625rem;
     background: var(--swf2es-code);
-  }
-
-  .window-bar {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    height: 2.5rem;
-    padding: 0 0.875rem;
-    border-bottom: 1px solid var(--swf2es-line);
-    color: var(--swf2es-muted);
-    font: 0.75rem var(--__sl-font-mono);
-  }
-
-  .window-bar .dot {
-    width: 0.5625rem;
-    height: 0.5625rem;
-    border-radius: 50%;
-    background: var(--swf2es-line);
-  }
-
-  .window-bar .name {
-    margin-inline-start: 0.5rem;
-  }
-
-  .window-bar .aside {
-    margin-inline-start: auto;
   }
 
   .window pre {
     overflow-x: auto;
-    padding: 1.375rem 1.5rem;
+    padding: 1.125rem;
+    font-size: 0.8125rem;
+    line-height: 1.75;
+  }
+
+  /* Tabs, the chosen one underlined in the accent. */
+  .home [role="tab"] {
+    border: 0;
+    border-bottom: 2px solid transparent;
     background: none;
-    color: var(--swf2es-code-text);
-    font-size: 0.84375rem;
-    line-height: 1.8;
+    color: var(--swf2es-muted);
+    font: 600 0.8125rem var(--__sl-font);
+    cursor: pointer;
   }
 
-  /* Code highlighted by Shiki (Astro's <Code>), each token with its colour for either theme. */
-  .window .astro-code,
-  .window .astro-code span {
-    color: var(--shiki-dark);
+  .home [role="tab"]:hover,
+  .home [role="tab"][aria-selected="true"] {
+    color: var(--swf2es-text);
   }
 
-  :root[data-theme="light"] .window .astro-code,
-  :root[data-theme="light"] .window .astro-code span {
-    color: var(--shiki-light);
+  .home [role="tab"][aria-selected="true"] {
+    border-bottom-color: var(--swf2es-brand);
   }
 
-  /* A thin bar, --fill of it in the accent. */
-  .bar {
-    position: relative;
+  /* Tabs along the top of a window, level with its border. */
+  .home .bar-tabs [role="tab"] {
+    height: 2.75rem;
+    margin-bottom: -1px;
+    padding: 0 1rem;
+  }
+
+  .home .bar-tabs [role="tab"][aria-selected="true"] {
+    background: var(--swf2es-tint);
+  }
+
+  .home .copy {
+    display: grid;
+    width: 2.75rem;
+    height: 2.75rem;
+    flex: none;
+    place-items: center;
+    border: 0;
+    background: none;
+    color: var(--swf2es-muted);
+    cursor: pointer;
+  }
+
+  .home .copy:hover {
+    color: var(--swf2es-text);
+  }
+
+  .home .copy svg {
+    grid-area: 1 / 1;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+  }
+
+  /* The tick takes the icon's place once copied. */
+  .home .copy .done,
+  .home .copy.copied .sheets {
+    visibility: hidden;
+  }
+
+  .home .copy.copied .done {
+    visibility: visible;
+    stroke: var(--swf2es-brand);
+  }
+
+  /* Shiki's tokens, by its css-variables theme. */
+  :root {
+    --astro-code-foreground: var(--swf2es-code-text);
+    --astro-code-background: transparent;
+    --astro-code-token-keyword: #c4a7ff;
+    --astro-code-token-string: #8fd6a4;
+    --astro-code-token-string-expression: #8fd6a4;
+    --astro-code-token-constant: #f0a868;
+    --astro-code-token-comment: #8a909d;
+    --astro-code-token-function: #6e9bff;
+    --astro-code-token-parameter: var(--swf2es-code-text);
+    --astro-code-token-punctuation: var(--swf2es-code-text);
+    --astro-code-token-link: var(--swf2es-code-text);
+  }
+
+  :root[data-theme="light"] {
+    --astro-code-token-keyword: #7440c8;
+    --astro-code-token-string: #1c7440;
+    --astro-code-token-string-expression: #1c7440;
+    --astro-code-token-constant: #a4550c;
+    --astro-code-token-comment: #646b7d;
+    --astro-code-token-function: #1f5fbf;
+  }
+
+  /* A bar on a track, --fill of it in the logo's blue. */
+  .meter {
     display: block;
-    height: 3px;
+    height: 6px;
     border-radius: 3px;
-    background: var(--swf2es-line);
+    background: var(--swf2es-border);
   }
 
-  .bar::before {
-    position: absolute;
-    inset: 0 auto 0 0;
+  .meter::before {
+    display: block;
     width: var(--fill);
+    height: 100%;
     border-radius: inherit;
-    background: var(--swf2es-brand);
+    background: var(--swf2es-button);
     content: "";
   }
 
+  /* Bands rise and bars grow as they scroll into view, where the browser can tie that to scroll. */
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      .rise {
+        animation: home-rise linear both;
+        animation-timeline: view();
+        animation-range: entry 0% entry 30%;
+      }
+
+      .meter::before,
+      .grow {
+        transform-origin: left;
+        animation: home-grow linear both;
+        animation-timeline: view();
+        animation-range: entry 20% cover 30%;
+      }
+    }
+  }
+
+  @keyframes home-rise {
+    from {
+      opacity: 0;
+      transform: translateY(1.5rem);
+    }
+  }
+
+  @keyframes home-grow {
+    from {
+      transform: scaleX(0);
+    }
+  }
+
+  @media (max-width: 56rem) {
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .fours {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 2rem;
+    }
+  }
+
+  @media (max-width: 35rem) {
+    .fours {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .home .button,
-    .home .more svg {
+    .home .button {
       transition: none;
     }
   }

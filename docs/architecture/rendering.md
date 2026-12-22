@@ -82,7 +82,30 @@ lines or BitmapData's convolution. No overlapping paint is needed, including for
 gradients, bitmaps and masks (`crossing-fills`, `crossing-cones`). A
 Graphics drawing used as a stencil mask fills non-zero regardless of
 `drawPath`'s winding, while static shapes keep their authored winding
-(`static-mask-winding`); its mask's geometry is made apart.
+(`static-mask-winding`); its mask's geometry is made apart. As in Flash,
+the drawing is one fill there (`scene/mask-fills.ts`): two of its fills
+wound opposite ways cancel where they overlap, and the lines `drawPath` and
+`drawTriangles` drew count, as outlines wound counter-clockwise on the
+screen, which leave a hole over a fill wound clockwise. No other line does
+(`mask-windings`). Flash's sum goes on through all of a mask's children;
+here each drawing covers on its own.
+
+Only what may cancel is filled together, as a script may add to a mask on
+every frame, a brush revealing a picture, and libtess2 takes seconds over
+thousands of circles that cross. One look at each fill, kept with it, tells
+its box and whether its contours all turn one way (`scene/mask-pieces.ts`),
+as circles, rectangles and rounded ones do. Fills wound one way cover
+together what they cover apart. The others, those wound both ways or not
+known to be, and the lines that count, are put in groups by the boxes that
+overlap one of another winding, each group one fill, and all else stays in
+the drawing's layers, each with its geometry till something is drawn into
+it: one circle more tessellates the last layer again, of 256 at most. Two
+bounds keep the worst small: a group whose contours cross others past what
+takes libtess2 a few milliseconds (`MOST_CROSSED`, some 300 pairs of
+circles, all groups counted), and a drawing whose fills would take more
+than a million comparisons (`MOST_PAIRS`, 1,000 wound each way), are not
+filled together, so there each fill and each line covers on its own, and
+nothing cancels. `tests/player/mask-bench.ts` times such masks.
 
 A drawing redrawn every frame, as a software 3D engine draws its
 triangles a fill each, is kept from piling up layers. Its new version
@@ -144,7 +167,12 @@ with one keeps its lines in pieces, in order, each run of lines of a
 colour still together. A paint whose matrix collapses the plane, which
 has no inverse, a zero matrix or one of rank one, is drawn as adl draws
 it, a fill's or a line's alike: a gradient in the colour at its square's
-centre; a clipped bitmap in its bottom right texel; a repeating one a
+centre, unless a script began it and its matrix through its object's has
+a row left (`display/collapsed-gradients.ts`): then a linear one still
+runs along the target's x where the product scales along it and its b or
+c is 0, and a padded radial one centred on its circle is its last stop
+where both are 0 (`script-collapsed-gradients`); a clipped bitmap in its
+bottom right texel; a repeating one a
 texel to a stage pixel from the stage's corner, unturned, unscaled and
 not smoothed whatever the transform (`TARGET_TEXEL`, read at the pixel's
 centre; `collapsed-gradients`, `collapsed-bitmaps`), each such fill drawn
@@ -251,7 +279,11 @@ start or a line back over itself, the page draws it darker and adl does
 not; and adl fills a `drawPath` contour left open without closing it, in
 bands to the shape's edge, where the page closes it: limits noted. A stroke begins at `lineStyle` with a
 thickness and ends at one without, keeping the line's width, color,
-caps, joints, miter and scale mode. `drawRect`, `drawRoundRect` and
+caps, joints, miter and scale mode. `drawPath`'s lines are a stroke of
+their own, never joined to the ones before or after, and a run of its
+calls is one, whose overlaps draw once where it is translucent; the paths
+of `lineTo` and the others draw over each other (the `draw-path-lines`
+case). `drawRect`, `drawRoundRect` and
 `drawRoundRectComplex` are moves and lines with quadratic quarter
 circles, as Flash's; `drawCircle` and `drawEllipse` are playerglobal's
 own, over `curveTo`. `cubicCurveTo` adds a cubic command to the path
@@ -346,11 +378,16 @@ now are.
 
 `readGraphicsData` reads a drawing back as Flash does, from the shape in
 twips rather than the commands (`display/graphicsdata.ts`): each fill as
-its fill, one path and an end; each line as the outline Flash strokes it
-into, a nonZero fill of its colour, with its caps and joins; cubics as
-quadratics; colours through Flash's premultiplied store; and with
-`recurse`, its children's through their matrices. The `read-graphics-data`
-case holds adl's output. Lines a few pixels wide and the outlines of
+its fill, one path and an end; cubics as quadratics; colours through
+Flash's premultiplied store; and with `recurse`, its children's through
+their matrices. Lines depend on the runtime, whatever the SWF's version.
+Flash Player gives each as a `GraphicsStroke` of its width in whole pixels
+and its fill, with every other property at its default, then one nonZero
+path and a stroke of no fill, which ends it (`Graphics.test.ts` holds Flash
+Player 32's); that is what the player gives. AIR gives the outline it
+strokes the line into, a nonZero fill of its colour with its caps and
+joins, as the player does where it runs as AIR (the `read-graphics-data`
+case holds adl's). There, lines a few pixels wide and the outlines of
 curves still stray from adl's by a twip.
 
 ## Bounds and hit tests

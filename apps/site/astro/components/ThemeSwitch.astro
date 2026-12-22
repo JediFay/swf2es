@@ -1,0 +1,70 @@
+---
+// A button between the dark theme and the light one. It keeps the choice where Starlight's theme
+// picker does, which the mobile menu still has, so either sets both. The system's theme is the
+// page's until one is chosen.
+---
+
+<button type="button" class="theme-switch" aria-label="Switch theme" title="Switch theme">
+  <svg class="sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+    <circle cx="12" cy="12" r="4"></circle>
+    <path
+      d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19"></path>
+  </svg>
+  <svg class="moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+    <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path>
+  </svg>
+</button>
+
+<script>
+  const KEY = "starlight-theme";
+  const system = matchMedia("(prefers-color-scheme: light)");
+
+  document.querySelector(".theme-switch")?.addEventListener("click", () => {
+    const { dataset } = document.documentElement;
+    const theme = dataset.theme === "light" ? "dark" : "light";
+    dataset.theme = theme;
+    localStorage.setItem(KEY, theme);
+    StarlightThemeProvider.updatePickers(theme);
+  });
+
+  system.addEventListener("change", () => {
+    if (!localStorage.getItem(KEY)) {
+      document.documentElement.dataset.theme = system.matches ? "light" : "dark";
+    }
+  });
+</script>
+
+<style>
+  .theme-switch {
+    display: grid;
+    width: 2.75rem;
+    height: 2.75rem;
+    place-items: center;
+    border: 0;
+    background: none;
+    color: var(--sl-color-white);
+    cursor: pointer;
+  }
+
+  .theme-switch:hover {
+    color: var(--swf2es-link);
+  }
+
+  svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* The icon is the theme it switches to. */
+  .moon,
+  :global(:root[data-theme="light"]) .sun {
+    display: none;
+  }
+
+  :global(:root[data-theme="light"]) .moon {
+    display: block;
+  }
+</style>

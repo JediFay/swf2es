@@ -230,6 +230,60 @@ test("an open contour is closed with a line in the line style of the time, kept 
   assert.equal(h.layers[0].strokes[0].closes, undefined);
 });
 
+test("drawPath's lines are a stroke of their own, its calls in a row one, as Flash keeps them", () => {
+  const line = {
+    width: 40,
+    color: 0xff000000,
+    startCap: 0,
+    endCap: 0,
+    join: 0,
+    miterLimit: 3,
+    noHScale: false,
+    noVScale: false,
+    pixelHinting: false,
+    noClose: false,
+    fill: null,
+  };
+  const d = new Drawing();
+  d.lineStyle(line);
+  d.lineTo(5, 5);
+  d.drawPath([1, 2], [0, 0, 20, 0], "evenOdd");
+  d.moveTo(1, 1);
+  d.drawPath([2], [40, 20], "evenOdd");
+  d.lineTo(9, 9);
+  const lines = d.layers[0].strokes.map((s) => [
+    Boolean(s.path),
+    s.paths.filter((p) => p.length > 3),
+  ]);
+  assert.deepEqual(lines, [
+    [false, [[MOVE, 0, 0, LINE, 5, 5]]],
+    [
+      true,
+      [
+        [MOVE, 0, 0, LINE, 20, 0],
+        [MOVE, 1, 1, LINE, 40, 20],
+      ],
+    ],
+    [false, [[MOVE, 40, 20, LINE, 9, 9]]],
+  ]);
+
+  // Copied, they stay apart; and a call that draws nothing leaves the line on as it was.
+  const copy = new Drawing();
+  copy.copyFrom(d);
+  assert.deepEqual(
+    copy.layers[0].strokes.map((s) => Boolean(s.path)),
+    [false, true, false],
+  );
+  const e = new Drawing();
+  e.lineStyle(line);
+  e.drawPath([], [], "evenOdd");
+  e.lineTo(5, 5);
+  assert.deepEqual(
+    e.layers[0].strokes.map((s) => Boolean(s.path)),
+    [false],
+  );
+});
+
 test("drawTriangles' triangles are a layer of fills of their own, the line around each, the fill going on after, as adl draws them", () => {
   const line = {
     width: 40,

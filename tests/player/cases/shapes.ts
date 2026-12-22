@@ -1659,6 +1659,26 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 60,
   },
   {
+    name: "script-collapsed-gradients",
+    swf: (abc) => bare(abc, 6, "ScriptCollapsedGradients", 384, 272),
+    script: "ScriptCollapsedGradients",
+    frames: 6,
+    capture: [1, 2, 3, 4, 5, 6],
+    // The reflected ramp's, the steepest, half a pixel apart where it is turned.
+    tolerance: 12,
+    maxOutliers: 0,
+  },
+  {
+    name: "focal-point-ratios",
+    swf: (abc) => bare(abc, 1, "FocalPointRatios", 120, 140),
+    script: "FocalPointRatios",
+    frames: 1,
+    capture: [1],
+    // The pixel between a focal point near the circle and the circle, two entries apart.
+    tolerance: 24,
+    maxOutliers: 0,
+  },
+  {
     name: "record-styles",
     swf: recordStyles(),
     frames: 2,
@@ -1841,6 +1861,8 @@ export const shapeCases: PlayerCase[] = [
     name: "draw-triangles",
     swf: (abc) => bare(abc, 2, "DrawTriangles", 400, 280),
     script: "DrawTriangles",
+    // Its trace of readGraphicsData is AIR's (read-graphics-data).
+    air: true,
     frames: 2,
     capture: [1, 2],
     // The textures are adl's to a level where flat or smoothed, and to the texel but at a few
@@ -1855,6 +1877,8 @@ export const shapeCases: PlayerCase[] = [
     name: "draw-triangles-culling",
     swf: (abc) => bare(abc, 3, "DrawTrianglesCulling", 400, 220),
     script: "DrawTrianglesCulling",
+    // Its trace of readGraphicsData is AIR's (read-graphics-data).
+    air: true,
     frames: 3,
     capture: [1, 2],
     // Edges alone: a 45° edge through pixels' corners, where adl counts the samples on it and
@@ -1873,9 +1897,45 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // drawPath's lines: joined to none drawn before or after them, and a run of calls one line,
+    // drawn once where it overlaps itself (scripts/DrawPathLines.as).
+    name: "draw-path-lines",
+    swf: (abc) => bare(abc, 1, "DrawPathLines", 240, 120),
+    script: "DrawPathLines",
+    frames: 1,
+    capture: [1],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
+    // A drawing as a mask: its fills one non-zero fill, with the lines drawPath and drawTriangles
+    // draw and no others (scripts/MaskWindings.as).
+    name: "mask-windings",
+    swf: (abc) => bare(abc, 1, "MaskWindings", 360, 180),
+    script: "MaskWindings",
+    frames: 1,
+    capture: [1],
+    // The slanted and curved edges anti-alias apart, 301 channels by more than 32; counting every
+    // line, or no triangles', or each fill on its own is 3,700 and more.
+    tolerance: 32,
+    maxOutliers: 320,
+  },
+  {
+    name: "line-scale-modes",
+    swf: (abc) => bare(abc, 1, "LineScaleModes", 240, 80),
+    script: "LineScaleModes",
+    frames: 1,
+    capture: [1],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
+    // Played as AIR, as adl plays it: Flash Player 32 gives lines as strokes, not their outlines
+    // (tests/unit/player/playerglobal/flash/display/Graphics.test.ts).
     name: "read-graphics-data",
     swf: (abc) => bare(abc, 1, "ReadGraphicsData"),
     script: "ReadGraphicsData",
+    air: true,
     frames: 1,
     capture: [],
     tolerance: 0,

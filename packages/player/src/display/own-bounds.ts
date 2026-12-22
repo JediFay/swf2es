@@ -17,8 +17,10 @@ const TWIPS = 20;
 /**
  * What `d` itself draws, in its own space: null for nothing. `lines` counts
  * the lines' widths. `reported`, what scripts are told: a MorphShape's start,
- * whatever its ratio, and the extent of unpainted paths. Flash includes these in
- * getBounds, width and hitTestObject (the `morph-bounds` and `unpainted-bounds` cases).
+ * whatever its ratio, the extent of unpainted paths, and a Bitmap with no data as
+ * a point, which widens its parent's bounds to its place. Flash includes these in
+ * getBounds, width and hitTestObject (the `morph-bounds`, `unpainted-bounds` and
+ * `empty-child-bounds` cases).
  */
 export function ownBounds(d: DisplayObject, lines: boolean, reported = false): Rect | null {
   if (d.drawing) {
@@ -27,6 +29,10 @@ export function ownBounds(d: DisplayObject, lines: boolean, reported = false): R
 
   if (d instanceof BitmapObject) {
     const store = d.store;
+    if (!store && reported) {
+      return { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
+    }
+
     return store && (reported || !store.disposed)
       ? { xMin: 0, yMin: 0, xMax: store.width, yMax: store.height }
       : null;

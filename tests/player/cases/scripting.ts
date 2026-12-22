@@ -770,6 +770,17 @@ export const scriptingCases: PlayerCase[] = [
     root: true,
   },
   {
+    // The root's Stage has a LoaderInfo of its own, which the harness's SWFs would share with it.
+    name: "stage-loader-info",
+    swf: (abc) => bare(abc, 4, "StageLoaderInfo", 100, 50),
+    script: "StageLoaderInfo",
+    frames: 4,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
     // A SWF 12 root loading the same class in a SWF 30: it runs at the root's version.
     name: "versioned-loaded",
     build: (compile) => versionedLoads(compile, 12, 30),
@@ -1220,6 +1231,24 @@ export const scriptingCases: PlayerCase[] = [
     tolerance: 0,
     maxOutliers: 0,
     alone: true,
+  },
+  {
+    name: "empty-child-bounds",
+    swf: (abc) => bare(abc, 1, "EmptyChildBounds", 100, 50),
+    script: "EmptyChildBounds",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "no-fill-colour",
+    swf: (abc) => bare(abc, 2, "NoFillColour", 100, 50),
+    script: "NoFillColour",
+    frames: 3,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
   },
   {
     name: "stage-hits",

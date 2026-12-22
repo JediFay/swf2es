@@ -13,6 +13,7 @@
 // again, as in Flash, and bounds and hit tests leave it out.
 import type { Line } from "@swf2es/format";
 import { BitmapStore } from "../bitmap/bitmap.js";
+import { collapsesGradient } from "./collapsed-gradients.js";
 import { type Rect, union } from "./geometry.js";
 import {
   type Close,
@@ -121,6 +122,8 @@ export class Drawing {
   private bent = false;
   /** Whether drawPath drew the open contour, which Flash never closes with a line. */
   private pathed = false;
+  /** Whether drawPath is drawing: its lines are a stroke of their own (Stroke's path). */
+  private inPath = false;
   /** The layer the fill and line went on in after drawTriangles, which endFill drops while empty. */
   private resumed: ShapeLayer | null = null;
   /**
@@ -128,6 +131,8 @@ export class Drawing {
    * a transform turns the drawing over.
    */
   culled = false;
+  /** Whether a gradient begun since the last clear has a matrix that collapses the plane. */
+  collapsed = false;
   private x = 0;
   private y = 0;
 
@@ -140,6 +145,7 @@ export class Drawing {
     const line = this.stroke?.line;
     const linePaint = this.stroke?.paint;
     this.dropStroke();
+    this.collapsed ||= collapsesGradient(fill);
     this.fill = { fill, contours: [], winding: "evenOdd" };
     // On in the last layer while it holds fills alone, as many as SHARED_FILLS: within a layer
     // fills draw in order, as across layers. A layer with lines, triangles or meshes ends where it
@@ -212,6 +218,7 @@ export class Drawing {
     }
 
     this.lineStyle(line);
+    this.collapsed ||= collapsesGradient(paint);
     (this.stroke as Stroke).paint = paint;
     this.version++;
   }
@@ -374,8 +381,10 @@ export class Drawing {
     }
 
     // A contour of its own from the pen, as in Flash, which closes the one before it.
+    this.restroke(true);
     this.move(this.x, this.y);
     this.pathed = true;
+    this.inPath = true;
 
     let i = 0;
     for (const command of commands) {
@@ -419,6 +428,8 @@ export class Drawing {
           break;
       }
     }
+
+    this.inPath = false;
   }
 
   /**
@@ -618,6 +629,7 @@ export class Drawing {
     this.pathed = false;
     this.resumed = null;
     this.culled = false;
+    this.collapsed = false;
     this.x = 0;
     this.y = 0;
   }
@@ -637,6 +649,7 @@ export class Drawing {
           paths: s.paths.map((c) => c.slice()),
           closes: s.closes?.map((c) => ({ ...c })),
           triangles: s.triangles,
+          path: s.path,
           paint: s.paint,
         })),
         // A mesh's arrays never change once drawn.
@@ -649,6 +662,7 @@ export class Drawing {
 
     this.unpainted = other.unpainted;
     this.culled = other.culled;
+    this.collapsed = other.collapsed;
 
     this.version++;
   }
@@ -709,6 +723,26 @@ export class Drawing {
     }
   }
 
+  /**
+   * The line on in a stroke of its own, drawPath's where `path`, others'
+   * where not, if the open one is of the other kind: Flash joins neither
+   * to the other.
+   */
+  private restroke(path: boolean): void {
+    let stroke = this.stroke;
+    if (!stroke || Boolean(stroke.path) === path) {
+      return;
+    }
+
+    if (strokeDrawn(stroke)) {
+      stroke = strokeOf(stroke.line, [], stroke.paint);
+      this.layers[this.layers.length - 1].strokes.push(stroke);
+      this.stroke = stroke;
+    }
+
+    stroke.path = path;
+  }
+
   /** A move, closing the open contour for good: a fill's contour and a stroke's path begin there. */
   private move(x: number, y: number): void {
     this.closing = null;
@@ -739,6 +773,11 @@ export class Drawing {
   private command(kind: number, points: readonly number[]): void {
     this.version++;
     this.unclose();
+    if (this.stroke?.path && !this.inPath) {
+      this.restroke(false);
+      this.begin(this.stroke.paths);
+    }
+
     if (this.fill) {
       append(this.fill.contours, kind, points);
     }
