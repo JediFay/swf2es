@@ -40,8 +40,7 @@ const sets = [
   longest: Math.max(...set.races.flatMap((race) => [race.swf2es, race.flash])),
 }));
 /** Whether Ruffle's bar is longer than the track. */
-const cut = (race: Race, longest: number) =>
-  typeof race.ruffle === "number" && race.ruffle > longest;
+const cut = (race: Race, longest: number) => race.ruffle !== null && race.ruffle > longest;
 /** One time against another, as printed, for those who do not see the bars. */
 const against = (time: number, other: number) =>
   time === other ? "level with" : time > other ? "slower than" : "faster than";
@@ -111,7 +110,7 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
                     <span class="sr-only">Flash </span>{number(race.flash)} ms<span class="sr-only">, swf2es {against(race.swf2es, race.flash)} Flash</span>
                   </span>
                   <span class="bars other" aria-hidden="true">
-                    {typeof race.ruffle === "number" && (
+                    {race.ruffle !== null && (
                       <span
                         class:list={["ruffle", { cut: cut(race, set.longest) }]}
                         style={`width: ${Math.min(100, (100 * race.ruffle) / set.longest)}%`}
@@ -124,8 +123,11 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
                         Ruffle <span aria-hidden="true">–</span>
                         <span class="sr-only">not timed</span>
                       </>
-                    ) : race.ruffle === "not comparable" ? (
-                      "Ruffle not comparable"
+                    ) : race.bracketed ? (
+                      <>
+                        Ruffle {number(race.ruffle)} ms<span aria-hidden="true">*</span>
+                        <span class="sr-only">, not comparable, as the note below says</span>
+                      </>
                     ) : (
                       <>
                         Ruffle {number(race.ruffle)} ms<span class="sr-only">, {against(race.ruffle, race.swf2es)} swf2es</span>
@@ -135,13 +137,15 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
                 </li>
               ))}
             </ol>
+            {set.run.brackets && (
+              <p class="footnote">* Ruffle's time is not comparable: {set.run.brackets}.</p>
+            )}
             <p class="footnote">
               {set.run.made}.{set.run.ruffle && ` ${set.run.ruffle}.`}
               {set.id === "avm2" && behind > 0 && ` Within these totals, ${behind} sections are still behind Flash.`}{" "}
               The figure is Flash's time over swf2es': below 1×, Flash is faster.
               {set.races.some((race) => cut(race, set.longest)) &&
                 " A broken bar with an arrow runs past the scale."}
-              {set.run.brackets && ` Ruffle's figure is not comparable where so marked: ${set.run.brackets}.`}
               {set.id === "avm2" && ` Timed but not shown: ${untold}.`}{" "}
               <a href={source}>docs/benchmarks.md</a> has
               every section and how to run them yourself.

@@ -1464,18 +1464,25 @@ async function check(): Promise<void> {
                 return `swf2es ${mine} vs Flash ${its} ms, swf2es ${against} Flash`;
               }),
             );
-            assert.ok(page.footnotes[0].includes(`Timed but not shown: ${published.untold}.`));
+            assert.ok(
+              page.footnotes.some((t) => t.includes(`Timed but not shown: ${published.untold}.`)),
+            );
+            assert.deepEqual(
+              page.footnotes.filter((t) => t.startsWith("*")).map((t) => t.trim()),
+              [published.run.avm2.brackets, published.run.avm1.brackets]
+                .filter((why) => why !== "")
+                .map((why) => `* Ruffle's time is not comparable: ${why}.`),
+            );
             // Ruffle's line of each row: its time, and against swf2es' in its accessible name
-            // alone, its bar cut at the others' scale, or no bar where it has no figure or one
-            // not comparable.
+            // alone, its bar cut at the others' scale, or no bar where it has no figure; one not
+            // comparable has an asterisk, which a note below explains.
             const ruffles = [published.avm2, published.avm1].flatMap((races) => {
               const longest = Math.max(...races.flatMap((race) => [race.swf2es, race.flash]));
               return [...races]
                 .sort((a, b) => b.ratio - a.ratio)
-                .map(({ swf2es, ruffle }) => {
-                  if (typeof ruffle !== "number") {
-                    const text = ruffle === null ? "Ruffle –not timed" : "Ruffle not comparable";
-                    return { text, bar: 0, cut: false };
+                .map(({ swf2es, ruffle, bracketed }) => {
+                  if (ruffle === null) {
+                    return { text: "Ruffle –not timed", bar: 0, cut: false };
                   }
 
                   const against =
@@ -1483,7 +1490,11 @@ async function check(): Promise<void> {
                       ? "level with"
                       : `${ruffle > swf2es ? "slower" : "faster"} than`;
                   return {
-                    text: `Ruffle ${ruffle.toLocaleString("en-US")} ms, ${against} swf2es`,
+                    text: `Ruffle ${ruffle.toLocaleString("en-US")} ms${
+                      bracketed
+                        ? "*, not comparable, as the note below says"
+                        : `, ${against} swf2es`
+                    }`,
                     bar: Math.min(100, (100 * ruffle) / longest),
                     cut: ruffle > longest,
                   };
@@ -1497,7 +1508,7 @@ async function check(): Promise<void> {
               assert.ok(Math.abs(bar - ruffles[i].bar) < 0.01, `${ruffles[i].text}: ${bar}%`);
             }
             for (const { shown } of page.ruffle) {
-              assert.match(shown, /^Ruffle (–|not comparable|[\d,]+ ms)$/);
+              assert.match(shown, /^Ruffle (–|[\d,]+ ms\*?)$/);
             }
             assert.ok(page.choosing.includes("https://ruffle.rs/demo/"));
             assert.ok(page.choosing.includes(`${base}play/`));
