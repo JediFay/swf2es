@@ -1921,6 +1921,17 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 320,
   },
   {
+    // Drawings added to on every frame, whose layers end and fills are kept apart as they grow
+    // (scripts/GrowingDrawings.as).
+    name: "growing-drawings",
+    swf: (abc) => bare(abc, 1, "GrowingDrawings", 320, 128),
+    script: "GrowingDrawings",
+    frames: 80,
+    capture: [2, 45, 80],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
     name: "line-scale-modes",
     swf: (abc) => bare(abc, 1, "LineScaleModes", 240, 80),
     script: "LineScaleModes",
