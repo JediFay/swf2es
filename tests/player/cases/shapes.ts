@@ -1873,6 +1873,15 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "line-scale-modes",
+    swf: (abc) => bare(abc, 1, "LineScaleModes", 240, 80),
+    script: "LineScaleModes",
+    frames: 1,
+    capture: [1],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
     name: "read-graphics-data",
     swf: (abc) => bare(abc, 1, "ReadGraphicsData"),
     script: "ReadGraphicsData",
