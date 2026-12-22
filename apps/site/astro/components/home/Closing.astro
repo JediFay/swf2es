@@ -5,25 +5,21 @@
 import { base, guide } from "../../site.ts";
 ---
 
-<section id="start" class="home-section">
-  <div class="layout">
-    <div class="words">
-      <h2>Play your first SWF.</h2>
-      <p class="lead">Open or drop one on the player. It stays in your browser.</p>
+<section id="start" class="band panel">
+  <div class="wrap split rise">
+    <div class="intro">
+      <p class="eyebrow">Get started</p>
+      <h2 class="title">Play your first SWF.</h2>
+      <p>Open or drop one on the player. It stays in your browser.</p>
       <div class="actions">
-        <a class="button" href={`${base}play/`}>
-          Open the player
-          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-            <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"></path>
-          </svg>
-        </a>
+        <a class="button" href={`${base}play/`}>Open the player</a>
         <a class="button quiet" href={guide}>Read the guide</a>
       </div>
     </div>
 
     <label class="drop" data-play={`${base}play/`}>
       <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
-        <path d="M12 15V3M7 8l5-5 5 5M4 15v5h16v-5"></path>
+        <path d="M12 16V4M7 9l5-5 5 5M4 20h16"></path>
       </svg>
       <span class="what">Drop a .swf here</span>
       <span class="how">or click to choose a file · nothing is uploaded</span>
@@ -80,50 +76,30 @@ import { base, guide } from "../../site.ts";
 </script>
 
 <style>
-  .layout {
-    display: flex;
-    flex-wrap: wrap;
+  .band {
+    border-bottom: 0;
+  }
+
+  .split {
     align-items: center;
-    gap: 3rem 4.5rem;
-    padding-top: 4.5rem;
-    border-top: 1px solid var(--swf2es-line);
-  }
-
-  .words {
-    flex: 1 1 26rem;
-  }
-
-  h2 {
-    font-size: clamp(2.5rem, 5vw, 3.75rem);
-    font-weight: 600;
-    letter-spacing: -0.04em;
-    line-height: 1;
-  }
-
-  .lead {
-    max-width: 26rem;
-    margin-top: 1.25rem;
   }
 
   .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-    margin-top: 2rem;
+    margin-top: 0.5rem;
   }
 
   .drop {
     position: relative;
     display: flex;
-    min-height: 16.25rem;
-    flex: 1 1 26rem;
+    min-height: 12.5rem;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.75rem;
+    gap: 0.5rem;
     padding: 1.5rem;
-    border: 1.5px dashed var(--swf2es-line);
-    border-radius: 1rem;
+    border: 1.5px dashed var(--swf2es-tint-border);
+    border-radius: 0.75rem;
+    background: color-mix(in srgb, var(--swf2es-tint) 45%, var(--swf2es-bg));
     text-align: center;
     cursor: pointer;
     transition:
@@ -140,13 +116,14 @@ import { base, guide } from "../../site.ts";
   .drop svg {
     fill: none;
     stroke: var(--swf2es-brand);
-    stroke-width: 1.6;
+    stroke-width: 2;
     stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   .what {
     color: var(--swf2es-text);
-    font-size: 1.125rem;
+    font-size: 1.0625rem;
     font-weight: 600;
   }
 

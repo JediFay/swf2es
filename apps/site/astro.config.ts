@@ -104,10 +104,10 @@ export default defineConfig({
         { tag: "link", attrs: { rel: "apple-touch-icon", href: `${BASE}apple-touch-icon.png` } },
       ],
       social: [{ icon: "github", label: "GitHub", href: REPOSITORY }],
-      // Set in Geist, which the site serves itself (its licence is on the licences page).
+      // Set in Inter and JetBrains Mono, which the site serves itself (their licences are on the licences page).
       customCss: [
-        "@fontsource-variable/geist",
-        "@fontsource-variable/geist-mono",
+        "@fontsource-variable/inter",
+        "@fontsource-variable/jetbrains-mono",
         "./astro/styles/site.css",
       ],
       // astro/pages/404.astro, which needs no entry in the docs collection.

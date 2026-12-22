@@ -8,6 +8,8 @@ import { CONTENT, type MovieClip } from "../../display/display.js";
 import { Drawing } from "../../display/drawing.js";
 import type { Rect } from "../../display/geometry.js";
 import { CURVE, extent, MOVE } from "../../display/shapes.js";
+import { storeOf } from "./BitmapData.js";
+import { alphaByte, bitmapMatrix, gradientOf, integer, isNowhere } from "./fills.js";
 
 type Value = avm1.Value;
 type Method = (
@@ -16,21 +18,16 @@ type Method = (
   fn: (clip: MovieClip, args: Value[], version: number) => Value,
 ) => void;
 
-/** x87's integer conversion, as Flash's drawing API uses it. */
-function integer(n: number): number {
-  return n > -2147483649 && n < 2147483648 ? Math.trunc(n) : -2147483648;
-}
-
 function coordinate(value: Value, version: number): number {
   const n = avm1.toNumber(value, version);
   return Number.isNaN(n) ? 0 : integer(n * 20) / 20;
 }
 
+/** A colour and its alpha in percent: before SWF 8 a whole one, as an int. */
 function color(rgb: Value, alpha: Value, version: number): number {
   const c = avm1.toNumber(rgb, version) & 0xffffff;
-  const percent = Math.fround(Math.max(0, Math.min(100, avm1.toNumber(alpha, version))));
-  const a = Math.fround(Math.fround(percent / 100) * 255) | 0;
-  return ((a << 24) | c) >>> 0;
+  const percent = avm1.toNumber(alpha, version);
+  return ((alphaByte(version < 8 ? percent | 0 : percent) << 24) | c) >>> 0;
 }
 
 /** Bounds before SWF 8 include control points and a line's full width. */
@@ -148,12 +145,20 @@ class ClipDrawing extends Drawing {
   }
 }
 
-/** The basic MovieClip drawing API, visible from SWF 6. */
+/** MovieClip's drawing API, visible from SWF 6, bitmap fills and gradient lines from SWF 8. */
 export function drawingMethods(method: Method, swfVersion: (clip: MovieClip) => number): void {
   const drawing = (clip: MovieClip): Drawing => {
     clip.drawing ??= new ClipDrawing(swfVersion(clip));
     clip.invalidate(CONTENT);
     return clip.drawing;
+  };
+  const endFill = (clip: MovieClip): undefined => {
+    if (clip.drawing) {
+      clip.drawing.endFill();
+      clip.invalidate(CONTENT);
+    }
+
+    return undefined;
   };
 
   method("clear", avm1.VERSION_6, (clip) => {
@@ -203,25 +208,62 @@ export function drawingMethods(method: Method, swfVersion: (clip: MovieClip) => 
   });
   method("beginFill", avm1.VERSION_6, (clip, args, version) => {
     if (args[0] === undefined) {
-      if (clip.drawing) {
-        clip.drawing.endFill();
-        clip.invalidate(CONTENT);
-      }
-    } else {
-      const rgb = color(args[0], args.length > 1 ? args[1] : 100, version);
-      drawing(clip).beginFill({ type: "solid", color: rgb });
+      return endFill(clip);
+    }
+
+    const rgb = color(args[0], args.length > 1 ? args[1] : 100, version);
+    drawing(clip).beginFill({ type: "solid", color: rgb });
+    return undefined;
+  });
+  // Refused, it leaves the fill before it, but for no type, which ends it.
+  method("beginGradientFill", avm1.VERSION_6, (clip, args, version) => {
+    if (args[0] === undefined) {
+      return endFill(clip);
+    }
+
+    const fill = gradientOf(args, version);
+    if (fill) {
+      drawing(clip).beginFill(fill);
     }
 
     return undefined;
   });
-  method("endFill", avm1.VERSION_6, (clip) => {
-    if (clip.drawing) {
-      clip.drawing.endFill();
-      clip.invalidate(CONTENT);
+  // The BitmapData itself, as in AS3: its later changes show, and disposed it draws nothing.
+  // Anything but one leaves the fill before it.
+  method("beginBitmapFill", avm1.VERSION_8, (clip, args, version) => {
+    const matrix = bitmapMatrix(args[1], version);
+    const image = storeOf(args[0]);
+    if (!image) {
+      return undefined;
+    }
+
+    if (image.disposed || isNowhere(matrix)) {
+      drawing(clip).beginFill({ type: "solid", color: 0 });
+      return undefined;
+    }
+
+    image.views.add(clip.ref);
+    drawing(clip).beginFill({
+      type: "image",
+      image,
+      matrix,
+      repeat: args.length < 3 || avm1.toBoolean(args[2], version),
+      smooth: avm1.toBoolean(args[3], version),
+    });
+
+    return undefined;
+  });
+  // As in AS3: only on an open line, whose width, caps and joints it keeps, not its colour or
+  // alpha, as a line of its own from the pen. Refused, it leaves the line as it was.
+  method("lineGradientStyle", avm1.VERSION_8, (clip, args, version) => {
+    const gradient = gradientOf(args, version);
+    if (gradient) {
+      drawing(clip).lineGradient(gradient);
     }
 
     return undefined;
   });
+  method("endFill", avm1.VERSION_6, endFill);
   method("moveTo", avm1.VERSION_6, (clip, args, version) => {
     if (args.length >= 2) {
       const x = coordinate(args[0], version);

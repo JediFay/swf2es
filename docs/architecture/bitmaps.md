@@ -707,7 +707,10 @@ one's is floored, and a padded one centred on its circle reads entry 8
 at least: adl draws a disc of 8 at its centre, out to where t reaches
 it, the same in entries however large the gradient (`radialIndex`; the
 row carries that least entry, `Rows.radial`). At a focal point off the
-centre Flash draws the last stop, and reads down to 0 beside it.
+centre Flash draws the last stop, and reads down to 0 beside it. It
+keeps `focalPointRatio` in 255ths, a half to even, NaN and what is past
+an int as -1, takes them for the 256ths a SWF's are in, and draws none
+farther out than 250 of them (`focal-point-ratios`).
 Repeating and reflecting radials are not followed so closely: adl's
 samples lie some 0.2 pixels left and 0.4 up of the fill program's, and
 at the centre of one 8 pixels in radius adl reads entry 14 where the

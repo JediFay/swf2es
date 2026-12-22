@@ -684,6 +684,11 @@ export class RenderView implements Drawer {
   /** @internal */
   viewY = 0;
 
+  /** A pixel of the screen, in the stage's pixels: the least a line is wide. */
+  get leastWidth(): number {
+    return 1 / (this.screenScale ?? this.scale * this.resolution);
+  }
+
   /** Canvas pixels a stage pixel (resize). */
   get canvasResolution(): number {
     return this.resolution;

@@ -245,7 +245,8 @@ test("readGraphicsData, a 9-slice and lines stroked anew read a shape's paths ag
   const layers = shape.layers;
   const read = () => {
     const out: unknown[] = [];
-    graphicsData(layers, { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }, new WeakSet(), out as never);
+    const identity = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+    graphicsData(layers, identity, new WeakSet(), false, out as never);
     return out;
   };
   const data = read();

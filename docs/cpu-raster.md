@@ -288,42 +288,63 @@ and on WebGL, in ms: a snapshot's with its synchronous readback, a plain
 draw's submission with the read of that version, through conversion to ARGB.
 Draws of about one size share a time: within a factor of about 1.4 in
 samples and in the store's pixels, and a power of two in the scene list's
-entries, up to 16 sizes an object. A time is the mean of 16 draws, as the
-first readback of a frame waits for all the GPU has queued and the rest for
-nothing; a slower draw counts for an eighth at most, and a second draw
-faster than the first replaces it, as the first may link shaders or build
-geometry.
+entries. An object has up to 32 sizes. Past that a draw goes by the size most
+like its own, unless one has not been drawn for 1,024 of the object's draws,
+whose place it takes: what is known of a size in use is never dropped. A time
+is the mean of 16 draws, as the first readback of a frame waits for all the
+GPU has queued and the rest for nothing, and a second draw faster than the
+first replaces it, as the first may link shaders or build geometry.
 
 - **The cheaper side has the draws.** The other takes over where it takes
   less than 80% of that. The CPU keeps draws of
   under 2 ms, but for those whose reads were too fast for the budget above.
 - **The other is tried again within a budget of time:** once its side has
-  taken 4, 16, 64 and then each time 256 times the ms that the last try lost,
-  from 16 on where that took over four times as long.
+  taken 4, 16, 64 and then each time 256 times the ms that the last try lost.
   Losing tries come to a small part of the time spent, 1 in 256 in the long
   run, and a side grown cheaper is found out after as much. WebGL has two
   draws a try, as the first may wait for the queue, and so has the CPU's
-  first try if it took under 30 ms. A side that wins a try and loses the draws again before the
-  other was tried has lost that one as well, with all it took. Where its
-  side's time doubles, the object has changed and the waits start anew.
+  first try if it took under 30 ms.
+- **A side that loses the draws has lost a try,** and waits as after one.
+  What it lost before counts on until it has kept the draws for as long as it
+  had waited for them. Where its side's time doubles, the object has changed
+  and the other's waits start anew.
+- **One long wait is soon forgotten.** A loss counts for no more than four
+  times what the other side takes, or than the loss before, and a side is
+  expected to take what its fastest draw since its last try did. So a shader linked or a
+  scene loading holds WebGL off for some 16 draws of the CPU's, while a side
+  that is slow each time has all of its loss counted within a few tries.
 - **A side never tried** is guessed at from the nearest size the object was
   drawn at: as much for WebGL, and for the CPU its share by samples, both with
   1 ms for each 384 Ki samples more. A picture saved in tiles, the last of
   each row and column cut short, so has a single tile say which side they
   all go to, and a sliver among them may still go to the other. With no size
-  to go by, WebGL is tried after 100 ms of snapshots, and the CPU at once for a
+  to go by, WebGL is tried after 100 ms of the object's snapshots, whatever
+  their sizes, and the CPU at once for a
   plain draw within the budget above, else only after 256 times
   what it is expected to lose, and never where the parts count for more than
   the samples: they are a floor of what the CPU takes.
 
-What that bounds, `tests/unit/player/scene/draw-costs.test.ts` simulates:
-pictures in tiles, mixes of sizes, slow first draws, sides that grow two to
-twenty times slower or faster, and a queue the first readback of a frame waits
-for. Over 4,000 draws each script took at most 1.4 times what the cheaper
-side of each draw would, and 150 times its longest draw, or 10 ms. All scripts of a
-sort took 1.01 to 1.08 times it. By trials of equal draws in a row and
-verdicts that held for a count of draws, as the choice was once made, they took
-1.06 to 2.5 times it, some of them for good.
+**New objects.** A script may draw a new object into each store. The first
+plain draws of all objects share such costs, of the same sizes and told apart
+by the scene list's entries too, and an object's first draw goes by them. Before they were kept,
+reads slow enough gave all such draws to the CPU, and nothing learned what it
+took: 250 ms a draw against 12 on WebGL, for good. Reads too fast for
+the budget above still leave new objects on WebGL, whatever the CPU would take.
+
+`tests/unit/player/scene/draw-costs.test.ts` simulates pictures in tiles, 1 to
+40 sizes of one object in turn, at random and as it is zoomed, slow first
+draws, a long wait at any draw, sides that grow two to twenty times slower or
+faster, and a queue the first readback of a frame waits for, of one object and
+of new ones. Each script of 4,000 draws has to stay within 1.4 times what the cheaper
+side of each draw would take and 200 times its longest draw, or 10 ms. Over
+18,400 random scripts the second term came to 180 in one and to 100 at most in the
+rest. All scripts of a sort took 1.01 to 1.10 times the best. By trials of equal draws in a
+row and verdicts that held for a count of draws, as the choice was once made,
+they took 1.06 to 9.6 times it, some of them for good.
+
+What this gets wrong: a WebGL slow for its first eight draws or more, by 800 ms each, is
+taken for one that is always so and waits up to 256 times that. And a draw
+past the CPU's ceiling has the object's next two wait for reads again.
 
 A missing read returns the object to ordinary readback training and keeps
 the times. Unread CPU uploads still count toward the four-upload switch. A

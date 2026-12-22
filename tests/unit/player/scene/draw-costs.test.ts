@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { BitmapObject } from "../../../../packages/player/dist/display/bitmapobject.js";
 import { DrawChoice } from "../../../../packages/player/dist/scene/choice.js";
+import { SAMPLES_A_MS } from "../../../../packages/player/dist/scene/draw-costs.js";
 
 /** A size of draw and what each side takes for it in ms. */
 interface Draw {
@@ -12,16 +13,21 @@ interface Draw {
   height: number;
   cpu: number;
   gpu: number;
+  /** The scene list's entries, 8 if not said. */
+  entries?: number;
 }
 
 interface Script {
   name: string;
-  /** Drawn in turn, again and again. */
+  /** Its draws in turn, again and again, or in the order `at` gives. */
   draws: Draw[];
+  at?: (i: number) => number;
   /** What WebGL's times, or the CPU's, are multiplied by from the middle on. */
   later?: { cpu: number; gpu: number };
-  /** What the first draw of each side takes besides. */
-  first?: { cpu: number; gpu: number };
+  /** What the first `count` draws of each side, or the first, take besides. */
+  first?: { cpu: number; gpu: number; count?: number };
+  /** One draw that whichever side makes it takes so many ms more for. */
+  stall?: { at: number; ms: number };
   /** The draws a frame has, the first of WebGL's in it waiting so many ms more. */
   queue?: { draws: number; ms: number };
 }
@@ -39,9 +45,11 @@ const COUNT = 4000;
 const SHORT = 10;
 /** The draws the CPU keeps, fewer ms than WebGL's queue is worth waiting for. */
 const LIGHT = 2;
+/** The samples any read allows the CPU. */
+const SMALL = 64 * 1024;
 
-/** Whose draws they are: one object's into stores read back at once, its snapshots, or new objects' snapshots. */
-const ROUTES = ["stores", "snapshots", "new objects"] as const;
+/** One object's draws into stores read back at once, its snapshots, or either of a new object each time. */
+const ROUTES = ["stores", "snapshots", "new into stores", "new snapshots"] as const;
 
 /**
  * `script` drawn `COUNT` times: what it took, what the side that should have
@@ -50,31 +58,32 @@ const ROUTES = ["stores", "snapshots", "new objects"] as const;
 function play(choice: DrawChoice, script: Script, route: (typeof ROUTES)[number]) {
   const made = () => new BitmapObject(new BitmapStore(1, 1, true, 0));
   const kept = made();
-  const { later, first, queue } = script;
-  // New objects are told apart by how large they are alone.
-  const draws = route === "new objects" ? script.draws.slice(0, 1) : script.draws;
-  const drawn = { cpu: false, gpu: false };
+  const { draws, at, later, first, stall, queue } = script;
+  const stores = route.endsWith("stores");
+  const drawn = { cpu: 0, gpu: 0 };
   let [ms, best, most, waited] = [0, 0, SHORT, -1];
   for (let i = 0; i < COUNT; i++) {
-    const draw = draws[i % draws.length];
+    const draw = draws[at ? at(i) : i % draws.length];
     const change = i * 2 >= COUNT ? later : undefined;
     const cpuMs = draw.cpu * (change?.cpu ?? 1);
     const gpuMs = draw.gpu * (change?.gpu ?? 1);
     const samples = draw.width * draw.height * 16;
+    const entries = draw.entries ?? 8;
     const dst = new BitmapStore(draw.width, draw.height, true, 0);
-    const key = route === "new objects" ? made() : kept;
+    const key = route.startsWith("new") ? made() : kept;
     const frame = Math.floor(i / (queue?.draws ?? 60));
     if (frame * (queue?.draws ?? 60) === i) {
       choice.frame();
     }
 
-    const stores = route === "stores";
+    // Parts would count against what a plain draw may take, which is not what this is about.
     const cpu = stores
       ? choice.prefers(key, dst, samples)
-      : choice.prefersSnapshot(key, samples, 8);
+      : choice.prefersSnapshot(key, samples, entries);
     const side = cpu ? "cpu" : "gpu";
-    let took = (cpu ? cpuMs : gpuMs) + (drawn[side] ? 0 : (first?.[side] ?? 0));
-    drawn[side] = true;
+    let took =
+      (cpu ? cpuMs : gpuMs) + (drawn[side]++ < (first?.count ?? 1) ? (first?.[side] ?? 0) : 0);
+    took += stall?.at === i ? stall.ms : 0;
     if (queue && !cpu && frame !== waited) {
       took += queue.ms;
       waited = frame;
@@ -86,12 +95,15 @@ function play(choice: DrawChoice, script: Script, route: (typeof ROUTES)[number]
         choice.read(dst, took * 0.9);
       }
     } else {
-      choice.snapshotTime(key, samples, 8, cpu, took);
+      choice.snapshotTime(key, samples, entries, cpu, took);
     }
 
     ms += took;
     const shared = gpuMs + (queue ? queue.ms / queue.draws : 0);
-    best += cpuMs < LIGHT ? cpuMs : Math.min(cpuMs, shared);
+    // A new object goes to the CPU only where reads as slow allow it as many samples.
+    const allowed = (gpuMs * 0.9 - 0.4) * SAMPLES_A_MS;
+    const open = route !== "new into stores" || samples <= Math.max(SMALL, allowed);
+    best += open ? (cpuMs < LIGHT ? cpuMs : Math.min(cpuMs, shared)) : shared;
     most = Math.max(most, took, cpuMs, gpuMs);
   }
 
@@ -136,7 +148,40 @@ function* scripts(count: number): Generator<Script> {
     const draws = Array.from({ length: 1 + Math.floor(next() * 12) }, () => pick(sizes));
     return draws.map((d) => sizes.find((s) => s.width * s.height === d.width * d.height) ?? d);
   };
+  /** Draws of an object at 1 to 40 sizes the CPU may have, which take each side about as much more with their area. */
+  const sizes = (): Draw[] => {
+    const [cpu, gpu] = [between(5, 120), between(5, 60)];
+    return Array.from({ length: 1 + Math.floor(next() * 40) }, () => {
+      const [width, height] = [between(20, 700), between(20, 500)].map(Math.round);
+      return { ...tile(width, height, cpu, gpu, 0.3), entries: 2 ** Math.floor(next() * 10) };
+    });
+  };
+  /** One object larger and larger, and then smaller again. */
+  const zoom = (): Pick<Script, "draws" | "at"> => {
+    const [cpu, gpu, steps] = [between(5, 120), between(5, 60), Math.round(between(8, 300))];
+    const draws = Array.from({ length: steps + 1 }, (_, i) => {
+      const width = Math.round(20 * 35 ** (i / steps));
+      return tile(width, Math.ceil(width * 0.7), cpu, gpu, 0.3);
+    });
+    return { draws, at: (i) => steps - Math.abs((i % (steps * 2)) - steps) };
+  };
   for (let i = 0; i < count; i++) {
+    const turns = sizes();
+    const chosen = sizes();
+    const order = Array.from({ length: COUNT }, () => Math.floor(next() * chosen.length));
+    yield { name: "sizes in turn", draws: turns };
+    yield { name: "sizes at random", draws: chosen, at: (n) => order[n] };
+    yield { name: "zoom", ...zoom() };
+    yield {
+      name: "stall",
+      draws: mix(),
+      stall: { at: Math.floor(between(1, COUNT)), ms: between(100, 5000) },
+    };
+    yield {
+      name: "slow firsts",
+      draws: mix(),
+      first: { cpu: 0, gpu: between(100, 1000), count: 1 + Math.floor(next() * 4) },
+    };
     yield { name: "picture", draws: picture() };
     yield { name: "mix", draws: mix() };
     yield {
@@ -153,16 +198,26 @@ function* scripts(count: number): Generator<Script> {
 }
 
 // A side that has grown cheaper is found out after so many times what trying it lost, which the
-// second term is for: some 100 at most over sixteen seeds. By trials, holds and streaks of equal
-// draws, as the choice once was made, it came to thousands.
+// second term is for: 180 at most over 18,400 scripts of sixteen seeds, and 100 in all but one. By
+// trials, holds and streaks of equal draws, as the choice once was made, it came to thousands.
 const SHARE = 1.4;
-const DRAWS = 150;
+const DRAWS = 200;
 
 test("whatever is drawn takes little more than the cheaper side of each draw would", () => {
   const all = new Map<string, { ms: number; best: number }>();
-  for (const script of scripts(25)) {
+  for (const script of scripts(12)) {
     for (const route of ROUTES) {
-      const { ms, best, most } = play(new DrawChoice(), script, route);
+      // New objects are told apart by how large they are alone, and what sizes teach is one object's.
+      if (route.startsWith("new") && (script.at || script.name === "sizes in turn")) {
+        continue;
+      }
+
+      const one = { ...script, draws: script.draws.slice(0, 1) };
+      const { ms, best, most } = play(
+        new DrawChoice(),
+        route.startsWith("new") ? one : script,
+        route,
+      );
       assert(
         ms <= best * SHARE + most * DRAWS,
         `${route} took ${ms.toFixed()} ms, ${best.toFixed()} at best: ${JSON.stringify(script)}`,

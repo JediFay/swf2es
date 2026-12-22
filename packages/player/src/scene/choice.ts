@@ -90,6 +90,8 @@ interface Mode {
   consecutive: number;
   scored: boolean;
   readonly costs: DrawCosts;
+  /** The scene list's entries its last draw was planned as. */
+  entries: number;
   /** Whether its costs gave WebGL the last draw, while the CPU might have had it. */
   given: boolean;
   awaitingRead: boolean;
@@ -106,6 +108,8 @@ interface Write {
   /** Position in the history of the GPU write, or 0 for a CPU draw. */
   gpu: number;
   samples: number;
+  /** For the first draw of an object, the entries it was planned as, else -1. */
+  fresh: number;
   /** What drawing took, and once read what reading did with it. */
   ms: number;
 }
@@ -117,6 +121,8 @@ export class DrawChoice {
   /** Snapshots' costs by kind (kindOf), for objects not drawn before. */
   private readonly kinds = new Map<number, SizeCosts>();
   private readonly modes = new WeakMap<DisplayObject, Mode>();
+  /** What the first plain draws of objects take, as a script may draw a new one each time. */
+  private readonly fresh = new DrawCosts();
   private readonly writes = new WeakMap<BitmapStore, Write>();
   private serial = 0;
   // The budget each of the last sixteen GPU results earned. An
@@ -376,6 +382,7 @@ export class DrawChoice {
         consecutive: 0,
         scored: false,
         costs: new DrawCosts(),
+        entries: 0,
         given: false,
         awaitingRead: false,
         refusals: 0,
@@ -384,6 +391,7 @@ export class DrawChoice {
       this.modes.set(o, mode);
     }
 
+    mode.entries = entries;
     if (mode.awaitingRead) {
       // The draw WebGL was given was displayed, overwritten or left unread. Resume
       // the ordinary policy until actual reads justify CPU ownership again.
@@ -417,9 +425,11 @@ export class DrawChoice {
       return false;
     }
 
-    const { costs } = mode;
+    // A stamp into pixels scripts edit saves their upload, which these know nothing of.
+    const first = mode.last === 0 && mode.budget > 0;
+    const costs = first ? this.fresh : mode.costs;
     const pixels = store.width * store.height;
-    const size = costs.size(samples, pixels, 0, false);
+    const size = costs.size(samples, pixels, first ? mode.entries : 0, false);
     if (size.known || size.onCpu || costs.nearest(true, samples, size.parts)) {
       return costs.prefersCpu(size);
     }
@@ -488,7 +498,7 @@ export class DrawChoice {
         this.snapshots.set(o, own);
       }
 
-      own?.size(samples, 0, entries, true).time(cpu, ms, true);
+      own?.time(own.size(samples, 0, entries, true), cpu, ms, true);
     }
 
     this.took(samples, cpu, ms);
@@ -573,9 +583,9 @@ export class DrawChoice {
       mode.refusals = 0;
     }
 
+    const fresh = mode.last === 0 ? mode.entries : -1;
     if (cpu && samples) {
-      const pixels = store.width * store.height;
-      mode.costs.size(samples, pixels, 0, true).time(true, ms, true);
+      this.timeDraw(mode, store, samples, fresh, true, ms, true);
       this.took(samples, true, ms);
     }
 
@@ -586,16 +596,34 @@ export class DrawChoice {
 
     let write = this.writes.get(store);
     if (!write) {
-      write = { mode, version: 0, serial: 0, gpu: 0, samples: 0, ms: 0 };
+      write = { mode, version: 0, serial: 0, gpu: 0, samples: 0, fresh, ms: 0 };
       this.writes.set(store, write);
     }
 
     write.samples = samples;
+    write.fresh = fresh;
     write.ms = ms;
     write.mode = mode;
     write.serial = mode.last;
     write.version = store.version;
     write.gpu = cpu ? 0 : this.advance();
+  }
+
+  /** What a plain draw into `store` took, one of `fresh` entries the first of its object. */
+  private timeDraw(
+    { costs }: Mode,
+    store: BitmapStore,
+    samples: number,
+    fresh: number,
+    cpu: boolean,
+    ms: number,
+    chosen: boolean,
+  ): void {
+    const pixels = store.width * store.height;
+    costs.time(costs.size(samples, pixels, 0, cpu), cpu, ms, chosen);
+    if (fresh >= 0) {
+      this.fresh.time(this.fresh.size(samples, pixels, fresh, cpu), cpu, ms, chosen);
+    }
   }
 
   /**
@@ -628,8 +656,7 @@ export class DrawChoice {
     const { mode } = write;
     const given = write.serial === mode.last && mode.awaitingRead;
     if (write.samples) {
-      const pixels = store.width * store.height;
-      mode.costs.size(write.samples, pixels, 0, false).time(false, write.ms, given);
+      this.timeDraw(mode, store, write.samples, write.fresh, false, write.ms, given);
     }
 
     if (given) {

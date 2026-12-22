@@ -1608,12 +1608,12 @@ function avm1Functions(version: number): Uint8Array {
 // tests/avm1-script.ts as Flash's compiler writes it (a constant pool,
 // batched pushes, DefineFunction2 from SWF 7): the cases of the language's
 // classes, too long to read as the assembler's calls.
-function avm1Script(name: string, version: number): Uint8Array {
+function avm1Script(name: string, version: number, width = 40, height = 40): Uint8Array {
   const source = readFileSync(new URL(`../avm1/${name}.as`, import.meta.url), "utf8");
   return w.swf({
     version,
-    width: 40,
-    height: 40,
+    width,
+    height,
     frameRate: 24,
     frameCount: 1,
     tags: [
@@ -1883,6 +1883,54 @@ d.lineTo(60, 60); d.lineTo(20, 60); d.endFill();
 stop();`,
         version,
       ),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+// What AVM1's beginFill and lineStyle take for a colour and an alpha: a
+// column for each colour, a row for each alpha, fills above lines, on grey
+// to tell white from nothing. undefined is no fill, and 0xffffffff, AS3's
+// (the no-fill-colour case), is white; an undefined alpha is transparent.
+function avm1NoFill(): Uint8Array {
+  return w.swf({
+    version: 8,
+    width: 200,
+    height: 160,
+    frameCount: 2,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0x808080),
+      as1(
+        `var colours = [0xff8000, 0xffffffff, -1, 0xfffffffe, 0x1ffffff, -2, NaN, undefined, null, "4294967295"];
+function rect(d) { d.moveTo(2, 2); d.lineTo(16, 2); d.lineTo(16, 16); d.lineTo(2, 16); d.lineTo(2, 2); }
+function tell(what, d) {
+  var b = d.getBounds(d);
+  trace(what + " " + d._width + " " + d._height + " " + b.xMin + " " + b.yMin + " " + b.xMax + " " + b.yMax + " " +
+    d.hitTest(d._x + 9, d._y + 9, true) + " " + d.hitTest(d._x + 9, d._y + 2, true) + " " + d.hitTest(d._x + 9, d._y + 9, false));
+}
+var alphas = [100, 50, undefined, NaN];
+var depth = 1;
+for (var i = 0; i < colours.length; i++) {
+  for (var j = 0; j < 4; j++) {
+    var alpha = alphas[j];
+    var fill = createEmptyMovieClip("f" + depth, depth); depth++;
+    fill._x = i * 20; fill._y = j * 20;
+    if (j == 0) { fill.beginFill(colours[i]); } else { fill.beginFill(colours[i], alpha); }
+    rect(fill);
+    tell("fill " + colours[i] + " " + alpha, fill);
+    var line = createEmptyMovieClip("l" + depth, depth); depth++;
+    line._x = i * 20; line._y = 80 + j * 20;
+    if (j == 0) { line.lineStyle(4, colours[i]); } else { line.lineStyle(4, colours[i], alpha); }
+    rect(line);
+    tell("line " + colours[i] + " " + alpha, line);
+  }
+}`,
+        8,
+      ),
+      w.showFrame(),
+      as1("stop();", 8),
       w.showFrame(),
       w.end(),
     ],
@@ -4450,6 +4498,63 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
+  ...[6, 7, 8].flatMap((version): PlayerCase[] => [
+    {
+      name: `avm1-fill-reads-swf${version}`,
+      swf: avm1Script("fill-reads", version),
+      traced: true,
+      frames: 2,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    },
+    {
+      name: `avm1-gradients-swf${version}`,
+      swf: avm1Script("gradients", version, 280, 112),
+      frames: 2,
+      capture: [2],
+      // Flash's fixed point steps along the ramps a little apart, most where they are steep.
+      tolerance: 5,
+      maxOutliers: 0,
+    },
+  ]),
+  ...[7, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-alphas-swf${version}`,
+      swf: avm1Script("alphas", version, 442, 14),
+      frames: 2,
+      capture: [2],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  {
+    name: "avm1-collapsed-gradients-swf8",
+    swf: avm1Script("collapsed-gradients", 8, 288, 96),
+    frames: 2,
+    capture: [2],
+    // The turned ramps, a part of a pixel apart along them.
+    tolerance: 6,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-fills-swf8",
+    swf: avm1Script("fills", 8, 280, 84),
+    frames: 2,
+    capture: [2],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
+    // The tolerance is for the lines' round corners alone.
+    name: "avm1-no-fill-colour",
+    swf: avm1NoFill(),
+    traced: true,
+    frames: 2,
+    capture: [2],
+    tolerance: 24,
+    maxOutliers: 0,
+  },
   {
     // BitmapData.draw of a clip with erase and alpha, as AS3's (draw-erase).
     name: "avm1-draw-erase",

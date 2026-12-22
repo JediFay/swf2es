@@ -178,7 +178,8 @@ an embedder's fetch in place of the browser's for what the SWFs load and
 for the SWF the element plays (purpose `movie`; `fetching.ts`), with
 `loadPolicyFile`
 and `sandboxType` for the player, as the desktop app judges requests by
-Flash's sandboxes and policy files rather than CORS; `relativeUrls`,
+Flash's sandboxes and policy files rather than CORS; `storage`, where
+SharedObjects are kept in place of the page's localStorage; `relativeUrls`,
 which the desktop app and the site's player set to `"movie"` (above); and
 `cache`. The page fetches and compiles codegen.wasm once and the
 libraries once, and each player instantiates the compiled module

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { BitmapObject } from "../../../../packages/player/dist/display/bitmapobject.js";
 import { DrawChoice } from "../../../../packages/player/dist/scene/choice.js";
-import { DrawCosts } from "../../../../packages/player/dist/scene/draw-costs.js";
+import { DrawCosts, type SizeCosts } from "../../../../packages/player/dist/scene/draw-costs.js";
 import type { Paints } from "../../../../packages/player/dist/scene/paints.js";
 
 const small = 64 * 1024;
@@ -128,10 +128,9 @@ test("the side that lost is tried after so many times what its last try lost", (
     [10, 2, 16, 2, 64, 2, 256, 2, 1024, 2, 1024, 2, 1024, 2, 1024, 2, 1024, 2, 516],
   );
 
-  // The CPU has one, and 570 ms lost by it are 28 draws of WebGL's. So much slower, it
-  // starts with the second wait.
+  // The CPU has one, and 570 ms lost by it are 28 draws of WebGL's.
   const slow = runs(went(new DrawChoice(), new BitmapObject(store()), 9000, 590, 20));
-  assert.deepEqual(slow, [1, 457, 1, 1824, 1, 6716]);
+  assert.deepEqual(slow, [1, 115, 1, 456, 1, 1824, 1, 6601]);
 
   // WebGL grown slower than that gives them back in the few draws its mean takes to tell.
   const choice = new DrawChoice();
@@ -146,7 +145,53 @@ test("one long wait of WebGL's does not lose it the draws for long", () => {
   went(choice, key, 1000, 80, 2);
   const after = went(choice, key, 100, 80, (i) => (i ? 2 : 5000));
   assert.match(after, /^gc+g+/);
-  assert(runs(after)[1] * 80 < 5000 / 4, after);
+  assert(runs(after)[1] * 80 < 5000 / 3, after);
+});
+
+test("nor does one early on, nor a few of its first", () => {
+  /** What 10,000 draws lose of 30 ms on the CPU and 5 on WebGL but for `slow` ones, 0 the first. */
+  const lost = (ms: number, slow: (i: number, drawn: number) => boolean) => {
+    const choice = new DrawChoice();
+    const key = new BitmapObject(store());
+    let [drawn, cpu] = [0, 0];
+    for (let i = 0; i < 10_000; i++) {
+      const onCpu = choice.prefersSnapshot(key, large, 1);
+      const late = !onCpu && slow(i, drawn++) ? ms : 0;
+      choice.snapshotTime(key, large, 1, onCpu, onCpu ? 30 : 5 + late);
+      cpu += onCpu ? 1 : 0;
+    }
+
+    return cpu * 25;
+  };
+  for (const ms of [300, 1000, 5000]) {
+    for (let at = 1; at <= 100; at++) {
+      const over = lost(ms, (i) => i === at);
+      assert(over < 1500, `${over} ms lost by one wait of ${ms} at draw ${at}`);
+    }
+  }
+
+  const few = lost(800, (_, drawn) => drawn < 4);
+  assert(few < 15_000, `${few} ms lost by four slow draws`);
+});
+
+test("a WebGL that waits now and then keeps the draws it is faster at", () => {
+  // Every fortieth takes 150 ms, 9 ms each in all against 30.
+  const often = went(new DrawChoice(), new BitmapObject(store()), 4000, 30, (i) =>
+    i % 40 === 39 ? 150 : 5,
+  );
+  const cpu = often.replaceAll("g", "").length;
+  assert(cpu < 400, `${cpu} of 4000 on the CPU`);
+
+  // One long wait costs as little the tenth time, those before being long past.
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  went(choice, key, 1000, 30, 5);
+  let last = 0;
+  for (let i = 0; i < 10; i++) {
+    last = went(choice, key, 5000, 30, (n) => (n ? 5 : 2000)).replaceAll("g", "").length;
+  }
+
+  assert(last < 60, `${last} on the CPU`);
 });
 
 test("a kept object whose parts go is tried anew, not one whose parts vary", () => {
@@ -489,7 +534,7 @@ test("new objects try WebGL only in frames the CPU takes long in", () => {
   const key = new BitmapObject(store());
   const sidesOf = { cpu: 0, gpu: 0 };
   play(kept, 90, () => sidesOf[again(16, 1, key)]++);
-  assert.deepEqual(sidesOf, { cpu: 7, gpu: 83 });
+  assert.deepEqual(sidesOf, { cpu: 8, gpu: 82 });
 });
 
 test("kinds that take 5 ms each try WebGL where they add up", () => {
@@ -864,6 +909,20 @@ test("a stamp into pixels scripts edit is no evidence that draws are read", () =
   const current = new BitmapStore(1024, 1024, true, 0);
   const none = { needsPixelUpload: () => false } as unknown as Paints;
   assert.equal(choice.prefers(key, current, 256, none), false);
+
+  // Nor does WebGL, once faster at new objects where it had the pixels, take a stamp and their
+  // upload. The last twenty are not read.
+  for (let i = 0; i < 100; i++) {
+    const other = new BitmapObject(store());
+    const dst = new BitmapStore(1024, 1024, true, 0);
+    const cpu = choice.prefers(other, dst, 256, none);
+    choice.wrote(other, dst, cpu, 256, cpu ? 40 : 1);
+    if (i < 80) {
+      choice.read(dst, 2);
+    }
+  }
+
+  assert.equal(choice.prefers(new BitmapObject(store()), edited, 256, paints), true);
 });
 
 test("the parts of a draw count against what its readbacks allow", () => {
@@ -888,7 +947,7 @@ test("the parts of a draw count against what its readbacks allow", () => {
   assert.equal(later(2500), 0);
   assert.equal(later(1, 50), 0);
   const drawn = later(1);
-  assert(drawn > 0 && drawn <= 3, `${drawn} of 1000 on the CPU`);
+  assert(drawn > 0 && drawn <= 4, `${drawn} of 1000 on the CPU`);
 
   // A small draw is worth trying however many it has.
   const choice = new DrawChoice();
@@ -929,14 +988,128 @@ test("a CPU grown much slower has WebGL tried soon, however often that lost", ()
   assert(after[0] <= 12, `${after[0]} draws of 40 ms`);
 });
 
-test("an object is known by the last sizes it was drawn at, a few", () => {
+/** An object's draw of its `i`-th size on the CPU, each twice the samples of the one before. */
+function sized(costs: DrawCosts, i: number, gpu = false): SizeCosts {
+  const size = costs.size(2 ** i, 1, 1, true);
+  costs.time(size, !gpu, 5, true);
+  return size;
+}
+
+test("an object is known by a few sizes, others going by the nearest", () => {
   const costs = new DrawCosts();
-  for (let i = 0; i < 100; i++) {
-    costs.size(100 * 2 ** (i / 2), 1, 1, true).time(true, 5, true);
+  const sizes = Array.from({ length: 32 }, (_, i) => sized(costs, i));
+  assert.equal(new Set(sizes).size, 32);
+
+  // None of them goes while they are drawn, whatever number of others are.
+  for (let round = 0; round < 100; round++) {
+    for (let i = 0; i < 40; i++) {
+      assert.equal(sized(costs, i), sizes[Math.min(i, 31)]);
+    }
+  }
+});
+
+test("a size not drawn for long gives its place to a new one", () => {
+  const costs = new DrawCosts();
+  const first = sized(costs, 0);
+  for (let i = 1; i < 32; i++) {
+    sized(costs, i);
   }
 
-  assert.equal(costs.find(100, 1, 1), undefined);
-  assert(costs.find(100 * 2 ** (99 / 2), 1, 1));
+  for (let i = 0; i < 1100; i++) {
+    sized(costs, 1 + (i % 31));
+  }
+
+  const samples = 2 ** 40;
+  assert.equal(costs.size(samples, 1, 1, true).samples, samples);
+  assert.notEqual(costs.find(1, 1, 1), first);
+});
+
+test("the time towards a first try is the object's, not each size's", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  let cpu = 0;
+  for (let i = 0; i < 20; i++) {
+    // Each larger than the last by half and more: none is drawn twice.
+    const samples = 64 * 1.6 ** i;
+    const onCpu = choice.prefersSnapshot(key, samples, 8);
+    choice.snapshotTime(key, samples, 8, onCpu, onCpu ? 40 : 4);
+    cpu += onCpu ? 1 : 0;
+  }
+
+  assert(cpu <= 5, `${cpu} of 20 on the CPU`);
+});
+
+test("light draws do not lead up to WebGL's first try of heavy ones", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  const draw = (entries: number, ms: number) => {
+    const cpu = choice.prefersSnapshot(key, large, entries);
+    choice.snapshotTime(key, large, entries, cpu, ms);
+    return cpu;
+  };
+  for (let i = 0; i < 500; i++) {
+    assert(draw(1, 1));
+  }
+
+  assert(draw(500, 40));
+  assert(draw(500, 40));
+
+  // One grown heavy counts from its first such draw on.
+  const grown = new DrawChoice();
+  const other = new BitmapObject(store());
+  const sides = [0, 1, 60, 60, 60].map((ms) => {
+    const cpu = grown.prefersSnapshot(other, large, 1);
+    grown.snapshotTime(other, large, 1, cpu, ms);
+    return cpu ? "c" : "g";
+  });
+  assert.equal(sides.join(""), "ccccg");
+});
+
+test("what a kept object takes says nothing of new ones", () => {
+  const choice = new DrawChoice();
+  const draw = (key: BitmapObject, cpu: number, gpu: number) => {
+    const dst = store();
+    const onCpu = choice.prefers(key, dst, large, undefined, 8);
+    choice.wrote(key, dst, onCpu, large, onCpu ? cpu : 1);
+    choice.read(dst, gpu);
+    return onCpu;
+  };
+  for (let i = 0; i < 100; i++) {
+    draw(new BitmapObject(store()), 5, 12);
+  }
+
+  const kept = new BitmapObject(store());
+  draw(kept, 5, 12);
+  for (let i = 0; i < 100; i++) {
+    draw(kept, 300, 12);
+  }
+
+  assert(draw(new BitmapObject(store()), 5, 12));
+});
+
+test("new objects into stores read at once go to the side faster at it", () => {
+  const drew = (cpu: number, gpu: number, readIt = true) => {
+    const choice = new DrawChoice();
+    let drawn = 0;
+    for (let i = 0; i < 2000; i++) {
+      const key = new BitmapObject(store());
+      const dst = store();
+      const onCpu = choice.prefers(key, dst, large, undefined, 8);
+      choice.wrote(key, dst, onCpu, large, onCpu ? cpu : 1);
+      if (!onCpu && (readIt || i < 1000)) {
+        choice.read(dst, gpu - 1);
+      }
+
+      drawn += onCpu ? 1 : 0;
+    }
+
+    return drawn;
+  };
+  const slow = drew(250, 12);
+  assert(slow > 0 && slow <= 5, `${slow} of 2,000 of 250 ms on the CPU`);
+  assert(drew(5, 12) > 1950);
+  // Those shown from the middle on stay with WebGL, as nothing says that scripts still read.
+  assert(drew(250, 12, false) <= 5);
 });
 
 test("the CPU is asked again after one refusal between draws it makes", () => {
