@@ -12,7 +12,9 @@ it needs. Its pages, under the base path:
   the "AVM2 against Flash" and "AVM1 against Flash" tables of
   [benchmarks.md](../benchmarks.md) (`benchmarks.ts`): Flash is the
   comparison, and Ruffle's time a third, muted bar on Flash's and swf2es'
-  scale, cut where it runs past it. What the page says of the runs is read
+  scale, cut where it runs past it. A time the docs bracket keeps its bar
+  and has an asterisk, which a line below explains. The pointer on a row
+  brings up how many times as fast swf2es is as each. What the page says of the runs is read
   there too: the "Medians of" paragraph, which names Ruffle's version, a
   release or a nightly's date, in its first sentence or a later one, and
   the sentence "Ruffle's bracketed figures are not comparable: in

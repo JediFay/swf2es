@@ -12,8 +12,10 @@ export interface Race {
   name: string;
   swf2es: number;
   flash: number;
-  /** Null where the docs give none, or bracket it or a part of it as not comparable. */
-  ruffle: number | "not comparable" | null;
+  /** Null where the docs give none. */
+  ruffle: number | null;
+  /** Whether the docs bracket Ruffle's time, or a part of it, as not comparable. */
+  bracketed: boolean;
   ratio: number;
 }
 
@@ -142,16 +144,13 @@ function runRows(lines: string[]): Record<string, string>[] {
   return rows;
 }
 
-/** Ruffle's median, but none where it is not comparable or the cell is empty or a dash. */
-function ruffle(row: Record<string, string>): Race["ruffle"] {
-  if (bracketed(row.Ruffle)) {
-    return "not comparable";
-  }
+/** Ruffle's median, bracketed or not, but none where the cell is empty or a dash. */
+function ruffle(row: Record<string, string>): number | null {
   if (/^[-–—]?$/.test(row.Ruffle)) {
     return null;
   }
 
-  const figure = Number(row.Ruffle.replaceAll(",", ""));
+  const figure = Number(row.Ruffle.replace(/^\((.+)\)$|^\[(.+)\]$/, "$1$2").replaceAll(",", ""));
   return figure > 0 ? figure : fail(`"${row.Section}" has "${row.Ruffle}" for Ruffle`);
 }
 
@@ -166,6 +165,7 @@ function race(name: string, row: Record<string, string>): Race {
     swf2es: figure(row.swf2es),
     flash: figure(row.Flash),
     ruffle: ruffle(row),
+    bracketed: bracketed(row.Ruffle),
     ratio: figure(row["Flash / swf2es"]),
   };
   if (!(result.swf2es > 0 && result.flash > 0 && result.ratio > 0)) {
@@ -228,7 +228,7 @@ function avm2(rows: Record<string, string>[]): { races: Race[]; behind: number }
 
   for (const name of partly) {
     const total = totals.get(name) ?? fail(`Ruffle's brackets are in "${name}", without a total`);
-    total.ruffle = "not comparable";
+    total.bracketed = true;
   }
 
   return { races: Object.keys(AVM2_NAMES).map((name) => totals.get(name) as Race), behind };
@@ -261,7 +261,7 @@ function paragraph(lines: string[], start: number): string {
  * split by semicolons, each name put as its row on the page has it.
  */
 function brackets(lines: string[], races: Race[], names: Record<string, string>): string {
-  const marked = races.filter((race) => race.ruffle === "not comparable").map((race) => race.name);
+  const marked = races.filter((race) => race.bracketed).map((race) => race.name);
   const start = lines.findIndex((line) => line.startsWith(BRACKETS.trim()));
   if (start < 0) {
     return marked.length === 0 ? "" : fail(`no line starts with "${BRACKETS.trim()}"`);
