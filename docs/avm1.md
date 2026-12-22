@@ -975,6 +975,20 @@ pixels, alpha a percentage. Bounds take in paths without a style; before
 SWF 8 they are the control points padded by the whole line width, from
 SWF 8 the curves' extremes padded by half of it, grown with each segment.
 
+`beginGradientFill`, from SWF 6, and `beginBitmapFill` and
+`lineGradientStyle`, from SWF 8, give it the paints of AS3's
+(`avm1/globals/fills.ts`; `avm1-gradients`, `avm1-fills` and
+`avm1-fill-reads`); there is no `lineBitmapStyle`. They read an object's
+own members alone, a getter's as undefined. A call Flash refuses leaves
+the fill or line before it: a type but `linear` and `radial` (none at all
+ends the fill), lists of different lengths, a ratio out of a byte,
+another count of arguments than 5 (to 8 from SWF 8), or a matrix that is
+no box, `flash.geom.Matrix` or, without a `matrixType`, 3 by 3 one with
+all of its members. Before SWF 8 a gradient takes 8 stops, not 16, only
+numbers in its lists, and whole percentages of alpha. A bitmap fill
+refuses only what is no `BitmapData`: a matrix short of a member is the
+identity, and a disposed bitmap draws nothing.
+
 `TextSnapshot` (as Ruffle's) is a clip's static texts' text, its own
 children's in the order they are drawn, as it was when made: `new
 TextSnapshot(clip)`, or `clip.getTextSnapshot()`, which makes one by
@@ -2094,7 +2108,8 @@ AVM1, so nothing is expected from it.
   `useHandCursor`, `getDepth` and, from SWF 8, `filters`, `blendMode`
   and `cacheAsBitmap`.
 - **Display.** `duplicateMovieClip` copies no drawing a script made and
-  no text field's properties. AVM1 does not expose `Stage.displayState`.
+  no text field's properties. AVM1 does not expose `Stage.displayState`,
+  nor MovieClip's undocumented `beginMeshFill`.
   Scale mode, alignment and resize events are shared with the host for
   AVM1 movies loaded by AS3.
 - **Input and text.** Touches reach only an AS3 movie's pointer.
