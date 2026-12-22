@@ -258,6 +258,7 @@ export class RenderView implements Drawer {
   /** @internal */
   readonly paints = new Paints(this.textures, {
     read: (id, width, height) => this.backend.readTexture(id, width, height),
+    readAll: (reads) => this.backend.readTextures(reads),
     fill: (id, r, pixel) =>
       this.backend.fillTexture(this.textures, id, r.x, r.y, r.width, r.height, pixel),
     copy: (from, r, to, dx, dy) =>

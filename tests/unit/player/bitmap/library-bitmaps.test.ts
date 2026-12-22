@@ -273,6 +273,7 @@ test("a symbol's store drawn into on the GPU after letting go of its pixels read
     read: () => (lost ? null : drawn.slice()),
     fill: () => false,
     copy: () => false,
+    readAll: () => null,
   });
   const expected = [...symbolStore(character).readable];
 

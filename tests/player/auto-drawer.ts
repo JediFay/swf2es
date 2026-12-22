@@ -219,6 +219,106 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       stamps.destroy();
     }
 
+    // Small bitmaps drawn and read later: the first read brings the others, each its own
+    // pixels, but for those drawn, filled or copied into since, which hold what they do now.
+    for (const drawer of ["gpu", "auto"]) {
+      const many = new RenderView({ ...auto, checked: false, drawer });
+      await many.drawerReady;
+      try {
+        let waits = 0;
+        const { readTexture, readTextures } = many.backend;
+        many.backend.readTexture = function (...args) {
+          waits++;
+          return readTexture.apply(this, args);
+        };
+        many.backend.readTextures = function (...args) {
+          waits++;
+          return readTextures.apply(this, args);
+        };
+        const make = (view, i) => {
+          const dst = new BitmapStore(7 + (i % 13), 9 + (i % 5), i % 3 > 0, 0x44112233);
+          const art = new BitmapObject(new BitmapStore(5, 4, true, 0x80000000 + i * 0x31415));
+          assert(view.drawInto(dst, art, m, i % 4, i % 3, 5, 4, 2), "draw refused");
+          return dst;
+        };
+        const alter = (view, stores) => {
+          draw(view, object(), stores[3]);
+          stores[5].onGpu((copy) => copy.fill({ x: 1, y: 1, width: 3, height: 2 }, 0xff204060));
+          stores[8].onGpu((copy) =>
+            copy.copy(stores[9], { x: 0, y: 0, width: 4, height: 4 }, 2, 2));
+        };
+        const stores = Array.from({ length: 60 }, (_, i) => make(many, i));
+        const alone = Array.from({ length: 60 }, (_, i) => make(reference, i));
+        reference.paints.readsAhead.take = () => null;
+        same(stores[20], alone[20].readable);
+        assert(waits === 1 && many.paints.readsAhead.fetched === 59, "one read brought " +
+          many.paints.readsAhead.fetched + " of 59 others");
+        alter(many, stores);
+        alter(reference, alone);
+        for (let i = 59; i >= 0; i--) {
+          same(stores[i], alone[i].readable);
+        }
+
+        // The three altered: one's read brings the other two.
+        assert(waits === 2, waits + " waits for 60 small bitmaps");
+        assert(!many.drawerCounts || many.drawerCounts.readbacks <= 2, "reads that waited for nothing told");
+      } finally {
+        delete reference.paints.readsAhead.take;
+        many.destroy();
+      }
+    }
+
+    // The performance meter wraps the context's reads while it shows: it leaves them as they
+    // were called, counts a batch as the one wait it is, and nothing stays bound after.
+    {
+      const { PerformanceMeter } = await import("/web/meter.js");
+      const view = new RenderView({ ...auto, checked: false, drawer: "gpu" });
+      const host = document.createElement("div");
+      document.body.append(host);
+      const meter = new PerformanceMeter(host.attachShadow({ mode: "open" }), () => ({ codegen: 0, native: 0 }));
+      try {
+        const { gl } = view;
+        const colors = [0xffc04020, 0xff20c040, 0xff4020c0, 0xffa0a020, 0xff20a0a0, 0xffa020a0];
+        const batch = (message) => {
+          const stores = colors.map((color) =>
+            draw(view, new BitmapObject(new BitmapStore(5, 4, false, color))));
+          const { fetched } = view.paints.readsAhead;
+          stores.forEach((dst, i) =>
+            assert(dst.getPixel32(3, 4) === colors[i], message + ": wrong pixels"));
+          assert(view.paints.readsAhead.fetched === fetched + 5, message + ": not read together");
+          assert(gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) === null, message + ": buffer left bound");
+          assert(gl.getError() === gl.NO_ERROR, message + ": GL error");
+        };
+        meter.attach(gl, true);
+        meter.show(true);
+        batch("meter shown");
+        assert(meter.counter.reads === 1, meter.counter.reads + " readbacks metered for one wait");
+        assert(draw(view, object()).getPixel32(3, 4) !== 0, "a read alone after a batch");
+        assert(meter.counter.reads === 2, "a read alone not metered");
+        meter.show(false);
+        batch("meter hidden");
+        assert(!Object.hasOwn(gl, "readPixels") && !Object.hasOwn(gl, "getBufferSubData"), "still wrapped");
+
+        // A read that throws midway leaves the next ones as they were.
+        gl.readPixels = () => { throw new Error("refused"); };
+        const [a, b] = [draw(view, object()), draw(view, object())];
+        let thrown = "";
+        try {
+          void a.readable;
+        } catch (e) {
+          thrown = e.message;
+        }
+        delete gl.readPixels;
+        assert(thrown === "refused", "no read thrown");
+        same(b);
+        same(a);
+      } finally {
+        meter.attach(null, false);
+        host.remove();
+        view.destroy();
+      }
+    }
+
     // What the CPU keeps refusing, as art past the kernel's memory, is not planned for it
     // again after every three reads. The choice hears of each draw's parts too.
     const refusing = new RenderView({ ...auto, checked: false });

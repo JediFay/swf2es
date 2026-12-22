@@ -284,6 +284,9 @@ node tests/player/stamp-bench.ts [<checkout> ...] [--gpu] [--counts 10,100,1000]
 node tests/player/bench.ts --tiles N [--every K] [--tile-scale S] [--tile-size P] [--drawer gpu|auto|cpu] [--gpu]
                               # a scene of N parts captured in tiles in one frame, each read, as a
                               # page saves a large picture; each capture's tick
+node tests/player/bench.ts --small-draws N [--every K] [--at-once | --shown] [--backdrop B] [--pipelined] [--gpu]
+                              # N new objects drawn into small bitmaps at once, each read frames later
+                              # (or at once, or only shown), over a stage of B gradients drawn each frame
 node tests/player/bench.ts --avatar N [--filtered K] --node [--threads 0,1,3,7] [--digest]
                               # the CPU drawer alone with extra threads, checked by pixel hashes
 node tests/player/bench.ts --node --stage [--swf file.swf] [--resolution R] [--threads 0,3] [--digest]
