@@ -287,7 +287,7 @@ test("a mask covers what the winding of all its fills does, of whatever they are
     for (let i = 0; i < count; i++) {
       const [x, y] = [Math.floor(random() * 100), Math.floor(random() * 100)];
       const size = 5 + Math.floor(random() * 50);
-      switch (Math.floor(random() * 4)) {
+      switch (Math.floor(random() * 5)) {
         case 0:
           circle(d, x, y, size / 2);
           break;
@@ -301,6 +301,23 @@ test("a mask covers what the winding of all its fills does, of whatever they are
           box(d, x + 2, y + 2, size - 4, false);
           d.endFill();
           break;
+        case 3: {
+          // Loops at three corners, wound one way, about a middle it winds the other way.
+          const way = random() < 0.5 ? 1 : -1;
+          const [r, s] = [size / 3, size / 5];
+          d.beginFill(red);
+          d.moveTo(x + r + s, y);
+          for (let k = 1; k <= 24; k++) {
+            const angle = (k * Math.PI) / 12;
+            d.lineTo(
+              x + r * Math.cos(angle) + s * Math.cos(2 * angle),
+              y + way * (s * Math.sin(2 * angle) - r * Math.sin(angle)),
+            );
+          }
+
+          d.endFill();
+          break;
+        }
         default: {
           // Any four points, which may cross themselves.
           d.beginFill(red);

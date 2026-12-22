@@ -437,7 +437,10 @@ function outlineOf(line: Line, path: Path, through: readonly number[]): Piece {
     }
   }
 
-  const piece = pieceOf(contours);
+  // Its contours sum to the one way, the inner of a ring taking from the outer, but for slivers
+  // where a curve bends tighter than the line is wide.
+  const looked = pieceOf(contours);
+  const piece = looked.sense === null ? looked : { ...looked, sense: det > 0 ? COUNTER : CLOCKWISE };
   outlines.set(path, { through, piece });
   return piece;
 }

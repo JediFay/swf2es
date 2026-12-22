@@ -1,8 +1,10 @@
 // The pieces a drawing's mask is made of (mask-fills.ts), each looked at
 // once: a fill's contours, or the outline of a line that counts, with the
 // box around them and which way they wind. A contour that turns one way
-// all around, as a circle's, a rectangle's or a rounded one's does, winds
-// that way about every point it holds, however often it goes round.
+// all around, once, as a circle's, a rectangle's or a rounded one's does,
+// winds that way about every point it holds. One that turns round more often
+// need not: a triangle with a loop at each corner turns with its loops and
+// winds the other way about its middle.
 import { CUBIC, type Path, pointsOf } from "../display/shapes.js";
 
 /** Which way a contour winds, clockwise on a y-down screen or the other way, or that it is not known. */
@@ -108,7 +110,8 @@ export function overlap(a: Wound, b: Wound): boolean {
 }
 
 // The contour looked at (look), as every contour drawn is once: the pen, the way it came, the box
-// so far, and how far it has turned either way and whether it went straight back.
+// so far, how far it has turned either way, whether it went straight back, and which way across it
+// last went and how often it changed that, twice each time round.
 let x = 0;
 let y = 0;
 let dx = 0;
@@ -120,6 +123,8 @@ let y1 = 0;
 let clockwise = 0;
 let counter = 0;
 let back = false;
+let across = 0;
+let swings = 0;
 
 /** Which way `path` winds, closed, and its box. */
 function look(path: Path): Wound {
@@ -130,6 +135,7 @@ function look(path: Path): Wound {
   dx = dy = 0;
   clockwise = counter = 0;
   back = false;
+  across = swings = 0;
   // The way it sets out, which it turns to last of all.
   let outX = 0;
   let outY = 0;
@@ -156,7 +162,7 @@ function look(path: Path): Wound {
     return NOTHING;
   }
 
-  const known = !back && !twisted && Math.min(clockwise, counter) <= TURN_BACK;
+  const known = !back && !twisted && swings <= 2 && Math.min(clockwise, counter) <= TURN_BACK;
   const sense = known ? (clockwise > counter ? CLOCKWISE : COUNTER) : UNSURE;
   return { sense, length: path.length, x0, y0, x1, y1 };
 }
@@ -183,6 +189,13 @@ function step(px: number, py: number): void {
 
 /** The turn from the way the pen came to (`ex`, `ey`). */
 function turn(ex: number, ey: number): void {
+  // Straight up or down but for a sum's last bits is neither way across.
+  const way = Math.abs(ex) > TURN_BACK * Math.abs(ey) ? Math.sign(ex) : 0;
+  if (way !== 0 && way !== across) {
+    swings += across === 0 ? 0 : 1;
+    across = way;
+  }
+
   if ((dx === 0 && dy === 0) || (ex === 0 && ey === 0)) {
     return;
   }

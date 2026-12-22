@@ -61,8 +61,10 @@ test("a contour that turns both ways, crosses itself or goes back is not known t
   const sense = (...contours: Path[]) => pieceOf(contours).sense;
   assert.equal(sense(polygon(0, 0, 10, 0, 10, 10, 0, 10)), CLOCKWISE);
   assert.equal(sense(polygon(0, 0, 0, 10, 10, 10, 10, 0, 0, 0)), COUNTER);
-  // Twice round, one way.
-  assert.equal(sense(polygon(0, 0, 10, 0, 10, 10, 0, 10, 0, 0, 20, 0, 20, 20, 0, 20)), CLOCKWISE);
+  // Twice round, one way; and a triangle with a loop at each corner, turning as they do, which
+  // winds the other way about its middle.
+  assert.equal(sense(polygon(0, 0, 10, 0, 10, 10, 0, 10, 0, 0, 20, 0, 20, 20, 0, 20)), UNSURE);
+  assert.equal(sense(polygon(10, 30, 30, 30, 26, 34, 12, 8, 22, 8, 6, 34)), UNSURE);
   // An L, a figure of eight, and a spike that goes back along itself.
   assert.equal(sense(polygon(0, 0, 20, 0, 20, 10, 10, 10, 10, 20, 0, 20)), UNSURE);
   assert.equal(sense(polygon(0, 0, 10, 10, 10, 0, 0, 10)), UNSURE);
