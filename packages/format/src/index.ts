@@ -69,6 +69,7 @@ export {
 export {
   type Place,
   readBinaryData,
+  readDefinedId,
   readDoAbc,
   readExports,
   readFrameLabel,

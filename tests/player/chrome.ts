@@ -70,6 +70,12 @@ export interface PlayerJob {
   storage?: Record<string, Uint8Array> | "previous";
   /** The time zone its dates are in, by IANA name, rather than the machine's. */
   timezone?: string;
+  /**
+   * Played as Flash Player's debug projector logs (page.ts): AVM1's
+   * warnings among the traces, and an AS3 error nothing caught written
+   * into them, the run playing on, as the corpus's references were recorded.
+   */
+  debugLog?: boolean;
 }
 
 /** How to run jobs: a time each job's scripts may take, a listener for each result, and more directories to serve. */
@@ -546,6 +552,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               draw: job.draw,
               realTime: job.realTime,
               storage: storage ? base64s(storage) : undefined,
+              debugLog: job.debugLog,
             })})`,
           );
           // The timeout stops a script that runs on, not one awaiting what never comes.

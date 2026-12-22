@@ -4,11 +4,13 @@
 // orphan, which plays on as Flash's does, for a while (docs/architecture/player.md,
 // "Orphans").
 import { avm2 } from "@swf2es/runtime";
+import { walkChecks } from "../display/advance.js";
 import {
   advancing,
   Container,
   type DisplayObject,
   MovieClip,
+  OTHER,
   parentage,
   scriptWork,
 } from "../display/display.js";
@@ -26,14 +28,28 @@ type AsObject = avm2.AsObject;
  * unread. Its display object's orphanEntry, and not `live` once it is put
  * back or stops, until it is orphaned again with a new entry.
  */
-interface Orphan {
-  serial: number;
-  ref: WeakRef<DisplayObject>;
-  keep: boolean;
-  since: number;
-  due: boolean;
-  advances: boolean;
-  live: boolean;
+class Orphan {
+  /** Its display object, once listed among the orphans; null while it has nothing to play (Lifecycle.idle). */
+  ref: WeakRef<DisplayObject> | null = null;
+  live = true;
+
+  constructor(
+    private readonly lifecycle: Lifecycle,
+    readonly serial: number,
+    /** Whether it plays for ORPHAN_FRAMES, not the frame it was orphaned in alone. */
+    readonly keep: boolean,
+    /** The frame it was orphaned in, or last heard a frame's events in; for one not kept and not listed, Lifecycle.ends then. */
+    public since: number,
+    public due: boolean,
+    public advances: boolean,
+  ) {}
+
+  /** `display`, whose entry it is, or a child of it may have something to play from now on. */
+  gained(display: DisplayObject): void {
+    if (this.live && this.ref === null) {
+      this.lifecycle.listIdle(this, display);
+    }
+  }
 }
 
 export class Lifecycle {
@@ -49,9 +65,19 @@ export class Lifecycle {
    * script that adds and removes the same children does, keeps each
    * deleted entry in its key's bucket until it is full enough to rehash,
    * so every lookup of those keys walks a chain that grows with each round.
+   *
+   * One with nothing to play is not among them until it gains something
+   * (idle), as a script's removed bullets are by the thousand: a WeakRef
+   * each, which holds what it is of to the end of the job, costs more than
+   * the removal.
    */
   private readonly orphans: Orphan[] = [];
   private droppedOrphans = 0;
+  /** How many frames' ends there were (afterScripts), and the frame of the last. */
+  private ends = 0;
+  private endedFrame = 0;
+  /** The orphans left out of `orphans`, for the checked build to prove idle still. */
+  private readonly idlers: WeakRef<DisplayObject>[] = [];
   /** Whether afterScripts is walking the orphans by index, which a sweep would shift. */
   private walkingOrphans = false;
   private readonly madeThisFrame: DisplayObject[] = [];
@@ -70,11 +96,14 @@ export class Lifecycle {
   }
 
   /**
-   * The children whose removal is being told of, by the error Flash throws
-   * at a script that removes one again from a listener meanwhile: #2094
-   * while a script's removal tells of it, #2025 while the timeline's does.
+   * The children whose removal is being told of, each inside a listener of
+   * the one before, and the error Flash throws at a script that removes one
+   * again from a listener meanwhile: #2094 while a script's removal tells of
+   * it, #2025 while the timeline's does. Arrays, mostly of one, not a Map,
+   * which makes its table anew every few removals to be rid of those deleted.
    */
-  private readonly leaving = new Map<DisplayObject, number>();
+  private readonly leaving: DisplayObject[] = [];
+  private readonly leavingErrors: number[] = [];
 
   constructor(private readonly s: Scripting) {}
 
@@ -102,7 +131,7 @@ export class Lifecycle {
   added(display: DisplayObject): void {
     const entry = display.orphanEntry as Orphan | null;
     if (entry !== null) {
-      this.dropOrphan(entry);
+      this.dropOrphan(entry, display);
     }
 
     let checkedAt = -1;
@@ -122,7 +151,7 @@ export class Lifecycle {
 
     this.dispatch(display.object, "added", true);
     if (checkedAt === parentage.changes ? attached : this.onStage(display)) {
-      this.eachObject(display, (o) => this.dispatch(o, "addedToStage", false));
+      this.dispatchUnder(display, "addedToStage");
     }
   }
 
@@ -173,8 +202,9 @@ export class Lifecycle {
    * Flash throws, and the first removal goes on.
    */
   remove(display: DisplayObject): void {
-    const error = this.leaving.get(display);
-    if (error !== undefined) {
+    const at = this.leaving.indexOf(display);
+    if (at >= 0) {
+      const error = this.leavingErrors[at];
       throw this.s.rt.error(error === 2025 ? "ArgumentError" : "Error", error);
     }
 
@@ -189,23 +219,25 @@ export class Lifecycle {
    */
   private telling(display: DisplayObject, error: number): void {
     // Told of again inside its own telling: the outer one's error holds until it ends.
-    if (this.leaving.has(display)) {
+    if (this.leaving.includes(display)) {
       this.tell(display);
       return;
     }
 
-    this.leaving.set(display, error);
+    this.leaving.push(display);
+    this.leavingErrors.push(error);
     try {
       this.tell(display);
     } finally {
-      this.leaving.delete(display);
+      this.leaving.pop();
+      this.leavingErrors.pop();
     }
   }
 
   private tell(display: DisplayObject): void {
     this.dispatch(display.object, "removed", true);
     if (this.onStage(display)) {
-      this.eachObject(display, (o) => this.dispatch(o, "removedFromStage", false));
+      this.dispatchUnder(display, "removedFromStage");
     }
 
     if (this.s.air) {
@@ -225,33 +257,98 @@ export class Lifecycle {
    */
   orphan(display: DisplayObject, keep = true): void {
     const old = display.orphanEntry as Orphan | null;
-    if (display.object && (old === null || !old.live)) {
-      const entry: Orphan = {
-        serial: display.serial,
-        ref: display.ref,
+    if (display.object && (old === null || !this.lives(old))) {
+      const idle = this.idle(display);
+      const entry = new Orphan(
+        this,
+        display.serial,
         keep,
-        since: this.s.frames,
-        due: display.scriptsDue,
-        advances: display.advanceDue,
-        live: true,
-      };
-      // Swept once as many are dropped as live, so that the list stays within twice them; not
-      // while afterScripts walks it, which sweeps at its end: one orphaned from inside that walk,
-      // as a script run there could, would shift the entries under its index.
-      if (
-        !this.walkingOrphans &&
-        this.droppedOrphans > 64 &&
-        this.droppedOrphans * 2 > this.orphans.length
-      ) {
-        this.sweepOrphans();
+        keep || !idle ? this.s.frames : this.ends,
+        display.scriptsDue,
+        display.advanceDue,
+      );
+      display.orphanEntry = entry;
+      if (!idle) {
+        this.list(entry, display);
+      } else if (walkChecks.on) {
+        this.idlers.push(new WeakRef(display));
       }
 
-      this.orphans.push(entry);
-      display.orphanEntry = entry;
-      this.sortedOrphans = null;
       scriptWork.changes++;
       advancing.watch?.orphaned(display);
     }
+  }
+
+  /** `entry`, `display`'s, among the orphans the frame's walks visit. */
+  private list(entry: Orphan, display: DisplayObject): void {
+    // Swept once as many are dropped as live, so that the list stays within twice them; not
+    // while afterScripts walks it, which sweeps at its end: one orphaned from inside that walk,
+    // as a script run there could, would shift the entries under its index.
+    if (
+      !this.walkingOrphans &&
+      this.droppedOrphans > 64 &&
+      this.droppedOrphans * 2 > this.orphans.length
+    ) {
+      this.sweepOrphans();
+    }
+
+    entry.ref = display.ref;
+    this.orphans.push(entry);
+    this.sortedOrphans = null;
+  }
+
+  /** `entry`, `display`'s, left out of the orphans as idle, which may not be from now on: listed, if its time is not up. */
+  listIdle(entry: Orphan, display: DisplayObject): void {
+    if (this.lives(entry)) {
+      this.list(entry, display);
+    }
+  }
+
+  /**
+   * Whether an orphan has nothing to play: no clip or button at or under
+   * it, whose frames the walks of the orphans run, whose sounds stop as it
+   * does, and nothing that listens for a frame's events, which it plays on
+   * by. It has some only once it, or a child of it, is given a child
+   * (Container) or a listener (EventDispatcher), which tell its entry
+   * (`orphanGains`). A few children are looked at; one of many is not
+   * worth the look, nor one with a child that has children.
+   */
+  private idle(display: DisplayObject): boolean {
+    const children = display.frameChildren;
+    if (
+      display.kind !== OTHER ||
+      children.length > IDLE_CHILDREN ||
+      display.scriptsDue ||
+      display.advanceDue
+    ) {
+      return false;
+    }
+
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (child.kind !== OTHER || child.frameChildren.length !== 0) {
+        return false;
+      }
+    }
+
+    return !this.hearsFrames(display);
+  }
+
+  /**
+   * Whether `entry`'s orphan is one still. One among the orphans stops at
+   * a frame's end (afterScripts); one left out of them had as many of those
+   * as would have stopped it, had it been there, with nothing listening.
+   */
+  private lives(entry: Orphan): boolean {
+    if (
+      entry.live &&
+      entry.ref === null &&
+      (entry.keep ? this.endedFrame - entry.since >= ORPHAN_FRAMES : this.ends > entry.since)
+    ) {
+      entry.live = false;
+    }
+
+    return entry.live;
   }
 
   /**
@@ -274,17 +371,23 @@ export class Lifecycle {
    */
   private sortedOrphans: Orphan[] | null = null;
 
-  private dropOrphan(orphan: Orphan): void {
-    if (!orphan.live) {
+  /** `orphan`, `display`'s where the caller has it, is one no longer. */
+  private dropOrphan(orphan: Orphan, display?: DisplayObject): void {
+    if (!this.lives(orphan)) {
       return;
     }
 
     orphan.live = false;
-    this.droppedOrphans++;
-    this.sortedOrphans = null;
-    const display = advancing.watch !== null ? orphan.ref.deref() : undefined;
-    if (display !== undefined) {
-      advancing.watch?.unorphaned(display);
+    if (orphan.ref !== null) {
+      this.droppedOrphans++;
+      this.sortedOrphans = null;
+    }
+
+    if (advancing.watch !== null) {
+      const dropped = display ?? orphan.ref?.deref();
+      if (dropped !== undefined) {
+        advancing.watch.unorphaned(dropped);
+      }
     }
   }
 
@@ -305,9 +408,14 @@ export class Lifecycle {
   /**
    * Each orphan still there, newest first, to `f`, which must leave the
    * orphans as they are; only those with scriptsDue, `due`, or with
-   * advanceDue, `advances`.
+   * advanceDue, `advances`. Not one with nothing to play (`idle`), in
+   * which `f` would find nothing.
    */
   eachOrphanRoot(f: (display: DisplayObject) => void, due = false, advances = false): void {
+    if (walkChecks.on) {
+      this.checkIdlers();
+    }
+
     let sorted = this.sortedOrphans;
     if (!sorted) {
       sorted = this.orphans.filter((orphan) => orphan.live);
@@ -320,7 +428,7 @@ export class Lifecycle {
         continue;
       }
 
-      const display = sorted[i].ref.deref();
+      const display = sorted[i].ref?.deref();
       if (!display) {
         this.dropOrphan(sorted[i]);
         continue;
@@ -328,6 +436,26 @@ export class Lifecycle {
 
       f(display);
     }
+  }
+
+  /** The checked build's proof that the orphans left out have nothing to play still. */
+  private checkIdlers(): void {
+    let kept = 0;
+    for (const ref of this.idlers) {
+      const display = ref.deref();
+      const entry = (display?.orphanEntry ?? null) as Orphan | null;
+      if (display === undefined || entry === null || entry.ref !== null || !this.lives(entry)) {
+        continue;
+      }
+
+      if (!this.idle(display)) {
+        throw new Error("an orphan left out of the frame's walks has something to play");
+      }
+
+      this.idlers[kept++] = ref;
+    }
+
+    this.idlers.length = kept;
   }
 
   /**
@@ -362,7 +490,7 @@ export class Lifecycle {
   stopAll(display: DisplayObject): void {
     const entry = display.orphanEntry as Orphan | null;
     if (entry !== null) {
-      this.dropOrphan(entry);
+      this.dropOrphan(entry, display);
     }
 
     stopTimelineSoundsUnder(this.s, display);
@@ -401,14 +529,12 @@ export class Lifecycle {
     }
   }
 
-  private eachObject(display: DisplayObject, f: (o: AsObject) => void): void {
-    if (display.object) {
-      f(display.object);
-    }
-
-    if (display instanceof Container) {
+  /** An event of `type` from `display`, then from each under it, parents first. */
+  private dispatchUnder(display: DisplayObject, type: string): void {
+    this.dispatch(display.object, type, false);
+    if (display instanceof Container && display.children.length > 0) {
       for (const child of [...display.children]) {
-        this.eachObject(child, f);
+        this.dispatchUnder(child, type);
       }
     }
   }
@@ -422,6 +548,8 @@ export class Lifecycle {
     // does one that has played ORPHAN_FRAMES off the list, but for one that
     // listens for a frame's events, which a strong listener holds it by in Flash too.
     // One orphaned meanwhile is pushed onto the end and visited too, as Map.forEach would.
+    this.ends++;
+    this.endedFrame = this.s.frames;
     const orphans = this.orphans;
     this.walkingOrphans = true;
     try {
@@ -440,7 +568,7 @@ export class Lifecycle {
           continue;
         }
 
-        const display = orphan.ref.deref();
+        const display = orphan.ref?.deref();
         if (display && this.hearsFrames(display)) {
           orphan.since = this.s.frames;
           continue;
@@ -484,3 +612,6 @@ export class Lifecycle {
  * and one with weak listeners only plays until it is collected.
  */
 const ORPHAN_FRAMES = 120;
+
+/** The most children an orphan has looked at for whether it is idle (Lifecycle.idle). */
+const IDLE_CHILDREN = 8;

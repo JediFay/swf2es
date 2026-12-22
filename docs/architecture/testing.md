@@ -128,7 +128,13 @@
   debugger player, since Ruffle recorded its traces with one and adl is
   one: an uncaught error's line carries its text, "Error #1010: A term is
   undefined and has no properties.", where the release player's and
-  avmshell's has the number alone. Flash recorded each test as its own
+  avmshell's has the number alone. And it plays as Flash Player's debug
+  projector logs (`debugLog`): AVM1 writes its warnings among the traces
+  ("Warning: Uncaught exception, …" where a throw nothing caught ends a
+  block, Avm1Options' `warnings`), and an AS3 error nothing caught is
+  written into the trace as its text, the run playing on as Flash's does;
+  the stack Flash writes after it is not, the player's having no files and
+  lines. An error of the player's own, a JavaScript one, still ends the run. Flash recorded each test as its own
   root, so the player plays each at its root's API version (`apiVersion:
   "root"`), not at the player's default, the latest. `baseline.json`
   records each test's standing, as `tests/tamarin/swf2es-baseline.json` records swf2es's on

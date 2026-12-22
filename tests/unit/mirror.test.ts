@@ -31,6 +31,8 @@ const crossCutting: Record<string, string> = {
     "a SWF's lossless bitmaps inflated when wanted and let go of once uploaded: timeline.ts, bitmap.ts, paints.ts",
   "class-constructors.test.ts":
     "one hidden class for a class's objects from compiled new, rt.construct, allocate, Event.clone and AMF",
+  "playerglobal/flash/utils/describeType.test.ts":
+    "flash.utils.describeType, which playerglobal has in AS3: as3/playerglobal/src/flash/utils/describeType.as",
   "playerglobal/air-only.test.ts":
     "AIR's classes on the web and in AIR: playerglobal's marks, codegen's series, lookups by name",
 };

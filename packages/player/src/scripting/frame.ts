@@ -88,6 +88,11 @@ export function playFrame(
   constructPending(s);
 
   const ends = [...s.loads.frameEnds.splice(0), ...s.loads.completeLoads()];
+  // A loaded SWF's root that cannot be one stops everything there, as Flash stops.
+  if (s.halted) {
+    return;
+  }
+
   s.broadcast("frameConstructed");
   const outer = s.scriptPhase;
   s.scriptPhase = true;

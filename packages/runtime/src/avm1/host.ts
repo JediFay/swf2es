@@ -91,6 +91,13 @@ export interface Host {
    */
   halt(): void;
   /**
+   * A value the code threw that nothing caught, which ended what ran
+   * (Runtime.call): Flash Player's debug projector writes a warning of it
+   * to its log, its release player and adl nothing. What converting the
+   * value throws is thrown, ended the same way and told next.
+   */
+  uncaught?(value: Value): void;
+  /**
    * What paths need of the display list (docs/avm1.md, "Scopes, targets
    * and names"), each a clip's AVM1 object: the `_root` of the code whose
    * clip is `base` (its level, or the clip below it that locks the root),

@@ -14,7 +14,17 @@ import {
 } from "../../../../packages/player/dist/display/timeline.js";
 import type { DecodedSound } from "../../../../packages/player/dist/media/audio.js";
 import { Scripting } from "../../../../packages/player/dist/scripting.js";
-import { BitWriter, end, showFrame, swf, tag } from "../../../swf-writer.ts";
+import {
+  BitWriter,
+  end,
+  fileAttributes,
+  showFrame,
+  sprite,
+  swf,
+  symbolClass,
+  tag,
+  videoStream,
+} from "../../../swf-writer.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -138,4 +148,66 @@ test("a SWF with an unused embedded sound starts without decoding it", async () 
   assert.equal(character?.type, "sound");
   await scripting.symbols.soundClip(character as SoundCharacter);
   assert.equal(decodes, 1);
+});
+
+test("the first class bound to 0 or to an id the first frame does not define is the document class", async () => {
+  const wasm = await WebAssembly.compile(
+    await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
+  );
+  const scripting = new Scripting(await createCodegen(wasm), {});
+  /** The classes a SWF's SymbolClass tags bind, with sprite 5 defined first. */
+  const bound = (...symbols: [number, string][][]) =>
+    classesOf([sprite(5, 1, [showFrame(), end()]), ...symbols.map(symbolClass), showFrame()]);
+  const classesOf = (body: Uint8Array[]) => {
+    const bytes = swf({
+      version: 15,
+      width: 10,
+      height: 10,
+      frameCount: 1,
+      tags: [fileAttributes(true), ...body, end()],
+    });
+    const parsed = readSwf(bytes);
+    const library = readLibrary(parsed);
+    scripting.symbols.bind(parsed, library);
+    return [...library.classes].sort((a, b) => a[0] - b[0]);
+  };
+
+  // As Flash Player 32's debug projector and adl construct the root.
+  assert.deepEqual(bound([[2, "A"]]), [
+    [0, "A"],
+    [2, "A"],
+  ]);
+  assert.deepEqual(bound([[5, "A"]]), [[5, "A"]]);
+  const root = (classes: [number, string][]) => new Map(classes).get(0);
+  const two: [number, string][] = [
+    [3, "B"],
+    [0, "A"],
+  ];
+  assert.equal(root(bound(two)), "B");
+  assert.equal(root(bound([...two].reverse())), "A");
+  assert.equal(root(bound([[3, "B"]], [[0, "A"]])), "B");
+  assert.equal(
+    root(
+      bound([
+        [5, "A"],
+        [3, "B"],
+      ]),
+    ),
+    "B",
+  );
+
+  // A video the player reads none of in an AS3 SWF, and an import, define their ids.
+  const symbols = symbolClass([
+    [5, "A"],
+    [0, "Main"],
+  ]);
+  assert.equal(root(classesOf([videoStream(5, 20, 20), symbols, showFrame()])), "Main");
+  // ImportAssets2 of "x" as 5 from "m.swf".
+  const imported = tag(71, new Uint8Array([...Buffer.from("m.swf\0"), 1, 0, 1, 0, 5, 0, 0x78, 0]));
+  assert.equal(root(classesOf([imported, symbols, showFrame()])), "Main");
+
+  // A definition after the tag counts in the first frame, not in a later one.
+  const five = sprite(5, 1, [showFrame(), end()]);
+  assert.equal(root(classesOf([symbols, five, showFrame()])), "Main");
+  assert.equal(root(classesOf([symbols, showFrame(), five, showFrame()])), "A");
 });

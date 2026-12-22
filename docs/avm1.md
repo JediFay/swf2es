@@ -1211,9 +1211,16 @@ the corpus, where it is not what Ruffle does:
   is a loaded movie's, calls none.
 - `super(...)` by name, CallFunction of `super`, runs the class above's
   constructor, as CallMethod of it does.
-- Flash Player's log writes `Warning: Uncaught exception, ...` for a
-  value thrown that nothing catches, where adl writes nothing; the
-  player follows adl.
+- Flash Player's debug projector writes `Warning: Uncaught exception, ...`
+  to its log for a value thrown that nothing catches, where adl and the
+  release player write nothing; the player follows them unless asked for
+  the debug projector's warnings (Avm1Options' `warnings`, which the
+  corpus's page asks for). The text is the value's string at the SWF's
+  version (`undefined`, or nothing up to SWF 6); one whose `toString`
+  throws is written as `trace` writes it, `[type Object]` or `[type
+  Function]`, and what it threw is warned of next. A getter the player
+  calls for itself, as a `hitArea`'s, warns of nothing (the corpus's
+  `hitarea_sweep`).
 
 The pointer (`avm1/pointer.ts`) follows AVM1's rules in Ruffle's order
 (`update_mouse_state`, `mouse_pick_avm1`, `event_dispatch`). Each input

@@ -285,6 +285,14 @@ export interface Avm1Options {
   /** System.capabilities.isDebugger: AS3's runtime's where AS3 loaded the SWF, else false. */
   debugger?: boolean;
   /**
+   * Whether `print` also writes the warnings Flash Player's debug
+   * projector writes to its log among the traces: "Warning: Uncaught
+   * exception, " and the value's text for a throw nothing caught, which
+   * ends the block or call silently in the release player and in adl
+   * (measured in Flash Player 32). False by default.
+   */
+  warnings?: boolean;
+  /**
    * System.security.sandboxType, as the host placed the SWF: "remote" by
    * default, a web page's; a local SWF's "localWithFile" or
    * "localWithNetwork" by its FileAttributes, as AS3's Scripting has it.
@@ -609,6 +617,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         : undefined;
     this.host = {
       trace: print,
+      uncaught: options.warnings ? (value) => this.warnUncaught(print, value) : undefined,
       play: (target) => {
         if (target instanceof MovieClip) {
           target.playing = true;
@@ -1879,6 +1888,29 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /**
+   * The debug projector's warning of `value`, thrown and caught by
+   * nothing: its text as the SWF's version converts it, "undefined" or
+   * "" for undefined; where its toString throws, what trace writes then,
+   * and the throw goes on to be told next (Flash Player 32).
+   */
+  private warnUncaught(print: (line: string) => void, value: avm1.Value): void {
+    let text: string;
+    try {
+      text = this.rt.version(this.swfVersion).toString(value);
+    } catch (error) {
+      if (error instanceof avm1.Avm1Throw) {
+        print(
+          `Warning: Uncaught exception, [type ${value instanceof avm1.Avm1Function ? "Function" : "Object"}]`,
+        );
+      }
+
+      throw error;
+    }
+
+    print(`Warning: Uncaught exception, ${text}`);
+  }
+
+  /**
    * The network's answers since the last frame delivered, each in the
    * root's activation as a callback runs, so that a setter or watcher it
    * sets off that throws or runs out of time ends that one alone, and an
@@ -2128,8 +2160,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.focusTracker.focusable(d);
   }
 
+  private readonly levelNumber = (d: DisplayObject) => this.levelOf(d);
+
   pathOf(d: DisplayObject): string {
-    return pathOf(d, (o) => this.levelOf(o), !this.standalone);
+    return pathOf(d, this.levelNumber, !this.standalone);
   }
 
   /** What has the focus Selection reads: the host's one focus, where an AS3 host loaded the movie. */
@@ -2159,20 +2193,17 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** Where `d` and what is in it are, the paths their references keep. */
   private markPaths(d: DisplayObject): void {
-    const mark = (o: DisplayObject) => {
-      this.capture.removed(o);
-      const native = o.avm1?.display;
-      if (native instanceof ClipNative && native.removedAt === null) {
-        native.removedAt = this.pathOf(o);
-      }
+    this.capture.removed(d);
+    const native = d.avm1?.display;
+    if (native instanceof ClipNative && native.removedAt === null) {
+      native.removedAt = this.pathOf(d);
+    }
 
-      if (o instanceof MovieClip || o instanceof ButtonObject) {
-        for (const child of o.children) {
-          mark(child);
-        }
+    if (d instanceof MovieClip || d instanceof ButtonObject) {
+      for (let i = 0; i < d.children.length; i++) {
+        this.markPaths(d.children[i]);
       }
-    };
-    mark(d);
+    }
   }
 
   /** `d` and what is in it unloaded, the children first, each clip's unload dispatched once. */
@@ -2184,7 +2215,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       this.capture.unload(this.swfOf(d));
     }
 
-    if (d instanceof Container) {
+    if (d instanceof Container && d.children.length > 0) {
       for (const child of [...d.children]) {
         this.unload(child);
       }
@@ -2248,7 +2279,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
     }
 
-    return d instanceof Container && d.children.some((child) => this.delays(child));
+    return (
+      d instanceof Container &&
+      d.children.length > 0 &&
+      d.children.some((child) => this.delays(child))
+    );
   }
 
   /** The clips kept a frame for their unload handlers go, as the next frame starts. */
