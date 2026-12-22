@@ -356,11 +356,16 @@ now are.
 
 `readGraphicsData` reads a drawing back as Flash does, from the shape in
 twips rather than the commands (`display/graphicsdata.ts`): each fill as
-its fill, one path and an end; each line as the outline Flash strokes it
-into, a nonZero fill of its colour, with its caps and joins; cubics as
-quadratics; colours through Flash's premultiplied store; and with
-`recurse`, its children's through their matrices. The `read-graphics-data`
-case holds adl's output. Lines a few pixels wide and the outlines of
+its fill, one path and an end; cubics as quadratics; colours through
+Flash's premultiplied store; and with `recurse`, its children's through
+their matrices. Lines depend on the runtime, whatever the SWF's version.
+Flash Player gives each as a `GraphicsStroke` of its width in whole pixels
+and its fill, with every other property at its default, then one nonZero
+path and a stroke of no fill, which ends it (`Graphics.test.ts` holds Flash
+Player 32's); that is what the player gives. AIR gives the outline it
+strokes the line into, a nonZero fill of its colour with its caps and
+joins, as the player does where it runs as AIR (the `read-graphics-data`
+case holds adl's). There, lines a few pixels wide and the outlines of
 curves still stray from adl's by a twip.
 
 ## Bounds and hit tests

@@ -1,18 +1,20 @@
-// What Graphics.readGraphicsData gives back of a drawing, in the form adl
-// gives it (the read-graphics-data case): Flash keeps no commands, only the
-// shape it built from them in twips, and reads that back. Each fill of each
-// layer comes as its fill, one path of its contours and an end; each line
-// as the outline Flash strokes it into, a fill of the line's colour with a
-// nonZero path. Cubics come back as quadratics, a quadratic whose control
-// point is its chord's middle as a line, and a contour that starts where
-// the last ended without a move. Colours go through Flash's premultiplied
-// storage and back, and a bitmap's or a gradient's matrix through its
-// fixed point. Ruffle reads back nothing (graphics.rs's read_graphics_data
-// is a stub returning an empty Vector). Where this parts from adl: the
-// outlines of lines under about five pixels wide, of curves, and of a path
-// that runs on through its own start stray from adl's by a twip or in
-// their order; and a line's gradient or bitmap, which the player does not
-// draw, reads back as its colour.
+// What Graphics.readGraphicsData gives back of a drawing: Flash keeps no
+// commands, only the shape it built from them in twips, and reads that
+// back. Each fill of each layer comes as its fill, one path of its contours
+// and an end. Each line comes in Flash Player as a stroke of its width and
+// paint, its caps, joints and scale mode the defaults, one nonZero path and
+// the end of a stroke (tests/unit/player/playerglobal/flash/display/
+// Graphics.test.ts); in AIR as the outline it is stroked into, a fill of its
+// paint with a nonZero path (the read-graphics-data case). Cubics come back
+// as quadratics, a quadratic whose control point is its chord's middle as a
+// line, and a contour that starts where the last ended without a move.
+// Colours go through Flash's premultiplied storage and back, and a bitmap's
+// or a gradient's matrix through its fixed point. Ruffle reads back nothing
+// (graphics.rs's read_graphics_data is a stub returning an empty Vector).
+// Where this parts from Flash: the outlines of lines under about five
+// pixels wide, of curves, and of a path that runs on through its own start
+// stray from adl's by a twip or in their order, and the width of a line in
+// a child scaled unevenly by a twip.
 import type { Line, Matrix } from "@swf2es/format";
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import { apply, concat } from "./geometry.js";
@@ -43,6 +45,8 @@ export type GraphicsDatum =
     }
   | { type: "bitmap"; image: BitmapStore | BitmapCharacter | null; matrix: Matrix }
   | { type: "path"; winding: Winding; commands: number[]; data: number[] }
+  /** A line's width and paint, or, its fill null, the end of a line. */
+  | { type: "stroke"; width: number; fill: GraphicsDatum | null }
   | { type: "end" };
 
 const TWIPS = 20;
@@ -342,19 +346,40 @@ function bent(segments: Segment[]): boolean {
   return false;
 }
 
-/**
- * Lines thinner than a pixel and a half are a whole pixel or a hairline:
- * adl strokes every line at its width rounded to a whole pixel, half to
- * even, and a line that scales neither way a fifth as wide.
- */
-function halfWidth(line: Line): number {
+/** A line's width as Flash reads it back, a whole pixel, half to even: under one a hairline's, 0. */
+function wholeWidth(line: Line): number {
   const pixels = line.width / TWIPS;
-  let whole = Math.round(pixels);
-  if (Math.abs(pixels % 1) === 0.5 && whole % 2) {
-    whole--;
+  const whole = Math.round(pixels);
+  return Math.abs(pixels % 1) === 0.5 && whole % 2 ? whole - 1 : whole;
+}
+
+/** How much wider `m` makes a line that scales both ways. */
+function widening(m: Matrix): number {
+  return Math.hypot(m.a + m.c, m.b + m.d) / Math.SQRT2;
+}
+
+/**
+ * Half the width, in twips, of the outline adl strokes a line into through
+ * `m`: scaled as the line's scale mode allows, one mirrored so that it
+ * scales by less than nothing a hairline; and a line that scales neither
+ * way a fifth as wide.
+ */
+function halfWidth(line: Line, m: Matrix): number {
+  const half = wholeWidth(line) * 10;
+  if (line.noHScale && line.noVScale) {
+    return half / 5;
   }
 
-  return line.noHScale && line.noVScale ? whole * 2 : whole * 10;
+  const scale = line.noVScale ? m.a + m.c : line.noHScale ? m.b + m.d : widening(m);
+  return half * Math.max(0, scale);
+}
+
+/** The width of a hairline in Flash Player, and of a line `m` leaves no width. */
+const HAIRLINE = 0.2;
+
+/** A line's width as Flash Player gives it through `m`, whatever its scale mode. */
+function givenWidth(line: Line, m: Matrix): number {
+  return Math.round(wholeWidth(line) * TWIPS * widening(m)) / TWIPS || HAIRLINE;
 }
 
 interface Stroked {
@@ -732,13 +757,37 @@ export function outlineStroke(w: Writer, stroke: Stroke, m: Matrix, h: number): 
 }
 
 /**
- * The layers' data, as seen through `m`, onto `out`. `defaults` holds the
- * gradients beginGradientFill was given no matrix for.
+ * A line's path as Flash Player gives it, onto `w`: where the first of
+ * `w` comes back to its start, that loop goes from its second point and
+ * past the start to it again, as Flash joins its ends.
+ */
+function writeLine(w: Writer, segments: Segment[]): void {
+  let order = segments;
+  if (!w.commands.length) {
+    const loop = segments.findIndex(
+      (s, i) => i > 0 && s.x1 === segments[0].x0 && s.y1 === segments[0].y0,
+    );
+    if (loop > 0) {
+      order = [...segments.slice(1, loop + 1), segments[0], ...segments.slice(loop + 1)];
+    }
+  }
+
+  for (const s of order) {
+    w.move(s.x0, s.y0);
+    writeSegment(w, s);
+  }
+}
+
+/**
+ * The layers' data, as seen through `m`, onto `out`, its lines as AIR gives
+ * them, their outlines, where `air`, or as Flash Player does. `defaults`
+ * holds the gradients beginGradientFill was given no matrix for.
  */
 export function graphicsData(
   layers: readonly ShapeLayer[],
   m: Matrix,
   defaults: WeakSet<Paint>,
+  air: boolean,
   out: GraphicsDatum[],
 ): void {
   for (const layer of layers) {
@@ -756,24 +805,32 @@ export function graphicsData(
     // A drawTriangles' textured triangles are left out, as adl leaves them; its lines, and
     // drawPath's, are one path.
     for (const stroke of layer.strokes) {
+      const { line, paths, closes = [] } = stroke;
+      const joined = stroke.triangles || stroke.path;
       let w = new Writer();
-      for (const [i, path] of stroke.paths.entries()) {
-        const segments = strokeSegments(path, stroke.closes ?? [], i, m);
-        writeStroke(w, segments, stroke.line, halfWidth(stroke.line));
-        if (!(stroke.triangles || stroke.path) || i === stroke.paths.length - 1) {
-          writeLine(out, w, stroke.paint ? datumOf(stroke.paint, m, defaults) : null, stroke.line);
-          w = new Writer();
+      for (const [i, path] of paths.entries()) {
+        const segments = strokeSegments(path, closes, i, m);
+        if (air) {
+          writeStroke(w, segments, line, halfWidth(line, m));
+        } else {
+          writeLine(w, segments);
         }
+
+        if (joined && i < paths.length - 1) {
+          continue;
+        }
+
+        if (w.commands.length) {
+          const paint: GraphicsDatum = stroke.paint
+            ? datumOf(stroke.paint, m, defaults)
+            : { type: "solid", ...storedColor(line.color) };
+          out.push(air ? paint : { type: "stroke", width: givenWidth(line, m), fill: paint });
+          out.push({ type: "path", winding: "nonZero", commands: w.commands, data: w.data });
+          out.push(air ? { type: "end" } : { type: "stroke", width: Number.NaN, fill: null });
+        }
+
+        w = new Writer();
       }
     }
-  }
-}
-
-/** A line's outline, filled with its paint's datum, or with its colour where `paint` is null. */
-function writeLine(out: GraphicsDatum[], w: Writer, paint: GraphicsDatum | null, line: Line): void {
-  if (w.commands.length) {
-    out.push(paint ?? { type: "solid", ...storedColor(line.color) });
-    out.push({ type: "path", winding: "nonZero", commands: w.commands, data: w.data });
-    out.push({ type: "end" });
   }
 }
