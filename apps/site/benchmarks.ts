@@ -1,8 +1,9 @@
-// The home page's figures against Flash Player, read from docs/benchmarks.md as the site
-// builds, so they are the ones the repository last published: AS3's benchmarks by their
-// totals, AVM1's sections, each as swf2es' median against Flash's, the AS3 sections still
-// behind, and the line that says how and when they were run. Anything that does not read as
-// expected fails the build rather than putting wrong figures on the page.
+// The home page's figures against Flash Player, and Ruffle's beside them, read from
+// docs/benchmarks.md as the site builds, so they are the ones the repository last published:
+// AS3's benchmarks by their totals, AVM1's sections, each as swf2es' median against Flash's,
+// the AS3 sections still behind, and the lines that say how and when they were run and which
+// of Ruffle's figures do not compare. Anything that does not read as expected fails the build
+// rather than putting wrong figures on the page.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -11,7 +12,19 @@ export interface Race {
   name: string;
   swf2es: number;
   flash: number;
+  /** Null where the docs give none, or bracket it or a part of it as not comparable. */
+  ruffle: number | "not comparable" | null;
   ratio: number;
+}
+
+/** How a set's runs were made, each a sentence or more without its last full stop. */
+export interface Run {
+  /** The runs' count, date, machine and players. */
+  made: string;
+  /** Ruffle's version and run where the docs give them apart from the others', else empty. */
+  ruffle: string;
+  /** Why Ruffle's bracketed figures do not compare, by the rows' names, else empty. */
+  brackets: string;
 }
 
 export interface Benchmarks {
@@ -19,8 +32,7 @@ export interface Benchmarks {
   avm1: Race[];
   /** How many of AS3's sections, within those totals, are still behind Flash. */
   behind: number;
-  /** How each set's runs were made: their count, date, machine and players. */
-  run: { avm2: string; avm1: string };
+  run: { avm2: Run; avm1: Run };
 }
 
 const AVM2 = "## AVM2 against Flash";
@@ -43,6 +55,17 @@ const AVM2_NAMES: Record<string, string> = {
   as3pb: "Protobuf, AMF3 and JSON",
   lz4: "LZ4 by Crossbridge",
 };
+
+/**
+ * Ruffle and its version, a release's ("Ruffle 0.8.0") or a nightly's date ("Ruffle nightly
+ * 2026-12-22", "Ruffle's nightly of 2026-12-22").
+ */
+const RUFFLE =
+  /\bRuffle(?:'s)?,?(?: (?:web build|build|release|version|is|at|the))*,? \(?(?:v?\d+\.\d+\.\d+(?![.\d]*\d)|nightly(?: build| release)?(?: of| from)?[ -]\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2} nightly)/;
+/** How the sentence starts that says why figures of Ruffle's are in brackets. */
+const BRACKETS = "Ruffle's bracketed figures are not comparable: ";
+/** A figure of Ruffle's marked as not comparable. */
+const bracketed = (cell: string) => /[([]/.test(cell);
 
 const fail = (why: string): never => {
   throw new Error(`docs/benchmarks.md no longer reads as the home page expects: ${why}`);
@@ -114,6 +137,19 @@ function runRows(lines: string[]): Record<string, string>[] {
   return rows;
 }
 
+/** Ruffle's median, but none where it is not comparable or the cell is empty or a dash. */
+function ruffle(row: Record<string, string>): Race["ruffle"] {
+  if (bracketed(row.Ruffle)) {
+    return "not comparable";
+  }
+  if (/^[-–—]?$/.test(row.Ruffle)) {
+    return null;
+  }
+
+  const figure = Number(row.Ruffle.replaceAll(",", ""));
+  return figure > 0 ? figure : fail(`"${row.Section}" has "${row.Ruffle}" for Ruffle`);
+}
+
 /** A row's medians and ratio, its ratio checked against the medians to its printed places. */
 function race(name: string, row: Record<string, string>): Race {
   const figure = (cell: string) => Number(cell.replace(/[,×]/g, ""));
@@ -121,6 +157,7 @@ function race(name: string, row: Record<string, string>): Race {
     name,
     swf2es: figure(row.swf2es),
     flash: figure(row.Flash),
+    ruffle: ruffle(row),
     ratio: figure(row["Flash / swf2es"]),
   };
   if (!(result.swf2es > 0 && result.flash > 0 && result.ratio > 0)) {
@@ -141,10 +178,11 @@ const TOTAL = /^(?:(\S+?),? )?total$/;
 /**
  * AS3's benchmarks by their totals: a group's "total" under its bold heading, or a row
  * named for the benchmark and "total"; and its sections behind Flash, which every other
- * row is.
+ * row is. A total with a section in brackets for Ruffle is no more comparable than it.
  */
 function avm2(rows: Record<string, string>[]): { races: Race[]; behind: number } {
   const totals = new Map<string, Race>();
+  const partly = new Set<string>();
   let behind = 0;
   let group = "";
 
@@ -162,14 +200,26 @@ function avm2(rows: Record<string, string>[]): { races: Race[]; behind: number }
         fail(`it has two totals of ${name}`);
       }
       totals.set(name, race(AVM2_NAMES[name], row));
-    } else if (race(row.Section, row).ratio < 1) {
-      behind++;
+    } else {
+      if (race(row.Section, row).ratio < 1) {
+        behind++;
+      }
+      if (bracketed(row.Ruffle)) {
+        // "enumeration holey-in" names its benchmark; a section under a heading does not.
+        const [first, ...rest] = row.Section.split(" ");
+        partly.add(rest.length > 0 ? first : group);
+      }
     }
   }
 
   const missing = Object.keys(AVM2_NAMES).filter((name) => !totals.has(name));
   if (missing.length > 0) {
     fail(`it has no total of ${missing.join(", ")}`);
+  }
+
+  for (const name of partly) {
+    const total = totals.get(name) ?? fail(`Ruffle's brackets are in "${name}", without a total`);
+    total.ruffle = "not comparable";
   }
 
   return { races: Object.keys(AVM2_NAMES).map((name) => totals.get(name) as Race), behind };
@@ -185,36 +235,97 @@ function avm1(rows: Record<string, string>[]): Race[] {
   return races;
 }
 
-/** The paragraph that starts "Medians of", on one line, up to its first sentence's end. */
-function run(lines: string[]): string {
-  const start = lines.findIndex((line) => line.startsWith("Medians of"));
+/** The text of the paragraph that starts at `start`, on one line, without its last mark. */
+function paragraph(lines: string[], start: number): string {
   const end = lines.findIndex((line, i) => i > start && line.trim() === "");
-  const said = lines
-    .slice(start, end)
+  return lines
+    .slice(start, end < 0 ? undefined : end)
     .join(" ")
-    .replace(/:$/, "")
     .replace(/\s+/g, " ")
-    .split(/\. /)[0]
-    .replace(/, in ms\.?$/, "")
-    // The page shows swf2es and Flash alone.
-    .replace(/, Ruffle [\d.]+/, "");
-  if (!/\d{4}-\d{2}-\d{2}/.test(said)) {
-    fail(`its run "${said}" has no date`);
-  }
-
-  return said;
+    .replaceAll("`", "")
+    .replace(/[:.]$/, "");
 }
 
-export function benchmarks(root: string): Benchmarks {
-  const text = readFileSync(join(root, "docs/benchmarks.md"), "utf8");
+/**
+ * Why the bracketed rows do not compare, from the sentence that starts as BRACKETS does: for
+ * each benchmark or section, "in <name> and <name> it does this", or "its results differ",
+ * split by semicolons, each name put as its row on the page has it.
+ */
+function brackets(lines: string[], races: Race[], names: Record<string, string>): string {
+  const marked = races.filter((race) => race.ruffle === "not comparable").map((race) => race.name);
+  const start = lines.findIndex((line) => line.startsWith(BRACKETS.trim()));
+  if (start < 0) {
+    return marked.length === 0 ? "" : fail(`no line starts with "${BRACKETS.trim()}"`);
+  }
+
+  const explained: string[] = [];
+  const reasons = paragraph(lines, start)
+    .slice(BRACKETS.length)
+    .split(/\. /)[0]
+    .split("; ")
+    .map((reason) => {
+      const read = /^in (.+?),? (its? .+)$/.exec(reason);
+      if (!read) {
+        return fail(`"${reason}" does not say in what and why Ruffle's figure is bracketed`);
+      }
+
+      const rows = read[1].split(/, | and /).map((name) => names[name] ?? name);
+      explained.push(...rows);
+      return `in ${rows.join(" and ")}, ${read[2]}`;
+    });
+
+  const wrong = [
+    ...marked.filter((name) => !explained.includes(name)),
+    ...explained.filter((name) => !marked.includes(name)),
+  ];
+  if (wrong.length > 0) {
+    fail(`Ruffle's brackets and the reasons for them differ on ${wrong.join(", ")}`);
+  }
+
+  return reasons.join("; ");
+}
+
+/**
+ * How the runs were made, from the paragraph that starts "Medians of": its first sentence, and
+ * from the sentence that names Ruffle's version on, where that is a later one.
+ */
+function run(lines: string[], races: Race[], names: Record<string, string> = {}): Run {
+  const [first, ...rest] = paragraph(
+    lines,
+    lines.findIndex((line) => line.startsWith("Medians of")),
+  ).split(/\. /);
+  const made = first.replace(/, in ms$/, "");
+  // A nightly's date is not the run's.
+  if (!/\d{4}-\d{2}-\d{2}/.test(made.replace(RUFFLE, ""))) {
+    fail(`its run "${made}" has no date`);
+  }
+
+  const later = rest.findIndex((sentence) => RUFFLE.test(sentence));
+  if (!RUFFLE.test(made) && later < 0 && races.some((race) => race.ruffle !== null)) {
+    fail(`its run "${made}" has Ruffle's figures without its version`);
+  }
+
+  return {
+    made,
+    ruffle: RUFFLE.test(made) || later < 0 ? "" : rest.slice(later).join(". "),
+    brackets: brackets(lines, races, names),
+  };
+}
+
+/** The figures in `text`, docs/benchmarks.md's. */
+export function readBenchmarks(text: string): Benchmarks {
   const avm2Lines = section(text, AVM2);
   const avm1Lines = section(text, AVM1);
   const { races, behind } = avm2(runRows(avm2Lines));
+  const sections = avm1(runRows(avm1Lines));
 
   return {
     avm2: races,
-    avm1: avm1(runRows(avm1Lines)),
+    avm1: sections,
     behind,
-    run: { avm2: run(avm2Lines), avm1: run(avm1Lines) },
+    run: { avm2: run(avm2Lines, races, AVM2_NAMES), avm1: run(avm1Lines, sections) },
   };
 }
+
+export const benchmarks = (root: string): Benchmarks =>
+  readBenchmarks(readFileSync(join(root, "docs/benchmarks.md"), "utf8"));

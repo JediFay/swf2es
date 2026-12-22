@@ -359,7 +359,11 @@ on each benchmark. The swf2es build is 0.1.64-dev at `91853aa2a`.
 Ruffle 0.8.0 ran on the same machine in Chrome for Testing
 159.0.8154.6 on 2026-12-11.
 
-    SWF2ES_CHROME=/usr/bin/google-chrome node tests/bench/players.ts --only swf2es,flash --runs 5 avm1
+    SWF2ES_CHROME=/usr/bin/google-chrome node tests/bench/players.ts --only swf2es,ruffle,flash --ruffle DIR --runs 5 avm1
+
+Ruffle's bracketed figures are not comparable: in enterframe-script
+and enterframe-display it plays at the display's rate, on a 100 × 50
+CSS pixel page.
 
 | Section | swf2es | Flash | Ruffle | Flash / swf2es |
 |---|---|---|---|---|
@@ -517,12 +521,12 @@ Ruffle 0.8.0 ran on the same machine in Chrome for Testing
 159.0.8154.6 on 2026-12-11. The expanded typed benchmark was
 rerun there on 2026-12-16.
 
-    SWF2ES_CHROME=/usr/bin/google-chrome node tests/bench/players.ts --only swf2es,flash --runs 5 avm2
+    SWF2ES_CHROME=/usr/bin/google-chrome node tests/bench/players.ts --only swf2es,ruffle,flash --ruffle DIR --runs 5 avm2
 
-Ruffle's figures are bracketed for display-frames, as3pb and lz4.
-The first runs at the display's rate on a 100 × 50 CSS pixel page.
-Ruffle produced a different JSON size and wire checksum in as3pb
-and different xxh32 checksums in lz4. The swf2es and Flash traces
+Ruffle's bracketed figures are not comparable: in display-frames it
+plays at the display's rate, on a 100 × 50 CSS pixel page; in as3pb its
+JSON size and wire checksum differ from Flash's; in lz4 its xxh32
+checksums differ from Flash's. The swf2es and Flash traces
 matched in all twelve benchmarks below. The typed benchmark here
 runs `Typed.as`. Additional tests in `Shell.as` run separately against
 avmshell.

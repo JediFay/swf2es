@@ -1377,6 +1377,8 @@ async function check(): Promise<void> {
               oldBookmark: boolean;
               races: number[];
               ratios: string[];
+              ruffle: { text: string; bar: number; cut: boolean }[];
+              choosing: string[];
               title: string;
               ogTitle: string;
               description: string;
@@ -1397,6 +1399,15 @@ async function check(): Promise<void> {
                   oldBookmark: !!document.querySelector("#performance #speed"),
                   races: ["avm2", "avm1"].map((id) => document.querySelectorAll("#race-" + id + " li").length),
                   ratios: texts(document, "#performance .ratio"),
+                  ruffle: [...document.querySelectorAll("#performance li")].map((li) => {
+                    const bar = li.querySelector(".bars .ruffle");
+                    return {
+                      text: li.querySelector(".ms.other").textContent.replace(/\\s+/g, " ").trim(),
+                      bar: bar ? parseFloat(bar.style.width) : 0,
+                      cut: !!bar?.classList.contains("cut"),
+                    };
+                  }),
+                  choosing: [...document.querySelectorAll("#performance .choosing a")].map((a) => a.href),
                   title: document.title,
                   ogTitle: document.querySelector("meta[property='og:title']")?.content,
                   description: document.querySelector("meta[name=description]")?.content,
@@ -1433,6 +1444,38 @@ async function check(): Promise<void> {
             for (const ratio of page.ratios) {
               assert.match(ratio, /^\d+(\.\d+)?×$/);
             }
+            // Ruffle's line of each row: its time against swf2es', either way round, its bar cut
+            // at the others' scale, or no bar where it has no figure or one not comparable.
+            const ruffles = [published.avm2, published.avm1].flatMap((races) => {
+              const longest = Math.max(...races.flatMap((race) => [race.swf2es, race.flash]));
+              return [...races]
+                .sort((a, b) => b.ratio - a.ratio)
+                .map(({ swf2es, ruffle }) => {
+                  if (typeof ruffle !== "number") {
+                    const text = ruffle === null ? "Ruffle –not timed" : "Ruffle not comparable";
+                    return { text, bar: 0, cut: false };
+                  }
+
+                  const against =
+                    ruffle === swf2es
+                      ? "level with"
+                      : `${ruffle > swf2es ? "slower" : "faster"} than`;
+                  return {
+                    text: `Ruffle ${ruffle.toLocaleString("en-US")} ms, ${against} swf2es`,
+                    bar: Math.min(100, (100 * ruffle) / longest),
+                    cut: ruffle > longest,
+                  };
+                });
+            });
+            assert.deepEqual(
+              page.ruffle.map(({ text, cut }) => ({ text, cut })),
+              ruffles.map(({ text, cut }) => ({ text, cut })),
+            );
+            for (const [i, { bar }] of page.ruffle.entries()) {
+              assert.ok(Math.abs(bar - ruffles[i].bar) < 0.01, `${ruffles[i].text}: ${bar}%`);
+            }
+            assert.ok(page.choosing.includes("https://ruffle.rs/demo/"));
+            assert.ok(page.choosing.includes(`${base}play/`));
 
             // Its landmarks each have a name of their own, and the race's tabs take Home and End.
             const keys = await value<{ navs: string[][]; end: string; home: string }>(
