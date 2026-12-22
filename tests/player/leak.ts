@@ -39,6 +39,12 @@
 //   dropped without dispose(); what each card's texture and record hold
 //   must go with it, and the texture held must not grow with the cards.
 //
+// - rooms: rooms of bitmaps drawn into on the GPU, their sizes changing from
+//   room to room, half of a room's disposed and half forgotten as the next
+//   comes, every other room of bitmaps never drawn into, which take the ids
+//   of the textures before (scripts/LeakRooms.as): no texture let go of may
+//   be held by a framebuffer onto it, which keeps its storage in WebGL.
+//
 // And panels a menu shows, each listening for frame and wheel events
 // with methods of its own it never removes, on the stage for a few frames
 // and then forgotten (scripts/LeakPanels.as):
@@ -67,8 +73,11 @@
 // --snapshots DIR writes a heap snapshot at each measure,
 // for DevTools' Memory panel to compare and find what keeps a load's objects.
 // --cache plays with an IndexedDB module cache, which the loads share.
+// --gpu lets Chrome use the machine's GPU, and --side N makes the rooms'
+// bitmaps N to 2N pixels a side (32), to see what they take of its memory.
 //
-//   node tests/player/leak.ts [--loads N] [--snapshots DIR] [--cache] [mode...]
+//   node tests/player/leak.ts [--loads N] [--snapshots DIR] [--cache]
+//     [--gpu] [--side N] [mode...]
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
@@ -76,7 +85,7 @@ import { Avm1Assembler } from "../avm1-assembler.ts";
 import { flashAssembler, script } from "../avm1-script.ts";
 import * as w from "../swf-writer.ts";
 import { bare, probeFont } from "./cases.ts";
-import { withSteppedPage } from "./chrome.ts";
+import { type GlObjects, withSteppedPage } from "./chrome.ts";
 import { libraryAbcs } from "./libraries.ts";
 import { compileScripts } from "./scripts.ts";
 
@@ -89,7 +98,8 @@ const option = (name: string) => {
 const snapshots = option("snapshots");
 const cached = args.includes("--cache");
 const LOADS = Number(option("loads") ?? 300);
-const valued = new Set(["--loads", "--snapshots"]);
+const side = Number(option("side") ?? 32);
+const valued = new Set(["--loads", "--snapshots", "--side"]);
 const modes = args.filter((a, i) => !a.startsWith("--") && !valued.has(args[i - 1]));
 const KINDS = 20;
 const METHODS = 150;
@@ -190,6 +200,7 @@ const abcs = compileScripts([
   { name: "LeakKept", source: kept },
   "LeakBitmaps",
   "LeakPanels",
+  "LeakRooms",
   { name: "LeakKeptChild", source: keptChild },
   {
     name: "LeakProbe",
@@ -224,6 +235,10 @@ const bitmapsSwf = oneFrame([
 const panelsSwf = oneFrame([
   w.doAbc(abcs.get("LeakPanels") as Uint8Array, "LeakPanels"),
   w.symbolClass([[0, "LeakPanels"]]),
+]);
+const roomsSwf = oneFrame([
+  w.doAbc(abcs.get("LeakRooms") as Uint8Array, "LeakRooms"),
+  w.symbolClass([[0, "LeakRooms"]]),
 ]);
 /** What a panel the strong mode keeps must add to the heap at least: half its numbers. */
 const PANEL = 128 * 1024;
@@ -400,6 +415,7 @@ await withSteppedPage(
       "shared",
       "churn",
       "bitmaps",
+      "rooms",
       "weak",
       "strong",
     ]) {
@@ -414,6 +430,7 @@ await withSteppedPage(
       const live: number[] = [];
       const memories: number[] = [];
       const display: number[] = [];
+      const objects: GlObjects[] = [];
       let warmed = 0;
       let error: string | null = null;
       const measure = async (n: number) => {
@@ -449,10 +466,12 @@ await withSteppedPage(
                 cached,
               )
             : mode === "bitmaps"
-              ? await page.open(bitmapsSwf, "/leak/bitmaps.swf", cached, true)
-              : mode === "weak" || mode === "strong"
-                ? await page.open(panelsSwf, `/leak/panels.swf?mode=${mode}`, cached)
-                : await page.open(gearSwf, `/leak/gear.swf?mode=${mode}&kinds=${KINDS}`, cached);
+              ? await page.open(bitmapsSwf, "/leak/bitmaps.swf", cached, "display")
+              : mode === "rooms"
+                ? await page.open(roomsSwf, `/leak/rooms.swf?side=${side}`, cached, "stage")
+                : mode === "weak" || mode === "strong"
+                  ? await page.open(panelsSwf, `/leak/panels.swf?mode=${mode}`, cached)
+                  : await page.open(gearSwf, `/leak/gear.swf?mode=${mode}&kinds=${KINDS}`, cached);
         for (const n of [WARM, LOADS]) {
           if (error) {
             break;
@@ -468,6 +487,11 @@ await withSteppedPage(
           // The textures of the cards collected let go of as a frame starts.
           if (mode === "bitmaps") {
             display.push((await page.step(Number.MAX_SAFE_INTEGER, 2)).display);
+          }
+
+          const held = mode === "rooms" && (await page.step(Number.MAX_SAFE_INTEGER, 2)).objects;
+          if (held) {
+            objects.push(held);
           }
         }
 
@@ -492,7 +516,8 @@ await withSteppedPage(
       const memoriesOk = memories.length < 2 || memories[1] <= memories[0];
       // At most the cards on the stage and those just off it: none of those collected.
       const displayOk = display.length < 2 || display[1] <= display[0];
-      failed ||= !ok || !codegenOk || !memoriesOk || !displayOk;
+      const objectsOk = mode !== "rooms" || (objects.length === 2 && objects.every((o) => !o.held));
+      failed ||= !ok || !codegenOk || !memoriesOk || !displayOk || !objectsOk;
       console.log(
         `${mode}: heap ${mb(heaps[0])} after ${WARM} loads, ${mb(heaps[1])} after ${LOADS}, ` +
           `${(perLoad / 1024).toFixed(1)} KB a load${ok ? "" : mode === "strong" ? ` (less than ${PANEL / 1024} KB: let go of)` : ` (more than ${BOUND / 1024} KB)`}; ` +
@@ -506,11 +531,18 @@ await withSteppedPage(
           (display.length
             ? `bitmaps at display resolution ${mb(display[0])} to ${mb(display[1])}${displayOk ? "" : " (grew)"}; `
             : "") +
-          `${ms.toFixed(1)} ms a load`,
+          objects
+            .map(
+              (o) =>
+                `${o.textures} textures of ${mb(o.bytes)} and ${o.framebuffers} framebuffers, ` +
+                `which hold ${o.held} deleted textures of ${mb(o.heldBytes)}; `,
+            )
+            .join("") +
+          `${objectsOk ? "" : "(deleted textures held) "}${ms.toFixed(1)} ms a load`,
       );
     }
   },
-  { mounts: [["/leak/", served]] },
+  { mounts: [["/leak/", served]], gpu: args.includes("--gpu") },
 );
 
 process.exitCode = failed ? 1 : 0;

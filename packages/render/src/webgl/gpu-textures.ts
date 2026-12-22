@@ -28,6 +28,12 @@ export class GpuTextures {
   /** The textures uploaded, by the registry's ids, and their sizes; the samplers made, by their bits. */
   textures: (WebGLTexture | null)[] = [];
   private sizes: number[] = [];
+  /**
+   * Framebuffers onto the textures, drawn into or read, by their ids, made
+   * as first asked for (framebuffer). Each goes with its texture (drop):
+   * WebGL keeps a deleted texture's storage while a framebuffer has it.
+   */
+  private framebuffers: (WebGLFramebuffer | null)[] = [];
   private samplers: (WebGLSampler | null)[] = [];
   rowsTexture!: WebGLTexture;
   private rowLines = 0;
@@ -77,7 +83,9 @@ export class GpuTextures {
     this.built = new Uint8Array(0);
     this.builds.length = 0;
     this.building = new Uint8Array(0);
+    // A lost context's framebuffers went with it, as its textures did.
     this.textures = [];
+    this.framebuffers = [];
     this.samplers = [];
     this.rowsTexture = gl.createTexture() as WebGLTexture;
     this.state.bindTexture(0, this.rowsTexture);
@@ -88,6 +96,41 @@ export class GpuTextures {
 
   /** Whether texture `id` of the frame's is there, for a filter that reads it. */
   readonly hasTexture = (id: number) => id >= 0 && (this.textures[id] ?? null) !== null;
+
+  /** A framebuffer onto texture `id`, made as first asked for; null for an id of no texture. */
+  framebuffer(id: number): WebGLFramebuffer | null {
+    const texture = this.textures[id] ?? null;
+    const known = this.framebuffers[id] ?? null;
+    if (known || !texture) {
+      return known;
+    }
+
+    const gl = this.gl;
+    const framebuffer = gl.createFramebuffer() as WebGLFramebuffer;
+    this.state.bindFramebuffer(framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    this.framebuffers[id] = framebuffer;
+    return framebuffer;
+  }
+
+  /** Texture `id` let go of, and the framebuffer onto it; not the lines', which others' lines are in. */
+  private drop(id: number): void {
+    const gl = this.gl;
+    const framebuffer = this.framebuffers[id];
+    if (framebuffer) {
+      this.state.dropFramebuffer(framebuffer);
+      gl.deleteFramebuffer(framebuffer);
+      this.framebuffers[id] = null;
+    }
+
+    const texture = this.textures[id];
+    if (texture && texture !== this.lines) {
+      this.state.dropTexture(texture);
+      gl.deleteTexture(texture);
+    }
+
+    this.textures[id] = null;
+  }
 
   /**
    * Advanced text's outlines (GeometryData.glyphs), `count` segments of four floats each
@@ -152,14 +195,7 @@ export class GpuTextures {
   ): void {
     const gl = this.gl;
     for (const id of textures.removed) {
-      const texture = this.textures[id];
-      // A line's is the lines' texture, which others' lines are in.
-      if (texture && texture !== this.lines) {
-        this.state.dropTexture(texture);
-        gl.deleteTexture(texture);
-      }
-
-      this.textures[id] = null;
+      this.drop(id);
     }
 
     textures.removed.length = 0;
@@ -254,9 +290,7 @@ export class GpuTextures {
         } catch {
           // A closed or tainted host picture must not strand all subsequent texture updates.
           if (this.sizes[id * 2] < 0) {
-            this.state.dropTexture(texture);
-            gl.deleteTexture(texture);
-            this.textures[id] = null;
+            this.drop(id);
           }
         } finally {
           data.source = null;
@@ -510,7 +544,7 @@ export class GpuTextures {
     }
   }
 
-  /** The textures made on the context, deleted. */
+  /** The textures made on the context, and the framebuffers onto them, deleted. */
   destroy(): void {
     const gl = this.gl;
     gl.deleteTexture(this.rowsTexture);
@@ -518,10 +552,8 @@ export class GpuTextures {
       gl.deleteTexture(this.outlines);
     }
 
-    for (const texture of this.textures) {
-      if (texture && texture !== this.lines) {
-        gl.deleteTexture(texture);
-      }
+    for (let id = 0; id < this.textures.length; id++) {
+      this.drop(id);
     }
 
     if (this.lines) {

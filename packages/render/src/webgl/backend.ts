@@ -253,9 +253,6 @@ export class WebGLBackend implements Backend {
    */
   private overProgram: OverProgram | null = null;
   private blendProgram: OverProgram | null = null;
-  /** Framebuffers onto registry textures, drawn into or read, by texture id, with the texture they were made for. */
-  private textureFramebuffers: ({ texture: WebGLTexture; framebuffer: WebGLFramebuffer } | null)[] =
-    [];
   /** Which failed links are a lost context's (gaveUp, and the kernels'). */
   private readonly losses: LinkLosses;
   /** Whether what the context holds is made (setUp): not after it was lost, till it is back. */
@@ -544,8 +541,6 @@ export class WebGLBackend implements Backend {
     this.atlas.setUp();
     this.gpu.setUp();
     this.ramps.setUp();
-    // The context's own, gone with it.
-    this.textureFramebuffers = [];
     // Linked last: a context lost meanwhile throws here (gaveUp), the rest made, for destroy.
     this.draws.setUp(textureMost);
     this.compositor.setUp();
@@ -942,7 +937,7 @@ export class WebGLBackend implements Backend {
         height,
         samples,
       );
-      const into = this.textureFramebuffer(id);
+      const into = this.gpu.framebuffer(id);
       if (into) {
         this.compositeOver(
           layer,
@@ -1068,7 +1063,7 @@ export class WebGLBackend implements Backend {
    * row by row; null on a lost context or without the texture.
    */
   readTexture(id: number, width: number, height: number): Uint8Array | null {
-    const framebuffer = this.live ? this.textureFramebuffer(id) : null;
+    const framebuffer = this.live ? this.gpu.framebuffer(id) : null;
     if (!framebuffer) {
       return null;
     }
@@ -1098,7 +1093,7 @@ export class WebGLBackend implements Backend {
     }
 
     this.uploadTextures(textures);
-    const framebuffer = this.textureFramebuffer(id);
+    const framebuffer = this.gpu.framebuffer(id);
     if (!framebuffer) {
       return false;
     }
@@ -1120,7 +1115,7 @@ export class WebGLBackend implements Backend {
 
   /** A texture of one colour, `width` by `height`, made: cleared to it (GpuTextures' uploadTextures). */
   private readonly clearTexture = (id: number, width: number, height: number, pixel: number) => {
-    const framebuffer = this.textureFramebuffer(id);
+    const framebuffer = this.gpu.framebuffer(id);
     if (framebuffer) {
       this.clearRect(framebuffer, 0, 0, width, height, pixel);
     }
@@ -1173,8 +1168,8 @@ export class WebGLBackend implements Backend {
     }
 
     this.uploadTextures(textures);
-    const source = this.textureFramebuffer(from);
-    const target = source ? this.textureFramebuffer(to) : null;
+    const source = this.gpu.framebuffer(from);
+    const target = source ? this.gpu.framebuffer(to) : null;
     if (!source || !target) {
       return false;
     }
@@ -1222,32 +1217,6 @@ export class WebGLBackend implements Backend {
     );
     // Bound as the state cache has it.
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, to);
-  }
-
-  /** A framebuffer onto texture `id`, made as first asked for; null for an id of no texture. */
-  private textureFramebuffer(id: number): WebGLFramebuffer | null {
-    const gl = this.gl;
-    const texture = this.gpu.textures[id] ?? null;
-    const known = this.textureFramebuffers[id] ?? null;
-    if (known?.texture === texture) {
-      return known.framebuffer;
-    }
-
-    // The id names another texture now: its framebuffer goes with the one it was made for.
-    if (known) {
-      gl.deleteFramebuffer(known.framebuffer);
-      this.textureFramebuffers[id] = null;
-    }
-
-    if (!texture) {
-      return null;
-    }
-
-    const framebuffer = gl.createFramebuffer() as WebGLFramebuffer;
-    this.state.bindFramebuffer(framebuffer);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-    this.textureFramebuffers[id] = { texture, framebuffer };
-    return framebuffer;
   }
 
   /**
@@ -1385,13 +1354,6 @@ export class WebGLBackend implements Backend {
 
     this.pool.destroy();
     this.stage.destroy();
-    for (const known of this.textureFramebuffers) {
-      if (known) {
-        this.gl.deleteFramebuffer(known.framebuffer);
-      }
-    }
-
-    this.textureFramebuffers = [];
     for (const made of [this.overProgram, this.blendProgram]) {
       if (made) {
         this.gl.deleteProgram(made.program);
