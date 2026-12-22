@@ -69,7 +69,7 @@ export class AmfClasses {
   /** Vector.<T>, for a class T or null for *. */
   vectorClass(param: AsObject | null): AsObject {
     const rt = this.rt;
-    const specialized = rt.vectorClasses.get(param);
+    const specialized = param === null ? rt.anyVectorClass : rt.vectorClasses.get(param);
     if (specialized) {
       return specialized;
     }

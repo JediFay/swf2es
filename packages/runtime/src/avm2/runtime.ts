@@ -289,8 +289,9 @@ export class Runtime {
   private loadingBuiltin = false;
   /** Whether a domain other than the root exists. */
   children = false;
-  /** Vector.<T>'s references, by T's. */
-  private readonly vectorRefs = new Map<TypeRef, VectorRef>();
+  /** Vector.<T>'s references, by T's: those of a T by its name, then, held by it alone, of a T by its reference. */
+  private readonly vectorRefs = new Map<string | null, VectorRef>();
+  private readonly vectorRefsByRef = new WeakMap<ClassRef | VectorRef, VectorRef>();
   /**
    * The domain memory the domain memory instructions use: the ByteArray set
    * as it, or, as avmplus' DomainEnv, 1024 bytes of scratch memory.
@@ -346,7 +347,6 @@ export class Runtime {
   enumIndex = 0;
   /** Special traits: an activation's or a catch scope's, by descriptor. */
   private readonly scopeTraits = new WeakMap<object, Traits>();
-  readonly specialized = new Map<AsObject, AsObject>();
   readonly empty: Scope = Object.assign([], { w: 0, found: undefined });
 
   /**
@@ -661,10 +661,15 @@ export class Runtime {
   }
 
   vector(param: TypeRef): VectorRef {
-    let ref = this.vectorRefs.get(param);
+    const byName = param === null || typeof param === "string";
+    let ref = byName ? this.vectorRefs.get(param) : this.vectorRefsByRef.get(param);
     if (!ref) {
       ref = new VectorRef(param);
-      this.vectorRefs.set(param, ref);
+      if (byName) {
+        this.vectorRefs.set(param, ref);
+      } else {
+        this.vectorRefsByRef.set(param, ref);
+      }
     }
 
     return ref;
@@ -4022,8 +4027,13 @@ export class Runtime {
     return this.amfClasses.vectorClass(param);
   }
 
-  /** Each Vector class made, by its element class (null for *), kept by Vector's apply. */
-  readonly vectorClasses = new Map<AsObject | null, AsObject>();
+  /**
+   * Each Vector class made, by its element class, kept by Vector's apply;
+   * weakly, as an element class of an unloaded SWF's holds all of the SWF.
+   */
+  readonly vectorClasses = new WeakMap<AsObject, AsObject>();
+  /** Vector.<*>'s, once made. */
+  anyVectorClass: AsObject | null = null;
 
   /** An object's own names a for-in visits, in its order: its string names, not a Dictionary's object keys. */
   enumerableNames(o: AsObject): string[] {
