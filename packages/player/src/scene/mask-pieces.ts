@@ -150,8 +150,9 @@ function look(path: Path): Wound {
 
   step(startX, startY);
   turn(outX, outY);
-  // Only a line and back turns neither way.
-  if (clockwise + counter < STEP) {
+  // Only a line and back turns neither way. One with a point that is no number, as drawTriangles'
+  // may have, holds nothing either, so that it never spoils others.
+  if (!(clockwise + counter >= STEP) || !Number.isFinite(x1 - x0 + y1 - y0)) {
     return NOTHING;
   }
 

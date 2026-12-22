@@ -74,6 +74,8 @@ test("a contour that turns both ways, crosses itself or goes back is not known t
   // A line there and back covers nothing, nor does a place moved to.
   assert.equal(sense(polygon(0, 0, 10, 5), [MOVE, 3, 3]), null);
   assert.equal(sense([MOVE, 3, 3], polygon(0, 0, 10, 0, 10, 10)), CLOCKWISE);
+  assert.equal(sense(polygon(0, 0, 10, Number.NaN, 10, 10)), null);
+  assert.equal(sense(polygon(0, 0, 10, 0, 10, Infinity)), null);
   // A long sliver does cover something.
   assert.equal(sense(polygon(0, 0, 1000, 1, 2000, 0)), UNSURE);
   // Several contours, one way or both.
