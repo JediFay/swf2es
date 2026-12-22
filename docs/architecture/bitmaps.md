@@ -385,8 +385,8 @@ It is still a snapshot, read back at once and composited on the CPU, where
 - erase or alpha goes into an opaque store, which it leaves holding alpha;
 - the tint passes 2²², the store holds alpha or is larger than a texture;
 - the automatic drawer has seen a script read what it draws, but for large
-  draws WebGL is faster at, or WebGL itself runs on the CPU
-  ([below](#choosing-where-to-draw)).
+  draws WebGL is faster at, or knows nothing yet of so small a draw, or WebGL
+  itself runs on the CPU ([below](#choosing-where-to-draw)).
 
 However it was drawn, the texture is
 then the store's newest pixels, its GPU copy (`GpuCopy`): shown as it
@@ -422,7 +422,7 @@ readbacks for the same display object, the fastest sets how many
 samples the CPU may draw. Four successive uploads without a read send the work back to
 WebGL. A history across draws lets the choice work even for a script
 that creates a fresh display object every time. A draw in a blend mode other
-than normal is left on WebGL until its pixels are read, then goes by what
+than normal is left on WebGL while its pixels are not read, else goes by what
 is faster ([Draws in a blend mode](../cpu-raster.md#draws-in-a-blend-mode)). The
 [budget](../cpu-raster.md#2-where-it-plugs-in) caps the work at
 6 Mi samples per draw, or more where the host gives the view threads, as

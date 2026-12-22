@@ -409,15 +409,30 @@ choice is first by whether draws are read (`scene/blended-draws.ts`).
 
 - An object's draws are left on WebGL until all of them so far were read, be
   it one, or three were and three quarters of the last 8 to 16; then they are
-  snapshots until four have been shown unread, and three quarters as well. So
-  a bitmap read now and then stays on WebGL.
+  snapshots until four have been shown unread, and three quarters as well.
+- Where only some are read, it goes by the time. One read waits for all the
+  GPU has queued, 15 ms behind a busy stage, where an icon of 48 by 48 left
+  there saves 0.04. So once a draw's reads have waited longer than its unread
+  draws saved, a nanosecond a sample and three a pixel of the bitmap, it is a
+  snapshot until its unread draws would have saved the wait. A bitmap of
+  large draws read now and then stays on WebGL; 20 icons of which one is
+  read each frame do not.
+- An object of nothing known starts as the others new of its blend mode and
+  samples (to a power of two) did, and the first of those as read where it
+  takes up to 65,536 samples, 64 by 64 pixels at 4 a side: that costs a few
+  icons' snapshots in the first frames, and saves a stall if they are read.
 - A read counts for every draw into the store since it was last read or
   shown. Twenty icons drawn into a layer that is read once a frame are
   twenty draws read: the CPU draws them all in less than the readback takes.
+- A read is a script's, or an operation's that only the CPU does. A fill, a
+  copy of whole pixels and a scroll are none (`movedPixels`), as the GPU does
+  them where it holds the pixels, so a bitmap cleared each frame is not
+  read by it. Nor is what the CPU reads to make a draw it was given
+  (`drawnByChoice`), a readback of the draws below included.
+- A plain draw over blended ones that WebGL holds goes there as well: the CPU
+  would read them back.
 - A snapshot's result shown is unread only once the next frame's scripts
   have run, as a trail's read comes then.
-- A new object starts as the others new of its blend mode and samples (to a
-  power of two) did.
 - A read draw whose snapshot WebGL would draw is composited there too, in
   place of reading the snapshot back: that saves the CPU's compositing, some
   5 ms at 512 by 650. Only a draw of over 4096 pixels, as a smaller snapshot
@@ -435,21 +450,31 @@ now. A disc is an ellipse of up to 580 by 600 pixels filled with a gradient:
 
 | Drawn each frame | Options | Snapshots | Now |
 | --- | --- | --- | --- |
-| 20 icons, each shown | `0 --icons 20 --shown` | 4.8 | 3.4 |
-| 20 icons in one bitmap, shown | `0 --icons 20 --shown --layer` | 5.1 | 2.8 |
-| 4 discs, each shown | `4 --parts 1 --shown` | 15.3 | 2.3 |
-| 4 discs multiplied, each shown | `4 --parts 1 --shown --in multiply` | 19.0 | 2.1 |
-| 4 discs erased from one bitmap | `4 --parts 1 --shown --layer --in erase` | 13.2 | 1.2 |
-| 20 icons, each read | `0 --icons 20` | 3.6 | 3.9 |
-| 4 discs, each read | `4 --parts 1` | 10.6 | 10.5 |
-| 8 ellipses over one bitmap, read | `1 --parts 8` | 9.2 | 3.5 |
-| 20 icons on a fading trail | `0 --icons 20 --shown --layer --trail` | 5.6 | 5.8 |
+| 20 icons, each shown | `0 --icons 20 --shown` | 4.8 | 4.0 |
+| 20 icons in one bitmap, shown | `0 --icons 20 --shown --layer` | 5.3 | 2.9 |
+| 4 discs, each shown | `4 --parts 1 --shown` | 16.1 | 2.3 |
+| 4 discs multiplied, each shown | `4 --parts 1 --shown --in multiply` | 21.5 | 2.6 |
+| 4 discs erased from one bitmap | `4 --parts 1 --shown --layer --in erase` | 9.9 | 0.9 |
+| 20 icons, each read | `0 --icons 20` | 2.8 | 2.8 |
+| 4 discs, each read | `4 --parts 1` | 9.4 | 9.8 |
+| 8 ellipses over one bitmap, read | `1 --parts 8` | 8.5 | 3.4 |
+| 20 icons on a fading trail | `0 --icons 20 --shown --layer --trail` | 4.8 | 4.6 |
 
-What it gets wrong: the first read of each kind and of each kept object
-waits for the GPU, whatever the CPU would have taken: once over 100 ms,
-where a heavy stage was still being drawn. And nothing times an unread draw,
-so on a slow GPU that does not say it is software the draws of small objects
-may take it longer than they would the CPU, as plain ones may.
+What it gets wrong:
+
+- The first read of a kind of over 65,536 samples, and of an object that was
+  only shown before, waits for the GPU, whatever the CPU would have taken:
+  once over 100 ms, where a heavy stage was still being drawn.
+- Nothing times an unread draw, so on a slow GPU that does not say it is
+  software the draws of small objects may take it longer than they would the
+  CPU, as plain ones may.
+- A snapshot kept from before (`SnapshotCache`) is not composited again for a
+  draw left on WebGL, which draws the object anew: 1,000 stamps a frame of
+  one icon of 30 parts went from 19 to 43 ms, as plain draws do.
+- As for plain draws, a bitmap drawn each frame and dropped without `dispose`
+  keeps its texture until the engine collects it: a test that dropped one of
+  400 by 300 each frame came to about 1,200 textures. And a context lost
+  takes the draws no script had read with it.
 
 Run the hardware checks in a built checkout using the pinned Chrome:
 
