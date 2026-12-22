@@ -1855,6 +1855,12 @@ code's to attach, a clip of it plays its own SWF's actions, and its
 #initclip, every frame's, runs on the importer's root where the
 importer's first frame reaches its ImportAssets tag, after the
 importer's own before that tag (the corpus's `do_init_action_child`).
+An import's URL resolves against the movie's base as a load's does,
+whichever SWF asks: the main one, one loaded into a clip or a level, or
+a library that imports in turn from another directory. So Flash Player
+32 asks for them, its projector (SWF 5 to 9) against the main SWF, its
+plug-in against the page or its `base`; adl takes the asking SWF's URL,
+as for its loads.
 Each movie's import makes its own copy from bytes read once, as Ruffle
 makes a movie of each import, so the copy goes with the movie that
 imported it, and another movie's import of the same SWF runs its

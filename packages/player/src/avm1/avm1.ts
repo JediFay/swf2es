@@ -593,6 +593,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.capture = new Avm1Capture(this, options.capture ?? null, options.captureSession);
     this.imports = new Avm1Imports(
       (url) => this.readImport(url),
+      this.net.base,
       decode,
       this.capture.session,
       this.deviceFonts,

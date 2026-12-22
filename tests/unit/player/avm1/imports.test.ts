@@ -9,7 +9,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
 import { readSwf } from "@swf2es/format";
-import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
+import { Avm1, type Avm1Options } from "../../../../packages/player/dist/avm1/avm1.js";
 import { Avm1Imports } from "../../../../packages/player/dist/avm1/imports.js";
 import { Container } from "../../../../packages/player/dist/display/display.js";
 import { Player } from "../../../../packages/player/dist/player.js";
@@ -34,7 +34,7 @@ test("an imported clip is attached by its name under the importer's id and plays
     frameCount: 1,
     tags: [
       // Back to its importer: a cycle, which fetches nothing more.
-      w.importAssets("../test.swf", []),
+      w.importAssets("test.swf", []),
       w.sprite(2, 1, [as1(`trace("box " + this._name);`), w.showFrame(), w.end()]),
       w.exportAssets([[2, "box"]]),
       as1(`trace("library root");`),
@@ -84,7 +84,7 @@ const movie = (tags: Uint8Array[]) =>
   });
 
 /** A player of `swf`, at file:///t/test.swf, whose fetches find `files` by their names there. */
-function importing(swf: Uint8Array, files: Record<string, Uint8Array>) {
+function importing(swf: Uint8Array, files: Record<string, Uint8Array>, options: Avm1Options = {}) {
   const lines: string[] = [];
   const fetched: string[] = [];
   const avm1 = new Avm1(codegen, {
@@ -99,6 +99,7 @@ function importing(swf: Uint8Array, files: Record<string, Uint8Array>) {
         bytes ? { bytes, status: 200, headers: [] } : { bytes: null, status: 404, headers: [] },
       );
     },
+    ...options,
   });
 
   return { player: new Player(swf, null, avm1), lines, fetched };
@@ -237,7 +238,11 @@ test("an import that failed to come is asked for again by the next movie that im
   const library = movie([w.sprite(2, 1, [w.showFrame(), w.end()]), w.exportAssets([[2, "box"]])]);
   const importer = readSwf(movie([w.importAssets("lib.swf", [[9, "box"]])]));
   let reads = 0;
-  const imports = new Avm1Imports(async () => (++reads === 1 ? null : readSwf(library)), null);
+  const imports = new Avm1Imports(
+    async () => (++reads === 1 ? null : readSwf(library)),
+    "file:///t/",
+    null,
+  );
 
   assert.equal((await imports.gather(importer, "file:///t/a.swf")).length, 0);
   assert.equal((await imports.gather(importer, "file:///t/b.swf")).length, 1);
@@ -350,3 +355,74 @@ onEnterFrame = function () {
 
   assert.deepEqual(lines, ["library init", "box in holder"]);
 });
+
+// Every import resolves where the movie's own loads do, against the main SWF or the page's base,
+// whichever SWF asks (Flash Player 32: the projector from SWF 5 to 9, and the plug-in on a page in
+// another directory than the SWF, with a base of `.` and of a directory).
+const shelf = movie([
+  w.sprite(2, 1, [w.showFrame(), w.end()]),
+  w.exportAssets([[2, "box"]]),
+  w.importAssets("chained.swf", []),
+]);
+const asking = (tags: Uint8Array[] = []) =>
+  movie([w.importAssets("lib/shelf.swf", [[9, "box"]]), ...tags]);
+const bases: [name: string, root: Uint8Array, loaded: string[]][] = [
+  ["the main SWF", asking(), []],
+  [
+    "a SWF loadMovie loads",
+    movie([as1(`createEmptyMovieClip("h", 1); h.loadMovie("sub/child.swf");`)]),
+    ["sub/child.swf"],
+  ],
+  [
+    "a SWF a loaded one loads",
+    movie([as1(`createEmptyMovieClip("h", 1); h.loadMovie("sub/parent.swf");`)]),
+    ["sub/parent.swf", "deep/child.swf"],
+  ],
+  [
+    "a SWF MovieClipLoader loads",
+    movie([
+      as1(`createEmptyMovieClip("h", 1);
+var loader = new MovieClipLoader(); loader.loadClip("sub/child.swf", h);`),
+    ]),
+    ["sub/child.swf"],
+  ],
+  ["a level's SWF", movie([as1(`loadMovieNum("sub/child.swf", 5);`)]), ["sub/child.swf"]],
+  ["level 0's next SWF", movie([as1(`loadMovieNum("sub/child.swf", 0);`)]), ["sub/child.swf"]],
+];
+
+for (const [name, root, loaded] of bases) {
+  test(`${name} and what it imports import against the movie's base`, async () => {
+    const parent = movie([
+      as1(`createEmptyMovieClip("g", 1); g.loadMovie("deep/child.swf"); stop();`),
+    ]);
+    for (const [base, at] of [
+      [undefined, "file:///t/"],
+      ["file:///page/index.html", "file:///page/"],
+      ["file:///page/assets/", "file:///page/assets/"],
+    ] as const) {
+      const fetched: string[] = [];
+      const { player } = importing(
+        root,
+        {},
+        {
+          base,
+          fetch: async ({ url }) => {
+            fetched.push(url);
+            const file = url.slice(url.lastIndexOf("/") + 1);
+            const bytes = { "parent.swf": parent, "child.swf": asking(), "shelf.swf": shelf }[file];
+            return { bytes: bytes ?? null, status: bytes ? 200 : 404, headers: [] };
+          },
+        },
+      );
+      await player.start();
+      const wanted = [...loaded, "lib/shelf.swf", "chained.swf"].map((file) => at + file);
+      for (let i = 0; i < 100 && fetched.length < wanted.length; i++) {
+        player.tick();
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+
+      assert.deepEqual(fetched, wanted);
+      player.destroy();
+    }
+  });
+}

@@ -47,19 +47,21 @@ export interface ImportEdge<T> {
  * Every SWF the imports of `swf`, at `url`, reach, each read once by
  * `read`, by URL; `known` names one already made, whose imports are not
  * followed. A read waits on nothing but its own fetch, never on another
- * import's being made; one that fails is left out.
+ * import's being made; one that fails is left out. An import's URL resolves
+ * against `base`, or without one against that of the SWF that asks.
  */
 export async function readImportGraph<R extends { swf: Swf }>(
   swf: Swf,
   url: string,
   read: (url: string) => Promise<R | null>,
   known: (url: string) => boolean,
+  base?: string,
 ): Promise<Map<string, R>> {
   const found = new Map<string, R>();
   const seen = new Set([url]);
   const follow = async (from: Swf, at: string): Promise<void> => {
     await Promise.all(
-      importsOf(from, at).map(async (asked) => {
+      importsOf(from, base ?? at).map(async (asked) => {
         if (seen.has(asked.url) || known(asked.url)) {
           return;
         }
@@ -84,7 +86,8 @@ export async function readImportGraph<R extends { swf: Swf }>(
  * The imports of `swf`, at `url`, made in dependency order from the graph
  * readImportGraph read: each SWF once, by `make`, from what its own
  * imports made, or taken from `made`, where it already is. An import of a
- * SWF up the chain, which imports the one importing it, is left out.
+ * SWF up the chain, which imports the one importing it, is left out. URLs
+ * resolve against `base` as readImportGraph's do.
  *
  * The walk is synchronous, so `make` is called for a SWF only once its
  * imports' have been, and what it returns, a promise where making waits,
@@ -98,13 +101,14 @@ export function walkImports<R extends { swf: Swf }, T>(
   graph: ReadonlyMap<string, R>,
   made: (url: string) => T | undefined,
   make: (url: string, read: R, imports: ImportEdge<T>[]) => T,
+  base?: string,
 ): ImportEdge<T>[] {
   const chain = new Set([url]);
   const done = new Map<string, T>();
   const visit = (from: Swf, at: string): ImportEdge<T>[] => {
     const edges: ImportEdge<T>[] = [];
 
-    for (const asked of importsOf(from, at)) {
+    for (const asked of importsOf(from, base ?? at)) {
       if (chain.has(asked.url)) {
         continue;
       }
