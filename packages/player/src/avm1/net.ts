@@ -4,6 +4,7 @@
 // through the host's sockets as AS3's XMLSocket's go. What comes back is
 // held for the next frame, where the movie delivers it between frames, as
 // Flash's network callbacks come.
+import { avm1 } from "@swf2es/runtime";
 import type {
   FetchHost,
   FetchPurpose,
@@ -40,13 +41,83 @@ export function textFor(text: string, version: number): string {
     return text;
   }
 
-  const bytes = encoder.encode(text);
+  return byteText(encoder.encode(text));
+}
+
+/** Each byte a character, as a string up to SWF 5 is. */
+function byteText(bytes: Uint8Array): string {
   const parts: string[] = [];
   for (let i = 0; i < bytes.length; i += 0x2000) {
     parts.push(String.fromCharCode(...bytes.subarray(i, i + 0x2000)));
   }
 
   return parts.join("");
+}
+
+/** Valid UTF-8 alone, its byte order mark a character. */
+const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** UTF-16's decoders, little endian and big, made at first use. */
+const wide: (TextDecoder | undefined)[] = [];
+
+/** `bytes`' UTF-16 up to its first zero, a last byte without its pair followed by one. */
+function decodeWide(bytes: Uint8Array, big: boolean): string {
+  let units = bytes;
+  if (bytes.length % 2 !== 0) {
+    units = new Uint8Array(bytes.length + 1);
+    units.set(bytes);
+  }
+
+  const at = big ? 1 : 0;
+  let decoder = wide[at];
+  if (decoder === undefined) {
+    decoder = new TextDecoder(big ? "utf-16be" : "utf-16le", { ignoreBOM: true });
+    wide[at] = decoder;
+  }
+
+  const text = decoder.decode(units);
+  const end = text.indexOf("\0");
+  return end < 0 ? text : text.slice(0, end);
+}
+
+/** `bytes` up to the first zero, which ends a text Flash loaded. */
+export function untilZero(bytes: Uint8Array): Uint8Array {
+  const end = bytes.indexOf(0);
+  return end < 0 ? bytes : bytes.subarray(0, end);
+}
+
+/** `bytes` as Flash reads a file of text from SWF 6: by its byte order mark, UTF-8 without one. */
+function decodeText(bytes: Uint8Array): string {
+  const [a, b, c] = bytes;
+  if (a === 0xff && b === 0xfe) {
+    return decodeWide(bytes.subarray(2), false);
+  }
+
+  if (a === 0xfe && b === 0xff) {
+    return decodeWide(bytes.subarray(2), true);
+  }
+
+  const marked = a === 0xef && b === 0xbb && c === 0xbf;
+  const text = untilZero(marked ? bytes.subarray(3) : bytes);
+  try {
+    return strict.decode(text);
+  } catch {
+    return avm1.decodeLenient(text);
+  }
+}
+
+/**
+ * The text a movie of `version` loaded, as adl and Flash Player 32's
+ * projector give it for XML, LoadVars, loadVariables and StyleSheet alike:
+ * UTF-16 or UTF-8 as its byte order mark says, whatever an XML declaration
+ * says, that mark alone left out; UTF-8 without one, read as a SWF's
+ * strings are where it is not valid; and nothing from the first zero on,
+ * so a UTF-32 file or a UTF-16 one without a mark is cut short. A main
+ * movie up to SWF 5 has the file's bytes, a mark's among them, which one
+ * that AS3 loaded (`hosted`) has as UTF-8's.
+ */
+export function loadedText(bytes: Uint8Array, version: number, hosted: boolean): string {
+  return version > 5 || hosted ? textFor(decodeText(bytes), version) : byteText(untilZero(bytes));
 }
 
 /** A string as the bytes it sends: up to SWF 5 its own bytes (UTF-8 past 0xFF), later its UTF-8. */

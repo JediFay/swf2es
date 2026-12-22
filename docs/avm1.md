@@ -1731,9 +1731,20 @@ keep a name's first value; `&nbsp;` decodes, and `&#0;` is nothing; the
 declaration and DOCTYPE are found in any case and toString writes them
 first; `new XML(undefined)` parses nothing; an `XMLNode` without a type
 and a value is no node; and the prototypes' properties are in Flash's
-for..in order, XMLSocket's hidden. Up to SWF 5, where a string is bytes,
-text loaded or received is its UTF-8's bytes, and `loadVariables` reads
-Windows-1252.
+for..in order, XMLSocket's hidden.
+
+The text `XML`, `LoadVars`, `StyleSheet` and `loadVariables` load is read
+by one rule (`loadedText`, `avm1/net.ts`; the `avm1-loaded-text-swf*`
+cases, and the projector the same): UTF-16 of either order or UTF-8 as
+its byte order mark says, whatever an XML declaration or `useCodepage`
+says, and that mark alone left out; without one UTF-8, read leniently as
+a string constant where it is not valid. The first zero ends it, so a
+UTF-32 file, or a UTF-16 one without a mark, is cut short, and a zero
+follows a UTF-16 file's odd last byte. Where the main SWF is up to
+version 5, whose strings are bytes, the text is the file's bytes to the
+first zero, a mark's among them (Flash Player 32's projector; a SWF 5 that
+AS3 loaded has the marks read, as adl has it), and `loadVariables` reads
+them as Windows-1252. What XMLSocket receives there is its UTF-8's bytes.
 
 ### NetConnection
 

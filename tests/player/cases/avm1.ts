@@ -1671,6 +1671,150 @@ function avm1LoadedBroadcasters(): PlayerCase {
   };
 }
 
+/** `text` in UTF-16, little endian or big. */
+function utf16(text: string, little: boolean): number[] {
+  const bytes: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    bytes.push(...(little ? [unit & 0xff, unit >> 8] : [unit >> 8, unit & 0xff]));
+  }
+
+  return bytes;
+}
+
+// The same text in each encoding, with a byte order mark and without, and
+// text no encoding has, loaded one file after another by LoadVars and
+// loadVariables, by XML, under a declaration that says otherwise too, and
+// by a StyleSheet: the characters each gives, as codes.
+function avm1LoadedText(version: number): PlayerCase {
+  const utf8 = (text: string) => [...new TextEncoder().encode(text)];
+  const little = [0xff, 0xfe];
+  const big = [0xfe, 0xff];
+  const mark = [0xef, 0xbb, 0xbf];
+  const vars = "&v=é小😀明&w=ok";
+  const xml = `<a b="é小😀明">t</a>`;
+  const declared = (encoding: string) => `<?xml version="1.0" encoding="${encoding}"?>${xml}`;
+  const css = ".a{font-family:小明}";
+  const prefix = `avm1-loaded-text-swf${version}`;
+  const texts: Record<string, number[]> = {
+    "v-utf8": utf8(vars),
+    "v-utf8-mark": [...mark, ...utf8(vars)],
+    "v-utf8-marks": [...mark, ...mark, ...utf8(vars)],
+    "v-utf16le": [...little, ...utf16(vars, true)],
+    "v-utf16be": [...big, ...utf16(vars, false)],
+    "v-utf16le-marks": [...little, ...little, ...utf16(vars, true)],
+    "v-utf16le-odd": [...little, ...utf16(vars, true), 0x41],
+    "v-utf16be-odd": [...big, ...utf16(vars, false), 0x41],
+    "v-utf16le-unmarked": utf16(vars, true),
+    "v-utf16be-unmarked": utf16(vars, false),
+    "v-utf16le-alone": little,
+    "v-utf16le-surrogates": [...little, ...utf16("&v=a\ud800b\udc00c&w=1", true)],
+    "v-utf16le-zero": [...little, ...utf16("&v=a\0b&w=1", true)],
+    // UTF-32's little endian mark starts as UTF-16's does.
+    "v-utf32le": [...little, 0, 0, 0x26, 0, 0, 0],
+    "v-utf32be": [0, 0, ...big, 0, 0, 0, 0x26],
+    "v-utf8-zero": utf8("&v=a\0b&w=1"),
+    "v-latin1": [...utf8("&v=caf"), 0xe9, 0x80, ...utf8("&w=1")],
+    "x-utf8": utf8(xml),
+    "x-utf8-mark": [...mark, ...utf8(xml)],
+    "x-utf16le": [...little, ...utf16(xml, true)],
+    "x-utf16be": [...big, ...utf16(xml, false)],
+    "x-utf16le-marks": [...little, ...little, ...utf16(xml, true)],
+    "x-utf16le-declared-utf8": [...little, ...utf16(declared("utf-8"), true)],
+    "x-utf16be-declared-utf8": [...big, ...utf16(declared("utf-8"), false)],
+    "x-utf8-declared-utf16": utf8(declared("utf-16")),
+    // System.useCodepage is for text without a mark.
+    "p-utf16le": [...little, ...utf16(vars, true)],
+    "p-utf8-mark": [...mark, ...utf8(vars)],
+  };
+  // TextField.StyleSheet is SWF 7's.
+  if (version >= 7) {
+    texts["c-utf8"] = utf8(css);
+    texts["c-utf16le"] = [...little, ...utf16(css, true)];
+    texts["c-utf16be"] = [...big, ...utf16(css, false)];
+  }
+
+  const swf = w.swf({
+    version,
+    width: 40,
+    height: 40,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      ...(version >= 8 ? [w.fileAttributes(false)] : []),
+      w.backgroundColor(0xffffff),
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.place({ depth: 1, character: 1, name: "into" }),
+      as1(
+        `var names = "${Object.keys(texts).join(",")}".split(",");
+var at = 0;
+var name;
+function codes(s) {
+  if (s === undefined) { return "undefined"; }
+  var out = [];
+  for (var i = 0; i < s.length; i++) { out.push(s.charCodeAt(i).toString(16)); }
+  return "[" + out.join(" ") + "]";
+}
+function next() {
+  if (at == names.length) { trace("done"); return; }
+  name = names[at];
+  at++;
+  var url = "${prefix}-" + name + ".txt";
+  System.useCodepage = name.charAt(0) == "p";
+  if (name.charAt(0) == "x") {
+    var x = new XML();
+    x.onLoad = function (ok) {
+      trace(name + " XML " + ok + " " + this.status + " " + codes(this.firstChild.attributes.b));
+      next();
+    };
+    x.load(url);
+  } else if (name.charAt(0) == "c") {
+    var css = new TextField.StyleSheet();
+    css.onLoad = function (ok) {
+      trace(name + " StyleSheet " + ok + " " + codes(this.getStyle(".a").fontFamily));
+      next();
+    };
+    css.load(url);
+  } else {
+    var vars = new LoadVars();
+    vars.onData = function (s) {
+      trace(name + " LoadVars " + codes(s));
+      into.v = undefined;
+      into.w = undefined;
+      into.loadVariables(url);
+    };
+    vars.load(url);
+  }
+}
+into.onData = function () {
+  trace(name + " loadVariables " + codes(this.v) + " " + codes(this.w));
+  next();
+};
+next();`,
+        version,
+      ),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+
+  return {
+    name: prefix,
+    swf,
+    files: Object.fromEntries(
+      Object.entries(texts).map(([name, bytes]) => [
+        `${prefix}-${name}.txt`,
+        Uint8Array.from(bytes),
+      ]),
+    ),
+    traced: true,
+    frames: 150,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  };
+}
+
 // A SWF 8 movie that loads another beside it, each opening SharedObjects
 // (avm1/shared-object-child-keys.as and its -child.as).
 function avm1SharedObjectChildKeys(): PlayerCase {
@@ -4622,6 +4766,7 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
+  ...[6, 8].map(avm1LoadedText),
   {
     name: "avm1-initclip",
     swf: avm1Initclip(),

@@ -121,7 +121,7 @@ import { xmlSocketClass } from "./globals/XMLSocket.js";
 import { Avm1Imports, type Gathered } from "./imports.js";
 import { Avm1Input } from "./input.js";
 import { MovieLoads, queryVariables } from "./loads.js";
-import { Avm1Net, textFor } from "./net.js";
+import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
 import { asciiLower, atPath, childByName, pathOf, under } from "./paths.js";
 import { findActions, precompiledBlocks } from "./precompiled.js";
 import {
@@ -142,7 +142,6 @@ import { Avm1Swf, handlersOf, NO_HANDLERS, readRootFrames, stopOf } from "./swf.
 import { defaultClock, Timers } from "./timers.js";
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 let windows1252: TextDecoder | undefined;
 
 /**
@@ -1944,8 +1943,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /**
    * loadVariables and loadVariablesNum: the variables at `url` set on
    * `into` between frames, then a clip's onData and its data event, as
-   * Ruffle's load_form_into_object has them. A SWF up to 5 reads the text
-   * as Windows-1252, a later one as UTF-8.
+   * Ruffle's load_form_into_object has them. A main SWF up to 5 reads the
+   * text as Windows-1252, a later one as XML's and LoadVars' loads do.
    */
   loadVariables(into: DisplayObject, url: string, form: avm1.UrlForm | null): void {
     // Nothing loads into the root of a movie an AS3 Loader holds (Flash Player 32).
@@ -1964,9 +1963,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
 
       const v = this.swfVersion;
-      const decoder = v <= 5 ? windows1252Decoder() : textDecoder;
-      const text = decoder.decode(result.bytes);
-      for (const [name, value] of parseForm(textFor(text, v), v)) {
+      const text =
+        v <= 5 && !this.hosted
+          ? textFor(windows1252Decoder().decode(untilZero(result.bytes)), v)
+          : loadedText(result.bytes, v, this.hosted);
+      for (const [name, value] of parseForm(text, v)) {
         avm1.set(face, name, value, v);
       }
 
