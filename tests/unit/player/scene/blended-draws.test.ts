@@ -273,9 +273,9 @@ test("reads that wait longer than the CPU would draw give the draws back to it",
     return ways;
   };
 
-  // The first unknown, three on the CPU, WebGL's trials, then composited.
-  assert.match(went(40, 15), /^dcccgd+$/);
-  assert.match(went(100, 50), /^d+c+g?c+$/);
+  // The first unknown, 100 ms on the CPU, WebGL's try, then composited but for the CPU's tries.
+  assert.match(went(80, 15), /^dc{5}g(d+c?g?)+$/);
+  assert.match(went(100, 50), /^d+c+(gdc+){1,2}$/);
 });
 
 test("a small draw of nothing known is a snapshot till a few were shown unread", () => {

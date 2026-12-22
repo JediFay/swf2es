@@ -5,6 +5,7 @@ import type { BitmapStore } from "../bitmap/bitmap.js";
 import { BitmapOutput } from "../bitmap/output.js";
 import type { DisplayObject } from "../display/displayobject.js";
 import { BlendedDraws } from "./blended-draws.js";
+import { DrawCosts, SAMPLES_A_MS, SizeCosts } from "./draw-costs.js";
 import { LargeDraws } from "./large-draws.js";
 import type { Paints } from "./paints.js";
 import { SnapshotCache } from "./snapshot-cache.js";
@@ -18,26 +19,11 @@ const PRIOR = 12;
 const LARGE_STORE = 1024 * 1024;
 /** The most samples a draw takes on the CPU where the caller's thread draws them alone. */
 const SAMPLE_BUDGET = 6 * 1024 * 1024;
-/**
- * A CPU draw of an object WebGL drew just before, over so many ms and times
- * what WebGL took for one, is a verdict without a trial: even a first draw,
- * which builds the geometries whose arrays an upload released, takes less.
- */
-const PLAINLY_MS = 30;
-const PLAINLY = 3;
-/** The draws a trial's verdict holds for, before the object is tried again. */
-const HOLD = 96;
-/** The most a run of lost GPU trials doubles the wait: 96 << 5 is 3,072 draws. */
-const MOST_BACKOFF = 5;
-/** The GPU's draws a won trial is judged by again, as a mean, while it holds. */
-const WATCHED = 16;
-/** A GPU that wins again holds for so many draws that the CPU's one adds a tenth to them at most. */
-const RETRY_SHARE = 10;
-/** A CPU draw of more ms is a pause anyone sees: WebGL, having won, holds as long as it may. */
-const PAUSE = 100;
+/** The draws an object the CPU refused twice in a row stays on WebGL for. */
+const REFUSED = 96;
 /**
  * The ms the CPU's snapshots take in a frame, all kinds summed, from which a
- * kind may try WebGL. A trial can wait a hundred and more for a busy GPU.
+ * kind may try WebGL. A try can wait a hundred and more for a busy GPU.
  */
 const HEAVY_FRAME = 30;
 /**
@@ -59,6 +45,8 @@ interface Timing {
   readonly ms: number;
 }
 
+/** The tries the CPU has as good as lost for a draw that reads did not take long enough for. */
+const UNLIKELY = 4;
 /** Small draws can pay off even for a fast read, of however many parts. */
 const SMALL = 64 * 1024;
 /**
@@ -70,7 +58,7 @@ const ENTRY = 2048;
 // Above small draws, allow more samples only where readPixels has
 // actually stalled the caller.
 function readBudget(ms: number): number {
-  return Math.max(SMALL, (ms - 0.4) * 384 * 1024);
+  return Math.max(SMALL, (ms - 0.4) * SAMPLES_A_MS);
 }
 
 /**
@@ -80,381 +68,6 @@ function readBudget(ms: number): number {
  */
 function ceiling(threads: number): number {
   return SAMPLE_BUDGET * Math.sqrt(1 + threads);
-}
-
-/** How many draws a WebGL that won holds for: `draws` within bounds, the most where the CPU pauses. */
-function holdFor(cpuMs: number, draws: number): number {
-  const most = HOLD << MOST_BACKOFF;
-  return cpuMs > PAUSE ? most : Math.min(Math.max(HOLD, draws), most);
-}
-
-/** The view's frames so far (DrawChoice.frame). */
-interface Clock {
-  readonly frames: number;
-}
-
-/**
- * The GPU trials an object lost in a row on one path, snapshots or draws into
- * stores, or a kind of new objects did, and the CPU draws left before another
- * may start, which each loss doubles. Kept by object, not by trial: a trial is
- * made anew where the draw's size or time moves, and the wait must outlive it.
- * Each trial reads back, and where a read waits tens of milliseconds for the
- * GPU's queue, as on some systems it does, a trial is itself the stall.
- */
-interface Streak {
-  losses: number;
-  wait: number;
-  /** The CPU's time the last lost trial measured. */
-  cpuMs: number;
-  /** CPU draws in a row during the wait more than twice as slow as that. */
-  slower: number;
-  /** A kind's also waits in frames, till this one: many of its draws may be one frame's. */
-  until: number;
-  readonly clock: Clock | null;
-}
-
-/** Whether lost trials keep another from starting, for so many more draws or frames. */
-function waits(streak: Streak): boolean {
-  return streak.wait > 0 || (streak.clock !== null && streak.clock.frames < streak.until);
-}
-
-/**
- * A CPU draw of `ms` counted against the streak's wait; whether the wait
- * still holds. Three draws in a row more than twice as slow as the trial
- * measured end it, the object's content grown, as one may be a pause.
- */
-function waiting(streak: Streak, ms: number): boolean {
-  if (!waits(streak)) {
-    return false;
-  }
-
-  streak.slower = ms > streak.cpuMs * 2 ? streak.slower + 1 : 0;
-  if (streak.slower === 3) {
-    streak.wait = 0;
-    streak.until = 0;
-    streak.slower = 0;
-    return false;
-  }
-
-  streak.wait = Math.max(0, streak.wait - 1);
-  return true;
-}
-
-// A trial runs the requested draw once on the other backend. For a plain
-// GPU write the comparable time is available only if the result is read.
-class DrawTrial {
-  private cpuMs = 0;
-  private slow = 0;
-  private probes = 0;
-  private wins = 0;
-  private hold = 0;
-  /** Whether three slow CPU draws have ever had WebGL tried. */
-  tried = false;
-  /** What a draw takes the GPU that won, and its draws timed since. */
-  private gpuMs = 0;
-  private watched = 0;
-  private watchedMs = 0;
-
-  constructor(
-    private readonly samples: number,
-    private readonly storePixels: number,
-    private readonly streak: Streak,
-    private readonly entries: number,
-  ) {}
-
-  /** Whether a draw is near enough in size and, where told, in the scene list's entries. */
-  similar(samples: number, storePixels = 0, entries = 0): boolean {
-    return (
-      this.storePixels === storePixels &&
-      entries * 2 >= this.entries &&
-      entries <= this.entries * 2 &&
-      samples >= this.samples * 0.8 &&
-      samples <= this.samples * 1.25
-    );
-  }
-
-  get holding(): boolean {
-    return this.hold > 0;
-  }
-
-  /** Whether WebGL has the draws. */
-  get won(): boolean {
-    return this.wins >= 2;
-  }
-
-  /**
-   * Whether WebGL, having won, would win a draw of another size as well: the
-   * tiles one large picture is drawn in are cut short at its edges. For a
-   * smaller draw WebGL takes no longer, and the CPU its share or more.
-   */
-  covers(samples: number, storePixels: number, entries: number): boolean {
-    const cpuMs = this.cpuMs * Math.min(1, ratio(samples, this.samples));
-    return this.holding && this.beats(cpuMs, samples, storePixels, entries);
-  }
-
-  /** Whether WebGL, having won, takes less than 80% of `cpuMs` for a draw of this size. */
-  private beats(cpuMs: number, samples: number, storePixels: number, entries: number): boolean {
-    return (
-      this.won &&
-      entries * 2 >= this.entries &&
-      entries <= this.entries * 2 &&
-      this.gpuMs * this.scale(samples, storePixels) < cpuMs * 0.8
-    );
-  }
-
-  /** Whether the CPU's `ms` for a draw of another size, once the win has lapsed, renews it. */
-  renews(samples: number, storePixels: number, entries: number, ms: number): boolean {
-    if (this.holding || !this.beats(ms, samples, storePixels, entries)) {
-      return false;
-    }
-
-    this.renew(ms / Math.min(1, ratio(samples, this.samples)));
-    return true;
-  }
-
-  private renew(cpuMs: number): void {
-    this.cpuMs = cpuMs;
-    this.hold = holdFor(cpuMs, Math.ceil((RETRY_SHARE * cpuMs) / this.gpuMs));
-    this.streak.losses = 0;
-  }
-
-  /** How many times as long as the trial's own WebGL takes a draw at most. */
-  private scale(samples: number, storePixels: number): number {
-    return Math.max(1, ratio(samples, this.samples), ratio(storePixels, this.storePixels));
-  }
-
-  /** Whether WebGL has the draws, or the CPU for as long as it holds. */
-  get settled(): boolean {
-    return this.won || this.holding;
-  }
-
-  prefersCpu(): boolean {
-    if (this.holding) {
-      this.hold--;
-      return !this.won;
-    }
-
-    return this.probes === 0;
-  }
-
-  /** The CPU drew in `ms`, where WebGL just took `gpuMs` for one like it, if known. */
-  cpu(ms: number, gpuMs = Number.POSITIVE_INFINITY): void {
-    // The GPU won until now, and would again: one slow draw is enough to know.
-    // It kept its verdict to the end, and only that ends a run of losses.
-    if (this.won && this.gpuMs < ms * 0.8) {
-      this.renew(ms);
-      return;
-    }
-
-    this.wins = 0;
-    // Use the fastest of three consecutive expensive CPU draws.
-    this.cpuMs = this.slow ? Math.min(this.cpuMs, ms) : ms;
-    if (this.cpuMs > PLAINLY_MS && this.cpuMs > gpuMs * PLAINLY) {
-      this.tried = true;
-      this.slow = 0;
-      this.gpuMs = gpuMs;
-      this.win();
-    } else if (++this.slow === 3) {
-      this.tried = true;
-      this.probes = 2;
-      this.wins = 0;
-      this.slow = 0;
-    }
-  }
-
-  /** The CPU cannot draw it: WebGL has it, whatever its size, until it is asked again. */
-  refused(): void {
-    this.cpuMs = Number.POSITIVE_INFINITY;
-    this.gpuMs = 0;
-    this.win();
-    this.hold = HOLD;
-  }
-
-  private win(): void {
-    this.wins = 2;
-    this.watched = 0;
-    this.watchedMs = 0;
-    this.hold = holdFor(this.cpuMs, HOLD);
-    this.streak.wait = 0;
-    this.streak.slower = 0;
-  }
-
-  gpu(ms: number, samples: number, storePixels: number): void {
-    if (this.probes === 0) {
-      this.watch(ms / this.scale(samples, storePixels));
-      return;
-    }
-
-    const won = ms < this.cpuMs * 0.8;
-    if (won) {
-      this.wins++;
-      this.gpuMs = ms;
-    }
-
-    if (--this.probes === 0) {
-      // The first snapshot may pay for a cold shader. If only the second
-      // won, ask for one more win. A third result always settles the trial.
-      if (this.storePixels === 0 && won && this.wins === 1) {
-        this.probes = 1;
-        return;
-      }
-
-      // Revisit even a winning GPU when the object's content changes in place. A GPU that keeps
-      // losing is tried less and less often (Streak).
-      if (this.won) {
-        this.win();
-      } else {
-        this.lost();
-      }
-    }
-  }
-
-  private lost(): void {
-    const streak = this.streak;
-    this.watched = 0;
-    this.watchedMs = 0;
-    this.wins = 0;
-    this.hold = HOLD;
-    const wait = HOLD << Math.min(streak.losses++, MOST_BACKOFF);
-    // One loss leaves it to the trial's hold, which a draw of another size ends.
-    streak.wait = streak.losses > 1 ? wait : 0;
-    streak.until = (streak.clock?.frames ?? 0) + wait;
-    streak.cpuMs = this.cpuMs;
-    streak.slower = 0;
-  }
-
-  /**
-   * A draw on the GPU that won. The first readback of several in a frame
-   * waits for all the GPU has queued and the rest for nothing, so the trial
-   * may have seen the rest alone: their mean counts them both. A mean under
-   * the CPU's time ends no run of losses, as the first may have missed it too.
-   */
-  private watch(ms: number): void {
-    if (!this.holding || !this.won) {
-      return;
-    }
-
-    this.watchedMs += ms;
-    if (++this.watched === WATCHED) {
-      this.gpuMs = this.watchedMs / WATCHED;
-      this.watched = 0;
-      this.watchedMs = 0;
-      if (this.gpuMs > this.cpuMs) {
-        this.lost();
-      }
-    }
-  }
-}
-
-/** `a` of `b`, 1 where nothing is known of `b`. */
-function ratio(a: number, b: number): number {
-  return b > 0 ? a / b : 1;
-}
-
-/** An object's trials, or a kind's: the one its last draw is of, and those lost in a row. */
-interface Trials {
-  trial?: DrawTrial;
-  /**
-   * The one WebGL won, if any. Kept while draws of other sizes are tried: it
-   * holds for those it covers, and for its own once they come again.
-   */
-  won?: DrawTrial;
-  readonly streak: Streak;
-}
-
-function noTrials(clock: Clock | null = null): Trials {
-  return { streak: { losses: 0, wait: 0, cpuMs: 0, slower: 0, until: 0, clock } };
-}
-
-/** The trial a draw goes by, if any. */
-function trialOf(
-  { trial, won }: Trials,
-  samples: number,
-  storePixels: number,
-  entries: number,
-): DrawTrial | undefined {
-  if (won?.covers(samples, storePixels, entries)) {
-    return won;
-  }
-
-  if (trial?.similar(samples, storePixels, entries)) {
-    return trial;
-  }
-
-  return won?.similar(samples, storePixels, entries) ? won : undefined;
-}
-
-/** `trial` has had a draw timed: it is kept as WebGL's win, or no longer. */
-function timed(trials: Trials, trial: DrawTrial): void {
-  if (trial.won) {
-    if (!trials.won?.holding) {
-      trials.won = trial;
-    }
-  } else if (trials.won === trial) {
-    trials.won = undefined;
-    trials.trial = trial;
-  }
-}
-
-/** The trials' streak of slow draws broken. */
-function endTrial(trials: Trials): void {
-  trials.trial = undefined;
-  if (!trials.won?.holding) {
-    trials.won = undefined;
-  }
-}
-
-/** The CPU drew in `ms`, where WebGL just took `gpuMs` for one like it, if known. */
-function cpuTrial(
-  trials: Trials,
-  samples: number,
-  ms: number,
-  storePixels: number,
-  entries: number,
-  gpuMs?: number,
-): void {
-  // A fast draw breaks the streak of expensive draws. Once the CPU has
-  // won, keep the decision until the hold expires or the size changes.
-  // While lost trials' wait lasts, no trial starts, whatever its size.
-  const current = trialOf(trials, samples, storePixels, entries);
-  if (waiting(trials.streak, ms) || current?.holding) {
-    trials.trial = current;
-    return;
-  }
-
-  if (ms < 2) {
-    endTrial(trials);
-    return;
-  }
-
-  if (!current && trials.won?.renews(samples, storePixels, entries, ms)) {
-    return;
-  }
-
-  const next = current ?? new DrawTrial(samples, storePixels, trials.streak, entries);
-  next.cpu(ms, gpuMs);
-  trials.trial = next;
-  timed(trials, next);
-}
-
-/** What a snapshot took, in the trials of its object or of its kind. */
-function timeTrial(
-  trials: Trials,
-  samples: number,
-  entries: number,
-  cpu: boolean,
-  ms: number,
-): void {
-  if (cpu) {
-    cpuTrial(trials, samples, ms, 0, entries);
-    return;
-  }
-
-  const trial = trialOf(trials, samples, 0, entries);
-  if (trial) {
-    trial.gpu(ms, samples, 0);
-    timed(trials, trial);
-  }
 }
 
 /**
@@ -468,23 +81,22 @@ function kindOf(samples: number, entries: number): number {
 
 interface Mode {
   cpu: boolean;
+  /** Its last draw's side. */
+  drewOnCpu: boolean;
   budget: number;
+  /** The least budget the reads of the streak so far earned. */
+  fastest: number;
   last: number;
   consecutive: number;
   scored: boolean;
-  readonly trials: Trials;
-  /** The trial that gave WebGL the last draw, while the CPU might have had it. */
-  tested?: DrawTrial;
+  readonly costs: DrawCosts;
+  /** Whether its costs gave WebGL the last draw, while the CPU might have had it. */
+  given: boolean;
   awaitingRead: boolean;
-  /** What WebGL took for the slower of the streak's reads but the first, which may link shaders. */
-  gpuMs: number;
-  /** The least of those draws' samples and of their stores' pixels. */
-  gpuSamples: number;
-  gpuPixels: number;
-  /** The CPU draws yet to be held to that, those right after the streak. */
-  gpuKnown: number;
   /** The draws the CPU refused in a row. */
   refusals: number;
+  /** The draws WebGL has for that yet. */
+  refused: number;
 }
 
 interface Write {
@@ -501,9 +113,9 @@ interface Write {
 export class DrawChoice {
   readonly cache = new SnapshotCache();
   readonly stamps = new Stamps();
-  private readonly snapshots = new WeakMap<DisplayObject, Trials>();
-  /** Snapshots' trials by kind (kindOf), for the objects with nothing settled of their own. */
-  private readonly kinds = new Map<number, Trials>();
+  private readonly snapshots = new WeakMap<DisplayObject, DrawCosts>();
+  /** Snapshots' costs by kind (kindOf), for objects not drawn before. */
+  private readonly kinds = new Map<number, SizeCosts>();
   private readonly modes = new WeakMap<DisplayObject, Mode>();
   private readonly writes = new WeakMap<BitmapStore, Write>();
   private serial = 0;
@@ -530,7 +142,7 @@ export class DrawChoice {
   private costlySource = false;
   /** The store a draw goes into, whose texture taken for it shows nothing. */
   into: BitmapStore | null = null;
-  /** The frames the player has played, which kinds' waits count. */
+  /** The frames the player has played. */
   frames = 0;
   /** What the CPU's snapshots took this frame so far, and in the frame before. */
   private frameMs = 0;
@@ -593,31 +205,23 @@ export class DrawChoice {
       return false;
     }
 
-    // A kind's draws are all similar (kindTime).
-    const kind = this.unknown(o, samples, entries);
-    const trials = kind ? this.kinds.get(kindOf(samples, entries)) : this.snapshots.get(o);
-    const trial = trials && trialOf(trials, kind ? 0 : samples, 0, kind ? 0 : entries);
-    return (!trial || trial.prefersCpu()) && this.ready(samples);
+    return this.cheaperSnapshot(o, samples, entries) && this.ready(samples);
   }
 
   /**
-   * Whether a snapshot of `o` goes by its kind's trials, as a script may draw
-   * a new object each time: until it has had one of its own, or its last CPU
-   * draw was fast. Past one thread's ceiling LargeDraws knows new objects.
+   * Whether the CPU has a snapshot of `o` by what its own took, or for one
+   * not drawn before its kind's, as a script may draw a new object each time.
+   * Past one thread's ceiling LargeDraws knows new objects.
    */
-  private unknown(o: DisplayObject, samples: number, entries: number): boolean {
-    if (samples > SAMPLE_BUDGET) {
-      return false;
-    }
-
+  private cheaperSnapshot(o: DisplayObject, samples: number, entries: number): boolean {
+    const kind = samples <= SAMPLE_BUDGET ? this.kinds.get(kindOf(samples, entries)) : undefined;
     const own = this.snapshots.get(o);
     if (!own) {
-      return true;
+      return kind?.prefersCpu() ?? true;
     }
 
-    // Drawn on the CPU with no trial left: the draw was fast, or waits after lost trials.
-    const { trial, streak } = own;
-    return !!trial && streak.wait === 0 && !trialOf(own, samples, 0, entries)?.tried;
+    const size = own.size(samples, 0, entries, true);
+    return own.prefersCpu(size, size.onCpu && kind?.gpu.draws ? kind.gpu.ms : undefined);
   }
 
   /**
@@ -727,7 +331,7 @@ export class DrawChoice {
   /**
    * `store` read in `ms`: what the draws WebGL composited into it took with
    * their shares of that, less what compositing snapshots of them would
-   * have, as snapshots of WebGL's, so that the trials that chose it go on.
+   * have, as snapshots of WebGL's, so that the CPU is held against that.
    */
   private timeComposited(store: BitmapStore, ms: number): void {
     if (this.composited !== store) {
@@ -765,28 +369,27 @@ export class DrawChoice {
       const budget = store.newerOnGpu ? 0 : this.prior(cost);
       mode = {
         cpu: budget > 0,
+        drewOnCpu: budget > 0,
         budget,
+        fastest: 0,
         last: 0,
         consecutive: 0,
         scored: false,
-        trials: noTrials(),
+        costs: new DrawCosts(),
+        given: false,
         awaitingRead: false,
-        gpuMs: 0,
-        gpuSamples: 0,
-        gpuPixels: 0,
-        gpuKnown: 0,
         refusals: 0,
+        refused: 0,
       };
       this.modes.set(o, mode);
     }
 
     if (mode.awaitingRead) {
-      // The previous trial was displayed, overwritten or left unread. Resume
+      // The draw WebGL was given was displayed, overwritten or left unread. Resume
       // the ordinary policy until actual reads justify CPU ownership again.
       mode.awaitingRead = false;
       mode.cpu = false;
       mode.consecutive = 0;
-      mode.trials.trial = undefined;
     }
 
     // A cold key can avoid uploading an entire recently edited CPU bitmap
@@ -795,7 +398,7 @@ export class DrawChoice {
     // One over what WebGL composited in a blend mode goes there too: the CPU would read that back.
     const eligible =
       !(store.newerOnGpu && this.blended.pending(store)) &&
-      ((mode.cpu && cost <= mode.budget && this.affords(samples)) ||
+      ((mode.cpu && mode.budget > 0 && this.affords(samples)) ||
         ((mode.last === 0 || mode.cpu) &&
           !this.costlySource &&
           samples <= 4096 &&
@@ -803,31 +406,45 @@ export class DrawChoice {
           store.version > 0 &&
           Math.max(store.lastRead, store.lastTaken) >= store.version - 1 &&
           paints?.needsPixelUpload(store) === true));
-    const trial = eligible
-      ? trialOf(mode.trials, samples, store.width * store.height, 0)
-      : undefined;
-    mode.tested = trial?.prefersCpu() === false ? trial : undefined;
-    return eligible && !mode.tested && this.ready(samples);
+    mode.given = eligible && !this.cheaper(mode, store, samples, cost);
+    return eligible && !mode.given && this.ready(samples);
+  }
+
+  /** Whether the CPU has a plain draw that it may have, by what the object's took. */
+  private cheaper(mode: Mode, store: BitmapStore, samples: number, cost: number): boolean {
+    if (mode.refused > 0) {
+      mode.refused--;
+      return false;
+    }
+
+    const { costs } = mode;
+    const pixels = store.width * store.height;
+    const size = costs.size(samples, pixels, 0, false);
+    if (size.known || size.onCpu || costs.nearest(true, samples, size.parts)) {
+      return costs.prefersCpu(size);
+    }
+
+    // Its reads were slow enough for the CPU to be tried at once, or that waits. Many parts
+    // take the CPU that long at least, and often many times as long: they are not tried.
+    size.quick = cost > Math.max(mode.budget, SMALL);
+    return !size.quick || (cost < samples * 2 && size.prefersCpu(cost / SAMPLES_A_MS, UNLIKELY));
   }
 
   /**
    * The CPU refused a plain draw of `o` it was preferred for. It may have
-   * waited on a source; refused again, it is not asked for as many draws as a
-   * verdict holds, as each time it takes the arrays of all that is drawn.
+   * waited on a source; refused again, it is not asked for a while, as each
+   * time it takes the arrays of all that is drawn.
    */
-  refusedDraw(o: DisplayObject, store: BitmapStore, samples: number): void {
+  refusedDraw(o: DisplayObject): void {
     const mode = this.modes.get(o);
     if (mode && ++mode.refusals > 1) {
-      const { trials } = mode;
-      const pixels = store.width * store.height;
-      trials.won = new DrawTrial(samples, pixels, trials.streak, 0);
-      trials.won.refused();
+      mode.refused = REFUSED;
     }
   }
 
   refusedSnapshot(o: DisplayObject): void {
-    // The CPU cannot draw it: what lost trials measured no longer stands.
-    // Its kind's stands: it is of objects the CPU could draw.
+    // The CPU cannot draw it: what it took before no longer stands.
+    // Its kind's does: it is of objects the CPU could draw.
     this.snapshots.delete(o);
   }
 
@@ -858,45 +475,42 @@ export class DrawChoice {
       this.frameMs += ms;
     }
 
-    // A known object's CPU draws say nothing of a new one's, but its trial on WebGL is its kind's too.
-    if (samples <= SAMPLE_BUDGET && (!cpu || this.unknown(o, samples, entries))) {
+    let own = this.snapshots.get(o);
+    const size = own?.find(samples, 0, entries);
+    // The CPU's draws of an object known itself say nothing of a new one's.
+    if (samples <= SAMPLE_BUDGET && !(cpu && size && (size.light || size.gpu.draws > 0))) {
       this.kindTime(kindOf(samples, entries), cpu, ms);
     }
 
     if (this.affords(samples)) {
-      let own = this.snapshots.get(o);
       if (!own && cpu) {
-        own = noTrials();
+        own = new DrawCosts();
         this.snapshots.set(o, own);
       }
 
-      if (own) {
-        timeTrial(own, samples, entries, cpu, ms);
-      }
+      own?.size(samples, 0, entries, true).time(cpu, ms, true);
     }
 
     this.took(samples, cpu, ms);
   }
 
   /**
-   * What a snapshot of `kind` took. The CPU's draws lead up to a trial only
-   * in frames they take long in, one in any other breaking the streak, or a
-   * long frame now and then would add up to it. Once a trial has settled, and
-   * while lost ones wait, each counts as an object's own do.
+   * What a snapshot of `kind` took. The CPU's draws lead up to a try only in
+   * frames they take long in, and to the first only in such frames in a row,
+   * or a long frame now and then would add up to it.
    */
   private kindTime(kind: number, cpu: boolean, ms: number): void {
-    let trials = this.kinds.get(kind);
-    if (!trials) {
-      trials = noTrials(this);
-      this.kinds.set(kind, trials);
+    let costs = this.kinds.get(kind);
+    if (!costs) {
+      costs = new SizeCosts(kind, 0, 0, true);
+      this.kinds.set(kind, costs);
     }
 
     const heavy = Math.max(this.frameMs, this.lastFrameMs) >= HEAVY_FRAME;
-    if (!cpu || heavy || trials.trial?.settled || waits(trials.streak)) {
-      // Its draws are all similar: the kind says how large they are.
-      timeTrial(trials, 0, 0, cpu, ms);
-    } else {
-      endTrial(trials);
+    const { onCpu } = costs;
+    costs.time(cpu, ms, !cpu || !onCpu || heavy);
+    if (cpu && onCpu && !heavy) {
+      costs.rest();
     }
   }
 
@@ -940,16 +554,6 @@ export class DrawChoice {
     return this.events;
   }
 
-  /** What WebGL takes at most for a draw of this size, by its last of `mode`'s object, if just timed. */
-  private knownGpu(mode: Mode, samples: number, pixels: number): number | undefined {
-    if (mode.gpuKnown === 0 || mode.gpuSamples === 0) {
-      return undefined;
-    }
-
-    mode.gpuKnown--;
-    return mode.gpuMs * Math.max(1, samples / mode.gpuSamples, pixels / mode.gpuPixels);
-  }
-
   /** A successful plain draw, after the store has its new version. */
   wrote(o: DisplayObject, store: BitmapStore, cpu: boolean, samples = 0, ms = 0): void {
     const mode = this.modes.get(o);
@@ -957,25 +561,25 @@ export class DrawChoice {
       return;
     }
 
-    if (!mode.scored || cpu !== mode.cpu) {
+    if (!mode.scored || cpu !== mode.drewOnCpu) {
       mode.consecutive = 0;
     }
 
+    mode.drewOnCpu = cpu;
+
     // The walk may have uploaded a fourth unread CPU result after prefers().
-    mode.awaitingRead = !cpu && mode.tested !== undefined && mode.cpu;
+    mode.awaitingRead = !cpu && mode.given && mode.cpu;
     if (cpu) {
       mode.refusals = 0;
     }
 
     if (cpu && samples) {
       const pixels = store.width * store.height;
-      cpuTrial(mode.trials, samples, ms, pixels, 0, this.knownGpu(mode, samples, pixels));
+      mode.costs.size(samples, pixels, 0, true).time(true, ms, true);
       this.took(samples, true, ms);
-    } else if (!cpu && !mode.awaitingRead) {
-      mode.trials.trial = undefined;
     }
 
-    // Only a deliberate GPU trial keeps the existing readback eligibility.
+    // Only a draw its costs gave WebGL keeps the existing readback eligibility.
     mode.scored = false;
     mode.cpu = cpu || mode.awaitingRead;
     mode.last = ++this.serial;
@@ -1017,22 +621,20 @@ export class DrawChoice {
     }
 
     const { mode } = write;
-    const pixels = store.width * store.height;
-    if (write.serial === mode.last && mode.awaitingRead) {
-      mode.awaitingRead = false;
-      const { tested } = mode;
-      if (tested) {
-        tested.gpu(write.ms, write.samples, pixels);
-        timed(mode.trials, tested);
-      }
-
-      return;
+    const given = write.serial === mode.last && mode.awaitingRead;
+    if (write.samples) {
+      const pixels = store.width * store.height;
+      mode.costs.size(write.samples, pixels, 0, false).time(false, write.ms, given);
     }
 
-    this.score(write, budget, pixels);
+    if (given) {
+      mode.awaitingRead = false;
+    }
+
+    this.score(write, budget);
   }
 
-  private score(write: Write, budget: number, pixels = 0): void {
+  private score(write: Write, budget: number): void {
     const mode = write.mode;
     // A delayed read of an older store may count for the prior, but it
     // cannot complete a streak interrupted by a newer draw of this object.
@@ -1043,18 +645,16 @@ export class DrawChoice {
     // Take the fastest read of the streak. A slow first shader compile
     // alone must not move large draws to the CPU.
     if (write.gpu) {
-      mode.budget = mode.consecutive ? Math.min(mode.budget, budget) : budget;
-      const again = mode.consecutive > 1;
-      mode.gpuMs = again ? Math.max(mode.gpuMs, write.ms) : write.ms;
-      mode.gpuSamples = again ? Math.min(mode.gpuSamples, write.samples) : write.samples;
-      mode.gpuPixels = again ? Math.min(mode.gpuPixels, pixels) : pixels;
-      mode.gpuKnown = READS;
+      mode.fastest = mode.consecutive ? Math.min(mode.fastest, budget) : budget;
     }
 
     mode.scored = true;
     if (++mode.consecutive >= (write.gpu ? READS : UPLOADS)) {
       mode.cpu = !!write.gpu;
       mode.consecutive = 0;
+      if (write.gpu) {
+        mode.budget = mode.fastest;
+      }
     }
   }
 
