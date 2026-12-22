@@ -25,8 +25,12 @@ const ROUNDS = 3;
 /** The least time from the last round to the next collection, by how long its rounds took: a thirtieth of the time at most. */
 const REST = 30;
 
-/** `undefined` until it is first wanted, null where the engine gives none. */
+/** How many times a gc is asked for, a check apart, before this thread does without. */
+const ATTEMPTS = 20;
+
+/** `undefined` until it is found, null where the engine gives none. */
 let collect: (() => void) | null | undefined;
+let attempts = 0;
 let checkedAt = Number.NEGATIVE_INFINITY;
 let restUntil = 0;
 /** The rounds still to come of the collection under way, and the time its rounds took so far. */
@@ -41,25 +45,40 @@ function heapSize(): number {
   return used_heap_size + external_memory;
 }
 
+/** A new context's gc, which it has while --expose-gc is set. */
+function contextGc(): (() => void) | undefined {
+  return runInNewContext("typeof gc === 'function' ? gc : undefined");
+}
+
 /**
  * V8's gc, exposed already or asked for: node has no other way to a full
- * collection. The flag is off again at once, so that no other context finds
- * a gc it did not have.
+ * collection. The flag is the whole process's, so it is off again at once, for
+ * no other context to find a gc it did not have; where a new context has one
+ * before, the flag is the host's, or another thread's for the moment, and is
+ * left alone. Another thread may also turn it off between this one's setting
+ * and its use, and then this gives undefined, to be tried again at a later
+ * check, which seldom fall together. null where the flag cannot be set, or
+ * never gave a gc.
  */
-function engineCollect(): (() => void) | null {
-  const exposed = (globalThis as { gc?: unknown }).gc;
+function engineCollect(): (() => void) | null | undefined {
+  const exposed = (globalThis as { gc?: () => void }).gc;
   if (typeof exposed === "function") {
-    return () => exposed();
+    return exposed;
   }
 
+  attempts++;
   try {
-    setFlagsFromString("--expose-gc");
-    try {
-      const gc: unknown = runInNewContext("gc");
-      return typeof gc === "function" ? () => gc() : null;
-    } finally {
-      setFlagsFromString("--no-expose-gc");
+    let gc = contextGc();
+    if (gc === undefined) {
+      setFlagsFromString("--expose-gc");
+      try {
+        gc = contextGc();
+      } finally {
+        setFlagsFromString("--no-expose-gc");
+      }
     }
+
+    return gc ?? (attempts < ATTEMPTS ? undefined : null);
   } catch {
     return null;
   }
@@ -84,8 +103,11 @@ export function collectionDue(): boolean {
 
 /** Collect the whole heap, a round of it: only in a job that has read no WeakRef, as a frame's does. */
 export function collectBetweenFrames(): void {
-  collect ??= engineCollect();
-  if (collect === null) {
+  if (collect === undefined) {
+    collect = engineCollect();
+  }
+
+  if (!collect) {
     return;
   }
 
