@@ -844,7 +844,7 @@ the CPU. The new one uploaded 25 on SwiftShader and none on the Radeon.
 A script draws a scene of many parts at five times its size, a tile at a
 time in one frame, and reads each, as a page does that saves a large scene
 as an image. The tiles at the right and bottom are cut short, so that one
-object is drawn at four sizes: 50 tiles, 40 of them of 512 by 512.
+object is drawn at four sizes: 50 tiles, 36 of them of 512 by 512.
 
     node tests/player/bench.ts --tiles 2500 --frames 37 --pace 300 --drawer auto --gpu
     node tests/player/bench.ts --tiles 800 --tile-scale 3 --frames 20 --drawer auto

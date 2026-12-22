@@ -3,7 +3,7 @@
 // which waits for nothing as long as nobody asks for its pixels. Once a
 // script reads them, or an operation the CPU does takes them, as a trail's
 // blur each frame, each draw is a readback, or a snapshot, for whose
-// pixels the CPU and WebGL have trials.
+// pixels what each side takes tells.
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import type { DisplayObject } from "../display/displayobject.js";
 

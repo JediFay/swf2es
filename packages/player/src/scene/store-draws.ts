@@ -88,7 +88,7 @@ export function drawStore(
         return true;
       }
 
-      choice.refusedDraw(o, store, area);
+      choice.refusedDraw(o);
     }
 
     const destination = handle ?? view.paints.storeTexture(store);

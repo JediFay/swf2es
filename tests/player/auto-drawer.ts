@@ -117,103 +117,28 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       const twice = draw(reference, o, draw(reference, o));
       same(draw(direct, o, gpu), twice.readable);
 
-      // Settle a snapshot on the CPU. Refusing it must clear the hold
-      // even though an equally fast successful snapshot would keep it.
+      // WebGL is tried once snapshots add up to 100 ms, and lost here. A draw the CPU then
+      // refuses clears what was known, or the next try would be a long time off.
       const choice = direct.paints.choice;
       const key = object();
-      const slow = () => {
-        assert(choice.prefersSnapshot(key, 20, 1), "early snapshot trial");
-        choice.snapshotTime(key, 20, 1, true, 3);
+      const untilTried = () => {
+        let draws = 0;
+        for (; choice.prefersSnapshot(key, 20, 1) && draws < 100; draws++) {
+          choice.snapshotTime(key, 20, 1, true, 25);
+        }
+        return draws;
       };
-      for (let i = 0; i < 3; i++) {
-        slow();
-      }
+      assert(untilTried() === 4, "WebGL not tried after 100 ms");
       for (let i = 0; i < 2; i++) {
-        assert(!choice.prefersSnapshot(key, 20, 1), "missing snapshot trial");
-        choice.snapshotTime(key, 20, 1, false, 20);
+        choice.snapshotTime(key, 20, 1, false, 200);
       }
 
       direct.companion.trySnapshotArgb = () => null;
       const result = direct.snapshot(key, m, 5, 4, 1);
       same({ readable: result }, reference.snapshot(key, m, 5, 4, 1));
-      for (let i = 0; i < 3; i++) {
-        slow();
-      }
-      assert(!choice.prefersSnapshot(key, 20, 1), "refused snapshot kept the CPU hold");
-
-      // A GPU that keeps losing its trials, each of which reads back, is tried less and less
-      // often: each lost trial doubles the CPU draws before the next. A win starts again.
-      const cycle = (o, gpuMs) => {
-        let draws = 0;
-        while (choice.prefersSnapshot(o, 20, 1)) {
-          choice.snapshotTime(o, 20, 1, true, 3);
-          draws++;
-          assert(draws < 10_000, "never tried the GPU again");
-        }
-        // The probes, and where the GPU won, the GPU's hold.
-        for (let gpu = 0; !choice.prefersSnapshot(o, 20, 1); gpu++) {
-          assert(gpu < 10_000, "trial never settled");
-          choice.snapshotTime(o, 20, 1, false, gpuMs);
-        }
-        // The draw that ended the trial was the hold's first.
-        choice.snapshotTime(o, 20, 1, true, 3);
-        return draws;
-      };
-      const losing = object();
-      cycle(losing, 30);
-      const holds = [1, 2, 3, 4].map(() => cycle(losing, 30));
-      assert(
-        holds[1] > holds[0] * 1.8 && holds[2] > holds[1] * 1.8 && holds[3] > holds[2] * 1.8,
-        "lost trials did not back off: " + holds,
-      );
-      const winning = object();
-      cycle(winning, 30);
-      cycle(winning, 30);
-      cycle(winning, 1);
-      const after = cycle(winning, 30);
-      assert(after <= holds[0] + 3, "a won trial kept the backoff: " + after + " against " + holds[0]);
-
-      // The streak is the object's: a draw of another size, which makes the trial anew, keeps it.
-      const dropped = object();
-      cycle(dropped, 30);
-      const first = cycle(dropped, 30);
-      choice.snapshotTime(dropped, 40, 1, true, 3);
-      cycle(dropped, 30);
-      const kept = cycle(dropped, 30);
-      assert(kept > first * 1.8, "a new trial lost the streak: " + kept + " after " + first);
-
-      // A CPU much slower than its trial measured ends even a long wait, after three such draws
-      // in a row, as one may be a pause: the GPU is tried again within the trial's own hold.
-      const grown = object();
-      for (let i = 0; i < 4; i++) {
-        cycle(grown, 30);
-      }
-      const paused = object();
-      for (let i = 0; i < 4; i++) {
-        cycle(paused, 30);
-      }
-      let rearm = 0;
-      while (choice.prefersSnapshot(grown, 20, 1)) {
-        choice.snapshotTime(grown, 20, 1, true, 10);
-        assert(++rearm < 120, "a slower CPU kept its wait");
-      }
-      // One slow draw among the usual ones leaves the wait.
-      choice.snapshotTime(paused, 20, 1, true, 10);
-      for (let i = 0; i < 300; i++) {
-        assert(choice.prefersSnapshot(paused, 20, 1), "one slow draw ended the wait");
-        choice.snapshotTime(paused, 20, 1, true, 3);
-      }
-
-      // A size that moves, which makes the trial anew each time, is held by the wait all the same.
-      const tween = object();
-      for (let i = 0; i < 3; i++) {
-        cycle(tween, 30);
-      }
-      for (let i = 0; i < 300; i++) {
-        const size = i % 40 < 20 ? 20 : 40;
-        assert(choice.prefersSnapshot(tween, size, 1), "a new size started a trial in the wait");
-        choice.snapshotTime(tween, size, 1, true, 3);
-      }
+      // New to the choice, but its kind has seen what WebGL took.
+      const again = untilTried();
+      assert(again <= 7, "a refused snapshot kept what it took: " + again);
     } finally {
       direct.destroy();
     }
@@ -284,7 +209,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       // source to WebGL, even when the next destination needs an upload.
       const shownKey = object();
       for (let i = 0; i < 4; i++) {
-        // Different sizes keep a timing trial from interrupting the upload streak.
+        // Different sizes keep a try of WebGL's from interrupting the upload streak.
         const dst = draw(stamps, shownKey, edited(1024 + i));
         assert(!dst.newerOnGpu, "stopped before four unread uploads");
         stamps.render(new BitmapObject(dst));
@@ -581,7 +506,8 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       same({ readable: take() }, expected);
 
       // The stage cleared the flags. Only the leaf's stamp reveals the
-      // edit. Real draws still count toward the automatic WebGL trial.
+      // edit. Real draws still add up to WebGL's first try, two of 60 ms.
+      cost = 60;
       for (let i = 1; i <= 3; i++) {
         leaf.matrix.tx = i;
         leaf.invalidate(CONTENT);
@@ -591,11 +517,11 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         same({ readable: take() }, pixels);
       }
       const counts = icons.drawerCounts;
-      assert(counts.cpu === 4 && counts.gpu === 1 && counts.reused === 11, "lost the WebGL trial");
+      assert(counts.cpu === 4 && counts.gpu === 1 && counts.reused === 11, "WebGL not tried");
 
       // A refused CPU attempt can mean a source is still loading. Its
       // fallback must not prevent the next attempt. Twice the size, as
-      // new objects of the clip's kind are in the trial it has begun.
+      // new objects of the clip's kind follow it to WebGL.
       const cpu = icons.companion;
       const attempt = cpu.trySnapshotArgb;
       cpu.trySnapshotArgb = () => null;
@@ -622,7 +548,8 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     }
 
     // A new object each time, 20 ms on the CPU and 5 on WebGL by the clock:
-    // one a frame stays. At 50 ms the fourth goes to WebGL. What draws take a lost context does not
+    // one a frame stays. At 50 ms the third goes to WebGL,
+    // and the CPU has one now and then. What draws take a lost context does not
     // count, or their 500 ms would send the rest back.
     const news = new RenderView({ ...auto, checked: false });
     assert(await news.drawerReady, "no drawer for new objects");
@@ -659,9 +586,9 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       news.frame();
       news.frame();
       cpuCost = 50;
-      const slow = drawn(3);
+      const slow = drawn(2);
       const fast = drawn(20);
-      assert(slow.cpu === 3 && fast.gpu === 20, "new objects stayed on the CPU: " + fast.cpu);
+      assert(slow.cpu === 2 && fast.gpu >= 19, "new objects stayed on the CPU: " + fast.cpu);
       same({ readable: fast.pixels }, slow.pixels);
       const lose = news.gl.getExtension("WEBGL_lose_context");
       const lost = event(news, "webglcontextlost");
@@ -674,7 +601,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       await restored;
       gpuCost = 5;
       const again = drawn(20);
-      assert(again.gpu === 20, "a lost context's draws counted against WebGL: " + again.cpu);
+      assert(again.gpu >= 19, "a lost context's draws counted against WebGL: " + again.cpu);
       same({ readable: again.pixels }, slow.pixels);
     } finally {
       delete performance.now;
