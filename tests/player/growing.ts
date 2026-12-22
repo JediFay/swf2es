@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as w from "../swf-writer.ts";
+import { benchPlayer } from "./chrome.ts";
 import { compiler } from "./scripts.ts";
 
 /** What a piece is (growing-bench.ts). */
@@ -17,6 +18,7 @@ export const GROWING_SHAPES = [
   "faint",
   "path",
   "one",
+  "brush",
   "outline",
 ];
 
@@ -46,4 +48,41 @@ export function growingSwf(shape: string, place: string, at: number): Uint8Array
       w.end(),
     ],
   });
+}
+
+/**
+ * The frames growingWork passes by, in which what the first drew is taken
+ * apart, and those it counts, as many as it takes a layer to end (DRAWN_PIECES).
+ */
+const PASSED = 8;
+const COUNTED = 32;
+
+/** What a frame that draws one more piece has made anew, a mean over COUNTED frames. */
+export interface GrowingWork {
+  /** The contours the tessellator fills. */
+  contours: number;
+  /** The numbers the lines it strokes are made of: two a point, and what each line is. */
+  lineNumbers: number;
+  /** The bytes of geometry GL is sent, not those its buffers are made or grown with. */
+  sentBytes: number;
+}
+
+/** The work of a frame that adds a `shape` to a drawing of `at` on the "stage" or a "mask". */
+export async function growingWork(shape: string, place: string, at: number): Promise<GrowingWork> {
+  const { error, meters } = await benchPlayer(
+    growingSwf(shape, place, at),
+    1 + PASSED + COUNTED,
+    // On the page's frame clock, so that every run counts the same.
+    { clock: true, metered: true },
+  );
+  assert.equal(error, null);
+  const counted = meters.slice(PASSED);
+  assert.equal(counted.length, COUNTED);
+  const mean = (key: string) =>
+    Math.round(counted.reduce((sum, reading) => sum + (reading[key] ?? 0), 0) / COUNTED);
+  return {
+    contours: mean("fillContours"),
+    lineNumbers: mean("lineNumbers"),
+    sentBytes: mean("sentBytes"),
+  };
 }

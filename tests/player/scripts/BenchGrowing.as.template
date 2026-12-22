@@ -44,6 +44,7 @@ package
 			switch (DRAWN)
 			{
 				case "one":
+				case "brush":
 				case "outline":
 					g.beginFill(0x3060a0);
 					break;
@@ -117,6 +118,9 @@ package
 					break;
 				case "one":
 					g.drawCircle(at % 60 * 13 + 7, (at / 60 | 0) % 45 * 13 + 7, 5);
+					break;
+				case "brush":
+					g.drawCircle(x0, y0, 20);
 					break;
 				default:
 					g.lineTo(x0, y0);

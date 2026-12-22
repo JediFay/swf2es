@@ -311,6 +311,13 @@ node tests/player/bench.ts --deck N [--paint solid|gradient|bitmap] [--ratio-cha
 node tests/player/morph-bench.ts [--morphs N] [--edges N] [--loop N] [--phases] [--unique] [--gpu]
                               # animated morphs: frame time and cache work; --loop 0 visits fresh
                               # ratios, --allocs samples allocation, --counts counts native calls
+node tests/player/growing-bench.ts [<checkout>...] [--shape circles,trail...] [--as stage,mask]
+                              [--at 0,500,2000] [--frames N] [--runs N] [--gpu]   # a drawing that a
+                              # script adds a piece to on every frame, on the stage or as a mask:
+                              # frame times from the first piece and once it holds thousands
+node tests/player/growing-counts.ts [shape...]   # one more piece in a drawing of 2,000: contours
+                              # tessellated, lines stroked and bytes sent to GL, held to small
+                              # numbers (part of pnpm test)
 node tools/abc-surface/main.ts file.abc [--classes | --json]   # an ABC's classes, traits and
                               # signatures; how many methods are native and how many AS3
 node tools/abc-surface/as3.ts lib.abc out-dir [package...] [--names dir]   # AS3 skeletons of

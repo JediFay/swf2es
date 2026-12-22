@@ -12,7 +12,8 @@
 //   strokes  a line style and a line of two segments each
 //   trail    a segment on from the last by lineTo, faint the same half clear
 //   path     the same by drawPath, whose lines a mask counts
-//   one      circles in one fill, apart; outline one fill's outline by lineTo
+//   one      circles in one fill, apart; brush the same over each other, as a brush's marks
+//   outline  one fill's outline by lineTo
 // --as mask masks a picture with it; --at is how many the first frame draws.
 // Timings are for comparing, never a test's: growing-counts.ts holds the work.
 import assert from "node:assert/strict";
