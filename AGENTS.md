@@ -214,6 +214,9 @@ node tests/player/blended-draws.ts [cases, 1300] [seed, 1] [--gpu]   # BitmapDat
                               # composited on the GPU against the CPU's (bitmap/composite.ts), byte
                               # for byte, each formula mutated; which the automatic drawer leaves
                               # there (part of pnpm test)
+node tests/player/repeated-draws.ts [cases, 200] [seed, 1]   # one object drawn into a bitmap again
+                              # and again from pixels kept, as drawn anew, in every blend mode; which
+                              # stamps the automatic drawer keeps so (part of pnpm test)
 node tests/player/raster-filters.ts [--gpu] [cases, 600]   # and its filtered layers: random chains
                               # of every filter it runs, held and nested, against the GPU's: one
                               # filter's within the checking drawer's bounds, chains' measured
@@ -270,6 +273,9 @@ node tests/player/bench.ts --readback N [--drawer gpu|auto|cpu] [--readback-widt
 node tests/player/bench.ts --blended-draws N [--icons K] [--kept] [--backdrop B --pipelined] --drawer auto [--gpu]
                               # N heavy and K small new objects a frame drawn into bitmaps in add and
                               # read, which the automatic drawer knows by their kind alone
+node tests/player/stamp-bench.ts [<checkout> ...] [--gpu] [--counts 10,100,1000] [--modes add] ...
+                              # a small object stamped so many times a frame into one bitmap: by size,
+                              # mode, place, object kept or new, shown or read, in built checkouts in turn
 node tests/player/bench.ts --avatar N [--filtered K] --node [--threads 0,1,3,7] [--digest]
                               # the CPU drawer alone with extra threads, checked by pixel hashes
 node tests/player/bench.ts --node --stage [--swf file.swf] [--resolution R] [--threads 0,3] [--digest]
