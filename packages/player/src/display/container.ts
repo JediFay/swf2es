@@ -10,19 +10,31 @@ import {
   markAdvanceDue,
   markScriptsDue,
   OTHER,
+  orphanGains,
   parentage,
   scriptWork,
 } from "./displayobject.js";
 import type { Library } from "./timeline.js";
 import type { WalkList } from "./walk.js";
 
+/** The depths of a container the timeline has placed nothing in, one for them all: placeAtDepth makes its own. */
+const NO_DEPTHS: Map<number, DisplayObject> = new Map();
+
 export class Container extends DisplayObject {
   /** The library whose timeline this is, for what it tells of children going; a script's container has none. */
   library: Library | null = null;
   /** Its children in render order: index 0 is drawn first, below the rest. */
   readonly children: DisplayObject[] = [];
-  /** The children the timeline placed, by depth. */
-  readonly depths = new Map<number, DisplayObject>();
+  /** The children the timeline placed, by depth; written to only where it holds one (placeAtDepth). */
+  depths = NO_DEPTHS;
+  /**
+   * Whether each child is known to have a depth, none less than that of the
+   * one before it, as where nothing but placeAtDepth put them there: the
+   * place of another is then found by halves. Whatever else puts, moves or
+   * renumbers one takes it off, and a scan that finds them so again puts it
+   * back (indexForDepth).
+   */
+  protected inDepthOrder = true;
   /** Whether a descendant changed since the renderer last synced. */
   descendantsDirty = true;
   /**
@@ -65,26 +77,26 @@ export class Container extends DisplayObject {
   /** Place `child` at timeline depth `depth`: before the first child of a greater depth. */
   placeAtDepth(child: DisplayObject, depth: number): void {
     this.removeAtDepth(depth);
-    let index = this.children.length;
-    for (let i = 0; i < this.children.length; i++) {
-      const d = this.children[i].depth;
-      if (d !== null && d > depth) {
-        index = i;
-        break;
-      }
-    }
-
+    const index = this.indexForDepth(depth);
     child.depth = depth;
     advancing.watch?.parent(child, child.parent);
     child.parent = this;
     parentage.changes++;
-    this.children.splice(index, 0, child);
+    insertAt(this.children, index, child);
     child.listed = true;
     countBlends(this, child.blendsWithin);
     advancing.watch?.children(this, index, child, null);
     this.puts++;
+    if (this.depths === NO_DEPTHS) {
+      this.depths = new Map();
+    }
+
     this.depths.set(depth, child);
     this.relist(child);
+    if (this.kind === OTHER) {
+      orphanGains(this);
+    }
+
     this.invalidate(CHILDREN);
     scriptWork.changes++;
     if (child.scriptsDue) {
@@ -94,6 +106,51 @@ export class Container extends DisplayObject {
     if (child.advanceDue) {
       markAdvanceDue(this);
     }
+  }
+
+  /** The index of the first child of a greater depth than `depth`, or the end: one without a depth is passed by. */
+  private indexForDepth(depth: number): number {
+    const children = this.children;
+    const length = children.length;
+    if (this.inDepthOrder) {
+      // Mostly on top: scripts place each clip above the last.
+      if (length === 0 || (children[length - 1].depth as number) <= depth) {
+        return length;
+      }
+
+      let low = 0;
+      let high = length - 1;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if ((children[middle].depth as number) > depth) {
+          high = middle;
+        } else {
+          low = middle + 1;
+        }
+      }
+
+      return low;
+    }
+
+    let index = -1;
+    // A script's child on top, which has no depth, already says no.
+    let ordered = length === 0 || children[length - 1].depth !== null;
+    let last = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < length && (ordered || index < 0); i++) {
+      const d = children[i].depth;
+      if (d === null || d < last) {
+        ordered = false;
+      } else {
+        last = d;
+      }
+
+      if (index < 0 && d !== null && d > depth) {
+        index = i;
+      }
+    }
+
+    this.inDepthOrder = ordered;
+    return index < 0 ? length : index;
   }
 
   removeAtDepth(depth: number): DisplayObject | null {
@@ -109,13 +166,14 @@ export class Container extends DisplayObject {
       this.depths.delete(depth);
       this.depths.set(kept, child);
       child.depth = kept;
+      this.inDepthOrder = false;
       return child;
     }
 
     // The timeline's removal: a script's goes through the natives, which tell of it themselves.
     // Flash has the child out of the list while it tells of it, still its parent's: the
     // siblings' indexes have closed up, and the parent no longer finds it there (#2025).
-    const index = this.children.indexOf(child);
+    const index = indexIn(this.children, child);
     if (index >= 0) {
       this.takeOut(child, index);
     }
@@ -141,7 +199,7 @@ export class Container extends DisplayObject {
    * have taken out already.
    */
   removeChild(child: DisplayObject): void {
-    const index = this.children.indexOf(child);
+    const index = indexIn(this.children, child);
     if (index < 0) {
       return;
     }
@@ -160,7 +218,7 @@ export class Container extends DisplayObject {
       child.depth = null;
     }
 
-    this.children.splice(index, 1);
+    removeAt(this.children, index);
     advancing.watch?.children(this, index, null, child);
     child.listed = false;
     countBlends(this, -child.blendsWithin);
@@ -181,12 +239,17 @@ export class Container extends DisplayObject {
     child.parent = this;
     parentage.changes++;
     const at = same ? Math.min(index, this.children.length) : index;
-    this.children.splice(at, 0, child);
+    insertAt(this.children, at, child);
+    this.inDepthOrder = false;
     advancing.watch?.children(this, at, child, null);
     child.listed = true;
     countBlends(this, child.blendsWithin);
     this.puts++;
     this.relist(child);
+    if (this.kind === OTHER) {
+      orphanGains(this);
+    }
+
     this.invalidate(CHILDREN);
     scriptWork.changes++;
     if (child.scriptsDue) {
@@ -203,11 +266,42 @@ export class Container extends DisplayObject {
     const j = this.children.indexOf(b);
     this.children[i] = b;
     this.children[j] = a;
+    this.inDepthOrder = false;
     advancing.watch?.children(this, i, b, a);
     advancing.watch?.children(this, j, a, b);
     this.relist(a);
     this.relist(b);
     this.invalidate(CHILDREN);
     scriptWork.changes++;
+  }
+}
+
+/** Where `child`, there once at most, is in `list`, -1 where it is not: the last looked at first, which scripts mostly take. */
+function indexIn(list: readonly DisplayObject[], child: DisplayObject): number {
+  const last = list.length - 1;
+  return last >= 0 && list[last] === child ? last : list.indexOf(child);
+}
+
+/** `child` put into `list` at `index`: at its end without splice's array of what it took out. */
+function insertAt(list: DisplayObject[], index: number, child: DisplayObject): void {
+  if (index === list.length) {
+    list.push(child);
+  } else {
+    list.splice(index, 0, child);
+  }
+}
+
+/**
+ * The child at `index` taken out of `list`: at an end, where scripts mostly
+ * take them, without moving the rest, as splice does, telling the collector
+ * of each it moves.
+ */
+function removeAt(list: DisplayObject[], index: number): void {
+  if (index === list.length - 1) {
+    list.pop();
+  } else if (index === 0) {
+    list.shift();
+  } else {
+    list.splice(index, 1);
   }
 }

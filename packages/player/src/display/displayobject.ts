@@ -135,6 +135,20 @@ export function markAdvanceDue(o: DisplayObject): void {
 }
 
 /**
+ * `o` was given a child, or listens for a frame's events from now on: an
+ * orphan, it or its parent, that had nothing to play may have something
+ * (Lifecycle.idle). Its parent and no higher, as one with grandchildren
+ * was never taken to have nothing.
+ */
+export function orphanGains(o: DisplayObject): void {
+  o.orphanEntry?.gained(o);
+  const parent = o.parent;
+  if (parent !== null) {
+    parent.orphanEntry?.gained(parent);
+  }
+}
+
+/**
  * What a tick's advances watch while they run (display/advance.ts): every
  * change to what the frame's walk read, to know the display list as the
  * walk found it again, and each clip made before the walk and left out of
@@ -503,9 +517,14 @@ export class DisplayObject {
   hitTestOf: ButtonObject[] | null = null;
   /**
    * Its entry among the orphans (Lifecycle), whose `due` is its scriptsDue
-   * and `advances` its advanceDue, as an orphan; null for none.
+   * and `advances` its advanceDue, as an orphan, told by `gained`
+   * (orphanGains); null for none.
    */
-  orphanEntry: { due: boolean; advances: boolean } | null = null;
+  orphanEntry: {
+    due: boolean;
+    advances: boolean;
+    gained(display: DisplayObject): void;
+  } | null = null;
 
   private weakRef: WeakRef<this> | null = null;
 

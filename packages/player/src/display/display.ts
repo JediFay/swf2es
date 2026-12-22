@@ -15,6 +15,7 @@ export {
   markScriptsDue,
   normalizeDegrees,
   OTHER,
+  orphanGains,
   type Projection,
   parentage,
   pickWork,

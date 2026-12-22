@@ -661,7 +661,11 @@ stops too, where Flash's plays on; one whose subtree listens for a
 frame's events plays on: a strong listener holds it in Flash as well,
 and with weak ones only, a held orphan plays on as Flash's does, and one
 held by nothing until it is collected (the orphan's entry refers to it
-weakly). A clip a script makes with `new`, added or not, runs its first
+weakly). An orphan with nothing to play, no clip or button in it and no
+listener for a frame's events, is left out of the frame's walks, as the
+sprites and bitmaps a game removes by the thousand are; it joins them,
+with the frames it has left, once it or a child of it is given a child or
+such a listener. A clip a script makes with `new`, added or not, runs its first
 frame's script at the end of that frame's script phase, after the
 display list's, in the order made, and sits out the next frame's
 advance: made in frame 1, it is on its frame 1 through frame 2 and on
