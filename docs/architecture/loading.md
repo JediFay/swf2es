@@ -8,7 +8,10 @@ display list, as Flash has it (Ruffle's `loaderinfo_root` trace; a
 loaded SWF's root is its own root from its constructor on). Its values
 are the loaded SWF's: `bytesLoaded` and `bytesTotal`, `content`, `url`
 and `loaderURL`, `contentType`, the header's version, frame rate, width
-and height, `loader`, `applicationDomain`, `bytes`. The main SWF's
+and height, `loader`, `applicationDomain`, `bytes`. The Stage, and what a
+script puts on it beside the root, has a `LoaderInfo` of its own, with the
+main SWF's URL, bytes and parameters but never loaded itself: what comes
+of the header is Error #2099 (the `stage-loader-info` case). The main SWF's
 dispatches `init`, final `progress`, and then `complete` at the end of its
 first frame, after its scripts and `exitFrame`. A preloader that subscribes
 in frame 1 can advance from that final progress before `complete`, as AIR
