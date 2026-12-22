@@ -440,6 +440,17 @@ choice is first by whether draws are read (`scene/blended-draws.ts`).
   many, as all of the store is read back. Its read is timed for the trials,
   less what the CPU would have taken to composite (`snapshotComposited`),
   so that they go on, and may give the draws back.
+- A small object stamped many times a frame into one bitmap is composited on
+  the CPU from pixels kept (`scene/stamps.ts`), whatever its reads: WebGL
+  takes some 45 us for each stamp, the CPU 8 for one of 20 by 20 pixels. What
+  it composites is uploaded, all of the bitmap, so it takes 16 exact repeats
+  and one more for each 20,000 pixels of the bitmap, 40 at 800 by 600: in
+  the frame before of that bitmap or object, or so far in this one. Reading
+  WebGL's pixels back for them each frame takes six times as many, but one
+  read back in 60 frames, or one of a bitmap just filled whole, does not.
+  Where over 12 draws and a sixteenth find nothing kept, or WebGL draws
+  between them, they are WebGL's for 60 frames. Tinted, or in a mode other than
+  add, multiply and screen, only stamps of up to 1,024 pixels go this way.
 - Where WebGL runs on the CPU (`WebGLBackend.software`: SwiftShader,
   llvmpipe, softpipe, WARP) every one is a snapshot: 20 icons of 48 by 48
   shown took 15 ms a frame composited by SwiftShader, 5 by the rasterizer.
@@ -468,9 +479,8 @@ What it gets wrong:
 - Nothing times an unread draw, so on a slow GPU that does not say it is
   software the draws of small objects may take it longer than they would the
   CPU, as plain ones may.
-- A snapshot kept from before (`SnapshotCache`) is not composited again for a
-  draw left on WebGL, which draws the object anew: 1,000 stamps a frame of
-  one icon of 30 parts went from 22 to 63 ms, as plain draws do.
+- A stamp's place counts to the last bit, so one object stamped at 10.3 and
+  20.3 is two draws with nothing to keep, as it always was, and is WebGL's.
 - As for plain draws, a bitmap drawn each frame and dropped without `dispose`
   keeps its texture until the engine collects it: a test that dropped one of
   400 by 300 each frame came to about 1,200 textures. And a context lost
