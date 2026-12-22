@@ -81,10 +81,12 @@ test("disposing BitmapData leaves its reported bounds until reassignment but pai
     assert.equal(hitsPoint(shown, 1, 1, true, null), false);
     assert.equal(paintBounds(shown, true), null);
     assert.equal(bounds(shown, true), null);
-    assert.equal(reportedBounds(new BitmapObject(data), true), null);
+    // One given it once it is disposed has none: a point, as the empty-child-bounds case has it.
+    const point = { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
+    assert.deepEqual(reportedBounds(new BitmapObject(data), true), point);
 
     shown.store = data;
-    assert.equal(reportedBounds(shown, true), null);
+    assert.deepEqual(reportedBounds(shown, true), point);
     assert.equal(data.views.size, 0);
   }
 });

@@ -36,6 +36,16 @@ function factsOf(
   return info.$swf;
 }
 
+/** Error #2099 until `info` has its content's facts, an image's or a SWF's. */
+function checkLoaded(
+  s: Scripting,
+  info: { $swf: SwfFacts | null; $image: ImageFacts | null },
+): void {
+  if (!info.$image) {
+    factsOf(s, info);
+  }
+}
+
 /**
  * The UncaughtErrorEvents of `owner`, a Loader or a LoaderInfo, made when
  * first asked for: each has its own, as in Flash, where a loaded SWF's
@@ -145,14 +155,17 @@ export function loaderInfoNatives(s: Scripting): avm2.Natives {
     }
 
     get sameDomain(): boolean {
+      checkLoaded(s, this);
       return true;
     }
 
     get childAllowsParent(): boolean {
+      checkLoaded(s, this);
       return true;
     }
 
     get parentAllowsChild(): boolean {
+      checkLoaded(s, this);
       return true;
     }
 
