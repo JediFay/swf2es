@@ -21,6 +21,10 @@ const SPARE = 2048;
 const EARNED = 16;
 /** What a read that had to wait earns, so that a script whose reads changed is tried again. */
 const WAITED = 1;
+/** What fetching takes besides, some 70 us for the buffer, however few come of it. */
+const FETCH = 8;
+/** With less than this left nothing is fetched: earned a read at a time, it is spent on many at once. */
+const LEAST = 64;
 
 /** A store's texture, as what it holds is fetched. */
 export interface ReadAhead {
@@ -32,6 +36,8 @@ export interface ReadAhead {
   /** The bytes fetched, premultiplied RGBA, and the store's version they are of. */
   ahead: Uint8Array | null;
   aheadOf: number;
+  /** Its share of the ms that the read which fetched them took. */
+  aheadMs: number;
 }
 
 export interface TextureRead {
@@ -65,7 +71,10 @@ export class ReadsAhead {
     this.waiting.delete(ref);
   }
 
-  /** The bytes of `copy`, fetched before or now with the others' waiting; null to read it alone. */
+  /**
+   * The bytes of `copy`, fetched before or now with the others' waiting, its
+   * `aheadMs` what they took; null to read it alone.
+   */
   take(copy: ReadAhead): Uint8Array | null {
     const { ahead, store } = copy;
     copy.ahead = null;
@@ -80,7 +89,7 @@ export class ReadsAhead {
   }
 
   private fetch(copy: ReadAhead): Uint8Array | null {
-    if (copy.id === null) {
+    if (copy.id === null || this.spare < LEAST) {
       return null;
     }
 
@@ -117,14 +126,21 @@ export class ReadsAhead {
       return null;
     }
 
+    this.spare = Math.max(0, this.spare - FETCH);
+
+    const start = performance.now();
     const bytes = this.read(reads);
     if (!bytes) {
       return null;
     }
 
+    // One wait for them all, and their copies: the one whose read this is took no more of it.
+    const share = (performance.now() - start) / reads.length;
+    copy.aheadMs = share;
     for (let i = 0; i < others.length; i++) {
       others[i].ahead = bytes[i + 1];
       others[i].aheadOf = others[i].store.version;
+      others[i].aheadMs = share;
     }
 
     this.fetched += others.length;

@@ -9,10 +9,11 @@ import {
 } from "../../../../packages/player/dist/scene/reads-ahead.js";
 
 /** Stores drawn into on a GPU whose reads give each texture's id in its first byte. */
-function gpu() {
+function gpu(wait = () => {}) {
   const waits: number[] = [];
   const ahead = new ReadsAhead((reads: readonly TextureRead[]) => {
     waits.push(reads.length);
+    wait();
     return reads.map(({ id, width, height }) => new Uint8Array(width * height * 4).fill(id % 251));
   });
   const kept: ReadAhead[] = [];
@@ -32,6 +33,7 @@ function gpu() {
       id: kept.length + 1,
       ahead: null,
       aheadOf: -1,
+      aheadMs: 0,
     } as unknown as ReadAhead;
     Object.assign(copy, { ref: new WeakRef<ReadAhead>(copy) });
     kept.push(copy);
@@ -98,7 +100,7 @@ test("large bitmaps are read alone, and many small ones a few MiB at a time", ()
 });
 
 test("a script that reads few of those it draws has them fetched no longer", () => {
-  const { ahead, make, draw, read } = gpu();
+  const { ahead, waits, make, draw, read } = gpu();
   const copies = Array.from({ length: 200 }, () => make(24));
   const frames = (count: number, reads: number) => {
     const { fetched } = ahead;
@@ -112,10 +114,43 @@ test("a script that reads few of those it draws has them fetched no longer", () 
     return ahead.fetched - fetched;
   };
   frames(20, 1);
+  const batches = waits.length;
   assert(frames(500, 1) <= 500, "fetched more than one bitmap a read in vain");
+  assert(waits.length - batches <= 10, `${waits.length - batches} batches for 500 reads`);
   // Reading them all, it has them fetched again: slowly at first, then all.
   frames(100, 200);
   assert.equal(frames(1, 200), 199);
+});
+
+test("one bitmap fetched in vain at each read is no better", () => {
+  const { waits, make, draw, read } = gpu();
+  const copies = [make(24), make(24)];
+  for (let i = 0; i < 2000; i++) {
+    copies.forEach(draw);
+    read(copies[0]);
+  }
+
+  // Some 250 for the allowance, then one for every nine reads that earn it.
+  assert(waits.length < 250 + 2000 / 9, `${waits.length} batches for 2000 reads`);
+});
+
+test("each of the bitmaps read together is told its share of the wait", () => {
+  const now = performance.now;
+  let clock = 0;
+  performance.now = () => clock;
+  try {
+    const { make, read } = gpu(() => {
+      clock += 12;
+    });
+    const copies = Array.from({ length: 6 }, () => make(16));
+    assert.equal(copies.filter(read).length, 1);
+    assert.deepEqual(
+      copies.map((copy) => copy.aheadMs),
+      Array(6).fill(2),
+    );
+  } finally {
+    performance.now = now;
+  }
 });
 
 test("the refs of bitmaps read or gone are let go of", () => {

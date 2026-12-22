@@ -84,6 +84,7 @@ class StoreCopy implements GpuCopy, ReadAhead {
   version = -1;
   ahead: Uint8Array | null = null;
   aheadOf = -1;
+  aheadMs = 0;
   readonly ref: WeakRef<ReadAhead> = new WeakRef<ReadAhead>(this);
 
   constructor(
@@ -102,18 +103,24 @@ class StoreCopy implements GpuCopy, ReadAhead {
     const start = choice ? performance.now() : 0;
     const { readsAhead } = this.paints;
     const { taken } = readsAhead;
+    const together = readsAhead.take(this);
     const bytes =
-      readsAhead.take(this) ??
-      this.paints.readStore(this.handle, this.store.width, this.store.height);
+      together ?? this.paints.readStore(this.handle, this.store.width, this.store.height);
     // Gone with a lost context: what the CPU held before the draws.
     if (!bytes) {
       return this.store.lostOnGpu(this);
     }
 
-    const readMs = choice ? performance.now() - start : 0;
+    const read = choice ? performance.now() : 0;
+    // Read with others, it is told its share of the wait, as each of them is.
+    const readMs = together ? this.aheadMs : read - start;
     this.unpin();
     const pixels = argbOf(bytes);
-    choice?.read(this.store, readMs, performance.now() - start, readsAhead.taken === taken);
+    if (choice) {
+      const totalMs = readMs + performance.now() - read;
+      choice.read(this.store, readMs, totalMs, readsAhead.taken === taken);
+    }
+
     return pixels;
   }
 
