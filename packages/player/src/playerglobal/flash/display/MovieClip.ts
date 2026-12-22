@@ -51,7 +51,7 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
     return [scenes[i].frame, i + 1 < scenes.length ? scenes[i + 1].frame : clip.totalFrames + 1];
   };
   /** Labels in a scene; the last scene's run on past the last frame, as a label after it may. */
-  const inScene = (clip: MovieClip, i: number, labels: FrameName[]): FrameName[] => {
+  const inScene = (clip: MovieClip, i: number, labels: readonly FrameName[]): FrameName[] => {
     const [first, after] = sceneFrames(clip, i);
     const last = i + 1 === clip.timeline.scenes.length;
     return labels.filter((l) => l.frame >= first && (last || l.frame < after));

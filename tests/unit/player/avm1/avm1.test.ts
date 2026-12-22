@@ -1324,7 +1324,7 @@ var once = setInterval(this, "getURL", 1, "FSCommand:timer");`),
   ]);
 });
 
-const timeline = (gotoLabels: FrameName[]) => ({ gotoLabels }) as Timeline;
+const timeline = (gotoLabels: FrameName[]) => ({ gotoLabels }) as unknown as Timeline;
 
 // What the lookup replaced: the goto labels scanned, each lowered.
 const scanned = (t: Timeline, label: string) =>

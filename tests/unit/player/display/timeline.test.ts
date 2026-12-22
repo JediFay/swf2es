@@ -154,6 +154,53 @@ test("a shared shape can build its layers after its first SWF is collected", asy
   }
 });
 
+test("a library keeps none of its SWF's bytes for its places' filters and its shapes' tags", async () => {
+  setFlagsFromString("--expose-gc");
+  const gc: () => void = runInNewContext("gc");
+  const bytes = w.swf({
+    version: 10,
+    width: 100,
+    height: 100,
+    frameCount: 1,
+    tags: [
+      w.shape({
+        id: 1,
+        bounds: [0, 200, 0, 200],
+        fills: [{ bitmap: 7, type: 0x41, matrix: { a: 20, d: 20 } }],
+        paths: [{ fill1: 1, commands: [{ move: [0, 0] }, { line: [200, 0] }, { line: [0, 0] }] }],
+      }),
+      w.place({ depth: 1, character: 1, blurs: [4] }),
+      w.place({ depth: 2, character: 1 }),
+      w.place({ depth: 3, character: 1, blurs: [8] }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const read = (source: Uint8Array) => {
+    source.set(bytes);
+    const library = readLibrary(readSwf(source));
+    return { source: new WeakRef(source.buffer), library };
+  };
+  const filters = (library: ReturnType<typeof readLibrary>) =>
+    [0, 1, 2].map((i) => library.root.store.places.filters(i)?.slice() ?? null);
+  const expected = filters(readLibrary(readSwf(bytes)));
+  assert.ok(expected[0] && expected[2]);
+  assert.equal(expected[1], null);
+  assert.notDeepEqual(expected[0], expected[2]);
+
+  // A Buffer too, as a host in node may give one: its slice() is a view.
+  const loads = [read(new Uint8Array(bytes.length)), read(Buffer.alloc(bytes.length))];
+  await setImmediate();
+  gc();
+  for (const { source, library } of loads) {
+    assert.equal(source.deref() === undefined, true);
+    assert.deepEqual(filters(library), expected);
+    const shape = library.characters.get(1);
+    assert.ok(shape?.type === "shape");
+    assert.equal(shape.layers[0].fills.length, 1);
+  }
+});
+
 test("a shape filled with a bitmap keeps to its SWF", () => {
   const filled = movie({ bitmap: 7, type: 0x41, matrix: { a: 20, d: 20 } });
   assert.notEqual(shapeIn(filled), shapeIn(filled.slice()));

@@ -146,6 +146,32 @@ class Distinct {
 }
 
 /**
+ * `views` of a SWF's bytes as views of a copy of what they show, one buffer
+ * for all: a filter's twenty bytes would keep the whole SWF's for as long
+ * as its timelines, which a domain its classes went into keeps for good.
+ */
+function ownBytes(views: (Uint8Array | null)[]): (Uint8Array | null)[] {
+  let size = 0;
+  for (let i = 0; i < views.length; i++) {
+    size += views[i]?.length ?? 0;
+  }
+
+  const bytes = new Uint8Array(size);
+  const own: (Uint8Array | null)[] = new Array(views.length).fill(null);
+  let at = 0;
+  for (let i = 0; i < views.length; i++) {
+    const view = views[i];
+    if (view !== null) {
+      bytes.set(view, at);
+      own[i] = bytes.subarray(at, at + view.length);
+      at += view.length;
+    }
+  }
+
+  return own;
+}
+
+/**
  * Place records. A timeline store's are read from its SWF; a goto's scratch
  * records are copies it folds later places into, sharing the store's
  * matrices and colour transforms. Matrix 0 and colour transform 0 are the
@@ -323,6 +349,13 @@ export class Places {
     this.rows = this.rows.slice(0, this.count * STRIDE);
     this.matrices = this.matrices.slice(0, this.matrixCount * 6);
     this.colors = this.colors.slice(0, this.colorCount * 8);
+    this.names = this.names.slice();
+    this.classNames = this.classNames.slice();
+    this.filterLists = ownBytes(this.filterLists);
+    this.metaDatas = ownBytes(this.metaDatas);
+    this.actionLists = this.actionLists.slice();
+    this.corrupts = this.corrupts.slice();
+    this.opaques = this.opaques.slice();
     this.distinctMatrices = null;
     this.distinctColors = null;
   }
