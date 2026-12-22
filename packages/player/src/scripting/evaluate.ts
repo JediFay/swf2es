@@ -16,6 +16,11 @@ export interface Evaluated {
 
 const EXPORT = "export default ";
 
+/** What a module's list of the ABCs it was compiled after starts with, as the compiler writes it. */
+const LINKED = ",\n    linked: [";
+/** What stands for the list in the source evaluated, which is given it. */
+const GIVEN = "$linked";
+
 /**
  * A module's factory, its source evaluated by a strict Function under the
  * sourceURL `script`. Not imported: a document keeps every module it
@@ -27,7 +32,9 @@ const EXPORT = "export default ";
  * further on, after Function's header.
  */
 export function evaluateFunction(module: string, script: string): Factory {
-  return new Function(`"use strict"; return ${body(module)}//# sourceURL=${script}\n`)();
+  const { source, linked } = split(module);
+  const make = new Function(GIVEN, `"use strict"; return ${source}//# sourceURL=${script}\n`);
+  return make(linked);
 }
 
 /**
@@ -90,12 +97,30 @@ async function viaScript(module: string, script: string): Promise<Evaluated> {
   return { factory, script };
 }
 
-function body(module: string): string {
+/**
+ * The module's function, and the hashes of the ABCs it was compiled after,
+ * apart: the engine keeps the source for as long as any of its functions
+ * lives, and the list is wanted once, as the module loads. Left in, each of
+ * the SWFs a program goes on loading into one domain kept the hashes of
+ * all before it, tens of kilobytes a SWF after some hundreds.
+ */
+function split(module: string): { source: string; linked: string[] } {
   if (!module.startsWith(EXPORT)) {
     throw new Error("swf2es: a module that is not one exported function");
   }
 
-  return module.slice(EXPORT.length);
+  // Near the end, after the methods; no string holds its line break, which is escaped there.
+  const at = module.lastIndexOf(LINKED);
+  if (at < 0) {
+    return { source: module.slice(EXPORT.length), linked: [] };
+  }
+
+  const start = at + LINKED.length - 1;
+  const end = module.indexOf("]", start) + 1;
+  return {
+    source: module.slice(EXPORT.length, start) + GIVEN + module.slice(end),
+    linked: JSON.parse(module.slice(start, end)),
+  };
 }
 
 const PROBE = "swf2es-probe.js";
@@ -142,8 +167,9 @@ const SCRIPT_TIMEOUT = 5000;
  * else keeps the code but its functions.
  */
 async function evaluateScript(module: string): Promise<Evaluated | null> {
-  const source = `"use strict";document.currentScript.${FACTORY}=${body(module)}\n`;
-  const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+  const { source, linked } = split(module);
+  const text = `"use strict";document.currentScript.${FACTORY}=${GIVEN}=>${source}\n`;
+  const url = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
   const script = document.createElement("script") as HTMLScriptElement & {
     [FACTORY]?: unknown;
   };
@@ -169,8 +195,8 @@ async function evaluateScript(module: string): Promise<Evaluated | null> {
     URL.revokeObjectURL(url);
   }
 
-  const factory = script[FACTORY];
-  return loaded && typeof factory === "function"
-    ? { factory: factory as Factory, script: url }
+  const make = script[FACTORY];
+  return loaded && typeof make === "function"
+    ? { factory: (make as (linked: string[]) => Factory)(linked), script: url }
     : null;
 }

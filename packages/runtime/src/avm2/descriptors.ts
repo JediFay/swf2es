@@ -76,7 +76,10 @@ export type SlotFill = (o: AsObject, values: Value[]) => void;
 export type InstanceConstructor = new (properties?: DynamicProperties) => AsObject;
 
 /** Makes a class's InstanceConstructor; `values` as SlotFill's, `D` the dynamic properties' class. */
-export type SlotMake = (values: Value[], D: typeof DynamicProperties) => InstanceConstructor;
+export type SlotMake = (
+  values: Value[],
+  D: typeof DynamicProperties,
+) => InstanceConstructor;
 
 export interface ClassDesc {
   name: number;
@@ -111,7 +114,10 @@ export interface ScriptDesc {
 }
 
 export interface AbcDesc {
-  /** The hash of the module's ABC, and of the ABCs loaded before it, in order, that it was compiled against. */
+  /**
+   * The hash of the module's ABC, and of the ABCs loaded before it, in
+   * order, that it was compiled against, emptied once it has loaded.
+   */
   hash: string;
   linked: string[];
   names: (Multiname | TypeName | null)[];

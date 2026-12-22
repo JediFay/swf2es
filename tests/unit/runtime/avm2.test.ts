@@ -57,7 +57,14 @@ test("a module loads only after the ABCs it was compiled against", () => {
   rt.abc(module("builtin", []));
   assert.throws(() => rt.abc(module("case", ["other"])), /compiled after \[other\]/);
   assert.throws(() => rt.abc(module("case", [])), /cannot load after \[builtin\]/);
-  rt.abc(module("case", ["builtin"]));
+  const given = module("case", ["builtin"]);
+  rt.abc(given);
+
+  // The list is let go of: a domain a program goes on loading into would
+  // have each module hold the hashes of all before it.
+  assert.deepEqual(given.linked, []);
+  assert.throws(() => rt.abc(module("next", ["builtin"])), /cannot load after \[builtin, case\]/);
+  rt.abc(module("next", ["builtin", "case"]));
 });
 
 test("error messages are the release player's, or the debugger player's with its text", () => {
