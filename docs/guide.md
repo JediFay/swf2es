@@ -1209,8 +1209,9 @@ if (hero) {
 }
 ```
 
-In TypeScript, use `movie.root.hero as Avm1Clip` for a known clip.
-The web package exports the `Avm1Clip` and `Avm1Movie` types.
+In TypeScript, use `movie.root.hero as Avm1Clip` for a known clip and
+`Avm1Object` for any other object. The web package exports both, with
+`Avm1Movie` and `Avm1Global`.
 
 Lookups follow the SWF version. SWF 6 and earlier ignore case. A removed
 clip reference can reach a new clip at the same path. Call methods on
@@ -1218,7 +1219,105 @@ their object so they receive it as `this`. Use `onFrame` to follow the
 movie without replacing its own `onEnterFrame`.
 
 For a timeline with no ActionScript, set `preloadavm1="true"` before
-loading. The class, reflection and event helpers above are for AS3.
+loading. `hook`, `describe` and `getDefinitionNames` are for AS3.
+
+#### Classes and objects
+
+`movie.global` is `_global`, where ActionScript 2 keeps its classes and
+packages and Flash its own objects. `movie.create(name, ...args)` runs a
+constructor by its name there, as `new` does.
+
+```js
+const Hero = movie.global.game.Hero;
+console.log(Hero.created); // a static variable
+const hero = movie.create("game.Hero", "Ann");
+const again = movie.create(Hero, "Bo");
+const list = movie.create("Array", hero, again);
+```
+
+A function on the timeline is not in `_global`. Pass its reference:
+`movie.create(movie.root.Hero)`. A name that is no function there throws an
+`Error`, as does an exception the constructor does not catch. The compiler
+puts a class in `_global` when the timeline reaches its first use, so one
+exported in a later frame is missing until then.
+
+A class linked to a library symbol, in the Linkage dialog or by
+`Object.registerClass`, gives an object with the class's methods but no
+clip, in Flash too. To put one on stage, attach the symbol by its linkage
+name, which runs the constructor on the new clip:
+
+```js
+const init = movie.create("Object");
+init.hp = 3; // set before the constructor runs
+const depth = movie.root.getNextHighestDepth(); // SWF 7 and later
+const hero = movie.root.attachMovie("HeroSymbol", "hero1", depth, init);
+```
+
+#### Pass a function
+
+`movie.fn(fn)` makes an ActionScript function that calls yours with its
+arguments as primitives or references. Set it as a handler or pass it as a
+callback. What it returns goes back to ActionScript.
+
+```js
+hero.onRelease = movie.fn(function () {
+  this._alpha = 50;
+});
+movie.root.list.sort(movie.fn((a, b) => a.score - b.score));
+```
+
+ActionScript's `this` is your function's `this`. An arrow function has none
+of its own, so `movie.self` gives the same: the `this` of the page function
+ActionScript is calling now, or `null` outside one. Read it before any
+`await`.
+
+```js
+const fade = movie.fn(() => {
+  movie.self._alpha -= 10;
+});
+hero.onPress = fade;
+villain.onPress = fade;
+```
+
+An exception it throws can be caught in ActionScript, as an `Error` with
+its message, or as the value itself if you throw a primitive or a
+reference. One that nothing catches ends the calling script, as in Flash,
+and is reported in the console. A function has no `length` in AVM1.
+
+#### Listen to events
+
+ActionScript 1 and 2 have one handler for each event, such as `onRelease`.
+Setting it from the page replaces the SWF's. `movie.on(target, handler,
+listener)` leaves it alone and calls your function after it, with the same
+arguments and `this`. It returns a function that stops listening.
+
+```js
+const off = movie.on(hero, "onRelease", () => console.log("clicked"));
+
+const { Key } = movie.global;
+movie.on(Key, "onKeyDown", () => console.log(Key.getCode()));
+movie.on(movie.root.loader, "onLoadInit", (clip) => clip.stop());
+```
+
+- The target can be a clip, a button, a text field, any object whose
+  handlers the player calls (`LoadVars`, `XML`, `Sound`, `XMLSocket`), or
+  one that broadcasts: `Key`, `Mouse`, `Stage`, `Selection`, a
+  `MovieClipLoader` or the SWF's own `AsBroadcaster`.
+- The SWF may set its handler later, change it, delete it, inherit it or
+  have none. Reading it gives the SWF's own, never yours.
+- While you listen for a button event (`onPress`, `onRelease`,
+  `onRollOver` and the others), a clip takes the pointer as one with that
+  handler does: it shows the hand cursor, Tab reaches it, and buttons
+  inside it no longer get the pointer. One listened to for `onUnload` stays
+  a frame after its removal. Listening for the wheel on `Mouse` keeps it
+  from scrolling the page.
+- Clips have these events from SWF 6. A disabled clip gets no button
+  events. `onKeyDown` on a clip needs the focus, so listen to `Key`.
+- An event is a call the player makes. A handler the SWF calls itself, as
+  in `hero.onRelease()`, is not one.
+- An error in your function is reported and the movie goes on.
+- Listeners go with their object. If the timeline makes a new clip at the
+  same path, listen to that one.
 
 ## ExternalInterface
 

@@ -1598,6 +1598,56 @@ conversion (the corpus's `external_interface_*`). `_arrayToAS` and
 `_objectToAS`, which Ruffle leaves empty, read a node's `<property id>`
 children.
 
+### The page's scripting
+
+`@swf2es/web`'s controls of an AVM1 movie (docs/guide.md, "ActionScript 1
+and 2") go through `Avm1.external`, each call in the root's activation as a
+timer's callback runs, at the main SWF's version, what it queued run after
+it. `construct` reads a dotted name from `_global` as code reads members
+and constructs as NewObject does. `new` of a class registered for a symbol
+makes an object with no clip (adl: `typeof` "object", `_x` undefined), so a
+page attaches the symbol.
+
+`newFunction` makes a native function with a `prototype`, as a SWF's
+functions have, and without a `length`, which AVM1's lack (adl). It takes
+`this` unboxed. The web package gives `this` to a JavaScript function as
+its own `this` and as `movie.self`: an arrow function has none, and an
+argument more would shift ActionScript's. `self` is right or null,
+never another call's: a page function runs to its end before another does,
+and the outer's comes back after an inner one. What the page's code throws
+is an `Avm1Throw`, an Error made of a JavaScript error, and an exception
+that went out to the page comes back as the value it was. `Runtime.call`
+gives an uncaught throw to the host with the throw itself, by which one of
+the page's is known and told as an error of the player's; the SWF's own
+stay silent.
+
+A page's listener (`listeners.ts`) is kept in a `WeakMap` by its object,
+never as a property, so nothing the SWF does finds it. It is called where
+the player calls the handler of its name:
+
+- `Runtime.callMethod`, by which the player calls events' methods: the
+  first listener puts one in its place on the movie's own `Runtime`, which
+  tells the listeners after it.
+- `Realm.called`, a method that does nothing until the first listener puts
+  one in its place too: `broadcastMessage` calls it for each listening
+  object and then for the broadcaster, and the natives that call a handler
+  themselves (`LoadVars`' and `XML`'s `onData`) through `callHandler`. No
+  other code calls it, member reads, calls and frames among them.
+- `Avm1.delays`, whether a removed clip stays a frame for its `onUnload`,
+  replaced by the first listener for one.
+
+Where the player asks whether an object has a handler, a listener counts as
+one. `buttonMode` asks along the prototypes only of objects marked as ever
+given a button handler, so listening for one marks the clip, and only a
+marked clip without a handler of its own is looked up among the listeners.
+The hand, Tab and `Selection.setFocus` follow, as in adl, where a clip can
+be focused with an `onRelease`, even an undefined one, and not once it is
+deleted. The wheel asks of `Mouse`, and a camera of `onActivity` and
+`onStatus`, only as they come.
+
+What stops a listener refers to it weakly, as the page may keep that past
+the clip and its closure often holds the clip's handle.
+
 ### The network: XML, LoadVars, loadVariables and XMLSocket
 
 Requests go through the host fetch AS3's `URLLoader` uses, resolved
