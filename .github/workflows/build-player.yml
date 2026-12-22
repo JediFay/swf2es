@@ -70,6 +70,7 @@ jobs:
         run: |
           pnpm --filter @swf2es/desktop fetch-electron
           pnpm --filter @swf2es/desktop --prod --legacy deploy deploy-desktop
+          cp -r apps/desktop/dist deploy-desktop/dist
           cd deploy-desktop
           node -e '
             const fs = require("fs");
