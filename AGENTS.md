@@ -282,6 +282,7 @@ node tests/player/bench.ts --swf file.swf [--frames N] [--resolution R] [--gpu] 
                               # it: frame times and the frames that overran one of its frames,
                               # each with what the renderer did then (links, first draws, uploads,
                               # filter passes, morphs) and, profiled, where its time went
+                              # (--pipelined: only the SWF's own reads wait for the GPU)
 node tests/player/bench.ts [scene | --swf file.swf] --census [--gpu] [--json]   # the renderer's
                               # census of each frame: sub-draws by path, fill runs' lengths and what
                               # ended them, repeats instancing would take, blend layers by content

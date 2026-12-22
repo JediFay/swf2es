@@ -515,6 +515,116 @@ test("new objects slow on the CPU reach WebGL after three draws", () => {
   );
 });
 
+/** `frame` played `count` times, each told to `choice` first, as the player does. */
+function play(choice: DrawChoice, count: number, frame: () => void): void {
+  for (let i = 0; i < count; i++) {
+    choice.frame();
+    frame();
+  }
+}
+
+/** `count` new objects a frame, WebGL's first draw of each held up `stall` ms by the GPU's queue. */
+function stalling(choice: DrawChoice, count: number, cpuMs: number, stall: () => number) {
+  const draw = newObjects(choice, large, 8);
+  const made = { stalls: 0, trials: 0 };
+  let before = false;
+  const frame = () => {
+    let waited = false;
+    for (let i = 0; i < count; i++) {
+      waited = draw(cpuMs, waited ? 0.5 : 0.5 + stall()) === "gpu" || waited;
+    }
+
+    made.stalls += waited ? 1 : 0;
+    made.trials += waited && !before ? 1 : 0;
+    before = waited;
+  };
+  return { made, frame };
+}
+
+test("new objects try WebGL only in frames the CPU takes long in", () => {
+  // 16 ms a frame stay, whatever WebGL would take, and however many frames.
+  const one = new DrawChoice();
+  const drawn = newObjects(one, large, 8);
+  play(one, 500, () => assert.equal(drawn(16, 1), "cpu"));
+
+  // Nor do long frames now and then, a machine busy elsewhere, add up to three.
+  let n = 0;
+  play(one, 500, () => assert.equal(drawn(n++ % 10 ? 16 : 35, 1), "cpu"));
+
+  // Two of them do not: the first frame's second draw, and both of the next, are slow ones.
+  const two = new DrawChoice();
+  const pair = newObjects(two, large, 8);
+  const made: string[] = [];
+  play(two, 4, () => made.push(pair(16, 1), pair(16, 1)));
+  assert.deepEqual(made, ["cpu", "cpu", "cpu", "cpu", "gpu", "gpu", "gpu", "gpu"]);
+
+  // Then the CPU's one draw now and then keeps them there, alone in a frame of 17 ms.
+  made.length = 0;
+  play(two, 400, () => made.push(pair(16, 1), pair(16, 1)));
+  assert.equal(made.filter((side) => side === "cpu").length, 5);
+
+  // An object drawn again and again has its own trial, as ever.
+  const kept = new DrawChoice();
+  const again = newObjects(kept, large, 8);
+  const key = new BitmapObject(store());
+  const sidesOf = { cpu: 0, gpu: 0 };
+  play(kept, 90, () => sidesOf[again(16, 1, key)]++);
+  assert.deepEqual(sidesOf, { cpu: 3, gpu: 87 });
+});
+
+test("kinds that take 5 ms each try WebGL where they add up", () => {
+  const run = (count: number) => {
+    const choice = new DrawChoice();
+    const kinds = Array.from({ length: count }, (_, i) => newObjects(choice, large, 1 << i));
+    let last = { cpu: 0, gpu: 0 };
+    play(choice, 50, () => {
+      last = { cpu: 0, gpu: 0 };
+      for (const draw of kinds) {
+        last[draw(5, 1)]++;
+      }
+    });
+    return last;
+  };
+  assert.deepEqual(run(5), { cpu: 5, gpu: 0 });
+  // The later ones of a frame reach 30 ms in it, the first by the frame before's.
+  assert.deepEqual(run(8), { cpu: 0, gpu: 8 });
+});
+
+test("a fast draw breaks a kind's streak in any frame", () => {
+  const choice = new DrawChoice();
+  const draw = newObjects(choice, large, 8);
+  play(choice, 1, () => sides(2, () => draw(50, 5)));
+  play(choice, 2, () => {});
+  play(choice, 2, () => draw(1, 5));
+  play(choice, 1, () => {
+    assert.deepEqual(
+      sides(4, () => draw(50, 5)),
+      { cpu: 3, gpu: 1 },
+    );
+  });
+});
+
+test("a kind whose trials are lost waits in frames too", () => {
+  // Forty draws a frame, 100 ms on the CPU and 120 behind WebGL's queue.
+  const choice = new DrawChoice();
+  const { made, frame } = stalling(choice, 40, 2.5, () => 100);
+  play(choice, 90, frame);
+  assert.equal(made.trials, 1);
+  play(choice, 96 + 192 + 384 + 768 - 90 + 20, frame);
+  assert.equal(made.trials, 5);
+  // The queue shows in the frame after a trial that missed it.
+  assert(made.stalls <= 2 * made.trials);
+
+  // Three draws in a row twice as slow as the trial's were end the wait.
+  const draw = newObjects(choice, large, 8);
+  play(choice, 1, () => {
+    assert.deepEqual(
+      sides(6, () => draw(50, 5)),
+      { cpu: 5, gpu: 1 },
+    );
+  });
+});
+
 test("only a CPU draw that WebGL beats again ends a run of lost trials", () => {
   const choice = new DrawChoice();
   const key = new BitmapObject(store());
@@ -542,6 +652,31 @@ test("only a CPU draw that WebGL beats again ends a run of lost trials", () => {
 
   // The third outlasts its hold, so the loss after it is the first again.
   assert.deepEqual(waited, [3, 98, 195, 98, 195]);
+});
+
+test("two views count their own frames and their own draws", () => {
+  const busy = new DrawChoice();
+  const other = new DrawChoice();
+  const lost = [busy, other].map((choice) => {
+    const { made, frame } = stalling(choice, 40, 2.5, () => 100);
+    play(choice, 3, frame);
+    assert.equal(made.trials, 1);
+    return { made, frame };
+  });
+  play(busy, 100, lost[0].frame);
+  play(other, 3, lost[1].frame);
+  assert.equal(lost[0].made.trials, 2);
+  assert.equal(lost[1].made.trials, 1);
+
+  // Nor do one's long frames let the other's short ones try WebGL.
+  const light = new DrawChoice();
+  const draw = newObjects(light, large, 8);
+  const heavy = newObjects(busy, large, 100);
+  play(light, 50, () => {
+    busy.frame();
+    heavy(200, 10);
+    assert.equal(draw(5, 1), "cpu");
+  });
 });
 
 test("the size of a draw may move within its kind", () => {
@@ -577,16 +712,17 @@ test("a slow GPU gives new objects back, and is tried less and less often", () =
 });
 
 test("a GPU whose first readback of a frame waits for its queue is judged by them all", () => {
-  // Five draws a frame, the first held up 30 ms: 34 ms a frame against 15.
+  // Twelve draws a frame, 36 ms on the CPU and 42 behind the queue; only the first waits.
   const choice = new DrawChoice();
-  const draw = newObjects(choice, large, 8);
-  let n = 0;
-  const { gpu } = sides(1000, () => draw(3, n++ % 5 ? 1 : 30));
-  assert(gpu < 80, `${gpu} of 1000 stayed on the stalling GPU`);
+  const { made, frame } = stalling(choice, 12, 3, () => 36);
+  play(choice, 1000, frame);
+  assert(made.stalls < 40, `${made.stalls} of 1000 frames stayed on the stalling GPU`);
 
   // Where the CPU takes longer than the stall shared out, WebGL keeps them.
-  const slow = newObjects(new DrawChoice(), large, 8);
-  assert(sides(90, () => slow(20, n++ % 5 ? 1 : 30)).gpu > 80);
+  const slow = new DrawChoice();
+  const kept = stalling(slow, 12, 20, () => 36);
+  play(slow, 90, kept.frame);
+  assert.equal(kept.made.stalls, 90);
 });
 
 test("an object known to be light, or tried itself, does not follow its kind", () => {

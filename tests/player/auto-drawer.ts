@@ -496,12 +496,13 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       icons.destroy();
     }
 
-    // A new object each time, 50 ms on the CPU and 5 on WebGL by the clock:
-    // the fourth goes to WebGL. What draws take a lost context does not
+    // A new object each time, 20 ms on the CPU and 5 on WebGL by the clock:
+    // one a frame stays. At 50 ms the fourth goes to WebGL. What draws take a lost context does not
     // count, or their 500 ms would send the rest back.
     const news = new RenderView({ ...auto, checked: false });
     assert(await news.drawerReady, "no drawer for new objects");
     let clock = 0;
+    let cpuCost = 20;
     let gpuCost = 5;
     Object.defineProperty(performance, "now", { configurable: true, value: () => clock });
     try {
@@ -512,7 +513,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
           return draw.apply(this, args);
         };
       };
-      costs(news.companion, "trySnapshotArgb", () => 50);
+      costs(news.companion, "trySnapshotArgb", () => cpuCost);
       costs(news.backend, "snapshot", () => gpuCost);
       const drawn = (count) => {
         const { cpu, gpu } = news.drawerCounts;
@@ -524,6 +525,15 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         }
         return { pixels: last, cpu: news.drawerCounts.cpu - cpu, gpu: news.drawerCounts.gpu - gpu };
       };
+      for (let i = 0; i < 10; i++) {
+        news.frame();
+        assert(drawn(1).cpu === 1, "20 ms a frame tried WebGL in frame " + i);
+      }
+
+      // The frame before counts too.
+      news.frame();
+      news.frame();
+      cpuCost = 50;
       const slow = drawn(3);
       const fast = drawn(20);
       assert(slow.cpu === 3 && fast.gpu === 20, "new objects stayed on the CPU: " + fast.cpu);
