@@ -1,0 +1,201 @@
+beginFill
+ 16744448: ffff8000 ffff8000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads ff8000 1
+  masks ff0000ff ff0000ff 0
+ 16744448 at half: 7fff8000 7fff8000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads ff8000 0.4980392156862745
+  masks ff0000ff ff0000ff 0
+ 4294967295: 0 0 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) false false true
+  masks 0 0 0
+ 4294967295 at half: 0 0 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) false false true
+  masks 0 0 0
+ -1: 0 0 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) false false true
+  masks 0 0 0
+ -1 at half: 0 0 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) false false true
+  masks 0 0 0
+ 4294967294: fffffffe fffffffe 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads fffffe 1
+  masks ff0000ff ff0000ff 0
+ 4294967294 at half: 7fffffff 7fffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads ffffff 0.4980392156862745
+  masks ff0000ff ff0000ff 0
+ 33554431: ffffffff ffffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads ffffff 1
+  masks ff0000ff ff0000ff 0
+ 33554431 at half: 7fffffff 7fffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads ffffff 0.4980392156862745
+  masks ff0000ff ff0000ff 0
+ NaN: ff000000 ff000000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads 0 1
+  masks ff0000ff ff0000ff 0
+ NaN at half: 7f000000 7f000000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads 0 0.4980392156862745
+  masks ff0000ff ff0000ff 0
+ 4294967295 at none: 0 0 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) false false true
+  masks 0 0 0
+lineStyle
+ 16744448: 0 ffff8000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 16744448 at half: 0 7fff8000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967295: 0 ffffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967295 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ -1: 0 ffffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ -1 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967294: 0 fffffffe 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967294 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 33554431: 0 ffffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 33554431 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ NaN: 0 ff000000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ NaN at half: 0 7f000000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967295 at none: 0 0 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+beginGradientFill
+ 16744448: ffff8000 ffff8000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ 16744448 at half: 7fff8000 7fff8000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ 4294967295: ffffffff ffffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ 4294967295 at half: 7fffffff 7fffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ -1: ffffffff ffffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ -1 at half: 7fffffff 7fffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ 4294967294: fffffffe fffffffe 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ 4294967294 at half: 7fffffff 7fffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ 33554431: ffffffff ffffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ 33554431 at half: 7fffffff 7fffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ NaN: ff000000 ff000000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ NaN at half: 7f000000 7f000000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+ 4294967295 at none: 0 0 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  masks ff0000ff ff0000ff 0
+lineGradientStyle
+ 16744448: 0 ffff8000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 16744448 at half: 0 7fff8000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967295: 0 ffffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967295 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ -1: 0 ffffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ -1 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967294: 0 fffffffe 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967294 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 33554431: 0 ffffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 33554431 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ NaN: 0 ff000000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ NaN at half: 0 7f000000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967295 at none: 0 0 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+GraphicsSolidFill
+ 16744448: ffff8000 ffff8000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads ff8000 1
+  masks ff0000ff ff0000ff 0
+ 16744448 at half: 7fff8000 7fff8000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads ff8000 0.4980392156862745
+  masks ff0000ff ff0000ff 0
+ 4294967295: 0 0 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) false false true
+  masks 0 0 0
+ 4294967295 at half: 0 0 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) false false true
+  masks 0 0 0
+ -1: 0 0 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) false false true
+  masks 0 0 0
+ -1 at half: 0 0 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) false false true
+  masks 0 0 0
+ 4294967294: fffffffe fffffffe 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads fffffe 1
+  masks ff0000ff ff0000ff 0
+ 4294967294 at half: 7fffffff 7fffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads ffffff 0.4980392156862745
+  masks ff0000ff ff0000ff 0
+ 33554431: ffffffff ffffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads ffffff 1
+  masks ff0000ff ff0000ff 0
+ 33554431 at half: 7fffffff 7fffffff 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads ffffff 0.4980392156862745
+  masks ff0000ff ff0000ff 0
+ NaN: ff000000 ff000000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads 0 1
+  masks ff0000ff ff0000ff 0
+ NaN at half: 7f000000 7f000000 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) true true true
+  reads 0 0.4980392156862745
+  masks ff0000ff ff0000ff 0
+ 4294967295 at none: 0 0 0 20 20 (x=0, y=0, w=20, h=20) (x=0, y=0, w=20, h=20) false false true
+  masks 0 0 0
+GraphicsStroke
+ 16744448: 0 ffff8000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 16744448 at half: 0 7fff8000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967295: 0 ffffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967295 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ -1: 0 ffffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ -1 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967294: 0 fffffffe 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967294 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 33554431: 0 ffffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 33554431 at half: 0 7fffffff 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ NaN: 0 ff000000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ NaN at half: 0 7f000000 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+ 4294967295 at none: 0 0 0 24 24 (x=-2, y=-2, w=24, h=24) (x=0, y=0, w=20, h=20) false true true
+beginFill over red
+ 16744448: ffff8000 ffff8000 ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) true true true
+  reads ff0000 1
+  reads ff8000 1
+  masks ff0000ff ff0000ff ff0000ff
+ 16744448 at half: 7fff8000 7fff8000 ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) true true true
+  reads ff0000 1
+  reads ff8000 0.4980392156862745
+  masks ff0000ff ff0000ff ff0000ff
+ 4294967295: 0 0 ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) false false true
+  reads ff0000 1
+  masks 0 0 ff0000ff
+ 4294967295 at half: 0 0 ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) false false true
+  reads ff0000 1
+  masks 0 0 ff0000ff
+ -1: 0 0 ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) false false true
+  reads ff0000 1
+  masks 0 0 ff0000ff
+ -1 at half: 0 0 ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) false false true
+  reads ff0000 1
+  masks 0 0 ff0000ff
+ 4294967294: fffffffe fffffffe ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) true true true
+  reads ff0000 1
+  reads fffffe 1
+  masks ff0000ff ff0000ff ff0000ff
+ 4294967294 at half: 7fffffff 7fffffff ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) true true true
+  reads ff0000 1
+  reads ffffff 0.4980392156862745
+  masks ff0000ff ff0000ff ff0000ff
+ 33554431: ffffffff ffffffff ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) true true true
+  reads ff0000 1
+  reads ffffff 1
+  masks ff0000ff ff0000ff ff0000ff
+ 33554431 at half: 7fffffff 7fffffff ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) true true true
+  reads ff0000 1
+  reads ffffff 0.4980392156862745
+  masks ff0000ff ff0000ff ff0000ff
+ NaN: ff000000 ff000000 ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) true true true
+  reads ff0000 1
+  reads 0 1
+  masks ff0000ff ff0000ff ff0000ff
+ NaN at half: 7f000000 7f000000 ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) true true true
+  reads ff0000 1
+  reads 0 0.4980392156862745
+  masks ff0000ff ff0000ff ff0000ff
+ 4294967295 at none: 0 0 ffff0000 40 20 (x=0, y=0, w=40, h=20) (x=0, y=0, w=40, h=20) false false true
+  reads ff0000 1
+  masks 0 0 ff0000ff
+lineStyle over red
+ 16744448: ffff8000 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ 16744448 at half: 7fff8000 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ 4294967295: ffffffff 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ 4294967295 at half: 7fffffff 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ -1: ffffffff 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ -1 at half: 7fffffff 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ 4294967294: fffffffe 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ 4294967294 at half: 7fffffff 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ 33554431: ffffffff 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ 33554431 at half: 7fffffff 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ NaN: ff000000 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ NaN at half: 7f000000 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true
+ 4294967295 at none: 0 0 ffff0000 44 4 (x=-2, y=8, w=44, h=4) (x=0, y=10, w=40, h=0) true false true

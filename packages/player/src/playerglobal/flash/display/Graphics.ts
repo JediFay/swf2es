@@ -42,6 +42,9 @@ export function graphicsOf(s: Scripting, o: AsObject): AsObject {
   return o.$graphics;
 }
 
+/** The one colour beginFill takes for no fill. */
+const NO_FILL = 0xffffffff;
+
 /** 0xAARRGGBB of a color and an alpha in [0, 1], the alpha a byte floored as Flash stores it (0.5 is 127). */
 function argb(color: Value, alpha: Value): number {
   const a = Math.floor(Math.max(0, Math.min(1, Number(alpha))) * 255);
@@ -234,7 +237,17 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
       drawing(this).clear();
     }
 
+    /**
+     * 0xffffffff, which -1 is as a uint, is no fill at any alpha, as endFill;
+     * other bits above the colour's are passed over, and a line or a gradient
+     * passes over them all (the `no-fill-colour` case).
+     */
     beginFill(color: Value, alpha: Value = 1): void {
+      if (Number(color) === NO_FILL) {
+        drawing(this).endFill();
+        return;
+      }
+
       drawing(this).beginFill({ type: "solid", color: argb(color, alpha) });
     }
 

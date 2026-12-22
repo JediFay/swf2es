@@ -176,6 +176,7 @@ const CHECK_CASES = [
   "line-close",
   "line-close-probes",
   "line-order",
+  "no-fill-colour",
   "scale9-changes",
   "script-collapsed-gradients",
   "short-text-field",
