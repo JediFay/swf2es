@@ -140,6 +140,9 @@ node tests/player/leak.ts [--loads N] [--snapshots DIR] [mode...]   # load SWFs 
                               # churn), or bitmaps shown at the display's resolution dropped
                               # (bitmaps); the heap after a full collection must stay bounded, and
                               # codegen's memory must not grow (part of pnpm test)
+node tests/player/leak-node.ts [weak|vectors|kept...]   # the same headless in node: weak frame
+                              # listeners' objects, SWFs naming Vectors, and what each SWF loaded
+                              # into one kept domain adds (part of pnpm test)
 node packages/cli/dist/main.js compile file.swf [-o dir] [--lib x.abc ...] [--emit-libraries] [--air]
                               [--api latest|root|<SWF version>]   # AOT: the player's modules for the
                               # SWF, their logs and a manifest (by default against the libraries the

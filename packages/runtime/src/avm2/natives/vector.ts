@@ -582,6 +582,11 @@ function prepareVector(
 
 /** Vector.<T>: the specialized classes for int, uint and Number, else Vector$object's for T; made once each. */
 function vectorOf(rt: Runtime, param: AsObject | null): AsObject {
+  if (param === null) {
+    rt.anyVectorClass ??= makeVector(rt, null);
+    return rt.anyVectorClass;
+  }
+
   const made = rt.vectorClasses.get(param);
   if (made) {
     return made;
@@ -611,23 +616,19 @@ function makeVector(rt: Runtime, param: AsObject | null): AsObject {
     return base;
   }
 
-  let cls = rt.specialized.get(param);
-  if (!cls) {
-    cls = rt.specializeVector(base, param);
-    prepareVector(rt, cls, convert, fill);
-    rt.specialized.set(param, cls);
-    // A class's instances, as coerce checks them, by the traits found once.
-    const ref = cls.$param;
-    if (typeof ref === "object") {
-      const traits = param.$it;
-      cls.$convert = (rt: Runtime, _cls: AsObject, v: Value) => {
-        if (v === null || v === undefined) {
-          return null;
-        }
+  const cls = rt.specializeVector(base, param);
+  prepareVector(rt, cls, convert, fill);
+  // A class's instances, as coerce checks them, by the traits found once.
+  const ref = cls.$param;
+  if (typeof ref === "object") {
+    const traits = param.$it;
+    cls.$convert = (rt: Runtime, _cls: AsObject, v: Value) => {
+      if (v === null || v === undefined) {
+        return null;
+      }
 
-        return v.$traits === traits || rt.isInstanceOf(v, traits) ? v : rt.coerce(v, ref);
-      };
-    }
+      return v.$traits === traits || rt.isInstanceOf(v, traits) ? v : rt.coerce(v, ref);
+    };
   }
 
   return cls;

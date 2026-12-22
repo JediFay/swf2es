@@ -1604,6 +1604,9 @@ The handle has `player` and `scripting` once ready, `frames` played,
   `ExternalInterface.available` is false.
 - `drawer` takes a renderer for `BitmapData.draw` of display objects;
   without one, that draw is not supported, and nothing else needs one.
+- `collectGarbage: false` never has V8 collect the whole heap between two
+  frames, which it does as the heap grows while the SWF has weak frame
+  listeners (below).
 - `fetch`, `socket`, `storage` (memory by default), `platform`,
   `quality`, `apiVersion`, `base` and `url` (the SWF's, where it is
   given as bytes) are as for `Scripting`.
@@ -1619,6 +1622,20 @@ browserMemory() })` or `Scripting`'s `memory` option: Chrome's
 `performance.memory` counts the whole page's heap, the player's caches
 and compiler among it, so a SWF that acts once `totalMemory` passes a
 mark may act sooner than in Flash.
+
+While the SWF has weak frame listeners, `playInNode` has V8 collect the
+whole heap between two frames as it grows (`collectGarbage`), since V8's
+own collections seldom free an object with a weak `ENTER_FRAME` listener,
+which each frame reads. It needs no `--expose-gc`. The thread stops for
+each, longer the larger its heap, whatever fills it: a tenth of a second
+or two with 200 to 350 MB in use, about half a second with 1 GB, three
+times in a row a second apart, and a thirtieth of the time at most. A
+host with much of its own in memory may play the SWF in a `worker_threads`
+Worker, whose heap is its own, or turn it off and let what such listeners
+hold grow.
+
+What a SWF loads into an `ApplicationDomain` it keeps stays, as in Flash:
+content that loads new SWFs into one for days grows with them.
 
 ### Sandboxes and policy files
 

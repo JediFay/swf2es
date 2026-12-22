@@ -84,15 +84,15 @@ export interface Timeline {
    * SWF has it (a root's DefineSceneAndFrameLabelData), even none, its
    * FrameLabel tags otherwise. One after the last frame is kept.
    */
-  labels: FrameName[];
+  labels: readonly FrameName[];
   /** The labels a goto finds: those, or the FrameLabel tags where the scene data has none. */
-  gotoLabels: FrameName[];
+  gotoLabels: readonly FrameName[];
   /** The first FrameLabel tag by frame, which currentFrameLabel reads, scene data or not. */
-  frameLabels: Map<number, string>;
+  frameLabels: ReadonlyMap<number, string>;
   /** Scenes by their first frame, in order; one unnamed scene of every frame without scene data. */
-  scenes: FrameName[];
+  scenes: readonly FrameName[];
   /** StartSound and StartSound2 tags by frame, 1 the first. */
-  sounds: Map<number, StartSound[]>;
+  sounds: ReadonlyMap<number, readonly StartSound[]>;
   /** Its SoundStreamHead's stream, if it has one with blocks. */
   stream: SoundStream | null;
   /**
@@ -110,10 +110,20 @@ export interface Timeline {
    * An AVM1 timeline's DoAction tags after its last ShowFrame, by their
    * offsets, which Flash runs once, as the clip stays on its last frame.
    */
-  tail?: number[];
+  tail?: readonly number[];
   /** How many bytes its tags take, a sprite's in its DefineSprite, which AVM1's getBytesTotal gives; the root's are the SWF's. */
   length?: number;
 }
+
+// What most timelines have none of, one for all: a program that goes on
+// loading SWFs into a domain it keeps has thousands of timelines, each of
+// which kept two empty tables and four arrays of its own.
+const NO_LABELS: readonly FrameName[] = Object.freeze([]);
+const NO_FRAME_LABELS: ReadonlyMap<number, string> = new Map();
+const NO_SOUNDS: ReadonlyMap<number, readonly StartSound[]> = new Map();
+const NO_TAIL: readonly number[] = Object.freeze([]);
+/** The scenes of a timeline without scene data. */
+const UNNAMED_SCENE: readonly FrameName[] = Object.freeze([Object.freeze({ name: "", frame: 1 })]);
 
 /**
  * What an AVM1 movie's timelines tell its AVM1, as Flash's clips do in
@@ -433,16 +443,25 @@ const bitmapsGone = new FinalizationRegistry<{ hash: number; tag: Uint8Array }>(
  */
 const SHARED_BITMAP_MOST = 1 << 20;
 
-/** The bitmap tag `t` defines, the one a SWF read before defined alike where there is one. */
-function sharedBitmap(bytes: Uint8Array, t: Tag, tables: Uint8Array | null): Bitmap {
+/**
+ * The bitmap tag `t` defines, the one a SWF read before defined alike where
+ * there is one; an image from a copy of its tag if `copied`.
+ */
+function sharedBitmap(
+  bytes: Uint8Array,
+  t: Tag,
+  tables: Uint8Array | null,
+  copied: boolean,
+): Bitmap {
   // A short header is a bitmap Flash refuses: read as invalid, never shared with a long one.
   // A lossless definition is read from a copy of its tag, which it inflates from whenever its
   // pixels are wanted: a store of it kept after its SWF is unloaded holds that, not the SWF.
   const lossless = t.code === tags.DefineBitsLossless || t.code === tags.DefineBitsLossless2;
+  const own = lossless || (copied && viewsSwf(t.code));
   const tag = bytes.subarray(t.offset, t.offset + t.length);
   if (t.code === tags.DefineBits || !t.long || t.length > SHARED_BITMAP_MOST) {
-    return lossless
-      ? readBitmap(tag.slice(), { ...t, offset: 0 }, tables)
+    return own
+      ? readBitmap(new Uint8Array(tag), { ...t, offset: 0 }, tables)
       : readBitmap(bytes, t, tables);
   }
 
@@ -454,15 +473,12 @@ function sharedBitmap(bytes: Uint8Array, t: Tag, tables: Uint8Array | null): Bit
     }
   }
 
-  // An image's definition holds its bytes in the SWF's.
-  const own = lossless ? tag.slice() : tag;
-  const definition = lossless
-    ? readBitmap(own, { ...t, offset: 0 }, tables)
+  const kept = own ? new Uint8Array(tag) : tag;
+  const definition = own
+    ? readBitmap(kept, { ...t, offset: 0 }, tables)
     : readBitmap(bytes, t, tables);
-  const list = sharedBitmaps.get(hash) ?? [];
-  list.push({ tag: own, definition: new WeakRef(definition) });
-  sharedBitmaps.set(hash, list);
-  bitmapsGone.register(definition, { hash, tag: own });
+  share(sharedBitmaps, hash, { tag: kept, definition: new WeakRef(definition) });
+  bitmapsGone.register(definition, { hash, tag: kept });
   return definition;
 }
 
@@ -567,6 +583,16 @@ function sampledHash(code: number, tag: Uint8Array): number {
   return hash >>> 0;
 }
 
+/** `entry` among those of `hash`: nearly always the only one, in an array of one, not of room for more. */
+function share<T>(table: Map<number, T[]>, hash: number, entry: T): void {
+  const list = table.get(hash);
+  if (list) {
+    list.push(entry);
+  } else {
+    table.set(hash, [entry]);
+  }
+}
+
 /** FNV-1a over the tag's code and bytes. */
 function tagHash(code: number, tag: Uint8Array): number {
   let hash = Math.imul(0x811c9dc5 ^ code, 0x01000193);
@@ -618,22 +644,22 @@ function shapeOf(
     }
   }
 
-  // Another library can keep a shared shape alive after this SWF is unloaded.
-  const source = bitmaps ? bytes : new Uint8Array(tag);
+  // Its own copy: the shape outlives the SWF's bytes, in another library that shares it, or in
+  // its own, kept by a domain the SWF's classes went into. Not slice(), a view where a host in
+  // node gives a Buffer.
+  const source = new Uint8Array(tag);
   const character = new TagShape(
     shape.id,
     { bounds: shape.bounds, edgeBounds: shape.edgeBounds },
     source,
     t.code,
-    bitmaps ? t.offset : 0,
+    0,
     t.length,
     version,
     bitmaps,
   );
   if (!bitmaps) {
-    const list = sharedShapes.get(hash) ?? [];
-    list.push({ tag: source, shape: character.weak });
-    sharedShapes.set(hash, list);
+    share(sharedShapes, hash, { tag: source, shape: character.weak });
     sharedGone.register(character, { hash, tag: source });
   }
 
@@ -644,6 +670,59 @@ function shapeOf(
 interface Into {
   store: TimelineStore;
   strings: Map<string, string>;
+  /** Whether what would view the SWF's bytes reads copies of its tags (copiesTags). */
+  copied: boolean;
+}
+
+/** Whether a tag's character, or a timeline's stream, holds a view of its data, not what is read of it. */
+function viewsSwf(code: number): boolean {
+  switch (code) {
+    case tags.DefineSound:
+    case tags.DefineBinaryData:
+    case tags.DefineFont4:
+    case tags.DefineBitsJPEG2:
+    case tags.DefineBitsJPEG3:
+    case tags.DefineBitsJPEG4:
+    case tags.SoundStreamBlock:
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** The most bytes of a SWF's tags copied, and the part of the SWF they may be. */
+const COPIED_MOST = 1 << 20;
+const COPIED_PART = 1 / 4;
+
+/**
+ * Whether a SWF's sounds, images and data are copied out of it: views would
+ * keep all of its bytes for as long as a domain its classes went into, which
+ * may outlive it. Only where they are few of them, so that a large SWF
+ * loads as fast and takes no more memory; and not an AVM1 one, whose actions
+ * are read from its bytes as they run.
+ */
+function copiesTags(swf: Swf): boolean {
+  let size = 0;
+  for (const t of swf.tags) {
+    if (viewsSwf(t.code)) {
+      size += t.length;
+    }
+  }
+
+  return size <= Math.min(COPIED_MOST, swf.bytes.length * COPIED_PART);
+}
+
+/** `read` of tag `t`, or of a copy of it alone if `copied`. */
+function readTag<T>(
+  read: (bytes: Uint8Array, t: Tag) => T,
+  bytes: Uint8Array,
+  t: Tag,
+  copied: boolean,
+): T {
+  // Not slice(), which gives a view of a node Buffer.
+  return copied
+    ? read(new Uint8Array(bytes.subarray(t.offset, t.offset + t.length)), { ...t, offset: 0 })
+    : read(bytes, t);
 }
 
 /**
@@ -707,10 +786,8 @@ function morphOf(
     blends: new Map(),
     bitmap: () => null,
   };
-  const own = tag.slice();
-  const list = sharedMorphs.get(hash) ?? [];
-  list.push({ tag: own, morph: new WeakRef(character) });
-  sharedMorphs.set(hash, list);
+  const own = new Uint8Array(tag);
+  share(sharedMorphs, hash, { tag: own, morph: new WeakRef(character) });
   morphsGone.register(character, { hash, tag: own });
   return character;
 }
@@ -725,6 +802,7 @@ function timelineOf(
   // The SWF's version, which its shapes' bitmap fills are read by.
   version: number,
   into: Into,
+  length?: number,
 ): Timeline {
   const avm1 = actions !== null;
   const ended = list.at(-1)?.code === tags.End;
@@ -821,19 +899,17 @@ function timelineOf(
         library.set(sprite.id, {
           type: "sprite",
           id: sprite.id,
-          timeline: {
-            ...timelineOf(
-              bytes,
-              sprite.tags,
-              sprite.frameCount,
-              library,
-              jpeg,
-              actions,
-              version,
-              into,
-            ),
-            length: t.length - 4,
-          },
+          timeline: timelineOf(
+            bytes,
+            sprite.tags,
+            sprite.frameCount,
+            library,
+            jpeg,
+            actions,
+            version,
+            into,
+            t.length - 4,
+          ),
           grid: null,
         });
         break;
@@ -841,6 +917,11 @@ function timelineOf(
       case tags.DefineButton:
       case tags.DefineButton2: {
         const button = readButton(bytes, t);
+        for (const record of button.records) {
+          // A copy, not a view that would keep the whole SWF's bytes.
+          record.filters = record.filters && new Uint8Array(record.filters);
+        }
+
         library.set(button.id, {
           type: "button",
           id: button.id,
@@ -917,7 +998,7 @@ function timelineOf(
         break;
       }
       case tags.DefineFont4: {
-        const font = readFont4(bytes, t);
+        const font = readTag(readFont4, bytes, t, into.copied);
         library.set(font.id, {
           type: "fontCff",
           id: font.id,
@@ -946,7 +1027,7 @@ function timelineOf(
         break;
       }
       case tags.DefineBinaryData: {
-        const { id, data } = readBinaryData(bytes, t);
+        const { id, data } = readTag(readBinaryData, bytes, t, into.copied);
         library.set(id, { type: "binary", id, data });
         break;
       }
@@ -959,7 +1040,7 @@ function timelineOf(
         break;
       }
       case tags.DefineSound: {
-        const definition = readSound(bytes, t);
+        const definition = readTag(readSound, bytes, t, into.copied);
         library.set(definition.id, { type: "sound", id: definition.id, definition });
         break;
       }
@@ -968,7 +1049,7 @@ function timelineOf(
         break;
       default:
         if (isBitmapTag(t.code)) {
-          const definition = sharedBitmap(bytes, t, jpeg.tables);
+          const definition = sharedBitmap(bytes, t, jpeg.tables, into.copied);
           library.set(definition.id, bitmapCharacter(definition));
         }
     }
@@ -1018,21 +1099,26 @@ function timelineOf(
   // scene starts the timeline whatever frame it gives.
   const data = (scenes as SceneData | null)?.scenes.length ? (scenes as SceneData) : null;
   const labels = data ? named(data.labels).sort((a, b) => a.frame - b.frame) : tagged;
-  const sceneList = data ? named(data.scenes) : [{ name: "", frame: 1 }];
-  sceneList[0].frame = 1;
+  const sceneList = data ? named(data.scenes) : UNNAMED_SCENE;
+  if (data) {
+    sceneList[0].frame = 1;
+  }
+
+  const gotoLabels = labels.length > 0 ? labels : tagged;
   return {
     store: into.store,
     first: into.store.addFrames(frames),
     frameCount: frames.length,
-    labels,
-    gotoLabels: labels.length > 0 ? labels : tagged,
-    frameLabels,
+    labels: labels.length > 0 ? labels : NO_LABELS,
+    gotoLabels: gotoLabels.length > 0 ? gotoLabels : NO_LABELS,
+    frameLabels: frameLabels.size > 0 ? frameLabels : NO_FRAME_LABELS,
     scenes: sceneList,
-    sounds,
+    sounds: sounds.size > 0 ? sounds : NO_SOUNDS,
     stream: head && blocks.length > 0 ? { head, blocks, byFrame } : null,
     loops,
     played: avm1 ? frames.length : played,
-    tail,
+    tail: tail.length > 0 ? tail : NO_TAIL,
+    length,
   };
 }
 
@@ -1041,7 +1127,11 @@ export function readLibrary(swf: Swf, deviceFonts?: DeviceFontProvider): Library
   const characters = new Map<number, Character>();
   // An AVM1 SWF's action blocks, which its places' clip actions are among.
   const actions = isAs3(swf) ? null : readActions(swf);
-  const into = { store: new TimelineStore(), strings: new Map<string, string>() };
+  const into = {
+    store: new TimelineStore(),
+    strings: new Map<string, string>(),
+    copied: actions === null && copiesTags(swf),
+  };
   const root = timelineOf(
     swf.bytes,
     swf.tags,

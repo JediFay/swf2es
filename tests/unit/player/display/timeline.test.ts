@@ -154,6 +154,112 @@ test("a shared shape can build its layers after its first SWF is collected", asy
   }
 });
 
+test("a library keeps none of its SWF's bytes for its places' filters and its shapes' tags", async () => {
+  setFlagsFromString("--expose-gc");
+  const gc: () => void = runInNewContext("gc");
+  const bytes = w.swf({
+    version: 10,
+    width: 100,
+    height: 100,
+    frameCount: 1,
+    tags: [
+      w.shape({
+        id: 1,
+        bounds: [0, 200, 0, 200],
+        fills: [{ bitmap: 7, type: 0x41, matrix: { a: 20, d: 20 } }],
+        paths: [{ fill1: 1, commands: [{ move: [0, 0] }, { line: [200, 0] }, { line: [0, 0] }] }],
+      }),
+      w.place({ depth: 1, character: 1, blurs: [4] }),
+      w.place({ depth: 2, character: 1 }),
+      w.place({ depth: 3, character: 1, blurs: [8] }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const read = (source: Uint8Array) => {
+    source.set(bytes);
+    const library = readLibrary(readSwf(source));
+    return { source: new WeakRef(source.buffer), library };
+  };
+  const filters = (library: ReturnType<typeof readLibrary>) =>
+    [0, 1, 2].map((i) => library.root.store.places.filters(i)?.slice() ?? null);
+  const expected = filters(readLibrary(readSwf(bytes)));
+  assert.ok(expected[0] && expected[2]);
+  assert.equal(expected[1], null);
+  assert.notDeepEqual(expected[0], expected[2]);
+
+  // A Buffer too, as a host in node may give one: its slice() is a view.
+  const loads = [read(new Uint8Array(bytes.length)), read(Buffer.alloc(bytes.length))];
+  await setImmediate();
+  gc();
+  for (const { source, library } of loads) {
+    assert.equal(source.deref() === undefined, true);
+    assert.deepEqual(filters(library), expected);
+    const shape = library.characters.get(1);
+    assert.ok(shape?.type === "shape");
+    assert.equal(shape.layers[0].fills.length, 1);
+  }
+});
+
+test("a library's sounds, data and images are copied out of its SWF where they are little of it", async () => {
+  setFlagsFromString("--expose-gc");
+  const gc: () => void = runInNewContext("gc");
+  const u16 = (n: number) => [n & 0xff, n >> 8];
+  const sound = [1, 2, 3, 4];
+  const cff = [5, 6, 7];
+  const png = [0x89, 0x50, 0x4e, 0x47, 10];
+  const data = [8, 9];
+  // As much of what nothing reads, a tag of its own, as `padding`.
+  const movie = (padding: number) =>
+    w.swf({
+      version: 10,
+      width: 100,
+      height: 100,
+      frameCount: 1,
+      tags: [
+        w.fileAttributes(true),
+        w.tag(1000, new Uint8Array(padding), true),
+        w.tag(14, new Uint8Array([...u16(1), 0x3f, 1, 0, 0, 0, ...sound]), true),
+        w.binaryData(2, new Uint8Array(data)),
+        w.tag(91, new Uint8Array([...u16(3), 4, 65, 0, ...cff]), true),
+        w.tag(21, new Uint8Array([...u16(4), ...png]), true),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+  const views = (library: ReturnType<typeof readLibrary>) => {
+    const [a, b, c, d] = [1, 2, 3, 4].map((id) => library.characters.get(id));
+    assert.ok(a?.type === "sound" && b?.type === "binary" && c?.type === "fontCff");
+    assert.ok(d?.type === "bitmap" && d.definition.type === "image");
+    return [a.definition.data, b.data, c.font.data as Uint8Array, d.definition.data];
+  };
+  const contents = [sound, data, cff, png];
+
+  const bytes = movie(1000);
+  const load = () => {
+    const source = Buffer.from(new Uint8Array(bytes).buffer);
+    return { source: new WeakRef(source.buffer), library: readLibrary(readSwf(source)) };
+  };
+  const { source, library } = load();
+  await setImmediate();
+  gc();
+  assert.equal(source.deref() === undefined, true);
+  assert.deepEqual(
+    views(library).map((view) => [...view]),
+    contents,
+  );
+
+  // Most of its SWF, they are views of it, so that no large one is held twice; but for the
+  // image, the first load's, which holds one alike.
+  const most = readSwf(movie(0));
+  const viewed = views(readLibrary(most));
+  assert.deepEqual(
+    viewed.map((view) => view.buffer === most.bytes.buffer),
+    [true, true, true, false],
+  );
+  assert.equal(viewed[3], views(library)[3]);
+});
+
 test("a shape filled with a bitmap keeps to its SWF", () => {
   const filled = movie({ bitmap: 7, type: 0x41, matrix: { a: 20, d: 20 } });
   assert.notEqual(shapeIn(filled), shapeIn(filled.slice()));

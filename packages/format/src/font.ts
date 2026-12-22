@@ -11,7 +11,7 @@ export interface Glyph {
   /** The character, a UTF-16 code unit, or -1 before a legacy font has a character table. */
   code: number;
   /** Its outline: shape records of one fill, in the font's units, y down from the baseline. */
-  records: ShapeRecord[];
+  readonly records: ShapeRecord[];
   /** The advance and bounds from the layout, in the font's units; 0 and null without one. */
   advance: number;
   bounds: Rect | null;
@@ -38,6 +38,45 @@ export interface Font {
    * thickens its stems: 0 thin, 1 medium, 2 thick; none without the tag.
    */
   csmHint?: number;
+}
+
+/**
+ * A glyph's outline in its font's bytes, read when first asked for: an
+ * application embeds whole alphabets, of which it draws some hundred
+ * glyphs and lays text out by the advances of any, and the records of all
+ * took ten times their bytes.
+ */
+class Outline {
+  private read: ShapeRecord[] | null = null;
+
+  constructor(
+    private readonly bytes: Uint8Array,
+    private readonly start: number,
+    private readonly end: number,
+  ) {}
+
+  get records(): ShapeRecord[] {
+    this.read ??= readRecords(new SwfReader(this.bytes, this.start, this.end), null).records;
+    return this.read;
+  }
+}
+
+class TagGlyph implements Glyph {
+  advance = 0;
+  bounds: Rect | null = null;
+  // Private (#): what compares or copies a glyph's fields sees neither the font's bytes nor this.
+  readonly #outline: Outline;
+
+  constructor(
+    public code: number,
+    outline: Outline,
+  ) {
+    this.#outline = outline;
+  }
+
+  get records(): ShapeRecord[] {
+    return this.#outline.records;
+  }
 }
 
 /** DefineFont4's CFF data, when embedded; a tag without it still has a name and style. */
@@ -98,11 +137,10 @@ function readFont1(bytes: Uint8Array, tag: Tag): Font {
   }
 
   offsets.push(r.end - table);
+  // A copy, as a font registered outlives its SWF, whose bytes a view would keep.
+  const own = new Uint8Array(bytes.subarray(table, r.end));
   for (let i = 0; i < offsets.length - 1; i++) {
-    const start = offsets[i];
-    const end = offsets[i + 1];
-    const records = readRecords(new SwfReader(bytes, table + start, table + end), null).records;
-    font.glyphs.push({ code: -1, records, advance: 0, bounds: null });
+    font.glyphs.push(new TagGlyph(-1, new Outline(own, offsets[i], offsets[i + 1])));
   }
 
   return font;
@@ -173,20 +211,21 @@ export function readFont(bytes: Uint8Array, tag: Tag): Font {
   }
 
   const codeTable = count > 0 ? offset() : 0;
-  // Duplicate offsets are valid in Flash (e.g. shared glyph shapes); cache
-  // parsed records per distinct offset to avoid quadratic re-parsing.
-  const parsed = new Map<number, ShapeRecord[]>();
+  // A copy, as a font registered outlives its SWF, whose bytes a view would keep.
+  const own = new Uint8Array(bytes.subarray(table, tagEnd));
+  // Duplicate offsets are valid in Flash (e.g. shared glyph shapes): one
+  // outline for each distinct offset, to avoid quadratic re-parsing.
+  const outlines = new Map<number, Outline>();
   const glyphs = font.glyphs;
   for (let i = 0; i < count; i++) {
     const off = offsets[i];
-    let records = parsed.get(off);
-    if (records === undefined) {
-      const shape = new SwfReader(bytes, table + off, tagEnd);
-      records = readRecords(shape, null).records;
-      parsed.set(off, records);
+    let outline = outlines.get(off);
+    if (outline === undefined) {
+      outline = new Outline(own, off, own.length);
+      outlines.set(off, outline);
     }
 
-    glyphs.push({ code: 0, records, advance: 0, bounds: null });
+    glyphs.push(new TagGlyph(0, outline));
   }
 
   if (count > 0) {

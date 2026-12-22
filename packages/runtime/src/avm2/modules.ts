@@ -47,6 +47,8 @@ export class Modules {
       );
     }
 
+    // Not kept: it grows with every ABC the domain has loaded, and nothing reads it again.
+    linked.length = 0;
     const abc = desc as Abc;
     abc.domain = domain;
     abc.index = domain.own.length;
