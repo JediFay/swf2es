@@ -105,7 +105,7 @@ takes libtess2 a few milliseconds (`MOST_CROSSED`, some 300 pairs of
 circles, all groups counted), and a drawing whose fills would take more
 than a million comparisons (`MOST_PAIRS`, 1,000 wound each way), are not
 filled together, so there each fill and each line covers on its own, and
-nothing cancels. `tests/player/mask-bench.ts` times such masks.
+nothing cancels. `tests/player/growing-bench.ts` times such masks.
 
 A drawing redrawn every frame, as a software 3D engine draws its
 triangles a fill each, is kept from piling up layers. Its new version
