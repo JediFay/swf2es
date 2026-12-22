@@ -10,10 +10,10 @@
 // - vectors: a SWF loaded again and again into a domain of its own, whose code
 //   names Vectors of its classes and the player's (LeakVectors.as): its
 //   domains must go, which hold all of it, once collected;
-// - kept: SWFs, each its own class, loaded one after another into one domain
-//   the content keeps (LeakGearDomain.as). Their classes stay, as Flash's do, and make
-//   their symbols again; what each adds must stay a fraction of its SWF, and not
-//   grow with how many were loaded before it.
+// - kept: SWFs, each its own classes, loaded one after another into one domain
+//   the content keeps (LeakGearDomain.as). Their classes stay, as Flash's do,
+//   and make their symbols again; what each adds must be what those take, none
+//   of its SWF's bytes, and not grow with how many were loaded before it.
 //
 // Each plays in a node of its own, its heap capped.
 //
@@ -34,10 +34,15 @@ const MOST_PANELS = PANELS / 2;
 /** The children loaded, and how many domains may be left: those of the last few, on the stage or just off it. */
 const LOADS = 40;
 const MOST_DOMAINS = 8;
-/** The SWFs loaded into one domain before the first count and by the last, and the most bytes each between may add. */
+/**
+ * The SWFs loaded into one domain before the first count and by the last, and
+ * the most bytes each between may add: 134 KB of nine classes as measured, the
+ * same each run, and 151 were their traits' empty tables and their names' lists
+ * their own.
+ */
 const KEPT_FROM = 100;
 const KEPT = 700;
-const MOST_KEPT = 48 << 10;
+const MOST_KEPT = 142 << 10;
 
 function movie(name: string, symbols: [number, string][], abc: Uint8Array): Uint8Array {
   return w.swf({
@@ -127,7 +132,7 @@ async function vectors(): Promise<string | null> {
   return left <= MOST_DOMAINS ? null : `more than ${MOST_DOMAINS} domains were left`;
 }
 
-/** A SWF of one class, "LeakGear" and `number`, bound to a clip of a shape filled with a bitmap and blurred. */
+/** A SWF whose class, "LeakGear" and `number`, one of nine, is bound to a clip of a shape filled with a bitmap and blurred. */
 function gear(abc: Uint8Array, number: number): Uint8Array {
   const name = `LeakGear${number}`;
   const code = Buffer.from(abc);

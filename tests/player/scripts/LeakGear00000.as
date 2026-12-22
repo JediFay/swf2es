@@ -18,3 +18,84 @@ package
 		}
 	}
 }
+
+// More classes, never used: what a class keeps, its traits' tables and names among it.
+class PartA
+{
+	public var worn:Boolean = false;
+
+	public function wear():void
+	{
+		worn = true;
+	}
+}
+
+class PartB
+{
+	public var worn:Boolean = false;
+
+	public function wear():void
+	{
+		worn = true;
+	}
+}
+
+class PartC
+{
+	public var worn:Boolean = false;
+
+	public function wear():void
+	{
+		worn = true;
+	}
+}
+
+class PartD
+{
+	public var worn:Boolean = false;
+
+	public function wear():void
+	{
+		worn = true;
+	}
+}
+
+class PartE
+{
+	public var worn:Boolean = false;
+
+	public function wear():void
+	{
+		worn = true;
+	}
+}
+
+class PartF
+{
+	public var worn:Boolean = false;
+
+	public function wear():void
+	{
+		worn = true;
+	}
+}
+
+class PartG
+{
+	public var worn:Boolean = false;
+
+	public function wear():void
+	{
+		worn = true;
+	}
+}
+
+class PartH
+{
+	public var worn:Boolean = false;
+
+	public function wear():void
+	{
+		worn = true;
+	}
+}

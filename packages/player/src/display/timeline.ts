@@ -118,12 +118,12 @@ export interface Timeline {
 // What most timelines have none of, one for all: a program that goes on
 // loading SWFs into a domain it keeps has thousands of timelines, each of
 // which kept two empty tables and four arrays of its own.
-const NO_LABELS: readonly FrameName[] = [];
+const NO_LABELS: readonly FrameName[] = Object.freeze([]);
 const NO_FRAME_LABELS: ReadonlyMap<number, string> = new Map();
 const NO_SOUNDS: ReadonlyMap<number, readonly StartSound[]> = new Map();
-const NO_TAIL: readonly number[] = [];
+const NO_TAIL: readonly number[] = Object.freeze([]);
 /** The scenes of a timeline without scene data. */
-const UNNAMED_SCENE: readonly FrameName[] = [{ name: "", frame: 1 }];
+const UNNAMED_SCENE: readonly FrameName[] = Object.freeze([Object.freeze({ name: "", frame: 1 })]);
 
 /**
  * What an AVM1 movie's timelines tell its AVM1, as Flash's clips do in

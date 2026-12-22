@@ -80,7 +80,7 @@ interface Binding {
 const NO_BINDINGS: ReadonlyMap<string, Binding[]> = new Map();
 const NO_SIGNATURES: ReadonlyMap<number, Signature> = new Map();
 const NO_INTERFACES: ReadonlySet<Traits> = new Set();
-const NO_VALUES: readonly never[] = [];
+const NO_VALUES: readonly never[] = Object.freeze([]);
 
 /**
  * The traits of an object: its own bindings by local name, and its own
