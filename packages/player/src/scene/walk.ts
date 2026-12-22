@@ -23,6 +23,7 @@ import {
 } from "@swf2es/render";
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import { BitmapObject } from "../display/bitmapobject.js";
+import { settleGradients } from "../display/collapsed-gradients.js";
 import { concatColorInto, IDENTITY_COLOR } from "../display/color.js";
 import { Container } from "../display/container.js";
 import { blendsBelow, CLEAN, type DisplayObject, LOCAL_MATRIX } from "../display/displayobject.js";
@@ -368,9 +369,13 @@ export function walkObject(
     : null;
   // adl culls drawTriangles' triangles as they turn on the screen, or in a BitmapData's draw.
   const version = o.drawing ? o.drawing.version : 0;
-  const drawn = o.drawing
+  let drawn = o.drawing
     ? facing(o.drawing.layers, a * d - b * c < 0, version)
     : (shape?.layers ?? null);
+  if (drawn && o.drawing?.collapsed) {
+    drawn = settleGradients(drawn, a, b, c, d, version);
+  }
+
   const layers =
     hidden || !drawn
       ? null

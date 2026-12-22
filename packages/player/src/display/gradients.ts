@@ -13,7 +13,8 @@
 // ramp's middle for a linear one, its first entry for a radial one, and
 // for a focal one the centre's place seen from the focus. Flash's fixed
 // point drifts a few entries from there across the stage; that drift is
-// not followed.
+// not followed. One a script begins may keep a row of its matrix, which
+// collapsed-gradients.ts settles before it is drawn.
 import type { ColorTransform, GradientStop } from "@swf2es/format";
 import {
   RAMP_BYTES,

@@ -1460,8 +1460,9 @@ test("a radial gradient is radialPixels', each pixel's place about the focal poi
     { m: boxOf(400, 300, 1, -100, -100), focal: 0.99, spread: 0 },
     { m: boxOf(13, 90, 0.2, 33, -10), focal: 0, spread: 2 },
     { m: boxOf(13, 90, 0.2, 33, -10), focal: 0.3, spread: 1 },
-    // Collapsed, the square has no inverse: the centre's entry throughout.
-    { m: { a: 0, b: 0, c: 0, d: 0, tx: 20, ty: 20 }, focal: 0, spread: 0 },
+    // Collapsed, the square has no inverse: the centre's entry throughout, but for a padded one
+    // about its centre (collapsed-gradients.ts).
+    { m: { a: 0, b: 0, c: 0, d: 0, tx: 20, ty: 20 }, focal: 0, spread: 1 },
     { m: { a: 0.02, b: 0.01, c: 0.04, d: 0.02, tx: -300, ty: 0 }, focal: 0.5, spread: 2 },
   ];
   for (const { m, focal, spread } of cases) {
