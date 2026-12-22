@@ -1380,7 +1380,7 @@ async function check(): Promise<void> {
               flash: string[];
               footnotes: string[];
               ruffle: { text: string; shown: string; bar: number; cut: boolean }[];
-              choosing: string[];
+              tips: string[];
               title: string;
               ogTitle: string;
               description: string;
@@ -1401,20 +1401,20 @@ async function check(): Promise<void> {
                   oldBookmark: !!document.querySelector("#performance #speed"),
                   races: ["avm2", "avm1"].map((id) => document.querySelectorAll("#race-" + id + " li").length),
                   ratios: texts(document, "#performance .ratio"),
-                  flash: texts(document, "#performance .ms:not(.other)").map((t) => t.replace(/\\s+/g, " ")),
+                  flash: texts(document, "#performance .time:nth-child(-n + 2)").map((t) => t.replace(/\\s+/g, " ")),
                   footnotes: texts(document, "#performance .footnote").map((t) => t.replace(/\\s+/g, " ")),
                   ruffle: [...document.querySelectorAll("#performance li")].map((li) => {
                     const bar = li.querySelector(".bars .ruffle");
+                    const seen = li.querySelector(".time:last-child").cloneNode(true);
+                    for (const hidden of seen.querySelectorAll(".sr-only")) hidden.remove();
                     return {
-                      shown: [...li.querySelector(".ms.other").childNodes]
-                        .filter((n) => !n.classList?.contains("sr-only"))
-                        .map((n) => n.textContent).join("").replace(/\\s+/g, " ").trim(),
-                      text: li.querySelector(".ms.other").textContent.replace(/\\s+/g, " ").trim(),
+                      shown: seen.textContent.replace(/\\s+/g, " ").trim(),
+                      text: li.querySelector(".time:last-child").textContent.replace(/\\s+/g, " ").trim(),
                       bar: bar ? parseFloat(bar.style.width) : 0,
                       cut: !!bar?.classList.contains("cut"),
                     };
                   }),
-                  choosing: [...document.querySelectorAll("#performance .choosing a")].map((a) => a.href),
+                  tips: texts(document, "#performance .tip").map((t) => t.replace(/\\s+/g, " ")),
                   title: document.title,
                   ogTitle: document.querySelector("meta[property='og:title']")?.content,
                   description: document.querySelector("meta[name=description]")?.content,
@@ -1457,11 +1457,11 @@ async function check(): Promise<void> {
             );
             assert.deepEqual(
               page.flash,
-              sorted.map(({ swf2es, flash }) => {
+              sorted.flatMap(({ swf2es, flash }) => {
                 const against =
                   swf2es === flash ? "level with" : `${swf2es > flash ? "slower" : "faster"} than`;
                 const [mine, its] = [swf2es, flash].map((ms) => ms.toLocaleString("en-US"));
-                return `swf2es ${mine} vs Flash ${its} ms, swf2es ${against} Flash`;
+                return [`swf2es ${mine} ms`, `Flash ${its} ms, swf2es ${against} Flash`];
               }),
             );
             assert.ok(
@@ -1482,7 +1482,7 @@ async function check(): Promise<void> {
                 .sort((a, b) => b.ratio - a.ratio)
                 .map(({ swf2es, ruffle, bracketed }) => {
                   if (ruffle === null) {
-                    return { text: "Ruffle –not timed", bar: 0, cut: false };
+                    return { text: "Ruffle – not timed", bar: 0, cut: false };
                   }
 
                   const against =
@@ -1510,8 +1510,19 @@ async function check(): Promise<void> {
             for (const { shown } of page.ruffle) {
               assert.match(shown, /^Ruffle (–|[\d,]+ ms\*?)$/);
             }
-            assert.ok(page.choosing.includes("https://ruffle.rs/demo/"));
-            assert.ok(page.choosing.includes(`${base}play/`));
+            // What the pointer brings up on a row: how many times as fast, never rounded up.
+            for (const [i, { swf2es, ruffle, bracketed, ratio }] of sorted.entries()) {
+              const tip = new RegExp(
+                `^swf2es is ${ratio}× as fast as Flash${ruffle === null ? "$" : " (.+)$"}`,
+              ).exec(page.tips[i]);
+              assert.ok(tip, page.tips[i]);
+              if (ruffle !== null && bracketed) {
+                assert.equal(tip[1], "Ruffle: not comparable*");
+              } else if (ruffle !== null) {
+                const against = Number(/^([\d.]+)× as fast as Ruffle$/.exec(tip[1])?.[1]);
+                assert.ok(against <= ruffle / swf2es && against > ruffle / swf2es - 0.1, tip[1]);
+              }
+            }
 
             // Its landmarks each have a name of their own, and the race's tabs take Home and End.
             const keys = await value<{ navs: string[][]; end: string; home: string }>(
