@@ -354,8 +354,8 @@ sound if it prints none.
 
 Medians of 5 runs on an i9-13900H with swf2es in Google Chrome
 159.0.8154.107 (SwiftShader) and AIR 51.5.1's adl under Wine in
-swf2es's container on 2026-12-16, in ms. The two players took turns
-on each benchmark. The swf2es build is 0.1.60-dev at `3afb2de6e`.
+swf2es's container on 2026-12-22, in ms. The two players took turns
+on each benchmark. The swf2es build is 0.1.64-dev at `91853aa2a`.
 Ruffle 0.8.0 ran on the same machine in Chrome for Testing
 159.0.8154.6 on 2026-12-11.
 
@@ -363,38 +363,38 @@ Ruffle 0.8.0 ran on the same machine in Chrome for Testing
 
 | Section | swf2es | Flash | Ruffle | Flash / swf2es |
 |---|---|---|---|---|
-| int-arith | 112 | 462 | 641 | 4.1× |
-| number-arith | 120 | 516 | 515 | 4.3× |
-| math-calls | 194 | 802 | 748 | 4.1× |
-| string-concat | 37 | 450 | 235 | 12.2× |
-| int-arith-timeline | 87 | 706 | 475 | 8.1× |
-| object-named | 113 | 713 | 646 | 6.3× |
-| object-keyed | 108 | 650 | 614 | 6.0× |
-| array-read | 28 | 153 | 218 | 5.5× |
-| array-write | 29 | 228 | 315 | 7.9× |
-| array-push-pop | 48 | 231 | 278 | 4.8× |
-| for-in | 24 | 143 | 119 | 6.0× |
-| function-call | 83 | 530 | 314 | 6.4× |
-| method-call | 187 | 1010 | 696 | 5.4× |
-| inherited-call | 186 | 994 | 650 | 5.3× |
-| construct | 200 | 855 | 695 | 4.3× |
-| call-apply | 177 | 862 | 610 | 4.9× |
-| timeline-vars | 91 | 538 | 447 | 5.9× |
-| with-object | 72 | 437 | 286 | 6.1× |
-| with-clip | 73 | 362 | 427 | 5.0× |
-| root-paths | 68 | 304 | 640 | 4.5× |
-| parent-paths | 69 | 279 | 736 | 4.0× |
-| eval-set | 110 | 383 | 254 | 3.5× |
-| attach-remove | 118 | 156 | 125 | 1.3× |
-| duplicate-remove | 100 | 144 | 90 | 1.4× |
-| create-remove | 91 | 130 | 100 | 1.4× |
-| enterframe-script | 84 | 358 | (1345) | 4.3× |
-| enterframe-display | 588 | 788 | (1631) | 1.3× |
+| int-arith | 108 | 459 | 641 | 4.3× |
+| number-arith | 124 | 510 | 515 | 4.1× |
+| math-calls | 191 | 802 | 748 | 4.2× |
+| string-concat | 37 | 449 | 235 | 12.1× |
+| int-arith-timeline | 90 | 700 | 475 | 7.8× |
+| object-named | 113 | 691 | 646 | 6.1× |
+| object-keyed | 108 | 663 | 614 | 6.1× |
+| array-read | 27 | 153 | 218 | 5.7× |
+| array-write | 28 | 227 | 315 | 8.1× |
+| array-push-pop | 49 | 235 | 278 | 4.8× |
+| for-in | 24 | 142 | 119 | 5.9× |
+| function-call | 81 | 522 | 314 | 6.4× |
+| method-call | 182 | 1,001 | 696 | 5.5× |
+| inherited-call | 186 | 987 | 650 | 5.3× |
+| construct | 202 | 844 | 695 | 4.2× |
+| call-apply | 177 | 851 | 610 | 4.8× |
+| timeline-vars | 93 | 542 | 447 | 5.8× |
+| with-object | 72 | 433 | 286 | 6.0× |
+| with-clip | 74 | 360 | 427 | 4.9× |
+| root-paths | 70 | 307 | 640 | 4.4× |
+| parent-paths | 73 | 281 | 736 | 3.8× |
+| eval-set | 111 | 382 | 254 | 3.4× |
+| attach-remove | 96 | 154 | 125 | 1.6× |
+| duplicate-remove | 80 | 142 | 90 | 1.8× |
+| create-remove | 67 | 129 | 100 | 1.9× |
+| enterframe-script | 85 | 355 | (1345) | 4.2× |
+| enterframe-display | 589 | 748 | (1631) | 1.3× |
 
-The Flash / swf2es ratios range from 1.3× to 12.2×.
-With 2,000 clips, the script phase took 84 ms in swf2es
-and 358 ms in Flash. The display phase also redraws the clips and
-took 588 and 788 ms respectively. The display time is particularly
+The Flash / swf2es ratios range from 1.3× to 12.1×.
+With 2,000 clips, the script phase took 85 ms in swf2es
+and 355 ms in Flash. The display phase also redraws the clips and
+took 589 and 748 ms respectively. The display time is particularly
 sensitive to the browser's software renderer.
 
 Ahead of an interpreter is still slow for JavaScript: the int loop's
@@ -511,8 +511,8 @@ display-frames.
 
 Medians of 5 runs on an i9-13900H with swf2es in Google Chrome
 159.0.8154.107 (SwiftShader) and AIR 51.5.1's adl under Wine in
-swf2es's container on 2026-12-16, in ms. The two players took turns
-on each benchmark. The swf2es build is 0.1.60-dev at `3afb2de6e`.
+swf2es's container on 2026-12-22, in ms. The two players took turns
+on each benchmark. The swf2es build is 0.1.64-dev at `91853aa2a`.
 Ruffle 0.8.0 ran on the same machine in Chrome for Testing
 159.0.8154.6 on 2026-12-11. The expanded typed benchmark was
 rerun there on 2026-12-16.
@@ -531,131 +531,130 @@ avmshell.
 |---|---|---|---|---|
 | **primitives** | | | | |
 | charCodeAt | 14 | 40 | 655 | 2.86× |
-| charAt | 21 | 73 | 493 | 3.48× |
+| charAt | 22 | 73 | 493 | 3.32× |
 | indexOf | 55 | 64 | 456 | 1.16× |
-| substring | 53 | 315 | 431 | 5.94× |
-| substr-slice | 51 | 229 | 388 | 4.49× |
-| int-toString | 27 | 333 | 593 | 12.33× |
-| number-toString | 53 | 603 | 221 | 11.38× |
-| toFixed | 22 | 213 | 147 | 9.68× |
-| total | 296 | 1,870 | 3,384 | 6.32× |
+| substring | 55 | 314 | 431 | 5.71× |
+| substr-slice | 53 | 227 | 388 | 4.28× |
+| int-toString | 28 | 330 | 593 | 11.79× |
+| number-toString | 52 | 601 | 221 | 11.56× |
+| toFixed | 22 | 212 | 147 | 9.64× |
+| total | 301 | 1,861 | 3,384 | 6.18× |
 | **typed** | | | | |
-| newSmall | 57 | 230 | 533 | 4.04× |
-| newDeep | 74 | 258 | 920 | 3.49× |
-| newChained | 46 | 236 | 709 | 5.13× |
+| newSmall | 58 | 229 | 533 | 3.95× |
+| newDeep | 74 | 255 | 920 | 3.45× |
+| newChained | 45 | 235 | 709 | 5.22× |
 | callClass | 39 | 34 | 1,164 | 0.87× |
-| callSubclass | 44 | 33 | 1,178 | 0.75× |
-| callInterface | 10 | 53 | 1,323 | 5.30× |
+| callSubclass | 43 | 33 | 1,178 | 0.77× |
+| callInterface | 11 | 52 | 1,323 | 4.73× |
 | interfaceCall | 15 | 20 | 527 | 1.33× |
-| interfacePoly | 16 | 11 | 444 | 0.69× |
-| superCall | 18 | 15 | 664 | 0.83× |
-| superSetter | 65 | 163 | 2,707 | 2.51× |
+| interfacePoly | 17 | 11 | 444 | 0.65× |
+| superCall | 20 | 15 | 664 | 0.75× |
+| superSetter | 65 | 162 | 2,707 | 2.49× |
 | superGetter | 74 | 54 | 2,212 | 0.73× |
-| joined | 147 | 428 | 2,860 | 2.91× |
-| newArgs | 37 | 245 | 554 | 6.62× |
+| joined | 147 | 427 | 2,860 | 2.90× |
+| newArgs | 37 | 244 | 554 | 6.59× |
 | callNull | 4 | 31 | 966 | 7.75× |
 | callNumbers | 11 | 63 | 2,341 | 5.73× |
 | callFinal | 9 | 24 | 1,050 | 2.67× |
 | callSum | 18 | 43 | 1,008 | 2.39× |
 | boundSum | 155 | 150 | 932 | 0.97× |
-| callUint | 6 | 28 | 1,354 | 4.67× |
-| callString | 4 | 33 | 1,136 | 8.25× |
-| total | 849 | 2,152 | 24,582 | 2.53× |
+| callUint | 6 | 29 | 1,354 | 4.83× |
+| callString | 4 | 34 | 1,136 | 8.50× |
+| total | 852 | 2,145 | 24,582 | 2.52× |
 | **untyped** | | | | |
-| display | 138 | 83 | 471 | 0.60× |
-| data | 66 | 62 | 176 | 0.94× |
-| object | 306 | 354 | 790 | 1.16× |
-| poly | 73 | 134 | 293 | 1.84× |
-| string | 90 | 101 | 223 | 1.12× |
-| names | 47 | 63 | 149 | 1.34× |
-| churn | 80 | 70 | 154 | 0.88× |
+| display | 136 | 82 | 471 | 0.60× |
+| data | 65 | 61 | 176 | 0.94× |
+| object | 307 | 352 | 790 | 1.15× |
+| poly | 75 | 134 | 293 | 1.79× |
+| string | 91 | 99 | 223 | 1.09× |
+| names | 47 | 62 | 149 | 1.32× |
+| churn | 80 | 69 | 154 | 0.86× |
 | handles | 41 | 42 | 179 | 1.02× |
-| many | 92 | 100 | 153 | 1.09× |
-| proto | 25 | 37 | 98 | 1.48× |
+| many | 93 | 99 | 153 | 1.06× |
+| proto | 25 | 36 | 98 | 1.44× |
 | numkeys | 27 | 34 | 120 | 1.26× |
-| objkeys | 27 | 94 | 102 | 3.48× |
-| litkeys | 112 | 184 | 347 | 1.64× |
-| total | 1,124 | 1,358 | 3,255 | 1.21× |
+| objkeys | 28 | 92 | 102 | 3.29× |
+| litkeys | 109 | 191 | 347 | 1.75× |
+| total | 1,124 | 1,353 | 3,255 | 1.20× |
 | **native-collections** | | | | |
 | array-map | 13 | 39 | 45 | 3.00× |
 | array-filter | 10 | 27 | 62 | 2.70× |
 | array-forEach | 9 | 26 | 66 | 2.89× |
 | array-every | 8 | 15 | 41 | 1.88× |
 | array-some | 8 | 15 | 41 | 1.88× |
-| array-indexOf-small | 178 | 409 | 1,216 | 2.30× |
-| array-indexOf | 31 | 201 | 656 | 6.48× |
+| array-indexOf-small | 179 | 404 | 1,216 | 2.26× |
+| array-indexOf | 29 | 200 | 656 | 6.90× |
 | vector-map | 15 | 27 | 45 | 1.80× |
-| vector-filter | 10 | 21 | 65 | 2.10× |
-| array-sort | 60 | 78 | 92 | 1.30× |
-| vector-sort | 66 | 72 | 123 | 1.09× |
-| vector-convert | 3 | 7 | 15 | 2.33× |
-| total | 411 | 937 | 2,467 | 2.28× |
+| vector-filter | 10 | 22 | 65 | 2.20× |
+| array-sort | 60 | 77 | 92 | 1.28× |
+| vector-sort | 66 | 70 | 123 | 1.06× |
+| vector-convert | 3 | 5 | 15 | 1.67× |
+| total | 410 | 927 | 2,467 | 2.26× |
 | **display** | | | | |
-| sprite-add-remove | 110 | 227 | 1,463 | 2.06× |
-| clip-add-remove | 223 | 737 | 3,997 | 3.30× |
-| shape-add-remove | 128 | 230 | 140 | 1.80× |
-| by-name | 127 | 318 | 6,350 | 2.50× |
-| reorder | 48 | 1,208 | 107 | 25.17× |
-| total | 636 | 2,720 | 12,057 | 4.28× |
+| sprite-add-remove | 66 | 227 | 1,463 | 3.44× |
+| clip-add-remove | 182 | 730 | 3,997 | 4.01× |
+| shape-add-remove | 126 | 232 | 140 | 1.84× |
+| by-name | 81 | 320 | 6,350 | 3.95× |
+| reorder | 37 | 1,198 | 107 | 32.38× |
+| total | 492 | 2,707 | 12,057 | 5.50× |
 | **display-frames** | | | | |
-| enterframe-script | 40 | 224 | (3,678) | 5.60× |
-| enterframe-display | 1,127 | 1,527 | (3,598) | 1.35× |
-| total | 1,167 | 1,751 | (7,276) | 1.50× |
+| enterframe-script | 38 | 225 | (3,678) | 5.92× |
+| enterframe-display | 1,092 | 1,538 | (3,598) | 1.41× |
+| total | 1,130 | 1,763 | (7,276) | 1.56× |
 | **as3pb** | | | | |
-| serialize-as3pb-bytes | 54 | 198 | (390) | 3.67× |
-| serialize-as3pb-memory | 40 | 38 | (577) | 0.95× |
-| serialize-amf3 | 172 | 507 | (591) | 2.95× |
-| serialize-json | 281 | 3,335 | (451) | 11.87× |
-| deserialize-as3pb-bytes | 51 | 78 | (580) | 1.53× |
-| deserialize-as3pb-memory | 41 | 51 | (670) | 1.24× |
-| deserialize-amf3 | 241 | 826 | (448) | 3.43× |
-| deserialize-json | 191 | 731 | (475) | 3.83× |
-| total | 1,071 | 5,764 | (4,182) | 5.38× |
+| serialize-as3pb-bytes | 41 | 194 | (390) | 4.73× |
+| serialize-as3pb-memory | 36 | 38 | (577) | 1.06× |
+| serialize-amf3 | 173 | 497 | (591) | 2.87× |
+| serialize-json | 280 | 3,292 | (451) | 11.76× |
+| deserialize-as3pb-bytes | 48 | 77 | (580) | 1.60× |
+| deserialize-as3pb-memory | 40 | 51 | (670) | 1.27× |
+| deserialize-amf3 | 236 | 812 | (448) | 3.44× |
+| deserialize-json | 188 | 724 | (475) | 3.85× |
+| total | 1,042 | 5,685 | (4,182) | 5.46× |
 | **lz4** | | | | |
-| prose-compress | 40 | 79 | (1,863) | 1.98× |
-| prose-decompress | 24 | 37 | (1,133) | 1.54× |
-| prose-compress-hc | 8 | 13 | (49) | 1.63× |
-| noise-compress | 17 | 10 | (203) | 0.59× |
+| prose-compress | 42 | 79 | (1,863) | 1.88× |
+| prose-decompress | 29 | 37 | (1,133) | 1.28× |
+| prose-compress-hc | 9 | 13 | (49) | 1.44× |
+| noise-compress | 18 | 10 | (203) | 0.56× |
 | noise-decompress | 8 | 5 | (39) | 0.63× |
-| noise-compress-hc | 120 | 128 | (4,732) | 1.07× |
+| noise-compress-hc | 119 | 127 | (4,732) | 1.07× |
 | records-compress | 102 | 178 | (6,325) | 1.75× |
 | records-decompress | 56 | 94 | (3,249) | 1.68× |
-| records-compress-hc | 304 | 522 | (23,454) | 1.72× |
-| total | 679 | 1,066 | (41,047) | 1.57× |
+| records-compress-hc | 303 | 521 | (23,454) | 1.72× |
+| total | 686 | 1,064 | (41,047) | 1.55× |
 
 In the same run, the four older benchmarks’ totals and the sections
 where swf2es took longer than Flash were as follows.
 
 | Section | swf2es | Flash | Ruffle | Flash / swf2es |
 |---|---|---|---|---|
-| enumeration holey-in | 71 | 64 | 131 | 0.90× |
-| enumeration holey-each | 77 | 59 | 419 | 0.77× |
-| enumeration sparse-in | 172 | 67 | 122 | 0.39× |
-| enumeration sparse-each | 180 | 73 | 358 | 0.41× |
-| enumeration object1k-each | 71 | 62 | 171 | 0.87× |
+| enumeration holey-in | 70 | 63 | 131 | 0.90× |
+| enumeration holey-each | 75 | 59 | 419 | 0.79× |
+| enumeration sparse-in | 171 | 67 | 122 | 0.39× |
+| enumeration sparse-each | 177 | 72 | 358 | 0.41× |
+| enumeration object1k-each | 70 | 62 | 171 | 0.89× |
 | enumeration dict-strings-in | 75 | 67 | 89 | 0.89× |
-| enumeration dict-strings-each | 84 | 68 | 89 | 0.81× |
-| enumeration queue-in | 167 | 151 | 590 | 0.90× |
-| enumeration queue-each | 167 | 149 | 687 | 0.89× |
-| enumeration total | 3,167 | 3,748 | 9,947 | 1.18× |
-| dictionary total | 341 | 2,149 | 1,508 | 6.30× |
-| vector number-write-untyped | 110 | 107 | 361 | 0.97× |
-| vector total | 1,270 | 5,122 | 50,705 | 4.03× |
-| pixels setPixels-opaque | 17 | 16 | 132 | 0.94× |
+| enumeration dict-strings-each | 83 | 68 | 89 | 0.82× |
+| enumeration queue-in | 164 | 153 | 590 | 0.93× |
+| enumeration queue-each | 168 | 149 | 687 | 0.89× |
+| enumeration total | 3,139 | 3,750 | 9,947 | 1.19× |
+| dictionary total | 337 | 2,109 | 1,508 | 6.26× |
+| vector total | 1,275 | 5,125 | 50,705 | 4.02× |
+| pixels setPixels-opaque | 16 | 15 | 132 | 0.94× |
 | pixels setPixels-little-opaque | 15 | 14 | 117 | 0.93× |
-| pixels setVector-opaque | 27 | 9 | 204 | 0.33× |
-| pixels total | 329 | 448 | 1,246 | 1.36× |
+| pixels setVector-opaque | 26 | 9 | 204 | 0.35× |
+| pixels total | 327 | 444 | 1,246 | 1.36× |
 
 swf2es took less time than Flash in all twelve AS3 totals. The ratios
-ranged from 1.18× for enumeration to 6.32× for primitives. A total is
+ranged from 1.19× for enumeration to 6.26× for dictionary. A total is
 the sum of the section medians. In as3pb, Protobuf, AMF3 and JSON
-together took 1,071 ms in swf2es and 5,764 ms in Flash. For Protobuf
-alone, encoding and decoding took 105 vs 276 ms through ByteArray and
-81 vs 89 ms through domain memory.
+together took 1,042 ms in swf2es and 5,685 ms in Flash. For Protobuf
+alone, encoding and decoding took 89 vs 271 ms through ByteArray and
+76 vs 89 ms through domain memory.
 
-Flash was faster in 25 individual sections. The largest relative gaps
-were writing a Vector to an opaque bitmap (27 vs 9 ms) and iterating
-sparse Arrays (172 vs 67 ms for `for-in`, 180 vs 73 ms for `for each`).
+Flash was faster in 23 individual sections. The largest relative gaps
+were writing a Vector to an opaque bitmap (26 vs 9 ms) and iterating
+sparse Arrays (171 vs 67 ms for `for-in`, 177 vs 72 ms for `for each`).
 
 A profile in node on 2026-11-15 (the player playing each section alone,
 its rounds raised, `--cpu-prof`; its timings were within 10% of Chrome's,
@@ -695,20 +694,16 @@ but LZ4's were up to twice them under the profiler) points at:
   polymorphic once Vec and Vec3 (one more field) both reach it, and an
   interface method on four prototypes.
 
-I reran 0.1.59 in the same Chrome build with `--only swf2es --runs 5`.
-All twelve AS3 totals were equal or lower in the first pass. The
-untyped total went from 1,285 to 1,124 ms, but the apparent gain
-disappeared in four alternating batches of three runs per build on
-the performance cores (1,158 vs 1,155 ms).
-
-The repeats showed a cost for creating and removing display objects.
-The median AS3 display total rose from 589.5 to 624.5 ms (+5.9%) and
-AVM1 clips from 295.5 to 308.5 ms (+4.4%). The matrix property that
-preserves host overrides while sharing timeline placements (#1579)
-accounts for much of the difference. AVM1 frames took 680.5 and
-677.5 ms. The 25 bitmap operations, including the four sections with
-differing pixel hashes, took 1,245 and 1,254.5 ms. Individual opaque
-`setPixel` times varied from 32 to 57 ms in 0.1.59 and 35 to 59 ms here.
+0.1.63 and this build ran in turn on 2026-12-22 in the pinned Chrome,
+two batches of three runs each (`--only swf2es --runs 3`). Making,
+adding and removing display objects got faster (#1628): the AS3 display
+total went from 623 to 495.5 ms, display-readd from 1,205 to 706 and AVM1
+clips from 325.5 to 266. The other totals moved by under 2%, but for
+the bitmap operations (1,282 to 1,336.5 ms), whose draw-sprites varies
+from run to run in any build: 136 to 196 ms in 0.1.63, 134 to 207 here.
+In display, reorder went from 48.5 to 81 ms in that Chrome, as V8's
+garbage collection now marks during that section and not an earlier one
+(#1628). In Google Chrome, whose figures are above, it took 37 ms.
 
 **The pinned Chrome.** Since 2026-12-10 the tests launch the Chrome for
 Testing build that the root's playwright-core pins (159.0.8154.6,
@@ -728,7 +723,7 @@ over dense Arrays and Vectors (56–78 against 35–59). The 0.1.46 build
 showed the same differences between the two Chromes, so they are the
 browser's, not swf2es's. The figures above are therefore from Google
 Chrome stable; the tests, and their references and draw counts, keep to
-the pinned build. enterframe-display, at 1.35× (1.76× on 2026-12-04), is
+the pinned build. enterframe-display, at 1.41× (1.76× on 2026-12-04), is
 drawing, which got slower in Chrome 159's SwiftShader whichever build:
 0.1.46 drew avm1-frames' display phase in 553–566 ms in Google Chrome
 159, against 292 ms in Chrome 158 on 2026-12-04.
