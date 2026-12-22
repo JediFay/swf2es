@@ -1355,9 +1355,9 @@ const unhook = movie.hook(ship, "toggleBlur", (call) => {
 unhook();
 ```
 
-Give a clip or another object to hook the function for it alone, its own
-or inherited. Give a class's name in `_global`, or its prototype, to hook a
-method for all its instances:
+Give a clip or another object to hook what it runs under that name, its own
+function or an inherited one. Give a class's name in `_global`, or its
+prototype, to hook a method for all its instances:
 
 ```js
 movie.hook("game.Hero", "move", (call) => call.original(call.args[0] * 2));
@@ -1375,15 +1375,30 @@ movie.hook(movie.global.game, "Hero", (call) => call.original()); // the constru
   every call on `ship`, by another name too: after
   `ship.onRelease = ship.toggleBlur`, set before the hook or after, a click
   runs it.
-- A function that is `ship`'s own also runs the hook when called alone or
-  through another object, such as a button it was given to as a handler.
-  An object that has the same function under the same name is left alone.
-  An inherited function belongs to all that inherit it, so its hook runs
-  only for calls on `ship`.
+- An inherited function belongs to all that inherit it, so a hook on `ship`
+  runs only for calls on `ship`.
+- A function that is `ship`'s own counts as its own wherever it is called.
+  If the SWF keeps the same function under other names too, a plain call of
+  it, or a call through another object such as a button it was given to as a
+  handler, runs the hook as well. The exception is an object that has it
+  under the same name as `ship`. Check `call.self` to tell the calls apart.
 - The hook follows the name. If a frame script makes the function again on
   each loop, or the SWF replaces or deletes it, the function found there
-  next is hooked. A clip the timeline makes anew is another clip: hook that
-  one, or its class.
+  next is hooked. The one before still runs the hook when it is called on
+  `ship`, and no longer when called alone or through another object.
+- A class hooked by its name is followed too: if the SWF makes the class or
+  its prototype again, the new one is hooked, and the instances of the last
+  one stay hooked. A hook on a reference, such as
+  `movie.global.game.Hero.prototype`, stays on that object. A clip the
+  timeline makes anew is another clip: hook that one, or its class.
+- To hook many clips that share a method, hook their class. Each hook on one
+  clip is looked at in every call of the shared method: with 100 clips
+  hooked one by one, a call takes about 3 µs instead of 0.3.
+- Run the function by `call.original`. `call.self.toggleBlur()` in its own
+  hook runs the hook again, without end. Flash stops all the scripts of a
+  movie that recurses too deep, and says nothing.
+- A clip of a loaded SWF finds its functions as that SWF's version does, so
+  up to SWF 6 the case of the name does not count.
 - Several hooks on one function run in the order you added them. Each one's
   `original` calls the next.
 - A subclass's own method runs instead of the hooked one, and reaches the
@@ -1395,8 +1410,10 @@ movie.hook(movie.global.game, "Hero", (call) => call.original()); // the constru
   throw: the SWF runs `stop()` and others as instructions, not as calls.
 
 A movie without hooks runs as before. With one, other functions run as
-fast as ever. Setting a property on the hooked object, or on a prototype it
-inherits from, costs a few nanoseconds more until the hook is removed.
+fast as ever. Setting a property takes a few nanoseconds longer on the
+objects the function was looked up on: the hooked one, the prototypes it
+inherits from and, for a class by its name, `_global` and its packages.
+Removing the hook gives most of that back.
 
 #### Look at objects and classes
 
@@ -1420,6 +1437,7 @@ console.table(movie.describe(movie.global.game.Hero).instance.methods);
   appears once it is set, with the `typeof` its value has now. Parameters and
   declared types are unknown.
 - No getter is called, so a getter's `type` is `null`.
+- An array's elements are left out.
 - A clip's named children are listed. Its built-in properties, such as
   `_x`, are the same for every clip and are not.
 - A class that `_global` does not lead to has no name: `name` is `null`, or

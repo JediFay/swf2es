@@ -6,6 +6,7 @@
 // the function a frame script makes anew. Made as the page first hooks.
 import { avm1 } from "@swf2es/runtime";
 import type { Avm1 } from "./avm1.js";
+import { ClipNative } from "./globals/MovieClip.js";
 import { stopper } from "./listeners.js";
 
 type Value = avm1.Value;
@@ -17,9 +18,16 @@ export type PageHook = (self: Value, args: Value[], original: (args: Value[]) =>
 /** Where a member's function is: the property's value, or its getter or setter. */
 export type Slot = "value" | "get" | "set";
 
-/** One hook, its call null once the page removed it. Its target holds it, and all else weakly. */
+/** One hook, its call null once the page removed it. Its root holds it, and all else weakly. */
 interface Hook {
-  readonly target: Obj;
+  /** The object the page gave, or `_global` for a class it named. */
+  readonly root: Obj;
+  /** The names that lead from the root to the target: a named class's, and `prototype`; none for an object. */
+  readonly path: readonly string[];
+  /** The object whose function it is on now, null where the path leads to none. */
+  target: Obj | null;
+  /** The targets before, once there is another: a class made anew leaves the instances of the last. */
+  former: WeakSet<Obj> | null;
   readonly name: string;
   readonly slot: Slot;
   /** When it was added among the movie's: the order hooks run in. */
@@ -27,10 +35,12 @@ interface Hook {
   call: PageHook | null;
   /** The function under the name now. */
   current: avm1.ScriptFunction | null;
-  /** The objects that name was looked up on, the target first. */
+  /** Whether that is the target's own, not one it inherits. */
+  own: boolean;
+  /** The objects the path and the name were looked up on. */
   through: readonly Obj[];
-  /** How many of its calls are running. */
-  running: number;
+  /** The `this` of each of its calls running. */
+  readonly running: Value[];
   /** Called once the page removed it. */
   stopped(): void;
 }
@@ -40,12 +50,6 @@ interface Followed {
   hooks: readonly WeakRef<Hook>[];
   /** The names a change of which they look up again for, folded: one too many does no harm. */
   names: ReadonlySet<string>;
-}
-
-/** A hook on a function, and whether the function was the target's own or one it inherits. */
-interface Attached {
-  readonly hook: WeakRef<Hook>;
-  own: boolean;
 }
 
 /** One call of a hooked function. */
@@ -67,10 +71,10 @@ const run = ({ fn, self, version, depth }: Call, args: Value[]): Value =>
   script.call.call(fn, self, args, version, depth);
 
 export class PageHooks {
-  /** By target, weakly: a hook goes with a clip nothing else holds. */
+  /** By root, weakly: a hook goes with a clip nothing else holds. */
   private readonly hooks = new WeakMap<Obj, Hook[]>();
   /** What is on each function, replaced as it changes: a call goes on through what it found. */
-  private readonly attached = new WeakMap<avm1.ScriptFunction, readonly Attached[]>();
+  private readonly attached = new WeakMap<avm1.ScriptFunction, readonly WeakRef<Hook>[]>();
   /** The hooks that look a name up on or through each object. */
   private readonly followed = new WeakMap<Obj, Followed>();
   private order = 0;
@@ -78,18 +82,24 @@ export class PageHooks {
   constructor(private readonly movie: Avm1) {}
 
   /**
-   * `call` run in the place of the function `target` has or inherits
-   * under `name`, until what this gives is called, which holds neither the
-   * target nor the movie. A name with no function of the SWF's throws.
+   * `call` run in the place of the function that the object `path` leads to
+   * from `root` has or inherits under `name`, until what this gives is
+   * called, which holds neither the object nor the movie. A path to no
+   * object and a name with no function of the SWF's throw.
    */
-  add(target: Obj, name: string, slot: Slot, call: PageHook): () => void {
-    const found = this.look(target, name, slot);
+  add(root: Obj, path: readonly string[], name: string, slot: Slot, call: PageHook): () => void {
+    const { target, fn } = this.find(root, path, name, slot);
     const shown = JSON.stringify(slot === "value" ? name : `${slot} ${name}`);
-    if (!(found.fn instanceof avm1.Avm1Function)) {
+    if (target === null) {
+      const called = JSON.stringify(path.filter((step) => step !== "prototype").join("."));
+      throw new TypeError(`swf2es: no ActionScript class called ${called}`);
+    }
+
+    if (!(fn instanceof avm1.Avm1Function)) {
       throw new TypeError(`swf2es: no ActionScript function called ${shown}`);
     }
 
-    if (!(found.fn instanceof avm1.ScriptFunction)) {
+    if (!(fn instanceof avm1.ScriptFunction)) {
       throw new TypeError(
         `swf2es: ${shown} is not one of the SWF's own functions, and cannot be hooked`,
       );
@@ -97,18 +107,22 @@ export class PageHooks {
 
     const order = this.order++;
     const hook: Hook = {
+      root,
+      path,
       target,
+      former: null,
       name,
       slot,
       order,
       call,
       current: null,
+      own: false,
       through: [],
-      running: 0,
+      running: [],
       stopped: () => this.removed(hook),
     };
-    const live = this.hooks.get(target)?.filter((h) => h.call !== null) ?? [];
-    this.hooks.set(target, [...live, hook]);
+    const live = this.hooks.get(root)?.filter((h) => h.call !== null) ?? [];
+    this.hooks.set(root, [...live, hook]);
     this.settle(hook);
     return stopper(hook);
   }
@@ -121,28 +135,66 @@ export class PageHooks {
     }
   }
 
-  /** The function `target` has under a name, and the objects looked at to find it, the one that has it last. */
-  private look(target: Obj, name: string, slot: Slot): { fn: Value; through: Obj[] } {
-    const version = this.movie.version;
-    const through: Obj[] = [];
+  /** The object a path leads to, its function under a name and whether that is its own, and the objects looked at. */
+  private find(root: Obj, path: readonly string[], name: string, slot: Slot) {
+    const through = new Set<Obj>();
+    let target: Value = root;
+    for (const step of path) {
+      const { value, looked } = this.look(target as Obj, step, "value");
+      for (const o of looked) {
+        through.add(o);
+      }
+
+      target = value;
+      if (!(target instanceof avm1.Avm1Object)) {
+        return { target: null, fn: undefined, own: false, through: [...through] };
+      }
+    }
+
+    const { value: fn, looked } = this.look(target as Obj, name, slot);
+    for (const o of looked) {
+      through.add(o);
+    }
+
+    return { target: target as Obj, fn, own: looked.length === 1, through: [...through] };
+  }
+
+  /**
+   * What `target` has under a name, no getter called, and the objects
+   * looked at to find it, the one that has it last. A clip's names are
+   * told apart as its own SWF tells them, anything else's as the main one.
+   */
+  private look(target: Obj, name: string, slot: Slot): { value: Value; looked: Obj[] } {
+    const clip = target.display instanceof ClipNative ? target.display.target : null;
+    const version = this.movie.swfOf(clip).version;
+    const looked: Obj[] = [];
     let o: Value = target;
-    while (o instanceof avm1.Avm1Object && through.length < DEPTH) {
-      through.push(o);
+    while (o instanceof avm1.Avm1Object && looked.length < DEPTH) {
+      looked.push(o);
       const p = o.own(name, version);
       if (p !== undefined && avm1.allowed(p.flags, version)) {
-        const fn = slot !== "value" ? p[slot] : p.get === null ? p.value : undefined;
-        return { fn, through };
+        const value = slot !== "value" ? p[slot] : p.get === null ? p.value : undefined;
+        return { value, looked };
       }
 
       o = o.protoFor(version);
     }
 
-    return { fn: undefined, through };
+    return { value: undefined, looked };
   }
 
   /** Put `hook` on the function its name gives now, and follow what could change it. */
   private settle(hook: Hook): void {
-    const { fn, through } = this.look(hook.target, hook.name, hook.slot);
+    const { target, fn, own, through } = this.find(hook.root, hook.path, hook.name, hook.slot);
+    if (target !== hook.target) {
+      if (hook.target !== null) {
+        hook.former ??= new WeakSet();
+        hook.former.add(hook.target);
+      }
+
+      hook.target = target;
+    }
+
     this.unfollow(hook);
     hook.through = through;
     for (const o of through) {
@@ -151,8 +203,9 @@ export class PageHooks {
     }
 
     hook.current = fn instanceof avm1.ScriptFunction ? fn : null;
+    hook.own = own;
     if (hook.current !== null) {
-      this.attach(hook.current, hook, through.length === 1);
+      this.attach(hook.current, hook);
     }
   }
 
@@ -184,7 +237,10 @@ export class PageHooks {
 
     const names = new Set(["__proto__"]);
     for (const ref of live) {
-      names.add(avm1.fold(ref.deref()?.name ?? ""));
+      const hook = ref.deref() as Hook;
+      for (const name of [...hook.path, hook.name]) {
+        names.add(avm1.fold(name));
+      }
     }
 
     const followed = this.followed.get(o);
@@ -212,11 +268,9 @@ export class PageHooks {
     };
   }
 
-  private attach(fn: avm1.ScriptFunction, hook: Hook, own: boolean): void {
+  private attach(fn: avm1.ScriptFunction, hook: Hook): void {
     const on = this.attached.get(fn) ?? [];
-    const already = on.find((a) => a.hook.deref() === hook);
-    if (already !== undefined) {
-      already.own = own;
+    if (on.some((ref) => ref.deref() === hook)) {
       return;
     }
 
@@ -224,7 +278,8 @@ export class PageHooks {
       this.intercept(fn);
     }
 
-    this.attached.set(fn, [...on, { hook: new WeakRef(hook), own }]);
+    // Without those of clips gone since: a function no call prunes would keep them all.
+    this.attached.set(fn, [...on.filter((ref) => ref.deref()?.call), new WeakRef(hook)]);
   }
 
   /**
@@ -248,11 +303,11 @@ export class PageHooks {
     const on = this.attached.get(fn) ?? [];
     const hooks: Hook[] = [];
     let gone = false;
-    for (const { hook: ref, own } of on) {
+    for (const ref of on) {
       const hook = ref.deref();
       if (!hook?.call) {
         gone = true;
-      } else if (this.applies(hook, fn, own, self)) {
+      } else if (this.applies(hook, fn, self)) {
         hooks.push(hook);
       }
     }
@@ -269,20 +324,21 @@ export class PageHooks {
   /**
    * Whether a call of `fn` with `self` as `this` is the hook's target's:
    * `self` is the target or inherits from it, as a class's instances do
-   * from its prototype. The target's own function is its own whatever its
-   * `this`, a plain call's or a button's it was given to as a handler, but
-   * for another object that has the function under the same name.
+   * from its prototype. While the name gives the target's own function, it
+   * is the target's whatever its `this`, a plain call's or a button's it
+   * was given to as a handler, but for another object that has the
+   * function under the same name.
    */
-  private applies(hook: Hook, fn: avm1.ScriptFunction, own: boolean, self: Value): boolean {
+  private applies(hook: Hook, fn: avm1.ScriptFunction, self: Value): boolean {
     // One that was under the name before runs the hook but inside it, where
     // the SWF put a function that calls it in its place.
-    if (hook.running > 0 && fn !== hook.current) {
+    if (fn !== hook.current && hook.running.includes(self)) {
       return false;
     }
 
     let o: Value = self;
     for (let depth = 0; o instanceof avm1.Avm1Object && depth < DEPTH; depth++) {
-      if (o === hook.target) {
+      if (o === hook.target || hook.former?.has(o)) {
         return true;
       }
 
@@ -291,11 +347,12 @@ export class PageHooks {
 
     // A function's activation object, `this` of a call of its variable, has no prototype.
     return (
-      own &&
+      hook.own &&
+      fn === hook.current &&
       !(
         self instanceof avm1.Avm1Object &&
         self.proto !== undefined &&
-        this.look(self, hook.name, hook.slot).fn === fn
+        this.look(self, hook.name, hook.slot).value === fn
       )
     );
   }
@@ -312,17 +369,17 @@ export class PageHooks {
       return this.next(call, i + 1, args);
     }
 
-    hook.running++;
+    hook.running.push(call.self);
     try {
       return hook.call(call.self, args, (given) => this.next(call, i + 1, given));
     } finally {
-      hook.running--;
+      hook.running.pop();
     }
   }
 
   /** `fn` without the hooks removed since, called straight again once it has none. */
-  private prune(fn: avm1.ScriptFunction, on: readonly Attached[]): void {
-    const live = on.filter((a) => a.hook.deref()?.call);
+  private prune(fn: avm1.ScriptFunction, on: readonly WeakRef<Hook>[]): void {
+    const live = on.filter((ref) => ref.deref()?.call);
     this.attached.set(fn, live);
     if (live.length === 0) {
       // Set rather than deleted: V8 makes an object a property was deleted from slow to use.

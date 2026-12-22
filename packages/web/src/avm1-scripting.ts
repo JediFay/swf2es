@@ -117,12 +117,15 @@ export interface Avm1Movie {
    * Run `hook` in place of a function of the SWF's, every call from then
    * on, however it is made; it calls `call.original` to run the function,
    * and what it returns is the call's result. `target` is a clip or
-   * another object, for the function it has or inherits as `member`, run
-   * for it alone; or a class's prototype, or the class's name from
-   * `_global`, for all its instances. `member` is a name, or "get hp" or
+   * another object, for the function it has or inherits as `member`; or a
+   * class's prototype, or the class's name from `_global`, for all its
+   * instances. An inherited function's hook runs for calls on the target
+   * alone, its own one's also where the SWF calls that function alone or
+   * through another object. `member` is a name, or "get hp" or
    * "set hp" for a property's getter or setter, with "static " before it
    * for a named class's own. The SWF sees the same function as before, and
-   * a function it sets under the name later is hooked in its turn. Hooks
+   * a function it sets under the name later is hooked in its turn, as is a
+   * named class made anew; a reference's hook stays on its object. Hooks
    * run in the order added, each one's original the next. The player's own
    * functions, such as gotoAndPlay, cannot be hooked. Returns a function
    * that removes this hook alone.

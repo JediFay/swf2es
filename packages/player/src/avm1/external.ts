@@ -223,7 +223,14 @@ export class ExternalCalls implements ExternalHost {
     let outcome: "stopped" | "refused" | "made" = "stopped";
     this.hostCalls++;
     const made = this.callOut((cx) => {
-      const fn = typeof constr === "string" ? this.named(cx, constr) : constr;
+      let fn: Value = constr;
+      if (typeof constr === "string") {
+        fn = this.realm.global;
+        for (const name of constr.split(".")) {
+          fn = this.movie.rt.version(version).getMember(cx, name, fn);
+        }
+      }
+
       if (!(fn instanceof avm1.Avm1Function)) {
         outcome = "refused";
         return undefined;
@@ -372,31 +379,35 @@ export class ExternalCalls implements ExternalHost {
    * gives is called: the one `member` names on `target`, or on the
    * instances of the class a dotted name names from `_global`, on the
    * class itself after "static ". "get " or "set " before a property's name
-   * is its getter or setter.
+   * is its getter or setter. A named class's hook goes with the name, to a
+   * class or a prototype the SWF puts there later; an object's stays on it.
    */
   hook(target: object | string, member: string, call: PageHook): () => void {
     let name = member;
-    let on: Value = target;
+    let path: string[] = [];
     if (typeof target === "string") {
-      const isStatic = name.startsWith("static ");
-      name = isStatic ? name.slice(7) : name;
-      const path = isStatic ? target : `${target}.prototype`;
-      on = this.callOut((cx) => this.named(cx, path));
-      if (!(on instanceof avm1.Avm1Object)) {
-        throw settled(
-          new TypeError(`swf2es: no ActionScript class called ${JSON.stringify(target)}`),
-        );
+      path = target.split(".");
+      if (name.startsWith("static ")) {
+        name = name.slice(7);
+      } else {
+        path.push("prototype");
       }
     }
 
     const slot: Slot = name.startsWith("get ") ? "get" : name.startsWith("set ") ? "set" : "value";
+    const root = typeof target === "string" ? this.realm.global : this.live(target);
     this.hooks ??= new PageHooks(this.movie);
-    return this.hooks.add(
-      this.live(on as object),
-      slot === "value" ? name : name.slice(4),
-      slot,
-      (self, args, original) => this.hooked(call, self, args, original),
-    );
+    try {
+      return this.hooks.add(
+        root,
+        path,
+        slot === "value" ? name : name.slice(4),
+        slot,
+        (self, args, original) => this.hooked(call, self, args, original),
+      );
+    } catch (error) {
+      throw settled(error as Error);
+    }
   }
 
   /** One call of a page's hook, which gets what the function throws as an Error, as its own calls' throws. */
@@ -448,16 +459,6 @@ export class ExternalCalls implements ExternalHost {
   /** The classes the SWF put on `_global`, and the packages they are in. */
   definitions(): string[] {
     return new Reflection(this.realm, this.movie.version).definitions();
-  }
-
-  /** What a dotted name names from `_global`, looked up as the main SWF's code looks names up. */
-  private named(cx: avm1.Activation, path: string): Value {
-    let value: Value = this.realm.global;
-    for (const name of path.split(".")) {
-      value = this.movie.rt.version(this.movie.version).getMember(cx, name, value);
-    }
-
-    return value;
   }
 
   /** The object a reference reaches now, a clip's the one at its path: none for one removed, which throws. */

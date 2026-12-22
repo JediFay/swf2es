@@ -269,6 +269,82 @@ for (const version of [6, 7, 8]) {
     assert.deepEqual(then("drop"), ["b"]);
   });
 
+  test(`SWF ${version}: a class hooked by name, made anew`, async () => {
+    const p = await movie(
+      `_global.game = new Object();
+      function make(v) {
+        game.Hero = function() {}; game.Hero.prototype.go = function() { trace("go " + v); };
+        game.Hero.create = function() { trace("create " + v); };
+      }
+      make(1); var first = new game.Hero();
+      function proto() { game.Hero.prototype = new Object(); game.Hero.prototype.go = function() { trace("proto"); }; }
+      function pack() { _global.game = new Object(); }
+      function run() { var h = new game.Hero(); h.go(); }
+      function old() { first.go(); }
+      function statically() { game.Hero.create(); }`,
+      version,
+    );
+    const { m, root, global, lines } = p;
+    const first = global.game.Hero.prototype;
+    const offs = [
+      m.hook("game.Hero", "go", says(lines, "hook")),
+      m.hook("game.Hero", "static create", says(lines, "static")),
+      m.hook(first, "go", says(lines, "handle")),
+    ];
+    const then = (change: string, ...args: unknown[]) => {
+      root[change](...args);
+      root.run();
+      root.statically();
+      return take(p);
+    };
+    assert.deepEqual(then("run").slice(3), ["hook", "handle", "go 1", "static", "create 1"]);
+    assert.deepEqual(then("proto"), ["hook", "proto", "static", "create 1"]);
+    // A handle's hook stays on its object, and a class's on the instances made before.
+    assert.deepEqual(then("make", 2), ["hook", "go 2", "static", "create 2"]);
+    root.old();
+    assert.deepEqual(take(p), ["hook", "handle", "go 1"]);
+    root.pack();
+    assert.deepEqual(then("make", 3), ["hook", "go 3", "static", "create 3"]);
+    for (const off of offs) {
+      off();
+    }
+
+    assert.deepEqual(then("make", 4), ["go 4", "create 4"]);
+    const raw = p.avm1.realm.global as { watchers: unknown };
+    assert.equal(raw.watchers, null);
+  });
+
+  test(`SWF ${version}: a function the name no longer gives`, async () => {
+    const p = await movie(
+      `function util(v) { trace("util " + v); }
+      var o = new Object(); o.go = util; o.kept = util;
+      var q = new Object(); q.other = util;
+      function calls() { util(1); q.other(2); o.kept(3); }
+      function change() { o.go = function() { trace("new"); this.kept(4); twin.kept(5); }; }
+      function go() { o.go(); }
+      function T() {} T.prototype.go = util; T.prototype.kept = util; var twin = new T(); var a = new T();
+      function wrap() { T.prototype.go = function() { this.kept(6); twin.kept(7); }; }
+      function both() { a.go(); }`,
+      version,
+    );
+    const { m, root, lines } = p;
+    const off = m.hook(root.o, "go", says(lines, "hook"));
+    root.calls();
+    assert.deepEqual(take(p), ["hook 1", "util 1", "hook 2", "util 2", "hook 3", "util 3"]);
+    root.change();
+    root.calls();
+    assert.deepEqual(take(p), ["util 1", "util 2", "hook 3", "util 3"], "on its own object alone");
+    root.go();
+    assert.deepEqual(take(p), ["hook", "new", "util 4", "util 5"]);
+    off();
+
+    // In a class's hook, the last function is one call on the same object, another on another.
+    m.hook(root.T.prototype as object, "go", says(lines, "hook"));
+    root.wrap();
+    root.both();
+    assert.deepEqual(take(p), ["hook", "util 6", "hook 7", "util 7"]);
+  });
+
   test(`SWF ${version}: getters and setters`, async () => {
     const p = await movie(
       `function Hero() { this.v = 1; }
@@ -675,6 +751,13 @@ test("nothing kept holds a removed clip that is hooked, nor an unloaded movie", 
     kept.push(m, root.d, root.d.go);
     const off = m.hook(root.d, "go", (call) => [call.original(), root.d][0]);
     kept.push(off, m.describe(root.d));
+    kept.push(m.hook("MovieClip", "go", (call) => call.original()));
+    try {
+      m.hook(root.d, "none", () => 0);
+    } catch (error) {
+      kept.push(error);
+    }
+
     root.run();
     p.player.destroy();
     off();
@@ -689,7 +772,53 @@ test("nothing kept holds a removed clip that is hooked, nor an unloaded movie", 
     return new WeakRef(p.avm1);
   })();
   await collected(vm, "an unloaded movie is held");
-  assert.equal(kept.length, 6);
+  assert.equal(kept.length, 8);
+});
+
+test("a method's list of hooks loses those of the clips gone", async () => {
+  const p = await movie(
+    `MovieClip.prototype.go = function() { return 1; };
+    function make() { _root.createEmptyMovieClip("c", 1); return c; }`,
+  );
+  const { m, root } = p;
+  const lone = () => m.hook(root.make() as Handle, "go", (call) => call.original());
+  for (let i = 0; i < 300; i++) {
+    lone();
+  }
+
+  for (let i = 0; i < 5; i++) {
+    p.player.tick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gc();
+  }
+
+  lone();
+  const { external, realm } = p.avm1;
+  const member = (o: object, name: string) => external.getMember(o, name, (v) => v) as object;
+  const go = member(member(member(realm.global, "MovieClip"), "prototype"), "go");
+  // Nothing calls the method, whose next call would drop them.
+  const { hooks } = external as unknown as { hooks: { attached: WeakMap<object, unknown[]> } };
+  assert.ok((hooks.attached.get(go)?.length ?? 0) < 10);
+});
+
+test("a hook on a loaded SWF's clip goes by that SWF's case", async () => {
+  const child = 'function Go() { trace("go"); } function run() { GO(); } this.loaded = true;';
+  const p = await movie(
+    `_root.createEmptyMovieClip("c", 1); c.loadMovie("child.swf"); function plain() {}`,
+    8,
+    [],
+    { fetch: files({ "child.swf": movieNet(child, 6) }) },
+  );
+  const { m, root, lines } = p;
+  for (let i = 0; i < 5 && !root.c.loaded; i++) {
+    await p.deliver();
+    p.player.tick();
+  }
+
+  m.hook(root.c, "go", says(lines, "hook"));
+  root.c.run();
+  assert.deepEqual(take(p), ["hook", "go"]);
+  assert.throws(() => m.hook(root, "Plain", () => 0), /called "Plain"/);
 });
 
 async function collected(ref: WeakRef<object>, what: string): Promise<void> {
