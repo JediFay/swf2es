@@ -407,9 +407,7 @@ function matrixClass(realm: avm1.Realm): Obj {
         setMatrix(self, [1, 0, 0, 1, 0, 0], v);
       } else {
         for (const [i, n] of MATRIX_NAMES.entries()) {
-          if (i < args.length) {
-            avm1.set(self, n, args[i], v);
-          }
+          avm1.set(self, n, args[i], v);
         }
       }
 
