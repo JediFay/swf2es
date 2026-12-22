@@ -37,7 +37,7 @@ import { gridInside, sliceBounds } from "../../../display/scale9.js";
 import type { Scripting } from "../../../scripting.js";
 import { filterClassName, filterKindOf, recordOf } from "../filters/BitmapFilter.js";
 import { copyMap } from "../filters/DisplacementMapFilter.js";
-import { colorOf, matrixOf } from "../geom/Transform.js";
+import { colorOf, keptMultiplier, matrixOf } from "../geom/Transform.js";
 import { blendModeOf } from "./blend-modes.js";
 import { kernelOfShader, shaderUse } from "./shaders.js";
 
@@ -434,7 +434,10 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     set alpha(v: Value) {
       const d = this.$display;
       d.touch();
-      d.colorTransform = { ...(d.colorTransform ?? IDENTITY_COLOR), aMul: Number(v) };
+      d.colorTransform = {
+        ...(d.colorTransform ?? IDENTITY_COLOR),
+        aMul: keptMultiplier(Number(v)),
+      };
       d.invalidate(TRANSFORM);
     }
 
