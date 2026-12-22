@@ -48,6 +48,7 @@ export function drawStore(
   const drawn = drawAlone(view, o, m, width, height, samples, (n) => {
     area = width * height * n * n;
     if (choice && view.companion && choice.prefers(o, store, area, view.paints)) {
+      store.drawnByChoice = true;
       const output = choice.output(store, x, y);
       const fits = output.fits(width, height);
       // A plain draw is drawn into the store where it lands, which leaves nothing to keep.
@@ -107,6 +108,7 @@ export function drawStore(
   });
   if (choice) {
     choice.into = null;
+    store.drawnByChoice = false;
   }
 
   if (!drawn) {
@@ -295,7 +297,9 @@ function reuseKept(
 
   // As a snapshot's reuse, it leaves what the choice has timed as it was.
   choice.reused++;
+  store.drawnByChoice = true;
   output.complete(saved, width, height, ct);
+  store.drawnByChoice = false;
   return true;
 }
 

@@ -117,14 +117,19 @@ function drawObject(
   }
 
   const drawn = new BitmapStore(width, height, true, 0);
-  drawn.pixels = drawer.snapshot(d, placed, width, height, grid);
-  const at = { a: 1, b: 0, c: 0, d: 1, tx: x0, ty: y0 };
-  // Not where compositing reads back what is below first.
-  const timed = drawer.snapshotComposited && blend !== "normal" && !store.newerOnGpu;
-  const start = timed ? performance.now() : 0;
-  drawBitmap(store, drawn, at, transform, blend, r, false, false, "drawing");
-  if (timed) {
-    drawer.snapshotComposited?.(width * height, performance.now() - start);
+  try {
+    drawn.pixels = drawer.snapshot(d, placed, width, height, grid);
+    const at = { a: 1, b: 0, c: 0, d: 1, tx: x0, ty: y0 };
+    // Not where compositing reads back what is below first.
+    const timed = drawer.snapshotComposited && blend !== "normal" && !store.newerOnGpu;
+    const start = timed ? performance.now() : 0;
+    drawBitmap(store, drawn, at, transform, blend, r, false, false, "drawing");
+    if (timed) {
+      drawer.snapshotComposited?.(width * height, performance.now() - start);
+    }
+  } finally {
+    // As the drawer may have marked it (DrawChoice.snapshotBlended).
+    store.drawnByChoice = false;
   }
 
   if (follows) {

@@ -526,6 +526,7 @@ export class DrawChoice {
   ): void {
     this.blended.wrote(o, store, samples, mode, store.version + 1);
     this.snapshotsBlended = true;
+    store.drawnByChoice = true;
   }
 
   /** A snapshot begins: whether it is of a draw in a blend mode other than normal (snapshotTime). */
@@ -625,15 +626,17 @@ export class DrawChoice {
     // A cold key can avoid uploading an entire recently edited CPU bitmap
     // for a small draw. Recheck the destination each time. A key that
     // switched to WebGL still needs ordinary readback evidence to return.
+    // One over what WebGL composited in a blend mode goes there too: the CPU would read that back.
     const eligible =
-      (mode.cpu && samples <= mode.budget && this.affords(samples)) ||
-      ((mode.last === 0 || mode.cpu) &&
-        !this.costlySource &&
-        samples <= 4096 &&
-        store.width * store.height >= LARGE_STORE &&
-        store.version > 0 &&
-        store.lastRead >= store.version - 1 &&
-        paints?.needsPixelUpload(store) === true);
+      !(store.newerOnGpu && this.blended.pending(store)) &&
+      ((mode.cpu && samples <= mode.budget && this.affords(samples)) ||
+        ((mode.last === 0 || mode.cpu) &&
+          !this.costlySource &&
+          samples <= 4096 &&
+          store.width * store.height >= LARGE_STORE &&
+          store.version > 0 &&
+          Math.max(store.lastRead, store.lastTaken) >= store.version - 1 &&
+          paints?.needsPixelUpload(store) === true));
     mode.testing = !!(
       eligible &&
       mode.trial?.similar(samples, store.width * store.height) &&
@@ -814,7 +817,11 @@ export class DrawChoice {
 
   /** R: a successful readPixels before the result was shown or changed. */
   read(store: BitmapStore, ms: number, totalMs = ms): void {
-    this.blended.read(store);
+    // Not one for the CPU to composite a draw it was given: that says nothing of what scripts read.
+    if (!store.drawnByChoice) {
+      this.blended.read(store);
+    }
+
     this.timeComposited(store, totalMs);
     const write = this.writes.get(store);
     if (!write?.gpu || write.version !== store.version) {
@@ -897,7 +904,7 @@ export class DrawChoice {
 
     write.version = -1;
     // U: a CPU result uploaded with no intervening read of its pixels.
-    if (!write.gpu && store.lastRead !== store.version) {
+    if (!write.gpu && Math.max(store.lastRead, store.lastTaken) !== store.version) {
       this.uploads++;
       this.advance();
       this.score(write, 0);
