@@ -270,6 +270,40 @@ test("a child removed again from a listener of its own removal throws by who rem
   ]);
 });
 
+test("a child the timeline takes off as a script's removal tells of it keeps the script's error", () => {
+  const errors: number[] = [];
+  const scripting = {
+    frames: 0,
+    air: false,
+    stage: new Container(),
+    broadcastSets: [],
+    rt: {
+      error(name: string, id: number) {
+        errors.push(id);
+        return new Error(name);
+      },
+    },
+  } as unknown as Scripting;
+  const lifecycle = new Lifecycle(scripting);
+  const parent = made(0);
+  const child = made(0);
+  parent.addChildAt(child, 0);
+  let told = 0;
+  // What the child's listeners do, in place of an event's dispatch.
+  (lifecycle as unknown as { tell(d: DisplayObject): void }).tell = () => {
+    told++;
+    if (told === 1) {
+      lifecycle.removing(child, true);
+    }
+
+    assert.throws(() => lifecycle.remove(child));
+  };
+
+  lifecycle.remove(child);
+  assert.equal(told, 2);
+  assert.deepEqual(errors, [2094, 2094]);
+});
+
 test("orphans left out of the walks change nothing the walks find, against all of them walked", () => {
   // The same random script twice: once as it is, once with every orphan listed, as all once were.
   const seeds = 40;

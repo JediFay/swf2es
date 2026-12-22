@@ -1365,6 +1365,16 @@ test("children swapped are out of depth order until a scan finds them in it agai
   assert.equal(ordered(), true);
 });
 
+test("a button's shown state, which has no depth, is passed by as a child is placed", () => {
+  const button = new ButtonObject();
+  const up = new Container();
+  button.upState = up;
+  button.show();
+  const child = new Shape();
+  button.placeAtDepth(child, -5);
+  assert.deepEqual(button.children, [up, child]);
+});
+
 test("a container the timeline placed nothing in, and a clip without frame scripts, share no map they write", () => {
   const [one, two] = [new Container(), new Container()];
   const child = new Shape();
