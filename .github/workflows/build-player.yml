@@ -50,7 +50,7 @@ jobs:
       - name: Build TypeScript & bundles
         shell: bash
         run: |
-          npx tsc -b packages/*/tsconfig.json apps/*/tsconfig.json
+          pnpm exec tsc -b packages/*/tsconfig.json apps/*/tsconfig.json
           node packages/player-hosts/build-thread.ts
           node packages/swf2es/build.ts
 
