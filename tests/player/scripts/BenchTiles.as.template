@@ -1,0 +1,149 @@
+package
+{
+	import flash.display.BitmapData;
+	import flash.display.GradientType;
+	import flash.display.Shape;
+	import flash.display.Sprite;
+	import flash.display.StageQuality;
+	import flash.events.Event;
+	import flash.filters.GlowFilter;
+	import flash.geom.Matrix;
+	import flash.utils.ByteArray;
+
+	public class Main extends Sprite
+	{
+		private const SCENE_WIDTH:int = 960;
+		private const SCENE_HEIGHT:int = 495;
+		private const LIBRARY:int = 300;
+
+		private var scene:Sprite = new Sprite();
+		private var picture:BitmapData = new BitmapData(64, 64, true, 0);
+		private var library:Vector.<Shape> = new Vector.<Shape>();
+		private var matrix:Matrix = new Matrix();
+		private var frame:int = 0;
+
+		public function Main()
+		{
+			for (var i:int = 0; i < 64 * 64; i++)
+			{
+				picture.setPixel32(i % 64, i / 64, 0xff000000 | (i * 0x030507));
+			}
+
+			// Eight parts to a clip, eight clips to a group, as a map's things nest.
+			var clip:Sprite;
+			var group:Sprite;
+			for (i = 0; i < PARTS; i++)
+			{
+				if (i % 64 == 0)
+				{
+					group = new Sprite();
+					scene.addChild(group);
+				}
+
+				if (i % 8 == 0)
+				{
+					clip = new Sprite();
+					clip.x = (i * 37) % SCENE_WIDTH;
+					clip.y = (i * 53) % SCENE_HEIGHT;
+					group.addChild(clip);
+				}
+
+				clip.addChild(part(i));
+			}
+
+			scene.scaleX = scene.scaleY = 0.5;
+			addChild(scene);
+			addEventListener(Event.ENTER_FRAME, step);
+		}
+
+		/** A part of the scene, whose art, as a map's, is of a library that many share. */
+		private function part(i:int):Shape
+		{
+			if (i < LIBRARY)
+			{
+				library.push(art(i));
+			}
+
+			var shape:Shape = new Shape();
+			shape.graphics.copyFrom(library[i % LIBRARY].graphics);
+			shape.x = (i * 29) % 90 - 45;
+			shape.y = (i * 17) % 90 - 45;
+			if (i % 100 == 7)
+			{
+				shape.filters = [new GlowFilter(0xffcc00, 1, 6, 6, 2, 1)];
+			}
+
+			return shape;
+		}
+
+		private function art(i:int):Shape
+		{
+			var shape:Shape = new Shape();
+			var size:int = i % 30 == 0 ? 300 : 12 + (i * 7) % 50;
+			if (i % 5 == 1)
+			{
+				shape.graphics.beginBitmapFill(picture, null, true, true);
+			}
+			else if (i % 5 == 2)
+			{
+				var box:Matrix = new Matrix();
+				box.createGradientBox(size, size, i);
+				shape.graphics.beginGradientFill(i % 2 ? GradientType.LINEAR : GradientType.RADIAL, [0xff8040, 0x204080], [1, 0.6], [0, 255], box);
+			}
+			else
+			{
+				shape.graphics.beginFill(i * 0x3a71c5, i % 3 ? 1 : 0.7);
+			}
+
+			if (i % 4 == 1)
+			{
+				shape.graphics.lineStyle(1, i * 0x050a07);
+			}
+
+			for (var k:int = 0; k <= 6; k++)
+			{
+				var angle:Number = k * Math.PI / 3;
+				var radius:Number = size * (0.5 + 0.12 * ((i + k % 6 * 5) % 3));
+				var x:Number = radius * Math.cos(angle);
+				var y:Number = radius * Math.sin(angle);
+				if (k == 0)
+				{
+					shape.graphics.moveTo(x, y);
+				}
+				else
+				{
+					shape.graphics.curveTo(x * 1.1 - y * 0.2, y * 1.1 + x * 0.2, x, y);
+				}
+			}
+
+			shape.graphics.endFill();
+			return shape;
+		}
+
+		private function step(e:Event):void
+		{
+			if (frame++ % EVERY == 0)
+			{
+				capture(SCENE_WIDTH * SCALE, SCENE_HEIGHT * SCALE);
+			}
+		}
+
+		/** The scene at SCALE, a tile at a time, the last of a row and of a column cut short. */
+		private function capture(width:int, height:int):void
+		{
+			var bytes:ByteArray = new ByteArray();
+			for (var y:int = 0; y < height; y += TILE)
+			{
+				for (var x:int = 0; x < width; x += TILE)
+				{
+					var data:BitmapData = new BitmapData(Math.min(TILE, width - x), Math.min(TILE, height - y), true, 0);
+					matrix.setTo(SCALE, 0, 0, SCALE, -x, -y);
+					data.drawWithQuality(scene, matrix, null, null, null, true, StageQuality.BEST);
+					bytes.position = 0;
+					data.copyPixelsToByteArray(data.rect, bytes);
+					data.dispose();
+				}
+			}
+		}
+	}
+}
