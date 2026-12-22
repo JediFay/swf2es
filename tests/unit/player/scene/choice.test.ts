@@ -178,6 +178,25 @@ test("a CPU draw long enough to see comes back once in 3,072", () => {
   assert(choice.prefersSnapshot(key, large, 1));
 });
 
+test("a kept object whose parts go is tried anew, not one whose parts vary", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  const draw = (entries: number, cpuMs: number, gpuMs: number) => {
+    const cpu = choice.prefersSnapshot(key, large, entries);
+    choice.snapshotTime(key, large, entries, cpu, cpu ? cpuMs : gpuMs);
+    return cpu;
+  };
+  for (let i = 0; i < 100; i++) {
+    // Across a power of two, where its kind changes each time.
+    assert.equal(draw(i % 2 ? 60 : 70, 400, 10), i < 3);
+  }
+
+  // What is left would wait on WebGL for 30 ms each time.
+  for (let i = 0; i < 100; i++) {
+    assert(draw(2, 0.5, 30));
+  }
+});
+
 test("plain trials count a deferred readback before choosing WebGL", () => {
   const choice = new DrawChoice();
   const key = new BitmapObject(store());

@@ -105,11 +105,15 @@ class DrawTrial {
     private readonly samples: number,
     private readonly storePixels: number,
     private readonly streak: Streak,
+    private readonly entries: number,
   ) {}
 
-  similar(samples: number, storePixels = 0): boolean {
+  /** Whether a draw is near enough in size and, where told, in the scene list's entries. */
+  similar(samples: number, storePixels = 0, entries = 0): boolean {
     return (
       this.storePixels === storePixels &&
+      entries * 2 >= this.entries &&
+      entries <= this.entries * 2 &&
       samples >= this.samples * 0.8 &&
       samples <= this.samples * 1.25
     );
@@ -233,11 +237,12 @@ function cpuTrial(
   ms: number,
   streak: Streak,
   storePixels = 0,
+  entries = 0,
 ): DrawTrial | undefined {
   // A fast draw breaks the streak of expensive draws. Once the CPU has
   // won, keep the decision until the hold expires or the size changes.
   // While lost trials' wait lasts, no trial starts, whatever its size.
-  const current = trial?.similar(samples, storePixels) ? trial : undefined;
+  const current = trial?.similar(samples, storePixels, entries) ? trial : undefined;
   if (waiting(streak, ms) || current?.holding) {
     return current;
   }
@@ -246,34 +251,24 @@ function cpuTrial(
     return undefined;
   }
 
-  const next = current ?? new DrawTrial(samples, storePixels, streak);
+  const next = current ?? new DrawTrial(samples, storePixels, streak, entries);
   next.cpu(ms);
   return next;
 }
 
-/** What a snapshot took, in the trials `of` its object or its kind, whose draws are all similar. */
-function timeTrial<K>(
-  of: { get(key: K): Trials | undefined; set(key: K, trials: Trials): unknown },
-  key: K,
+/** What a snapshot took, in the trials of its object or of its kind. */
+function timeTrial(
+  trials: Trials,
   samples: number,
+  entries: number,
   cpu: boolean,
   ms: number,
 ): void {
-  let trials = of.get(key);
-  if (!cpu) {
-    if (trials?.trial?.similar(samples)) {
-      trials.trial.gpu(ms);
-    }
-
-    return;
+  if (cpu) {
+    trials.trial = cpuTrial(trials.trial, samples, ms, trials.streak, 0, entries);
+  } else if (trials.trial?.similar(samples, 0, entries)) {
+    trials.trial.gpu(ms);
   }
-
-  if (!trials) {
-    trials = noTrials();
-    of.set(key, trials);
-  }
-
-  trials.trial = cpuTrial(trials.trial, samples, ms, trials.streak);
 }
 
 /**
@@ -369,9 +364,9 @@ export class DrawChoice {
     }
 
     const own = this.snapshots.get(o)?.trial;
-    const trial = this.unknown(o, samples)
+    const trial = this.unknown(o, samples, entries)
       ? this.kinds.get(kindOf(samples, entries))?.trial
-      : own?.similar(samples)
+      : own?.similar(samples, 0, entries)
         ? own
         : undefined;
     return (!trial || trial.prefersCpu()) && this.ready(samples);
@@ -382,7 +377,7 @@ export class DrawChoice {
    * a new object each time: until it has had one of its own, or its last CPU
    * draw was fast. Past one thread's ceiling LargeDraws knows new objects.
    */
-  private unknown(o: DisplayObject, samples: number): boolean {
+  private unknown(o: DisplayObject, samples: number, entries: number): boolean {
     if (samples > SAMPLE_BUDGET) {
       return false;
     }
@@ -394,7 +389,7 @@ export class DrawChoice {
 
     // Drawn on the CPU with no trial left: the draw was fast, or waits after lost trials.
     const { trial, streak } = own;
-    return !!trial && streak.wait === 0 && !(trial.tried && trial.similar(samples));
+    return !!trial && streak.wait === 0 && !(trial.tried && trial.similar(samples, 0, entries));
   }
 
   /** Whether the CPU makes a plain draw into `store`, which WebGL would leave on the GPU. */
@@ -462,15 +457,34 @@ export class DrawChoice {
   /** What a snapshot of `o` took, its pixels in the caller's hands. */
   snapshotTime(o: DisplayObject, samples: number, entries: number, cpu: boolean, ms: number): void {
     // A known object's CPU draws say nothing of a new one's, but its trial on WebGL is its kind's too.
-    if (samples <= SAMPLE_BUDGET && (!cpu || this.unknown(o, samples))) {
-      timeTrial(this.kinds, kindOf(samples, entries), 0, cpu, ms);
+    if (samples <= SAMPLE_BUDGET && (!cpu || this.unknown(o, samples, entries))) {
+      this.kindTime(kindOf(samples, entries), cpu, ms);
     }
 
     if (this.affords(samples)) {
-      timeTrial(this.snapshots, o, samples, cpu, ms);
+      let own = this.snapshots.get(o);
+      if (!own && cpu) {
+        own = noTrials();
+        this.snapshots.set(o, own);
+      }
+
+      if (own) {
+        timeTrial(own, samples, entries, cpu, ms);
+      }
     }
 
     this.took(samples, cpu, ms);
+  }
+
+  /** What a snapshot of `kind` took: its draws are all similar, as it says how large they are. */
+  private kindTime(kind: number, cpu: boolean, ms: number): void {
+    let trials = this.kinds.get(kind);
+    if (!trials) {
+      trials = noTrials();
+      this.kinds.set(kind, trials);
+    }
+
+    timeTrial(trials, 0, 0, cpu, ms);
   }
 
   /** The CPU refused a draw of `samples` it was preferred for. */
