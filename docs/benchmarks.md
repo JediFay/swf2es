@@ -623,13 +623,14 @@ avmshell.
 | records-compress-hc | 303 | 521 | (22,911) | 1.71× |
 | total | 685 | 1,063 | (40,543) | 1.55× |
 
-Timed but not among these totals: BitmapData operations (bitmap-ops),
-where Flash's total is lower (878 ms, against 1,305 in swf2es) and four
-of the 25 sections give other pixels in swf2es than in Flash, among them
-the two that draw a shape and Sprites and read them back, which this
-benchmark forces onto software WebGL; and two narrow checks where swf2es
-is ahead, of Math.random (random) and of the same Sprites added again
-(display-readd).
+Timed but not among these totals: BitmapData operations, where Flash's
+total is lower (878 ms, against 1,305 in swf2es) and four of 25 sections
+give other pixels in swf2es than in Flash; and two narrow checks where
+swf2es is ahead, Math.random and adding the same Sprites again.
+
+These are `bitmap-ops`, `random` and `display-readd`. Among the four
+sections of bitmap-ops are the two that draw a shape and Sprites and
+read them back, which this benchmark forces onto software WebGL.
 
 In the same run, the four older benchmarks' totals, draw-path's and the
 sections where swf2es took longer than Flash were as follows.
