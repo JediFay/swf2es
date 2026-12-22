@@ -1162,6 +1162,15 @@ export const scriptingCases: PlayerCase[] = [
     alone: true,
   },
   {
+    name: "empty-child-bounds",
+    swf: (abc) => bare(abc, 1, "EmptyChildBounds", 100, 50),
+    script: "EmptyChildBounds",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "stage-hits",
     swf: (abc) => bare(abc, 2, "StageHits", 100, 50),
     script: "StageHits",
