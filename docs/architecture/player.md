@@ -642,7 +642,16 @@ listener is weak, a method of its own or a closure, ticks until
 strong listener ticks on. That panel, which its children refer to, waits
 for the collector; one that Flash's reference counting frees stops almost
 at once, where the player's runs on until V8 collects it, which may take
-minutes. A weak closure on an object still held stops once collected,
+minutes, and on a large heap does not happen by itself at all: V8 keeps
+what a `WeakRef` gives while it marks the heap, marking hundreds of
+megabytes spans frames, and each frame reads every such listener's object
+and every orphan. A collection made whole between two frames frees them,
+which a page cannot ask for. In node the player asks for one as its heap
+grows (`node-collect.ts`): half as large again, and 32 MB, as after the
+last, three rounds a second apart, as V8 keeps an object's hidden class,
+which leads to its prototype, two collections longer, and then none for
+thirty times as long as the three took. A round took 70 to 200 ms at 200
+to 350 MB. A Flash Worker's own thread asks for none. A weak closure on an object still held stops once collected,
 and a weak method of an object still alive goes on, a method closure
 living as long as its receiver (`weak-listeners`). So a broadcast list
 holds an object while it has a strong listener for the event and only by
@@ -829,3 +838,27 @@ stage and forgotten; the same SWFs loaded over and over into one
 application domain by Loaders each loads the next into, the domain's
 instances of their classes kept a while; and each loaded once, instances
 of its classes made and dropped every frame.
+
+`tests/player/leak-node.ts` does so headless in node: panels with weak
+`ENTER_FRAME` listeners, collected only as the player asks; SWFs whose
+code names Vectors, each in a domain of its own, which must go; and SWFs
+each of its own class loaded into one domain the content keeps.
+
+That domain keeps them all, as Flash's does: an `ApplicationDomain` holds
+its scripts and classes for as long as it lives (avmplus' `Domain`), and
+in adl a class got from one after its `Loader`, its instances and every
+other reference were dropped and `System.gc` ran still had its statics,
+and made its clip, bitmaps and sound again. The memory it takes there is
+some 110 KB of `System.totalMemory` for a SWF of 12 KB (165 KB of the
+process's), and the `LoaderInfo` and content stay too. So a game that
+loads the gear of each player that passes into one domain grows without
+end in Flash as well, only its display objects going; loading a SWF
+again whose ABCs are all there already keeps nothing more
+(`Code.link`). What the player can do is keep little of each: a module's
+source without the hashes of the ABCs before it, which made the cost of
+the n-th grow with n (`scripting/evaluate.ts`), no view of the SWF's
+bytes for its filters and shapes, and none of the tables most timelines
+and classes leave empty. 2,000 such SWFs, of 40 KB or so, came to 352 MB
+of heap from 564; what is left of each, some 150 KB, is the engine's
+closures and hidden classes, the compiler's tables, the module's source
+and the shapes' tags.

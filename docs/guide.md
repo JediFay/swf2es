@@ -1620,6 +1620,14 @@ browserMemory() })` or `Scripting`'s `memory` option: Chrome's
 and compiler among it, so a SWF that acts once `totalMemory` passes a
 mark may act sooner than in Flash.
 
+As its heap grows, `playInNode` has V8 collect all of it between two
+frames, since V8's own collections, spread over many frames, never free
+an object with a weak `ENTER_FRAME` listener, which each frame reads. It
+takes a tenth of a second or two with some hundred megabytes in use, at
+most a thirtieth of the time, and needs no `--expose-gc`. What a SWF
+loads into an `ApplicationDomain` it keeps stays, as in Flash: content
+that loads new SWFs into one for days grows with them.
+
 ### Sandboxes and policy files
 
 The SWF plays in Flash's sandbox for it, and its requests and sockets
