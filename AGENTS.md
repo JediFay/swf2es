@@ -279,6 +279,9 @@ node tests/player/bench.ts --blended-draws N [--icons K] [--kept] [--backdrop B 
 node tests/player/stamp-bench.ts [<checkout> ...] [--gpu] [--counts 10,100,1000] [--modes add] ...
                               # a small object stamped so many times a frame into one bitmap: by size,
                               # mode, place, object kept or new, shown or read, in built checkouts in turn
+node tests/player/bench.ts --tiles N [--every K] [--tile-scale S] [--tile-size P] [--drawer gpu|auto|cpu] [--gpu]
+                              # a scene of N parts captured in tiles in one frame, each read, as a
+                              # page saves a large picture; each capture's tick
 node tests/player/bench.ts --avatar N [--filtered K] --node [--threads 0,1,3,7] [--digest]
                               # the CPU drawer alone with extra threads, checked by pixel hashes
 node tests/player/bench.ts --node --stage [--swf file.swf] [--resolution R] [--threads 0,3] [--digest]
@@ -420,7 +423,7 @@ node tests/bench/primitives/run.ts [<dir A> <dir B>] [runs]   # the methods of S
 node tests/bench/bytearray/run.ts [<dir A> <dir B>] [runs]   # ByteArray's fixed-size reads and writes
                               # and copies between buffers on values typed ByteArray (each method,
                               # vertices, varints, growth, appends, an overriding subclass)
-node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash] [bench...]
+node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash] [--drawer gpu|cpu|auto] [bench...]
                               # the enumeration and dictionary benchmarks as SWFs, timed in swf2es
                               # and Ruffle's web build (DIR, or SWF2ES_RUFFLE) in Chrome and in adl
                               # -nodebug

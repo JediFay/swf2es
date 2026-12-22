@@ -839,6 +839,36 @@ With 12 reads followed by 20 displays at width 96, repeated over
 170 draws, the old rule uploaded all 100 displays from
 the CPU. The new one uploaded 25 on SwiftShader and none on the Radeon.
 
+## A large scene captured in tiles
+
+A script draws a scene of many parts at five times its size, a tile at a
+time in one frame, and reads each, as a page does that saves a large scene
+as an image. The tiles at the right and bottom are cut short, so that one
+object is drawn at four sizes: 50 tiles, 40 of them of 512 by 512.
+
+    node tests/player/bench.ts --tiles 2500 --frames 37 --pace 300 --drawer auto --gpu
+    node tests/player/bench.ts --tiles 800 --tile-scale 3 --frames 20 --drawer auto
+
+`--pace` leaves the time between frames in which a GPU lowers its clock:
+its readbacks are then slow enough for the drawer to try the CPU. Ticks of
+the captures in turn, in ms, on an i9-13900H, 2026-12-22, Chrome for Testing
+159. Before, a win of WebGL's held for one size of tile alone, and each row
+began on the CPU again:
+
+| Renderer | Drawer | Captures | Tiles on the CPU |
+| --- | --- | --- | --- |
+| RTX 4060 | auto, before | 933 5,104 6,220 6,172 6,182 6,241 | 102 of 300 |
+| RTX 4060 | auto | 463 484 790 1,009 947 961 | 0 of 300 |
+| RTX 4060 | gpu | 499 473 811 1,099 918 1,067 | 0 |
+| SwiftShader | auto, before | 2,449 2,098 2,093 2,044 | 65 of 72 |
+| SwiftShader | auto | 2,420 2,040 2,044 2,043 | 65 of 72 |
+| SwiftShader | gpu | 2,731 2,694 2,673 2,669 | 0 |
+| SwiftShader | cpu | 2,097 2,033 2,026 2,008 | 72 |
+
+The RTX 4060's captures move with its clock, by up to twice, whichever
+draws. In another of three runs before, no three readbacks were slow till the
+last capture, which then took 5,871 ms after 876.
+
 ## Repeated tinted snapshots
 
 Run the same four vector icons through `BitmapData.draw`'s display-object

@@ -256,7 +256,9 @@ counts as shown once the GPU takes the draw.
   as one may be a pause.
 - After **3 R** in a row the key can use the CPU within its budget.
   **4 U** in a row send it back to WebGL. A fallback or an over-budget
-  draw starts a new GPU streak. A key can take a destination newer on
+  draw starts a new GPU streak. A second fallback before the CPU has drawn
+  the object, as for art past the kernel's 48 MiB of input, leaves it on
+  WebGL for 96 draws: each attempt takes the arrays of all that is drawn. A key can take a destination newer on
   WebGL only once trained.
 - For a new key, remember the last 16 GPU writes and unread uploads in
   a ring. Each GPU write starts at zero and earns a budget on R. The
@@ -270,7 +272,10 @@ counts as shown once the GPU takes the draw.
 with threads more once WebGL has proved slow ([below](#threads)). Use
 the smallest budget of the streak or of the qualifying reads for a
 fresh key. This discounts a slow first shader compile. Count the area
-at the samples actually taken after fitting the texture limit. Snapshots
+at the samples actually taken after fitting the texture limit, and past
+64 Ki samples **2,048 more for each entry** of the planned scene list, 5 us:
+the least an entry took in a tile of a scene of 2,670, most of them outside
+it, where the tiles they filled took four times that. Snapshots
 that already need the CPU pixels use the ceiling directly. The
 forced GPU path takes no timings.
 
@@ -295,12 +300,28 @@ less than 80% of it, WebGL holds for as many more draws as keep that one
 to a tenth of their time, 96 to 3,072. Where the CPU takes over 100 ms,
 a pause anyone sees, WebGL holds for 3,072 from the trial on. While WebGL
 holds, the mean of each 16 of its draws must stay under the CPU's time, or
-the trial is lost after all: where a frame draws several, the first waits
+the trial is lost after all (a larger draw's time counted at the size tried): where a frame draws several, the first waits
 for all the GPU has queued and the trial may have timed only the others.
 A mean may miss that first draw too, so only a CPU draw that WebGL beats
 again ends a run of lost trials. A snapshot's verdict lapses where the
 object comes to more than twice or less than half the entries of the scene
 list it was tried at.
+
+A win of WebGL's holds for draws of other sizes too. A script that saves a
+large picture draws one object a tile at a time, the last of a row and of a
+column cut short, and a verdict for one size alone was lost at the end of
+every row, for three CPU draws of some 100 ms at the start of the next. For
+a smaller draw WebGL is taken to need as long as for the one tried and the
+CPU its share by samples; for a larger one, or a larger bitmap, WebGL so many
+times as long and the CPU no longer. Where WebGL still takes less than 80%
+by that, the win covers it. Another size, as a sliver of a tile, has trials
+of its own beside the win, which it does not end, nor does a draw left
+unread. A lapsed win is renewed by a CPU draw of any size that WebGL beats.
+
+The three reads that gave an object to the CPU also say what WebGL takes
+for it. If one of the CPU's first three draws then takes over 30 ms and
+three times as long as the slower of the last two of those, WebGL has won
+without a trial.
 A CPU draw under 2 ms breaks the streak leading up to
 a trial but keeps a settled decision. A refused CPU snapshot clears its
 trial, since the fallback includes the failed CPU attempt. Snapshot
