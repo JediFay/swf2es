@@ -1172,7 +1172,8 @@ hero.addEventListener("click", listener);
 ```
 
 Its `length` is the function's. An exception it throws reaches ActionScript
-as an `Error` with its message.
+as an `Error` with its message. An `async` function works too: the promise it
+returns is `undefined` to ActionScript.
 
 ### Follow movie frames
 
@@ -1217,6 +1218,11 @@ Lookups follow the SWF version. SWF 6 and earlier ignore case. A removed
 clip reference can reach a new clip at the same path. Call methods on
 their object so they receive it as `this`. Use `onFrame` to follow the
 movie without replacing its own `onEnterFrame`.
+
+An ActionScript exception that nothing catches in a call, read or write of
+yours throws a JavaScript `Error` with its text. If a function of yours
+that ActionScript called lets it through, ActionScript can catch the
+original.
 
 For a timeline with no ActionScript, set `preloadavm1="true"` before
 loading. `hook`, `describe` and `getDefinitionNames` are for AS3.
@@ -1279,10 +1285,15 @@ hero.onPress = fade;
 villain.onPress = fade;
 ```
 
-An exception it throws can be caught in ActionScript, as an `Error` with
-its message, or as the value itself if you throw a primitive or a
-reference. One that nothing catches ends the calling script, as in Flash,
-and is reported in the console. A function has no `length` in AVM1.
+An `async` function works too: the promise it returns is `undefined` to
+ActionScript. An exception it throws can be caught in ActionScript, as an
+`Error` with its message, or as the value itself if you throw a primitive
+or a reference. One that nothing catches ends the calling script, as in
+Flash, and is reported as an uncaught error of the page. A function has no
+`length` in AVM1.
+
+Flash stops a movie whose scripts run for 15 seconds without a break, or
+the time the SWF sets. Time in your functions and listeners counts.
 
 #### Listen to events
 
@@ -1311,13 +1322,20 @@ movie.on(movie.root.loader, "onLoadInit", (clip) => clip.stop());
   inside it no longer get the pointer. One listened to for `onUnload` stays
   a frame after its removal. Listening for the wheel on `Mouse` keeps it
   from scrolling the page.
+- Handlers have ActionScript's names: `onRelease`, not `click`. A name the
+  player never calls is not reported.
+- A clip you attach has had its `onLoad` before you can listen.
+- If the SWF's `onRelease` removes the clip, your listener still runs, and
+  `this` is the removed clip, with nothing on it. If the clip's own
+  `on(release)` removes it, Flash sends no `onRelease`, and nothing is heard.
 - Clips have these events from SWF 6. A disabled clip gets no button
   events. `onKeyDown` on a clip needs the focus, so listen to `Key`.
 - An event is a call the player makes. A handler the SWF calls itself, as
   in `hero.onRelease()`, is not one.
 - An error in your function is reported and the movie goes on.
-- Listeners go with their object. If the timeline makes a new clip at the
-  same path, listen to that one.
+- Listeners go with their object, and stay when `loadMovie` loads into the
+  clip. If the timeline makes a new clip at the same path, listen to that
+  one.
 
 ## ExternalInterface
 

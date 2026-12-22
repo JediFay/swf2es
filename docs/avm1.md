@@ -1615,11 +1615,15 @@ its own `this` and as `movie.self`: an arrow function has none, and an
 argument more would shift ActionScript's. `self` is right or null,
 never another call's: a page function runs to its end before another does,
 and the outer's comes back after an inner one. What the page's code throws
-is an `Avm1Throw`, an Error made of a JavaScript error, and an exception
-that went out to the page comes back as the value it was. `Runtime.call`
-gives an uncaught throw to the host with the throw itself, by which one of
-the page's is known and told as an error of the player's; the SWF's own
-stay silent.
+is an `Avm1Throw`, an Error made of a JavaScript error, never the
+JavaScript object itself. What ActionScript throws out of the page's call,
+read or write (`callOut`) is a JavaScript Error, which thrown on is the
+value it was, and is the page's own error where one of its functions threw
+it. Its stack is read as it is made, as V8 keeps the movie by an unread
+one's frames. `ExternalInterface`'s callbacks stay with `callIn`, whose
+throws give `undefined`. `Runtime.call` gives an uncaught throw to the host
+with the throw itself, by which one of the page's is known and given to
+`reportError`; the SWF's own stay silent.
 
 A page's listener (`listeners.ts`) is kept in a `WeakMap` by its object,
 never as a property, so nothing the SWF does finds it. It is called where
