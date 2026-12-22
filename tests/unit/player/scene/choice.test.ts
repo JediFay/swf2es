@@ -6,6 +6,7 @@ import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { BitmapObject } from "../../../../packages/player/dist/display/bitmapobject.js";
 import { DrawChoice } from "../../../../packages/player/dist/scene/choice.js";
 import { DrawCosts } from "../../../../packages/player/dist/scene/draw-costs.js";
+import type { Paints } from "../../../../packages/player/dist/scene/paints.js";
 
 const small = 64 * 1024;
 const large = 1024 * 1024;
@@ -829,6 +830,42 @@ test("a CPU draw grown slow has WebGL tried, which has grown slower too", () => 
   assert(drawTiles(choice, key, tiles(60), { cpu: 90, gpu: 300 }) >= 50);
 });
 
+test("the CPU keeps a light draw only where the reads were slow enough for it", () => {
+  /** How many of the last 1,000 of 5,000 draws the CPU made, 1 ms each, WebGL's read in `gpu`. */
+  const kept = (gpu: number) => {
+    const choice = new DrawChoice();
+    const key = new BitmapObject(store());
+    let cpu = 0;
+    for (let i = 0; i < 5000; i++) {
+      const dst = store();
+      const onCpu = choice.prefers(key, dst, large);
+      cpu += onCpu && i >= 4000 ? 1 : 0;
+      choice.wrote(key, dst, onCpu, large, onCpu ? 1 : 0);
+      choice.read(dst, onCpu ? 0 : gpu);
+    }
+
+    return cpu;
+  };
+  assert(kept(0.3) < 100, `${kept(0.3)} on the CPU at three times WebGL's time`);
+  assert.equal(kept(8), 1000);
+});
+
+test("a stamp into pixels scripts edit is no evidence that draws are read", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  const edited = new BitmapStore(1024, 1024, true, 0);
+  edited.version = 1;
+  edited.lastRead = 1;
+  const paints = { needsPixelUpload: () => true } as unknown as Paints;
+  assert.equal(choice.prefers(key, edited, 256, paints), true);
+  choice.wrote(key, edited, true, 256, 0.1);
+
+  // One of the same size that WebGL has the pixels of: the CPU's fast stamp does not speak for it.
+  const current = new BitmapStore(1024, 1024, true, 0);
+  const none = { needsPixelUpload: () => false } as unknown as Paints;
+  assert.equal(choice.prefers(key, current, 256, none), false);
+});
+
 test("the parts of a draw count against what its readbacks allow", () => {
   const after = (entries: number, gpu: number) => {
     const choice = new DrawChoice();
@@ -932,7 +969,7 @@ test("a draw the CPU refuses again is not asked for a while", () => {
     const samples = dst.width * dst.height * 16;
     if (choice.prefers(key, dst, samples)) {
       asked.push(i);
-      choice.refusedDraw(key, dst, samples);
+      choice.refusedDraw(key);
     }
 
     choice.wrote(key, dst, false, samples, 1);
