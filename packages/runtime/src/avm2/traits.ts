@@ -74,6 +74,14 @@ interface Binding {
   value: number;
 }
 
+// What many traits have none of, one for all, and never written: a class has
+// three traits, its instances', its own and its script's, and a program that
+// goes on loading SWFs into a domain it keeps has tens of thousands.
+const NO_BINDINGS: ReadonlyMap<string, Binding[]> = new Map();
+const NO_SIGNATURES: ReadonlyMap<number, Signature> = new Map();
+const NO_INTERFACES: ReadonlySet<Traits> = new Set();
+const NO_VALUES: readonly never[] = [];
+
 /**
  * The traits of an object: its own bindings by local name, and its own
  * slots' types and initial values; lookups continue in the base's, as
@@ -81,16 +89,16 @@ interface Binding {
  * Class and Function, during the bootstrap) is still seen.
  */
 export class Traits {
-  bindings = new Map<string, Binding[]>();
-  slotTypes: TypeRef[] = [];
-  own: [string, Value][] = [];
+  bindings: ReadonlyMap<string, Binding[]> = NO_BINDINGS;
+  slotTypes: readonly TypeRef[] = NO_VALUES;
+  own: readonly [string, Value][] = NO_VALUES;
   /** Every slot field and its initial value, the base's first, once an instance is made. */
-  private allDefaults: [string, Value][] | null = null;
+  private allDefaults: readonly [string, Value][] | null = null;
   /** What the module compiled to set the slots by name, if it did (TraitsDesc.fill). */
   private fill: SlotFill | null = null;
   /** Once an instance is made: the fill these traits' objects use, if any, and its values by slot. */
   private filler: SlotFill | null = null;
-  private slotValues: Value[] = [];
+  private slotValues: readonly Value[] = NO_VALUES;
   /** What the module compiled to make its objects' constructor, if it did (TraitsDesc.make). */
   private make: SlotMake | null = null;
   /**
@@ -109,7 +117,7 @@ export class Traits {
   private spills = false;
   /** The class whose instances these are the traits of, once it exists. */
   cls: AsObject | null = null;
-  interfaces = new Set<Traits>();
+  interfaces: ReadonlySet<Traits> = NO_INTERFACES;
   dynamic = false;
   /** Whether it is a script's global object's, as System.isGlobal asks. */
   isGlobal = false;
@@ -130,7 +138,7 @@ export class Traits {
   /** Its own accessors with metadata, if any, by dispatch id: whether any of it is [Transient]. */
   accessorMetadata: Map<number, boolean> | null = null;
   /** Its own methods' signatures, by dispatch id, for describeType. */
-  signatures = new Map<number, Signature>();
+  signatures: ReadonlyMap<number, Signature> = NO_SIGNATURES;
   /** Its own slots' and methods' metadata, by slot id and by dispatch id, for describeType. */
   slotMetadata: Map<number, Metadata[]> | null = null;
   methodMetadata: Map<number, Metadata[]> | null = null;
@@ -169,7 +177,7 @@ export class Traits {
    */
   interfaceKeys: Map<Traits, (string | undefined)[]> | null = null;
   lastInterface: Traits | null = null;
-  lastInterfaceKeys: (string | undefined)[] = [];
+  lastInterfaceKeys: readonly (string | undefined)[] = NO_VALUES;
   /**
    * The cache entries for these traits of names looked up on more traits
    * than their own caches keep (property-cache.ts), by name; emptied with
@@ -191,9 +199,19 @@ export class Traits {
     this.hasIndex = base?.hasIndex;
     this.index = base?.index;
     if (base) {
-      for (const i of base.interfaces) {
-        this.interfaces.add(i);
-      }
+      this.addInterfaces(base.interfaces);
+    }
+  }
+
+  /** Add `interfaces` to those it implements. */
+  addInterfaces(interfaces: Iterable<Traits>): void {
+    const all = new Set(this.interfaces);
+    for (const i of interfaces) {
+      all.add(i);
+    }
+
+    if (all.size > 0) {
+      this.interfaces = all;
     }
   }
 
@@ -251,34 +269,49 @@ export class Traits {
   /** Add a traits' own bindings and slots from its descriptor. */
   describe(desc: TraitsDesc): void {
     invalidate();
+    const bindings = new Map(this.bindings);
     for (const [ns, version, name, value] of desc.bindings) {
-      let list = this.bindings.get(name);
+      const list = bindings.get(name);
       if (!list) {
-        list = [];
-        this.bindings.set(name, list);
+        bindings.set(name, [{ ns, version, value }]);
+        continue;
       }
 
       // A later API can add the other half of an accessor (AIR adds
       // PrintJob.orientation's setter). Try the pair first, so an older
       // caller still falls through to the single accessor it can see.
-      if ((value & 7) === BIND_GetSet && list.length > 0) {
+      if ((value & 7) === BIND_GetSet) {
         list.unshift({ ns, version, value });
       } else {
         list.push({ ns, version, value });
       }
     }
 
-    for (const [slot, value, type] of desc.defaults) {
-      this.slotTypes[slot] = type;
-      this.own.push([slotKey(slot), value]);
-      if (slot >= SPILL_SLOTS) {
-        this.spills = true;
-        spilledSlot(this.methodHome(1), slot);
-      }
+    if (bindings.size > 0) {
+      this.bindings = bindings;
     }
 
-    for (const [d, , , returnType, params, required] of desc.methods) {
-      this.signatures.set(d, [returnType, params, required]);
+    if (desc.defaults.length > 0) {
+      const types = this.slotTypes.slice();
+      for (const [slot, , type] of desc.defaults) {
+        types[slot] = type;
+        if (slot >= SPILL_SLOTS) {
+          this.spills = true;
+          spilledSlot(this.methodHome(1), slot);
+        }
+      }
+
+      this.slotTypes = types;
+      this.own = this.own.concat(desc.defaults.map(([slot, value]) => [slotKey(slot), value]));
+    }
+
+    if (desc.methods.length > 0) {
+      const signatures = new Map(this.signatures);
+      for (const [d, , , returnType, params, required] of desc.methods) {
+        signatures.set(d, [returnType, params, required]);
+      }
+
+      this.signatures = signatures;
     }
 
     if (desc.meta) {
@@ -312,13 +345,13 @@ export class Traits {
   }
 
   /** Its slots' initial values, the base's first, found with the fill that sets them, once. */
-  private prepare(): [string, Value][] {
+  private prepare(): readonly [string, Value][] {
     let defaults = this.allDefaults;
     if (!defaults) {
-      defaults = this.base ? [...this.base.defaultsOf(), ...this.own] : this.own.slice();
+      defaults = this.defaultsOf();
       this.allDefaults = defaults;
       this.filler = this.fillOf();
-      this.slotValues = this.filler || this.make ? valuesBySlot(defaults) : [];
+      this.slotValues = this.filler || this.make ? valuesBySlot(defaults) : NO_VALUES;
     }
 
     return defaults;
@@ -478,8 +511,14 @@ export class Traits {
     return this.base ? this.base.fillOf() : null;
   }
 
-  defaultsOf(): [string, Value][] {
-    return this.allDefaults ?? (this.base ? [...this.base.defaultsOf(), ...this.own] : this.own);
+  defaultsOf(): readonly [string, Value][] {
+    if (this.allDefaults || !this.base) {
+      return this.allDefaults ?? this.own;
+    }
+
+    // The base's own list where it adds none, as most of a SWF's classes: no list is written to.
+    const inherited = this.base.defaultsOf();
+    return this.own.length > 0 ? [...inherited, ...this.own] : inherited;
   }
 
   /**
@@ -506,11 +545,7 @@ export class Traits {
         }
 
         iface.settleInterfaces();
-        c.interfaces.add(iface);
-        for (const i of iface.interfaces) {
-          c.interfaces.add(i);
-        }
-
+        c.addInterfaces([iface, ...iface.interfaces]);
         return false;
       });
       if (!c.pendingInterfaces.length) {
@@ -626,7 +661,11 @@ export class VectorRef {
 }
 
 /** The initial values of `defaults` by slot id, the last of a slot listed twice, as they are set. */
-function valuesBySlot(defaults: [string, Value][]): Value[] {
+function valuesBySlot(defaults: readonly [string, Value][]): readonly Value[] {
+  if (defaults.length === 0) {
+    return NO_VALUES;
+  }
+
   let count = 0;
   for (const [key] of defaults) {
     count = Math.max(count, Number(key.slice(1)) + 1);

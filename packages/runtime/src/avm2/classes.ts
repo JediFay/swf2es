@@ -127,10 +127,7 @@ export function newClass(
     const mn = abc.names[i] as Multiname;
     const iface = rt.resolveName(mn);
     if (iface) {
-      itraits.interfaces.add(iface.$it);
-      for (const t of iface.$it.interfaces) {
-        itraits.interfaces.add(t);
-      }
+      itraits.addInterfaces([iface.$it, ...iface.$it.interfaces]);
     } else {
       // Its script is the one running, and has not made it yet.
       if (!itraits.pendingInterfaces) {

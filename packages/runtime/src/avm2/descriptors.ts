@@ -70,14 +70,14 @@ export interface TraitsDesc {
 }
 
 /** Sets the slots of a new object `o`; `values` holds their initial values by slot. */
-export type SlotFill = (o: AsObject, values: Value[]) => void;
+export type SlotFill = (o: AsObject, values: readonly Value[]) => void;
 
 /** A constructor of a class's objects: `new K()`, or a dynamic class's `new K(properties)`. */
 export type InstanceConstructor = new (properties?: DynamicProperties) => AsObject;
 
 /** Makes a class's InstanceConstructor; `values` as SlotFill's, `D` the dynamic properties' class. */
 export type SlotMake = (
-  values: Value[],
+  values: readonly Value[],
   D: typeof DynamicProperties,
 ) => InstanceConstructor;
 

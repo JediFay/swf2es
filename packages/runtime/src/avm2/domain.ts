@@ -153,13 +153,11 @@ function match(table: Map<string, GlobalName[]>, mn: Multiname, name: string): G
 
 /** Add a definition to a table, unless it has one of that name in that namespace. */
 export function add(table: Map<string, GlobalName[]>, g: GlobalName, name: string): void {
-  let list = table.get(name);
+  // Nearly always the only one of its name: in an array of one, not of room for more.
+  const list = table.get(name);
   if (!list) {
-    list = [];
-    table.set(name, list);
-  }
-
-  if (!list.some((other) => other.ns === g.ns)) {
+    table.set(name, [g]);
+  } else if (!list.some((other) => other.ns === g.ns)) {
     list.push(g);
   }
 }

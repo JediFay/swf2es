@@ -82,6 +82,8 @@ import {
 import { type HookedMember, hookMethod, type MethodHook } from "./method-hooks.js";
 import { Modules } from "./modules.js";
 import {
+  aloneAt,
+  aloneIn,
   arrayIndex,
   CONSTANT_Multiname,
   CONSTANT_MultinameA,
@@ -415,10 +417,12 @@ export class Runtime {
   ): Multiname {
     const attribute =
       kind === 0x0d || kind === 0x10 || kind === 0x12 || kind === 0x0e || kind === 0x1c;
+    // Most names have one namespace, whose lists all of its names share.
+    const one = indices.length === 1 ? indices[0] : -1;
     const mn = new Multiname(
       kind,
-      indices.map((i) => N[i]),
-      indices.map((i) => V[i]),
+      one < 0 ? indices.map((i) => N[i]) : aloneIn(N[one]),
+      one < 0 ? indices.map((i) => V[i]) : aloneAt(V[one]),
       name,
       attribute,
     );
