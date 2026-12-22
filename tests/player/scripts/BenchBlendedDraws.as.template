@@ -1,0 +1,119 @@
+package
+{
+	import flash.display.BitmapData;
+	import flash.display.BlendMode;
+	import flash.display.GradientType;
+	import flash.display.Shape;
+	import flash.display.Sprite;
+	import flash.events.Event;
+	import flash.filters.GlowFilter;
+	import flash.geom.Matrix;
+
+	public class Main extends Sprite
+	{
+		private const PAINT:String = "PAINT_VALUE";
+
+		private var art:Sprite = new Sprite();
+		private var icon:Shape = new Shape();
+		private var backdrop:Sprite = new Sprite();
+		private var picture:BitmapData = new BitmapData(1200, 1200, true, 0x80ff0000);
+		private var matrix:Matrix = new Matrix();
+		private var frame:int = 0;
+
+		public function Main()
+		{
+			for (var i:int = 0; i < PARTS; i++)
+			{
+				var part:Shape = new Shape();
+				ellipse(part, i, (i * 97) % 300, (i * 61) % 300, 250 + (i * 13) % 50, 250 + (i * 29) % 80);
+				if (i < FILTERED)
+				{
+					part.filters = [new GlowFilter(0xffcc00, 1, 12, 12, 2, 2)];
+				}
+
+				art.addChild(part);
+			}
+
+			icon.graphics.beginFill(0x40a0ff);
+			icon.graphics.drawRoundRect(2, 2, 44, 44, 12, 12);
+			icon.graphics.endFill();
+			icon.graphics.lineStyle(2, 0x102030);
+			icon.graphics.beginFill(0xffe080);
+			icon.graphics.drawCircle(24, 24, 14);
+			icon.graphics.endFill();
+			for (i = 0; i < BACKDROP; i++)
+			{
+				var layer:Shape = new Shape();
+				ellipse(layer, i, 0, 0, 800, 600);
+				backdrop.addChild(layer);
+			}
+
+			addChild(backdrop);
+			addEventListener(Event.ENTER_FRAME, step);
+		}
+
+		private function ellipse(part:Shape, i:int, x:Number, y:Number, w:Number, h:Number):void
+		{
+			if (PAINT == "solid")
+			{
+				part.graphics.beginFill(i * 0x3a71c5, 0.8);
+			}
+			else if (PAINT == "bitmap" && i % 8 == 0)
+			{
+				part.graphics.beginBitmapFill(picture, null, true, true);
+			}
+			else
+			{
+				var box:Matrix = new Matrix();
+				box.createGradientBox(300, 300, i, x, y);
+				part.graphics.beginGradientFill(i % 2 ? GradientType.LINEAR : GradientType.RADIAL, [0xff8040, 0x204080], [0.9, 0.6], [0, 255], box);
+			}
+
+			part.graphics.lineStyle(2, i * 0x050a07);
+			part.graphics.drawEllipse(x, y, w, h);
+			part.graphics.endFill();
+		}
+
+		/** What is drawn into a bitmap: new each frame, though the art in it is not, unless kept. */
+		private function holder(child:*):*
+		{
+			if (KEPT)
+			{
+				return child;
+			}
+
+			var parent:Sprite = new Sprite();
+			parent.addChild(child);
+			return parent;
+		}
+
+		private function step(e:Event):void
+		{
+			frame++;
+			backdrop.x = frame % 7;
+			if (PAINT == "bitmap")
+			{
+				picture.setPixel32(frame % 1200, 5, 0xff00ff00);
+			}
+
+			for (var i:int = 0; i < DRAWS; i++)
+			{
+				draw(holder(art), 580, 600, ((frame * DRAWS + i) % 80) / 4);
+			}
+
+			for (i = 0; i < ICONS; i++)
+			{
+				draw(holder(icon), 48, 48, ((frame * ICONS + i) % 16) / 4);
+			}
+		}
+
+		private function draw(o:*, width:int, height:int, x:Number):void
+		{
+			var data:BitmapData = new BitmapData(width, height, true, 0x40102030);
+			matrix.tx = x;
+			data.draw(o, matrix, null, BlendMode.ADD);
+			data.getPixel32(3, 3);
+			data.dispose();
+		}
+	}
+}

@@ -263,6 +263,9 @@ node tests/player/bench.ts --readback N [--drawer gpu|auto|cpu] [--readback-widt
                               # N edges drawn into a bitmap, its pixels read back each frame
                               # (--readback-cycle RRUU uses R for read, U for display only);
                               # --threads N with auto or cpu, in any scene, adds N Web Workers
+node tests/player/bench.ts --blended-draws N [--icons K] [--kept] [--backdrop B --pipelined] --drawer auto [--gpu]
+                              # N heavy and K small new objects a frame drawn into bitmaps in add and
+                              # read, which the automatic drawer knows by their kind alone
 node tests/player/bench.ts --avatar N [--filtered K] --node [--threads 0,1,3,7] [--digest]
                               # the CPU drawer alone with extra threads, checked by pixel hashes
 node tests/player/bench.ts --node --stage [--swf file.swf] [--resolution R] [--threads 0,3] [--digest]

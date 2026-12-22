@@ -192,6 +192,20 @@
 // header, as a SWF that writes an image of its art each frame does: a
 // fresh bitmap's texture, a draw on the GPU, its readback and a scan.
 //
+// --blended-draws N plays instead a script that each frame draws N objects,
+// each a new parent around 40 ellipses filled with gradients, into new
+// BitmapDatas of 580 by 600 with BlendMode.ADD, and reads a pixel of each:
+// draws that need their pixels on the CPU, of objects the automatic drawer
+// has not seen (docs/cpu-raster.md, "Trying the automatic drawer"). --parts
+// P gives them P ellipses, --paint solid colours or a bitmap that changes
+// each frame (every eighth ellipse), --filtered K a glow to K of them, and
+// --kept draws the same object each time. --icons K adds K small ones a
+// frame, each new too, which the CPU draws in well under a millisecond;
+// alone with --blended-draws 0. --backdrop B moves B gradient ellipses the
+// stage's size behind it all: with --pipelined a readback waits for them.
+// It gives the first ten frames too, in which the drawer learns, and
+// --json every tick.
+//
 // --stamps N plays instead a stage-sized BitmapData shown in a Bitmap,
 // into which a script draws N small shapes each frame, each at a place of
 // its own, and never reads it, as a game stamps its blood and decals into
@@ -302,6 +316,7 @@
 //     | --scripted N [--still] | --town N | --still-crowd N | --timelines N [--loop K] [--apart]
 //     | --scroll N | --stamps N | --pen N
 //     | --readback N [--opaque] [--readback-width W] [--readback-cycle RU...] [--readback-fresh]
+//     | --blended-draws N [--icons K] [--parts P] [--paint solid|gradient|bitmap] [--filtered K] [--kept] [--backdrop B]
 //     | --avatar N [--filtered K] [--pose-frames N] [--changing] [--node [--threads 0,1,3,7] [--runs R] [--digest]]
 //     | --triangles N [--culled] | --redraw N | --burst N [--every K] | --vectors N | --text N [--normal | --device [--still]]
 //     | --deck N [--paint solid|gradient|bitmap] [--ratio-change] [--deck-turn T]
@@ -439,6 +454,8 @@ if (!readbackCycle || !/^[RU]+$/.test(readbackCycle)) {
   throw new Error("--readback-cycle takes a sequence of R (read) and U (show)");
 }
 
+const blendedDraws = option("blended-draws", -1);
+const icons = option("icons", 0);
 const avatar = option("avatar", 0);
 const poseFrames = option("pose-frames", 0);
 if ((poseFrames | 0) !== poseFrames || poseFrames < 0) {
@@ -1281,6 +1298,44 @@ function avatarSwf(
     .replaceAll("FILTERED", String(filtered))
     .replaceAll("POSE_FRAMES", String(poseFrames))
     .replaceAll("CHANGING", String(changing));
+  const abc = compiler()(name, source);
+  libraryAbcs();
+  return w.swf({
+    width: WIDTH,
+    height: HEIGHT,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0x102040),
+      w.doAbc(abc, name),
+      w.symbolClass([[0, "Main"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/** The blended draws' class (--blended-draws): heavy and small objects drawn each frame in add. */
+const BLENDED_DRAWS_SOURCE = readFileSync(
+  new URL("./scripts/BenchBlendedDraws.as.template", import.meta.url),
+  "utf8",
+);
+
+/** The blended draws (--blended-draws): `count` heavy objects and `icons` small ones a frame. */
+function blendedDrawsSwf(count: number, icons: number): Uint8Array {
+  const parts = option("parts", 40);
+  const backdrop = option("backdrop", 0);
+  const kept = args.includes("--kept");
+  const fill = args.includes("--paint") ? paint : "gradient";
+  const name = `BenchBlendedDraws${count}I${icons}P${parts}F${filtered}B${backdrop}${fill}${kept ? "Kept" : ""}`;
+  const source = BLENDED_DRAWS_SOURCE.replaceAll("DRAWS", String(count))
+    .replaceAll("ICONS", String(icons))
+    .replaceAll("PARTS", String(parts))
+    .replaceAll("FILTERED", String(filtered))
+    .replaceAll("BACKDROP", String(backdrop))
+    .replaceAll("PAINT_VALUE", fill)
+    .replaceAll("KEPT", String(kept));
   const abc = compiler()(name, source);
   libraryAbcs();
   return w.swf({
@@ -2953,7 +3008,9 @@ const swf =
                                                               tint,
                                                               gradientSize,
                                                             )
-                                                          : synthetic();
+                                                          : blendedDraws >= 0
+                                                            ? blendedDrawsSwf(blendedDraws, icons)
+                                                            : synthetic();
 if (args.includes("--write-swf")) {
   writeFileSync(args[args.indexOf("--write-swf") + 1], swf);
   process.exit(0);
@@ -3066,9 +3123,14 @@ const summary = {
                                                       ? `rig of ${rig}${["swap", "fresh", "blurred", "glide"].map((o) => (args.includes(`--${o}`) ? `, ${o}` : "")).join("")}${filtered > 0 ? `, every ${ordinal(filtered)} part blurred` : ""}${added ? ", added" : ""}`
                                                       : gradients > 0
                                                         ? `${gradients} gradients, ${copies} copies each, ${gradientSize} pixels, tint ${tint}`
-                                                        : shapes,
+                                                        : blendedDraws >= 0
+                                                          ? `${blendedDraws} objects of ${option("parts", 40)} parts and ${icons} icons drawn into bitmaps in add a frame, ${args.includes("--kept") ? "the same" : "new"} each time${args.includes("--backdrop") ? `, over ${option("backdrop", 0)} ellipses` : ""}`
+                                                          : shapes,
   ...(drawer ? { drawer, threads: rasterThreads } : {}),
   ...(readback > 0 ? { readbackWidth, readbackCycle, readbackFresh, readbackAdd } : {}),
+  ...(blendedDraws >= 0
+    ? { learning: stats(result.tick.slice(0, WARMUP)), ticks: result.tick }
+    : {}),
   counts: result.counts,
   heapMb: result.heap.map((b) => Math.round(b / 1e5) / 10),
   geometry: result.geometry,
@@ -3210,7 +3272,15 @@ if (args.includes("--json")) {
     );
   }
 
-  console.log(`  tick    median ${ms(summary.tick.median)}  p90 ${ms(summary.tick.p90)}`);
+  console.log(
+    `  tick    median ${ms(summary.tick.median)}  p90 ${ms(summary.tick.p90)}  max ${ms(summary.tick.max)}`,
+  );
+  if (summary.learning) {
+    console.log(
+      `  first   ${WARMUP} ticks: median ${ms(summary.learning.median)}  max ${ms(summary.learning.max)}`,
+    );
+  }
+
   console.log(
     `  draw    median ${ms(summary.draw.median)}  p90 ${ms(summary.draw.p90)}  max ${ms(summary.draw.max)}`,
   );
