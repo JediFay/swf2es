@@ -131,6 +131,30 @@ test("only a slow first snapshot followed by a win earns a deciding WebGL draw",
   }
 });
 
+test("a GPU that won is held against one CPU draw now and then, and by all its own", () => {
+  const choice = new DrawChoice();
+  const key = new BitmapObject(store());
+  let cpuDraws = 0;
+  const draw = (cpuMs: number, gpuMs: number) => {
+    const cpu = choice.prefers(key, null, large);
+    cpuDraws += cpu ? 1 : 0;
+    choice.snapshotTime(key, large, cpu, cpu ? cpuMs : gpuMs);
+  };
+  for (let i = 0; i < 1000; i++) {
+    draw(400, 10);
+  }
+
+  // Three to start with, one after 96 more, then one each 400: a tenth of WebGL's 10 ms a draw.
+  assert.equal(cpuDraws, 6);
+
+  // Every fifth now waits for the GPU's queue: in the mean they take longer than the CPU.
+  for (let i = 0; i < 16; i++) {
+    draw(400, i % 5 ? 10 : 10_000);
+  }
+
+  assert(choice.prefers(key, null, large));
+});
+
 test("plain trials count a deferred readback before choosing WebGL", () => {
   const choice = new DrawChoice();
   const key = new BitmapObject(store());

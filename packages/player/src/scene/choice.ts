@@ -20,6 +20,10 @@ const SAMPLE_BUDGET = 6 * 1024 * 1024;
 const HOLD = 96;
 /** The most a run of lost GPU trials doubles the wait: 96 << 5 is 3,072 draws. */
 const MOST_BACKOFF = 5;
+/** The GPU's draws a won trial is judged by again, as a mean, while it holds. */
+const WATCHED = 16;
+/** A GPU that wins again holds for so many draws that the CPU's one adds a tenth to them at most. */
+const RETRY_SHARE = 10;
 
 // Small draws can pay off even for a fast read. Above that, allow more
 // samples only where readPixels has actually stalled the caller.
@@ -82,6 +86,10 @@ class DrawTrial {
   private probes = 0;
   private wins = 0;
   private hold = 0;
+  /** What a draw takes the GPU that won, and its draws timed since. */
+  private gpuMs = 0;
+  private watched = 0;
+  private watchedMs = 0;
 
   constructor(
     private readonly samples: number,
@@ -111,6 +119,15 @@ class DrawTrial {
   }
 
   cpu(ms: number): void {
+    // The GPU won until now, and would again: one slow draw is enough to know.
+    if (this.wins >= 2 && this.gpuMs < ms * 0.8) {
+      const draws = Math.ceil((RETRY_SHARE * ms) / this.gpuMs);
+      this.cpuMs = ms;
+      this.hold = Math.min(Math.max(HOLD, draws), HOLD << MOST_BACKOFF);
+      return;
+    }
+
+    this.wins = 0;
     // Use the fastest of three consecutive expensive CPU draws.
     this.cpuMs = this.slow ? Math.min(this.cpuMs, ms) : ms;
     if (++this.slow === 3) {
@@ -122,12 +139,14 @@ class DrawTrial {
 
   gpu(ms: number): void {
     if (this.probes === 0) {
+      this.watch(ms);
       return;
     }
 
     const won = ms < this.cpuMs * 0.8;
     if (won) {
       this.wins++;
+      this.gpuMs = ms;
     }
 
     if (--this.probes === 0) {
@@ -141,17 +160,49 @@ class DrawTrial {
       // Revisit even a winning GPU when the object's content changes in place. A GPU that keeps
       // losing is tried less and less often (Streak).
       this.hold = HOLD;
-      const streak = this.streak;
+      this.watched = 0;
+      this.watchedMs = 0;
       if (this.wins < 2) {
-        streak.losses++;
-        // One loss leaves it to the trial's hold, which a draw of another size ends.
-        streak.wait = streak.losses > 1 ? HOLD << Math.min(streak.losses - 1, MOST_BACKOFF) : 0;
-        streak.cpuMs = this.cpuMs;
+        this.lost();
       } else {
-        streak.losses = 0;
-        streak.wait = 0;
+        this.streak.wait = 0;
+        this.streak.slower = 0;
       }
-      streak.slower = 0;
+    }
+  }
+
+  private lost(): void {
+    const streak = this.streak;
+    this.wins = 0;
+    this.hold = HOLD;
+    streak.losses++;
+    // One loss leaves it to the trial's hold, which a draw of another size ends.
+    streak.wait = streak.losses > 1 ? HOLD << Math.min(streak.losses - 1, MOST_BACKOFF) : 0;
+    streak.cpuMs = this.cpuMs;
+    streak.slower = 0;
+  }
+
+  /**
+   * A draw on the GPU that won. The first readback of several in a frame
+   * waits for all the GPU has queued and the rest for nothing, so the trial
+   * may have seen the rest alone: their mean counts them both. Only a GPU
+   * that wins by it has ended a run of losses.
+   */
+  private watch(ms: number): void {
+    if (!this.holding || this.wins < 2) {
+      return;
+    }
+
+    this.watchedMs += ms;
+    if (++this.watched === WATCHED) {
+      this.gpuMs = this.watchedMs / WATCHED;
+      this.watched = 0;
+      this.watchedMs = 0;
+      if (this.gpuMs > this.cpuMs) {
+        this.lost();
+      } else {
+        this.streak.losses = 0;
+      }
     }
   }
 }
