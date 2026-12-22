@@ -111,6 +111,12 @@ export interface NodePlayOptions
   socket?: SocketHost | null;
   /** Whether flash.system.Worker runs on worker threads: true by default. */
   workers?: boolean;
+  /**
+   * Whether V8 collects its whole heap between two frames as it grows, while the SWF has weak
+   * frame listeners, whose objects V8's own collections never free: true by default. It stops the
+   * thread for as long as the heap is large, whatever fills it, the host's own objects too.
+   */
+  collectGarbage?: boolean;
   /** Stage.quality to start at. */
   quality?: string;
   /** The API version the SWFs run at: "latest" by default. */
@@ -374,7 +380,7 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
       played++;
       this.played(1);
       await new Promise((next) => setImmediate(next));
-      if (collectionDue()) {
+      if (this.collectionDue()) {
         collectBetweenFrames();
       }
     }
@@ -566,10 +572,18 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
     this.played(n);
     if (!this.ended && this.quitting === null) {
       this.schedule();
-      if (collectionDue()) {
+      if (this.collectionDue()) {
         setImmediate(collectBetweenFrames);
       }
     }
+  }
+
+  /** Whether to collect after this frame: only where frames read what V8's own collections then keep. */
+  private collectionDue(): boolean {
+    return (
+      this.options.collectGarbage !== false &&
+      collectionDue(this.scripting?.broadcastsWeakly ?? false)
+    );
   }
 
   private played(n: number): void {

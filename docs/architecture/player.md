@@ -642,16 +642,27 @@ listener is weak, a method of its own or a closure, ticks until
 strong listener ticks on. That panel, which its children refer to, waits
 for the collector; one that Flash's reference counting frees stops almost
 at once, where the player's runs on until V8 collects it, which may take
-minutes, and on a large heap does not happen by itself at all: V8 keeps
-what a `WeakRef` gives while it marks the heap, marking hundreds of
-megabytes spans frames, and each frame reads every such listener's object
-and every orphan. A collection made whole between two frames frees them,
-which a page cannot ask for. In node the player asks for one as its heap
-grows (`node-collect.ts`): half as large again, and 32 MB, as after the
-last, three rounds a second apart, as V8 keeps an object's hidden class,
-which leads to its prototype, two collections longer, and then none for
-thirty times as long as the three took. A round took 70 to 200 ms at 200
-to 350 MB. A Flash Worker's own thread asks for none. A weak closure on an object still held stops once collected,
+minutes, and on a large heap hardly happens by itself at all. V8 holds
+what a `WeakRef` gave to the end of the job, and its own major
+collections mostly start as a frame's scripts allocate, after the frame
+read every such listener's object; and marking hundreds of megabytes
+spans frames, each of which reads them again. (Of 1,600 panels let go of,
+some 1,200 were alive at once, and more with `--no-incremental-marking`,
+which marks at once: a collection that began 6 ms after the read, in its
+job, freed none of 511, and one V8 ran between frames, near the heap's
+limit, all but the last few.) A collection made
+whole between two frames frees them, which a page cannot ask for. In node
+the player asks for one as its heap grows (`node-collect.ts`): half as
+large again, and 32 MB, as after the last, three rounds a second apart, as
+V8 keeps an object's hidden class, which leads to its prototype, two
+collections longer, and then none for thirty times as long as the three
+took. A round took 70 to 200 ms at 200 to 350 MB, and 300 to 550 with a
+host's 600 MB to 1 GB beside the player, as it is the whole thread's heap
+that is collected. So one is asked for only while something listens
+weakly for a frame's events (`Scripting.broadcastsWeakly`), never for an
+AVM1 SWF, and a host may have none (`collectGarbage: false`). A Flash
+Worker's own thread asks for none.
+A weak closure on an object still held stops once collected,
 and a weak method of an object still alive goes on, a method closure
 living as long as its receiver (`weak-listeners`). So a broadcast list
 holds an object while it has a strong listener for the event and only by

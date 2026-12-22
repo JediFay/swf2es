@@ -1,13 +1,15 @@
 // Full collections between frames, for playback in node (node-play.ts).
 //
 // Flash calls a weak ENTER_FRAME listener's object every frame until it is
-// collected, so the player reads a WeakRef to each such object every frame.
-// V8 keeps what a WeakRef's deref gave alive to the end of the job, and marks
-// it live where it is marking the heap meanwhile. Marking a large heap goes on
-// for several frames, so every one of V8's own major collections finds each of
-// those objects read, and frees none, however long ago the scripts dropped
-// them: what a game's players wore stays for as long as it plays. A collection
-// that marks the heap at once, between two frames, frees them.
+// collected, so the player reads a WeakRef to each such object every frame,
+// and V8 holds what a WeakRef's deref gave to the end of the job. Its own
+// major collections seldom find those objects unread. Most start as a frame's
+// scripts allocate, in the job that read them, so that even one made at once
+// (--no-incremental-marking) keeps them; and one that marks a large heap bit
+// by bit goes on through frames that each read them again. What a game's
+// players wore stays so for as long as it plays, however long ago the scripts
+// dropped it. A collection of the whole heap at once, between two frames,
+// frees it.
 import { getHeapStatistics, setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
@@ -84,10 +86,21 @@ function engineCollect(): (() => void) | null | undefined {
   }
 }
 
-/** Whether the heap has grown enough since the last collection for another; cheap enough to ask every frame. */
-export function collectionDue(): boolean {
+/**
+ * Whether the heap has grown enough since the last collection for another, or
+ * one begun has rounds to come; cheap enough to ask every frame. One begins
+ * only where `wanted`, by a player whose frames read objects weakly, as it
+ * frees nothing else that V8's own would not, and what grew may be a host's.
+ * Not only once more such objects were made since the last: a scene that was
+ * held then and is dropped after would stay until another adds its own.
+ */
+export function collectionDue(wanted: boolean): boolean {
+  if (collect === null || (!wanted && rounds === 0)) {
+    return false;
+  }
+
   const now = performance.now();
-  if (collect === null || now - checkedAt < CHECK_MS) {
+  if (now - checkedAt < CHECK_MS) {
     return false;
   }
 
