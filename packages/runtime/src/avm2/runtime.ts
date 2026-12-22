@@ -253,6 +253,12 @@ function dynamicValue(o: AsObject, name: string): Value {
   return value !== undefined || d.has(name) ? value : NOT_FOUND;
 }
 
+/** The namespaces of a set and the version each is seen at, which the names in it share. */
+interface NamespaceLists {
+  namespaces: readonly (Namespace | null)[];
+  versions: readonly number[];
+}
+
 export class Runtime {
   readonly print: (line: string) => void;
   readonly debugger: boolean;
@@ -408,6 +414,9 @@ export class Runtime {
     return new Namespace(5, uri);
   }
 
+  /** Each namespace set's lists, by its indices, one array a module names it by. */
+  private readonly namespaceSets = new WeakMap<number[], NamespaceLists>();
+
   name(
     N: Namespace[],
     V: number[],
@@ -417,15 +426,21 @@ export class Runtime {
   ): Multiname {
     const attribute =
       kind === 0x0d || kind === 0x10 || kind === 0x12 || kind === 0x0e || kind === 0x1c;
-    // Most names have one namespace, whose lists all of its names share.
-    const one = indices.length === 1 ? indices[0] : -1;
-    const mn = new Multiname(
-      kind,
-      one < 0 ? indices.map((i) => N[i]) : aloneIn(N[one]),
-      one < 0 ? indices.map((i) => V[i]) : aloneAt(V[one]),
-      name,
-      attribute,
-    );
+    // The names of a namespace set share its lists, as those of one namespace alone do: a large
+    // SWF names tens of thousands of members in a few hundred sets.
+    let set: NamespaceLists | undefined;
+    if (indices.length === 1) {
+      const i = indices[0];
+      set = { namespaces: aloneIn(N[i]), versions: aloneAt(V[i]) };
+    } else {
+      set = this.namespaceSets.get(indices);
+      if (!set) {
+        set = { namespaces: indices.map((i) => N[i]), versions: indices.map((i) => V[i]) };
+        this.namespaceSets.set(indices, set);
+      }
+    }
+
+    const mn = new Multiname(kind, set.namespaces, set.versions, name, attribute);
     mn.domain = this.loading === this.root ? null : this.loading;
     mn.cache = UNFILLED;
     return mn;
