@@ -34,6 +34,7 @@ export function takeSnapshot(
   const choice = view.paints.choice;
   const timed = choice && !view.checked;
   const epoch = pickWork.changes;
+  const blended = choice?.startSnapshot() ?? false;
   if (timed && !view.backend.lost && !view.backend.stale) {
     const saved = choice.cache.get(o, m, width, height, samples, view.stageQuality);
     if (saved) {
@@ -53,7 +54,7 @@ export function takeSnapshot(
       if (cpu) {
         if (timed) {
           const ms = performance.now() - start;
-          choice.snapshotTime(o, area, entries, true, ms);
+          choice.snapshotTime(o, area, entries, true, ms, blended);
           keep = ms >= 1;
         }
         return cpu;
@@ -68,7 +69,7 @@ export function takeSnapshot(
     const gpu = snapshotOnBackend(view, width, height, n);
     if (timed && !view.backend.lost && !view.backend.stale) {
       if (!companion) {
-        choice.snapshotTime(o, area, entries, false, performance.now() - start);
+        choice.snapshotTime(o, area, entries, false, performance.now() - start, blended);
       }
 
       // A changed source can move to WebGL and then settle again. A

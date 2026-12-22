@@ -396,12 +396,13 @@ export class DrawChoice {
    * `most` is how many threads the host gives besides the caller's, and
    * `loaded` how many draw. That is asked only of a draw the CPU would
    * take but for them, so that it may start them. `software` is whether
-   * WebGL runs on the CPU.
+   * WebGL runs on the CPU, which a context restored may do where the one
+   * lost did not.
    */
   constructor(
     private readonly most = 0,
     private readonly loaded: () => number = () => 0,
-    private readonly software = false,
+    public software = false,
   ) {}
 
   /** A frame of the player begins, drawn or not. */
@@ -483,7 +484,6 @@ export class DrawChoice {
     samples: number,
     mode: number,
   ): boolean {
-    this.snapshotsBlended = false;
     if (this.software) {
       return false;
     }
@@ -526,6 +526,13 @@ export class DrawChoice {
   ): void {
     this.blended.wrote(o, store, samples, mode, store.version + 1);
     this.snapshotsBlended = true;
+  }
+
+  /** A snapshot begins: whether it is of a draw in a blend mode other than normal (snapshotTime). */
+  startSnapshot(): boolean {
+    const blended = this.snapshotsBlended;
+    this.snapshotsBlended = false;
+    return blended;
   }
 
   /**
@@ -651,11 +658,17 @@ export class DrawChoice {
     this.snapshots.delete(o);
   }
 
-  /** What a snapshot of `o` took, its pixels in the caller's hands. */
-  snapshotTime(o: DisplayObject, samples: number, entries: number, cpu: boolean, ms: number): void {
-    if (this.snapshotsBlended) {
+  /** What a snapshot of `o` took, its pixels in the caller's hands; `blended` as startSnapshot said. */
+  snapshotTime(
+    o: DisplayObject,
+    samples: number,
+    entries: number,
+    cpu: boolean,
+    ms: number,
+    blended = false,
+  ): void {
+    if (blended) {
       this.blended.snapshot(cpu);
-      this.snapshotsBlended = false;
     }
 
     this.timeSnapshot(o, samples, entries, cpu, ms);

@@ -571,6 +571,11 @@ export class RenderView implements Drawer {
     this.displayBitmaps?.contextLost();
     this.forgetContext();
     this.backend.restore(this.geometries);
+    // The new one may be another renderer's, as where the GPU's process fell back on the CPU.
+    if (this.paints.choice) {
+      this.paints.choice.software = this.webgl?.software === true;
+    }
+
     this.textures.lost();
     this.keeps.lost();
   };
