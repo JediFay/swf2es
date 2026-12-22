@@ -8,7 +8,12 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { type Avm1Clip, avm1Controls } from "../../../packages/web/dist/avm1-scripting.js";
+import {
+  type Avm1Clip,
+  type Avm1Movie,
+  type Avm1Object,
+  avm1Controls,
+} from "../../../packages/web/dist/avm1-scripting.js";
 import { flashAssembler, script } from "../../avm1-script.ts";
 import * as w from "../../swf-writer.ts";
 import { play, take } from "../player/avm1/network.ts";
@@ -230,6 +235,8 @@ test("a page function's exception is ActionScript's to catch, and told to the pa
   ] as const) {
     const p = await movie(
       `function fail() { __op("Throw", "from the SWF"); }
+      _root.addProperty("bad", fail, fail);
+      function later() { _root.onEnterFrame = function() { trace("later"); delete _root.onEnterFrame; fail(); }; }
       _global.Failing = function() { __op("Throw", new Error("cannot")); };
       _global.Wordy = function() { __op("Throw", "from a class"); };
       _global.Passing = function() { cb(); };`,
@@ -244,7 +251,7 @@ test("a page function's exception is ActionScript's to catch, and told to the pa
     root.t.gotoAndStop(2);
     assert.deepEqual(p.lines.splice(0), ["caught page's own true"]);
     // Caught, no one else hears of it; thrown on by the catch, the page does, as itself.
-    assert.deepEqual(errors.splice(0), again === "" ? [] : [mine]);
+    assert.deepEqual(reported.splice(0), again === "" ? [] : [mine]);
 
     // A primitive or a reference is thrown as it is.
     (root as Record<string, unknown>).cb = m.fn(() => {
@@ -253,11 +260,11 @@ test("a page function's exception is ActionScript's to catch, and told to the pa
     root.t.gotoAndStop(1);
     root.t.gotoAndStop(2);
     assert.deepEqual(p.lines.splice(0), ["caught words false"]);
-    errors.splice(0);
+    reported.splice(0);
 
-    // Uncaught, the call gives undefined, the page is told, and the movie goes on.
-    assert.equal(root.cb(), undefined);
-    assert.deepEqual(errors.splice(0), ["words"]);
+    // The page's own call is given it, not told besides, and the movie goes on.
+    assert.throws(() => root.cb(), /^Error: words$/);
+    assert.deepEqual(reported, []);
     p.player.tick();
 
     // What a constructor throws reaches the page, and thrown on is the same in ActionScript.
@@ -268,12 +275,234 @@ test("a page function's exception is ActionScript's to catch, and told to the pa
     root.t.gotoAndStop(1);
     root.t.gotoAndStop(2);
     assert.deepEqual(p.lines.splice(0), ["caught from a class false"]);
-    errors.splice(0);
-    // The SWF's own throws stay silent, as in Flash.
-    assert.equal(root.fail(), undefined);
-    assert.deepEqual(errors, []);
+    reported.splice(0);
+
+    // And what a function called through its handle throws, or a getter or a setter.
+    for (const reach of [
+      () => root.fail(),
+      () => root.bad,
+      () => {
+        (root as Record<string, unknown>).bad = 1;
+      },
+    ]) {
+      assert.throws(reach, /^Error: from the SWF$/);
+      (root as Record<string, unknown>).cb = m.fn(reach);
+      root.t.gotoAndStop(1);
+      root.t.gotoAndStop(2);
+      assert.deepEqual(p.lines.splice(0), ["caught from the SWF false"]);
+      reported.splice(0);
+    }
+
+    // The page may catch it, and ActionScript goes on.
+    (root as Record<string, unknown>).cb = m.fn(() => {
+      try {
+        root.fail();
+      } catch {
+        p.lines.push("page caught");
+      }
+    });
+    root.t.gotoAndStop(1);
+    root.t.gotoAndStop(2);
+    assert.deepEqual(p.lines.splice(0), ["page caught"]);
+
+    // The SWF's own throws stay silent where it calls itself, as in Flash.
+    root.later();
+    p.player.tick();
+    assert.deepEqual(p.lines.splice(0), ["later"]);
+    assert.deepEqual([reported, errors], [[], []]);
   }
 });
+
+test("a page function's error nothing caught is reported once, as itself", async () => {
+  const p = await movie("onEnterFrame = function() { cb(); };");
+  const mine = new TypeError("mine");
+  const failing = p.m.fn(() => {
+    throw mine;
+  });
+  (p.root as Record<string, unknown>).cb = failing;
+  p.player.tick();
+  assert.deepEqual(reported.splice(0), [mine]);
+  assert.deepEqual(p.errors, []);
+
+  // Through a call of the page's own it is that call's, and only that.
+  (p.root as Record<string, unknown>).cb = 0;
+  assert.throws(() => failing(), TypeError);
+  assert.throws(
+    () => failing(),
+    (error) => error === mine,
+  );
+  assert.deepEqual([reported, p.errors], [[], []]);
+});
+
+test("whatever a page function throws becomes a value of ActionScript's", async () => {
+  const p = await movie(
+    "function kind(v) { return typeof v + (v instanceof Object); }",
+    8,
+    trying(8),
+  );
+  const { m, root, lines } = p;
+  const thrown = new Error();
+  (thrown as { message: unknown }).message = { toString: () => "from an object" };
+  const throwing = new Error();
+  Object.defineProperty(throwing, "message", {
+    get() {
+      throw new Error("not this");
+    },
+  });
+  for (const [value, text] of [
+    [Object.create(null), "the page threw an exception true"],
+    [throwing, "the page threw an exception true"],
+    [thrown, "from an object true"],
+    [Symbol("s"), "Symbol(s) true"],
+    [7n, "7 true"],
+    [{}, "[object Object] true"],
+  ] as const) {
+    (root as Record<string, unknown>).cb = m.fn(() => {
+      throw value;
+    });
+    root.t.gotoAndStop(1);
+    root.t.gotoAndStop(2);
+    assert.deepEqual(lines.splice(0), [`caught ${text}`]);
+  }
+
+  // A setter of the SWF's on Error's prototype can throw as the Error is made.
+  const q = await movie(
+    `Error.prototype.addProperty("message", function() { return ""; }, function(v) { __op("Throw", "set"); });`,
+    8,
+    trying(8),
+  );
+  (q.root as Record<string, unknown>).cb = q.m.fn(() => {
+    throw new Error("plain");
+  });
+  q.root.t.gotoAndStop(2);
+  assert.deepEqual(q.lines.splice(0), ["caught plain false"]);
+});
+
+test("a promise is undefined to ActionScript, and another object refused by the function's name", async () => {
+  const p = await movie(
+    "function got(f) { var v = f(); return typeof v; } function run(f) { return f(); }",
+  );
+  const { m, root } = p;
+  let ran = false;
+  assert.equal(
+    root.got(
+      m.fn(async () => {
+        await null;
+        ran = true;
+      }),
+    ),
+    "undefined",
+  );
+  await null;
+  await null;
+  assert.ok(ran);
+  assert.throws(
+    () =>
+      root.run(
+        m.fn(function score() {
+          return {};
+        }),
+      ),
+    /the page's function "score" returned neither a primitive nor a handle/,
+  );
+  assert.throws(() => root.run(m.fn(() => [])), /the page's function returned neither/);
+});
+
+test("create gives what looking the name up threw", async () => {
+  const { m } = await movie(`_global.o = new Object();
+    o.addProperty("bad", function() { __op("Throw", new Error("getter")); }, null);`);
+  assert.throws(() => m.create("o.bad.Hero"), /^Error: getter$/);
+});
+
+test("the SWF stopping under a page's listener ends it, and is no error of the page's", async () => {
+  // A function whose Push has a value of type 10, which Flash does not know.
+  const bad = flashAssembler().raw([0x96, 2, 0, 10, 0]);
+  const p = await movie("onEnterFrame = function() {};", 8, [
+    w.doAction([...flashAssembler().defineFunction("go", [], bad).end().bytes()]),
+  ]);
+  const { m, root } = p;
+  let after = false;
+  m.on(m.root, "onEnterFrame", () => {
+    root.go();
+    after = true;
+  });
+  // It ends the tick as it does out of a handler of the SWF's own.
+  assert.throws(() => p.player.tick(), { name: "Avm1Halt" });
+  assert.ok(p.avm1.halted);
+  assert.equal(after, false);
+  assert.deepEqual([reported, p.errors], [[], []]);
+});
+
+test("an Error the page keeps holds no unloaded movie", async () => {
+  const source = `function thrower() { __op("Throw", "s"); } _global.C = function() { thrower(); };
+    _global.D = function() { __op("Throw", _root); }; function call(f) { f(); }`;
+  const made: Record<string, (p: Movie) => unknown> = {
+    "a call": ({ root }) => root.thrower(),
+    "a constructor": ({ m }) => m.create("C"),
+    "a constructor that throws a clip": ({ m }) => m.create("D"),
+    "no class": ({ m }) => m.create("None"),
+    "the page's own": ({ m, root }) =>
+      root.call(
+        m.fn(() => {
+          throw new Error("own");
+        }),
+      ),
+  };
+  for (const [what, make] of Object.entries(made)) {
+    const kept: unknown[] = [];
+    const vm = await (async () => {
+      const p = await movie(source);
+      try {
+        make(p);
+      } catch (error) {
+        kept.push(error);
+      }
+
+      p.player.destroy();
+      return new WeakRef(p.avm1);
+    })();
+    assert.ok(kept[0] instanceof Error, what);
+    await collected(vm, `held by the Error of ${what}`);
+    assert.equal(kept.length, 1);
+  }
+});
+
+/** What the types let a page write, which tsc checks: never run. */
+export function types(movie: Avm1Movie): void {
+  interface HeroClip extends Avm1Clip {
+    hp: number;
+  }
+
+  const hero = movie.root.hero as HeroClip;
+  movie.on(hero, "onRelease", function (this: HeroClip) {
+    this.hp--;
+  });
+  movie.on<HeroClip>(hero, "onRelease", function () {
+    this.hp--;
+  });
+  movie.on(movie.root.vars as object, "onLoad", function (this: { score: string }, ok: boolean) {
+    this.score = String(ok);
+  });
+  hero.onPress = movie.fn(function (this: HeroClip, n: number) {
+    return n + this.hp;
+  });
+  hero.onPress = movie.fn<HeroClip>(function (n: number) {
+    return n + this.hp;
+  });
+  // A clip where nothing is said.
+  movie.fn(function () {
+    this.gotoAndStop(1);
+    // @ts-expect-error: a number.
+    this._x = "left";
+  });
+  movie.fn((clip) => clip.stop());
+  movie.on(hero, "onRelease", async () => {});
+
+  const self: Avm1Object | null = movie.self;
+  // @ts-expect-error: it may be any object, a LoadVars' among them.
+  const clip: Avm1Clip | null = movie.self;
+  void [self, clip];
+}
 
 test("a listened clip takes the pointer, the hand and the focus as one with a handler", async () => {
   // A clip in `hero` with a handler of its own, which a button above takes the pointer from.

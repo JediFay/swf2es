@@ -7,6 +7,7 @@ import {
   frameListeners,
   type Handles,
   handle,
+  returned,
   unwrap,
   type Value,
 } from "./script-handles.js";
@@ -58,7 +59,7 @@ export interface Avm1Movie {
    * for an arrow function, which has no `this` of its own. Null outside
    * one, and so after an `await`.
    */
-  readonly self: Avm1Clip | null;
+  readonly self: Avm1Object | null;
   /**
    * `new` of a class by its name from `_global`, `"game.Hero"`, in the
    * SWF's case rule, or of a function by its reference, with these
@@ -70,23 +71,26 @@ export interface Avm1Movie {
    * primitives or references, and its `this`, and returns its result: a
    * reference to pass or set wherever ActionScript takes a function. An
    * exception it throws is one ActionScript can catch, an Error with its
-   * message; one nothing catches is reported to the page.
+   * message; one nothing catches is reported to the page. A Promise it
+   * returns, as an async function does, is undefined to ActionScript.
+   * `This` is what its `this` is taken for.
    */
-  fn<A extends unknown[]>(
-    fn: (this: Avm1Clip, ...args: A) => unknown,
-  ): (...args: unknown[]) => unknown;
+  // biome-ignore lint/suspicious/noExplicitAny: the arguments are the SWF's to choose, typed where they are declared.
+  fn<This = Avm1Clip>(fn: (this: This, ...args: any[]) => unknown): (...args: unknown[]) => unknown;
   /**
    * Hear an event of `target` beside its own handler: `listener` is called
    * after `target[handler]`, if it has one, with the same `this` and
    * arguments, each time the player calls it. The SWF never sees it. A
    * clip listened to for a button event takes the pointer as one with the
    * handler. An error the listener throws is reported and the SWF goes on.
-   * Returns a function that stops listening.
+   * Returns a function that stops listening. `This` is what the
+   * listener's `this` is taken for.
    */
-  on<A extends unknown[]>(
+  on<This = Avm1Clip>(
     target: object,
     handler: string,
-    listener: (this: Avm1Clip, ...args: A) => void,
+    // biome-ignore lint/suspicious/noExplicitAny: as fn's.
+    listener: (this: This, ...args: any[]) => void,
   ): () => void;
   /** After the movie's actions and timers, before drawing. */
   onFrame(listener: () => void): () => void;
@@ -106,7 +110,7 @@ function bindings(vm: Avm1, stage: Container) {
 
 type Bindings = ReturnType<typeof bindings>;
 
-type PageFunction<A extends unknown[]> = (this: Avm1Clip, ...args: A) => unknown;
+type PageFunction = (...args: unknown[]) => unknown;
 
 function target(b: Bindings, receiver: object) {
   const raw = b.targets.get(receiver);
@@ -121,7 +125,7 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
   let live: Bindings | null = bindings(vm, stage);
   const frames = frameListeners(() => live?.vm.external);
   // `movie.self`: the innermost page function's.
-  let self: Avm1Clip | null = null;
+  let self: Avm1Object | null = null;
 
   function active() {
     if (!live || live.vm.halted) {
@@ -200,17 +204,13 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
   };
 
   // A page function called from ActionScript, with its `this` and arguments as handles.
-  function enter<A extends unknown[]>(
-    fn: PageFunction<A>,
-    receiver: Value,
-    args: Value[],
-  ): unknown {
+  function enter(fn: PageFunction, receiver: Value, args: Value[]): unknown {
     const outer = self;
     const given = args.map((arg) => wrap(arg));
     const inner = wrap(receiver);
-    self = (inner ?? null) as Avm1Clip | null;
+    self = (inner ?? null) as Avm1Object | null;
     try {
-      return Reflect.apply(fn as () => unknown, inner, given);
+      return Reflect.apply(fn, inner, given);
     } finally {
       self = outer;
     }
@@ -218,7 +218,7 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
 
   // What the VM keeps of a page function, and what the page keeps of its
   // subscription, reach the movie through `live` alone, never through `b`.
-  function called<A extends unknown[]>(fn: PageFunction<A>) {
+  function called(fn: PageFunction) {
     return (receiver: Value, args: Value[]): Value => {
       const b = live;
       if (!b || b.vm.halted) {
@@ -226,27 +226,33 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
       }
 
       try {
-        return argument(b, enter(fn, receiver, args));
+        return returned(b, enter(fn, receiver, args), fn);
       } catch (error) {
         throw b.vm.external.exception(error, b.targets.get(error as object));
       }
     };
   }
 
-  function heard<A extends unknown[]>(fn: PageFunction<A>) {
+  function heard(fn: PageFunction) {
     return (receiver: Value, args: Value[]): void => {
-      if (!live || live.vm.halted) {
+      const b = live;
+      if (!b || b.vm.halted) {
         return;
       }
 
       try {
         enter(fn, receiver, args);
       } catch (error) {
+        if (b.vm.external.stops(error)) {
+          throw error;
+        }
+
         reportError(error);
       }
     };
   }
 
+  vm.external.report = (error) => reportError(error);
   vm.fileLifetime.signal.addEventListener(
     "abort",
     () => {
@@ -268,14 +274,14 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
       const named = typeof constr === "string";
       return wrap(b.vm.external.construct(named ? constr : target(b, constr), args)) as T;
     },
-    fn<A extends unknown[]>(fn: PageFunction<A>) {
+    fn(fn: PageFunction) {
       if (typeof fn !== "function") {
         throw new TypeError("swf2es: expected a function");
       }
 
-      return wrap(active().vm.external.newFunction(called(fn))) as (...args: unknown[]) => unknown;
+      return wrap(active().vm.external.newFunction(called(fn))) as PageFunction;
     },
-    on<A extends unknown[]>(object: object, handler: string, listener: PageFunction<A>) {
+    on(object: object, handler: string, listener: PageFunction) {
       const b = active();
       const raw = target(b, object);
       if (typeof handler !== "string" || typeof listener !== "function") {
