@@ -1103,19 +1103,37 @@ export function playAvm1Precompiled(
   );
 }
 
+/** What a renderer's context holds, as gl-objects.ts counts it on the page. */
+export interface GlObjects {
+  textures: number;
+  framebuffers: number;
+  /** The bytes of the textures not deleted. */
+  bytes: number;
+  /** Deleted textures a framebuffer keeps, and their bytes. */
+  held: number;
+  heldBytes: number;
+}
+
 /** A page for leak.ts: a SWF opened and played in steps, a job run whole, and the heap measured between. */
 export interface SteppedPage {
   /**
    * Start a SWF at `url` on the page, letting go of any opened before;
    * what stopped it, if anything. `cached` gives its player the page's
-   * IndexedDB module cache, which every such player shares. `display`
+   * IndexedDB module cache, which every such player shares. `shows`
    * gives it a renderer that draws each frame at twice the stage and shows
-   * bitmaps at that resolution (RenderViewOptions' `bitmapResolution`).
+   * bitmaps at that resolution or the stage's (RenderViewOptions'
+   * `bitmapResolution`).
    */
-  open(swf: Uint8Array, url: string, cached?: boolean, display?: boolean): Promise<string | null>;
+  open(
+    swf: Uint8Array,
+    url: string,
+    cached?: boolean,
+    shows?: "stage" | "display",
+  ): Promise<string | null>;
   /**
    * Play the opened SWF until it has traced `lines` lines or played `frames` frames; `display`,
-   * the texture its bitmaps hold at display resolution then.
+   * the texture its bitmaps hold at display resolution then, and `objects`, what its renderer's
+   * context holds.
    */
   step(
     lines: number,
@@ -1125,6 +1143,7 @@ export interface SteppedPage {
     codegen: number;
     live: number;
     display: number;
+    objects: GlObjects | null;
     error: string | null;
   }>;
   /** Play a SWF for a frame, as runPlayer does a job; what stopped it, if anything. */
@@ -1158,8 +1177,10 @@ export function withSteppedPage<T>(
       };
       const base64 = (swf: Uint8Array) => JSON.stringify(Buffer.from(swf).toString("base64"));
       return run({
-        open: (swf, url, cached = false, display = false) =>
-          answer(`openSwf(${base64(swf)}, ${JSON.stringify(url)}, ${cached}, ${display})`),
+        open: (swf, url, cached = false, shows) =>
+          answer(
+            `openSwf(${base64(swf)}, ${JSON.stringify(url)}, ${cached}, ${JSON.stringify(shows ?? null)})`,
+          ),
         step: (lines, frames) => answer(`stepSwf(${lines}, ${frames})`),
         trace: () => answer("traceSwf()"),
         close: async () => {
@@ -1206,7 +1227,7 @@ export function withSteppedPage<T>(
         },
       });
     },
-    false,
+    options.gpu,
     options,
   );
 }
