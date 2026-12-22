@@ -71,6 +71,7 @@ jobs:
           pnpm --filter @swf2es/desktop fetch-electron
           pnpm --filter @swf2es/desktop --prod --legacy deploy deploy-desktop
           cp -r apps/desktop/dist deploy-desktop/dist
+          cp -r apps/desktop/static deploy-desktop/static
           cd deploy-desktop
           node -e '
             const fs = require("fs");
@@ -82,12 +83,13 @@ jobs:
               appId: "dev.swf2es.desktop",
               productName: "swf2es",
               directories: { output: "release" },
-              files: ["dist/**/*", "package.json"],
+              files: ["dist/**/*", "static/**/*", "package.json"],
               win: { target: "portable" }
             };
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
           '
-          pnpm dlx electron-builder --win portable --publish never
+          npm install --no-save --no-package-lock electron-builder@25.1.8
+          ./node_modules/.bin/electron-builder --win portable --publish never
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
