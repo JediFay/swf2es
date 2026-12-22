@@ -13,6 +13,13 @@ import { Avm1, type Avm1Options } from "../../../../packages/player/dist/avm1/av
 import { Avm1Imports } from "../../../../packages/player/dist/avm1/imports.js";
 import { Container } from "../../../../packages/player/dist/display/display.js";
 import { Player } from "../../../../packages/player/dist/player.js";
+import {
+  INPUT_STEPS,
+  INPUT_TOLD,
+  importedClips,
+  importedData,
+  importedInput,
+} from "../../../avm1-imported-clips.ts";
 import { flashAssembler, script } from "../../../avm1-script.ts";
 import * as w from "../../../swf-writer.ts";
 
@@ -426,3 +433,70 @@ for (const [name, root, loaded] of bases) {
     }
   });
 }
+
+test("the user's events run an imported clip's clip actions, its importer's, and an imported button's own", async () => {
+  for (const version of [6, 8]) {
+    const { swf, files } = importedInput(
+      version,
+      "input",
+      "_global.say = function (told) { trace(told); };",
+    );
+    const { player, lines } = importing(swf, files);
+    await player.start();
+    player.tick();
+    for (const step of INPUT_STEPS) {
+      if (step[0] === "key") {
+        const key = {
+          keyCode: step[1].toUpperCase().charCodeAt(0),
+          charCode: step[1].charCodeAt(0),
+        };
+        player.keyboard?.handle("down", key);
+        player.keyboard?.handle("up", key);
+      } else {
+        player.pointer?.handle(step[0], { x: step[1], y: step[2], button: 0 });
+      }
+    }
+
+    // A key goes to the clips the lowest first here, as in Ruffle, and the newest first in Flash.
+    const keys = (told: string[]) => told.filter((line) => line.includes(" key")).sort();
+    const pointer = (told: string[]) => told.filter((line) => !line.includes(" key"));
+    assert.deepEqual(pointer(lines), pointer(INPUT_TOLD));
+    assert.deepEqual(keys(lines), keys(INPUT_TOLD));
+    player.destroy();
+  }
+});
+
+test("an imported clip hears its data event in SWF 5 and 6 too, as in the projector", async () => {
+  // adl, whose cases have SWF 7 and 8, tells a SWF 5 or 6 that AS3 loaded no data event.
+  for (const version of [5, 6]) {
+    const { swf, files } = importedData(version, "data");
+    const { player, lines } = importing(swf, files);
+    await player.start();
+    for (let i = 0; i < 20 && lines.length < 2; i++) {
+      player.tick();
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+
+    assert.deepEqual(lines, ["main", "data box yes"]);
+    player.destroy();
+  }
+});
+
+test("a place's clip actions are its own SWF's where a loaded SWF imports", async () => {
+  const { swf, files } = importedClips(8, "clips");
+  const alone = importing(swf, files);
+  await alone.player.start();
+  const root = movie([as1(`createEmptyMovieClip("h", 1); h.loadMovie("child.swf"); stop();`)]);
+  const loaded = importing(root, { ...files, "child.swf": swf });
+  await loaded.player.start();
+  for (let i = 0; i < 40 && !loaded.lines.includes("main unload copy library"); i++) {
+    alone.player.tick();
+    loaded.player.tick();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+
+  const told = (lines: string[]) =>
+    lines.filter((line) => /^\w+ (load|unload|construct) /.test(line));
+  assert.ok(told(alone.lines).includes("main load box undefined"));
+  assert.deepEqual(told(loaded.lines).sort(), told(alone.lines).sort());
+});

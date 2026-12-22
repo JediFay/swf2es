@@ -1826,11 +1826,15 @@ takes nothing; one unloaded meanwhile tells onLoadStart as it arrives,
 and no more (adl's `load_cancel_*`, which Ruffle fails); one whose
 listener removes or unloads it is told no more after that listener.
 
-A clip's clip actions run by the version of the SWF that placed it, and
-its AS2 event methods by the SWF it shows, or where that has no version
-(an image, the error state, nothing) by the SWF that made it. Filling
-level 0 makes the SWF the main one, whose version and length the movie
-gives from then on.
+A clip's clip actions are the blocks of the SWF whose timeline placed it,
+and run by its version: an imported clip's are the importer's, or the
+library's that places what it imports itself, while its frames, the clips
+in it and an imported button's actions are its own SWF's (the
+`avm1-imported-clips-swf*` cases, and Flash Player 32's plug-in for the
+pointer's and the keys' events). Its AS2 event methods run by the version
+of the SWF it shows, or where that has none (an image, the error state,
+nothing) of the SWF that placed or made it. Filling level 0 makes the SWF
+the main one, whose version and length the movie gives from then on.
 
 A level is a clip on the stage at its number as depth; a load into a
 level that is not there makes it empty at once, of the SWF whose code
@@ -2074,7 +2078,13 @@ AVM1, so nothing is expected from it.
   that imported, until another movie fills it; `onLoadProgress` while a
   SWF streams in, and
   "LoadNeverCompleted", which a fetch of all or nothing never gives;
-  `System.useCodepage`'s guess of a file's encoding.
+  `System.useCodepage`'s guess of a file's encoding; and attachMovie of
+  an imported symbol from a SWF 5, which attaches it here and nothing in
+  Flash (adl and the projector).
+- **Events.** `initialize` clip events and DoInitAction blocks of one frame
+  of a SWF without imports run in the order of their tags in Flash (adl),
+  and here all the `initialize` events first; a key's go to the clips the newest first in
+  Flash Player 32's plug-in, and here the lowest first, as in Ruffle.
 - **Classes and natives.** `System` has no `setClipboard`,
   `showSettings`, `privateBytes` or `Product`, and `useCodepage` changes
   nothing. `Accessibility` is a stub. Embedded video, `NetStream` playback

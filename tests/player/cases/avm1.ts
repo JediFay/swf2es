@@ -15,6 +15,7 @@ import {
 } from "../../avm1-assembler.ts";
 import { backwardSwf } from "../../avm1-backward.ts";
 import { skippedExports } from "../../avm1-exports.ts";
+import { importedClips, importedData } from "../../avm1-imported-clips.ts";
 import { maskSwf } from "../../avm1-masks.ts";
 import { flashAssembler, script } from "../../avm1-script.ts";
 import * as w from "../../swf-writer.ts";
@@ -4767,6 +4768,28 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     }),
   ),
   ...[6, 8].map(avm1LoadedText),
+  ...[5, 6, 7, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-imported-clips-swf${version}`,
+      ...importedClips(version, `avm1-imported-clips-swf${version}`),
+      traced: true,
+      frames: 6,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[7, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-imported-data-swf${version}`,
+      ...importedData(version, `avm1-imported-data-swf${version}`),
+      traced: true,
+      frames: 12,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   {
     name: "avm1-initclip",
     swf: avm1Initclip(),

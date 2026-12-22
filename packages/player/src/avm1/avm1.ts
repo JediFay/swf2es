@@ -367,13 +367,16 @@ export function getUrlNavigate(navigate: Navigate | null, swfUrl: string): Avm1N
   };
 }
 
-/** A place's clip actions and the events of those Flash cannot read (Place.actions and corrupt). */
+/**
+ * A place's clip actions and the events of those Flash cannot read
+ * (Place.actions and corrupt), with the SWF whose timeline has the place:
+ * an imported clip's is the importer's, not the clip's own.
+ */
 interface ClipActions {
+  swf: Avm1Swf;
   actions: number[] | null;
   corrupt: number;
 }
-
-const NO_CLIP_ACTIONS: ClipActions = { actions: null, corrupt: 0 };
 
 /** The AS2 methods a clip's events call from SWF 6, by the event's bit. */
 const METHODS = new Map<number, string>([
@@ -877,6 +880,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     this.swfs.set(library, swf);
+    const noActions: ClipActions = { swf, actions: null, corrupt: 0 };
     library.avm1 = {
       legacyHtmlFontCap: this.standalone && swf.version < 12,
       placing: (display, places, place) => {
@@ -886,7 +890,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
           const corrupt = places.corrupt(place);
           this.places.set(
             display,
-            actions === null && corrupt === 0 ? NO_CLIP_ACTIONS : { actions, corrupt },
+            actions === null && corrupt === 0 ? noActions : { swf, actions, corrupt },
           );
         }
       },
@@ -1491,13 +1495,13 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     this.clips.push(d);
-    // The SWF that places or makes it, whose clip actions it runs: its place is in its
-    // parent's timeline, of the SWF the clip's character is.
+    // The SWF that places or makes it, whose clip actions it runs.
     native.swf = this.swfOf(d);
     const place = this.places.get(d);
     const source = this.scriptClips.handed.get(d);
     if (place !== undefined) {
       this.places.delete(d);
+      native.swf = place.swf;
       native.corrupt = place.corrupt;
       native.handlers = handlersOf(place.actions, native.swf);
       this.corruptPlace(d, place.corrupt);
