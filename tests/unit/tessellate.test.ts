@@ -656,6 +656,7 @@ const LIBTESS2 = 4;
 const LYON = 5;
 const BANDS = 6;
 const LYON_X = 7;
+const APART = 8;
 
 async function rawRender(): Promise<RawRender> {
   const module = await WebAssembly.compile(Buffer.from(binary, "base64"));
@@ -1023,4 +1024,39 @@ test("where lyon's sweep along y fails the check and along x fails outright, lib
   assert.equal(fill.status, 0);
   assert.equal(fill.by, LIBTESS2);
   checkCoverage(deck, false, fill, 60);
+});
+
+test("contours apart from each other are filled group by group, as together, and in little time", async () => {
+  const x = await rawRender();
+  const ring = (cx: number, cy: number, radius: number, points: number) =>
+    Array.from({ length: points }, (_, i) => {
+      const angle = (i * 2 * Math.PI) / points;
+      return [cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)];
+    }).flat();
+  const contours: number[][] = [];
+  for (let i = 0; i < 2000; i++) {
+    const [cx, cy] = [(i % 50) * 20, Math.floor(i / 50) * 20];
+    contours.push(ring(cx, cy, 8, 40));
+  }
+
+  // Holes, in no order: each found with the circle it is in.
+  for (let i = 1999; i > 0; i -= 3) {
+    contours.push(ring((i % 50) * 20, Math.floor(i / 50) * 20, 4, 12));
+  }
+
+  for (const nonZero of [false, true]) {
+    const fill = rawFill(x, contours, nonZero);
+    assert.deepEqual([fill.status, fill.by], [0, APART]);
+    checkCoverage(contours, nonZero, fill, 400);
+    // libtess2 takes them all together some fifty times as long.
+    assert.ok(fill.ms < 1000, `${fill.ms} ms`);
+  }
+
+  // One within another is filled as before, and so is what the bands fill alone.
+  assert.equal(rawFill(x, [ring(0, 0, 9, 40), ring(0, 0, 4, 40)], false).by, LIBTESS2);
+  // Too little memory to fill them apart: nothing worse than without.
+  for (let limit = 2 << 20; limit < 12 << 20; limit += 300_000) {
+    const { status, by } = rawFill(x, contours.slice(0, 200), false, 0, limit);
+    assert.ok(status === 0 ? by === APART || by === LIBTESS2 || by === BANDS : status === -1);
+  }
 });

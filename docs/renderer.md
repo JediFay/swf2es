@@ -775,7 +775,8 @@ source to WebGL before composition. Use SwiftShader for this check.
 - **WebAssembly** (`@swf2es/native/render`, [its
   README](../packages/native/README.md)): one module, in Zig, which each
   user instantiates apart. Its `Tessellator` fills with libtess2 in
-  double precision, a layer in one call, a single convex contour as a
+  double precision, a layer in one call, contours whose boxes do not
+  touch apart (`apart.zig`), a single convex contour as a
   fan, a thin one that goes once along an axis and back as a strip
   (`monotone.zig`), and any other simple concave contour of at most 64
   vertices by ear clipping after checking for crossings and touches
