@@ -1,16 +1,18 @@
-name: Build Desktop Player EXE
+name: Build Windows Portable
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, dev]
+
+permissions:
+  contents: read
 
 jobs:
-  build-exe:
+  build-win:
     runs-on: windows-latest
-
     steps:
-      - name: Prevent CRLF line-ending conversion
+      - name: Prevent CRLF conversion
         run: git config --global core.autocrlf false
 
       - name: Checkout repository
@@ -24,29 +26,40 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
-          cache: "pnpm"
+          node-version: 24
+          cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache Zig & compiled WASM
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/swf2es/zig-*
+            packages/codegen/dist
+            packages/codegen/dist-test
+          key: zig-wasm-${{ runner.os }}-${{ hashFiles('tools/zig.ts', 'packages/codegen/zig/**') }}
 
       - name: Build monorepo
         shell: bash
         run: |
           export PATH="/c/Windows/System32:$PATH"
-          pnpm build
+          node packages/native/build.ts --check
+          pnpm --filter @swf2es/codegen build:wasm
+          npx tsc -b packages/*/tsconfig.json apps/*/tsconfig.json
+          node packages/player-hosts/build-thread.ts
+          node packages/swf2es/build.ts
 
-      - name: Isolate @swf2es/desktop for packaging
+      - name: Fetch Electron & package EXE
         shell: bash
-        run: pnpm --filter @swf2es/desktop --prod deploy deploy-desktop
-
-      - name: Package portable Windows EXE
-        shell: bash
-        working-directory: deploy-desktop
-        run: npx electron-builder --win portable --config.appId=dev.swf2es.desktop --config.productName=swf2es
+        run: |
+          pnpm --filter @swf2es/desktop fetch-electron
+          pnpm --filter @swf2es/desktop exec electron-builder --win portable
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: swf2es-desktop-win
-          path: deploy-desktop/dist/*.exe
+          name: swf2es-windows-portable
+          path: apps/desktop/dist/*.exe
+          if-no-files-found: error
