@@ -869,6 +869,39 @@ The RTX 4060's captures move with its clock, by up to twice, whichever
 draws. In another of three runs before, no three readbacks were slow till the
 last capture, which then took 5,871 ms after 876.
 
+## Small bitmaps drawn at once and read later
+
+A game may draw some hundred pictures into small bitmaps of their own as a
+scene begins, and copy from each much later, as it is first needed, while
+the stage is busy. Each first copy is a readback, which waits for the whole
+frame the GPU is at.
+
+    node tests/player/bench.ts --small-draws 200 --frames 260 --pipelined --backdrop 600 --drawer auto --gpu
+
+draws 200 new objects every 120 frames into bitmaps of 15 to 54 pixels a
+side and reads one each third frame. `--shown` puts them on the stage and
+reads none, `--at-once` reads each as it is drawn.
+
+Medians of three runs on an i9-13900H, 2026-12-22, Chrome for Testing 159.
+Before, each read waited alone;
+now the first brings the other small bitmaps along
+([how](architecture/bitmaps.md)):
+
+| Renderer | Drawer | Mean tick, ms | Ticks of the three bursts | Readbacks |
+| --- | --- | --- | --- | --- |
+| RTX 4060 | auto, before | 9.57 | 66 46 40 | 87 |
+| RTX 4060 | auto | 0.37 | 72 34 36 | 1 |
+| RTX 4060 | gpu | 0.34 | 75 32 37 | not counted |
+| RTX 4060 | cpu | 1.11 | 157 134 124 | 0 |
+| SwiftShader, `--backdrop 20` | auto, before | 53.6 | 175 166 163 | 87 |
+| SwiftShader, `--backdrop 20` | auto | 0.47 | 171 68 42 | 1 |
+| SwiftShader, `--backdrop 20` | gpu | 0.45 | 210 63 41 | not counted |
+| SwiftShader, `--backdrop 20` | cpu | 1.02 | 161 127 118 | 0 |
+
+With `--shown` nothing is read, and the means are 0.32 for 0.38 before. With
+`--at-once` each bitmap is read as it is drawn, none waits beside it, and the
+drawer moves to the CPU after a dozen as before: 1.08 against 1.08.
+
 ## Repeated tinted snapshots
 
 Run the same four vector icons through `BitmapData.draw`'s display-object
