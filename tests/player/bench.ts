@@ -212,6 +212,15 @@
 // It gives the first ten frames too, in which the drawer learns, and
 // --json every tick.
 //
+// --tiles N plays instead a scene of N parts in nested clips, shapes filled
+// with colours, gradients and bitmaps, half of them lined and one in a
+// hundred glowing, of which a script takes a picture every --every K frames
+// (6), the first of them included: at --tile-scale S (5) times its 960 by
+// 495, at four samples a side, in tiles of --tile-size P pixels (512), each a
+// new BitmapData drawn into and read, as a page saves a large scene as an
+// image. The last tile of a row and of a column is cut short, so that one
+// object is drawn at up to four sizes. It gives each capture's tick.
+//
 // --stamps N plays instead a stage-sized BitmapData shown in a Bitmap,
 // into which a script draws N small shapes each frame, each at a place of
 // its own, and never reads it, as a game stamps its blood and decals into
@@ -323,6 +332,7 @@
 //     | --scroll N | --stamps N | --pen N
 //     | --readback N [--opaque] [--readback-width W] [--readback-cycle RU...] [--readback-fresh]
 //     | --blended-draws N [--icons K] [--parts P] [--paint solid|gradient|bitmap] [--filtered K] [--kept] [--backdrop B] [--shown] [--layer [--trail]] [--in MODE]
+//     | --tiles N [--every K] [--tile-scale S] [--tile-size P]
 //     | --avatar N [--filtered K] [--pose-frames N] [--changing] [--node [--threads 0,1,3,7] [--runs R] [--digest]]
 //     | --triangles N [--culled] | --redraw N | --burst N [--every K] | --vectors N | --text N [--normal | --device [--still]]
 //     | --deck N [--paint solid|gradient|bitmap] [--ratio-change] [--deck-turn T]
@@ -463,6 +473,10 @@ if (!readbackCycle || !/^[RU]+$/.test(readbackCycle)) {
 const blendedDraws = option("blended-draws", -1);
 const icons = option("icons", 0);
 const drawnIn = args.includes("--in") ? args[args.indexOf("--in") + 1] : "add";
+const tiles = option("tiles", 0);
+const tilesEvery = Math.max(1, option("every", 6));
+const tileScale = Math.max(1, option("tile-scale", 5));
+const tileSize = Math.max(1, option("tile-size", 512));
 const avatar = option("avatar", 0);
 const poseFrames = option("pose-frames", 0);
 if ((poseFrames | 0) !== poseFrames || poseFrames < 0) {
@@ -1350,6 +1364,37 @@ function blendedDrawsSwf(count: number, icons: number): Uint8Array {
     .replaceAll("LAYER", String(layer))
     .replaceAll("TRAIL", String(trail))
     .replaceAll("BLEND_VALUE", drawnIn);
+  const abc = compiler()(name, source);
+  libraryAbcs();
+  return w.swf({
+    width: WIDTH,
+    height: HEIGHT,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0x102040),
+      w.doAbc(abc, name),
+      w.symbolClass([[0, "Main"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/** The tiled capture's class (--tiles): a scene drawn a tile at a time, each read. */
+const TILES_SOURCE = readFileSync(
+  new URL("./scripts/BenchTiles.as.template", import.meta.url),
+  "utf8",
+);
+
+/** The tiled capture (--tiles): a scene of `parts`, a picture of it taken every `tilesEvery` frames. */
+function tilesSwf(parts: number): Uint8Array {
+  const name = `BenchTiles${parts}E${tilesEvery}S${tileScale}T${tileSize}`;
+  const source = TILES_SOURCE.replaceAll("PARTS", String(parts))
+    .replaceAll("EVERY", String(tilesEvery))
+    .replaceAll("SCALE", String(tileScale))
+    .replaceAll("TILE", String(tileSize));
   const abc = compiler()(name, source);
   libraryAbcs();
   return w.swf({
@@ -3041,7 +3086,9 @@ const swf =
                                                             )
                                                           : blendedDraws >= 0
                                                             ? blendedDrawsSwf(blendedDraws, icons)
-                                                            : synthetic();
+                                                            : tiles > 0
+                                                              ? tilesSwf(tiles)
+                                                              : synthetic();
 if (args.includes("--write-swf")) {
   writeFileSync(args[args.indexOf("--write-swf") + 1], swf);
   process.exit(0);
@@ -3156,11 +3203,17 @@ const summary = {
                                                         ? `${gradients} gradients, ${copies} copies each, ${gradientSize} pixels, tint ${tint}`
                                                         : blendedDraws >= 0
                                                           ? `${blendedDraws} objects of ${option("parts", 40)} parts and ${icons} icons drawn into ${args.includes("--layer") ? "one bitmap" : "bitmaps"} in ${drawnIn} a frame and ${args.includes("--shown") ? "shown" : "read"}, ${args.includes("--kept") ? "the same" : "new"} each time${args.includes("--backdrop") ? `, over ${option("backdrop", 0)} ellipses` : ""}`
-                                                          : shapes,
+                                                          : tiles > 0
+                                                            ? `a scene of ${tiles} parts drawn at ${tileScale}x in tiles of ${tileSize}, each read, every ${tilesEvery} frames`
+                                                            : shapes,
   ...(drawer ? { drawer, threads: rasterThreads } : {}),
   ...(readback > 0 ? { readbackWidth, readbackCycle, readbackFresh, readbackAdd } : {}),
   ...(blendedDraws >= 0
     ? { learning: stats(result.tick.slice(0, WARMUP)), ticks: result.tick }
+    : {}),
+  // Every capture, the first ones too, in which the drawer learns.
+  ...(tiles > 0
+    ? { captures: result.tick.filter((_, i) => i % tilesEvery === 0).map((t) => Math.round(t)) }
     : {}),
   counts: result.counts,
   heapMb: result.heap.map((b) => Math.round(b / 1e5) / 10),
@@ -3310,6 +3363,10 @@ if (args.includes("--json")) {
     console.log(
       `  first   ${WARMUP} ticks: median ${ms(summary.learning.median)}  max ${ms(summary.learning.max)}`,
     );
+  }
+
+  if (summary.captures) {
+    console.log(`  captures ${summary.captures.join(" ")} ms`);
   }
 
   console.log(

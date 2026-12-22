@@ -242,21 +242,15 @@ counts as shown once the GPU takes the draw.
 - **U (upload):** `Paints.storeTexture` uploads the version a CPU draw
   wrote, without an intervening CPU read. A store used by another CPU
   draw counts as read. Reading texels to upload them does not.
-- **Trials back off:** a trial's verdict holds for 96 draws of the object,
-  then it is tried again. From the second GPU trial lost in a row, each
-  doubles the CPU draws before the next may start (192, 384, … up to
-  3,072), and a GPU win ends the wait. A trial pays a synchronous readback, which waits for the GPU's
-  whole queue: on some systems (ANGLE over Direct3D 11 among them) tens of
-  milliseconds however small the draw, so a losing trial repeated is a
-  repeated stall. Snapshots and draws into stores each keep their own, and
-  only an object's own trials count once it has had one; until then a
-  snapshot goes by those of its kind ([below](#new-objects)). The wait is the object's, not
-  the trial's, so a trial made anew for a new size waits too. Three CPU
-  draws in a row more than twice as slow as the lost trial measured end it,
-  as one may be a pause.
+- **What draws take** then chooses for an object that may use the CPU, by
+  the size of a draw ([below](#which-side-is-cheaper)). Snapshots and draws
+  into stores each keep their own times, and new objects' snapshots go by
+  those of their kind ([below](#new-objects)).
 - After **3 R** in a row the key can use the CPU within its budget.
   **4 U** in a row send it back to WebGL. A fallback or an over-budget
-  draw starts a new GPU streak. A key can take a destination newer on
+  draw starts a new GPU streak. A second fallback before the CPU has drawn
+  the object, as for art past the kernel's 48 MiB of input, leaves it on
+  WebGL for 96 draws: each attempt takes the arrays of all that is drawn. A key can take a destination newer on
   WebGL only once trained.
 - For a new key, remember the last 16 GPU writes and unread uploads in
   a ring. Each GPU write starts at zero and earns a budget on R. The
@@ -270,7 +264,10 @@ counts as shown once the GPU takes the draw.
 with threads more once WebGL has proved slow ([below](#threads)). Use
 the smallest budget of the streak or of the qualifying reads for a
 fresh key. This discounts a slow first shader compile. Count the area
-at the samples actually taken after fitting the texture limit. Snapshots
+at the samples actually taken after fitting the texture limit, and past
+64 Ki samples **2,048 more for each entry** of the planned scene list, 5 us:
+the least an entry took in a tile of a scene of 2,670, most of them outside
+it, where the tiles they filled took four times that. Snapshots
 that already need the CPU pixels use the ceiling directly. The
 forced GPU path takes no timings.
 
@@ -284,33 +281,75 @@ bounds samples per draw. More triangles, or more draws in a frame,
 can cost more. The [benchmarks](benchmarks.md#bitmap-draws-followed-by-a-read)
 give the size and readback sweeps, the node run and the mixed workloads.
 
-### Trying the automatic drawer
+### Which side is cheaper
 
-For a recurring object, three CPU draws of at least 2 ms at similar sample
-counts earn two trials on WebGL. Each trial draws the requested frame once.
-Two consecutive WebGL draws must each take less than 80% of the fastest
-CPU draw to select WebGL. Either decision holds for 96 comparable,
-eligible draws. Then one CPU draw is timed again: where WebGL's still take
-less than 80% of it, WebGL holds for as many more draws as keep that one
-to a tenth of their time, 96 to 3,072. Where the CPU takes over 100 ms,
-a pause anyone sees, WebGL holds for 3,072 from the trial on. While WebGL
-holds, the mean of each 16 of its draws must stay under the CPU's time, or
-the trial is lost after all: where a frame draws several, the first waits
-for all the GPU has queued and the trial may have timed only the others.
-A mean may miss that first draw too, so only a CPU draw that WebGL beats
-again ends a run of lost trials. A snapshot's verdict lapses where the
-object comes to more than twice or less than half the entries of the scene
-list it was tried at.
-A CPU draw under 2 ms breaks the streak leading up to
-a trial but keeps a settled decision. A refused CPU snapshot clears its
-trial, since the fallback includes the failed CPU attempt. Snapshot
-times include the synchronous readback.
-The first snapshot can include shader compilation, so if only the second
-meets the target, one more snapshot decides the trial. For a plain
-draw, a trial includes submission and the next read of that version, through
-conversion to ARGB. A missing read returns the object to ordinary readback
-training. Unread CPU uploads still count toward the four-upload switch. A
-plain draw's comparisons also require the same destination pixel count.
+For each object, `scene/draw-costs.ts` keeps what its draws take on the CPU
+and on WebGL, in ms: a snapshot's with its synchronous readback, a plain
+draw's submission with the read of that version, through conversion to ARGB.
+Draws of about one size share a time: within a factor of about 1.4 in
+samples and in the store's pixels, and a power of two in the scene list's
+entries. An object has up to 32 sizes. Past that a draw goes by the size most
+like its own, unless one has not been drawn for 1,024 of the object's draws,
+whose place it takes: what is known of a size in use is never dropped. A time
+is the mean of 16 draws, as the first readback of a frame waits for all the
+GPU has queued and the rest for nothing, and a second draw faster than the
+first replaces it, as the first may link shaders or build geometry.
+
+- **The cheaper side has the draws.** The other takes over where it takes
+  less than 80% of that. The CPU keeps draws of
+  under 2 ms, but for those whose reads were too fast for the budget above.
+- **The other is tried again within a budget of time:** once its side has
+  taken 4, 16, 64 and then each time 256 times the ms that the last try lost.
+  Losing tries come to a small part of the time spent, 1 in 256 in the long
+  run, and a side grown cheaper is found out after as much. WebGL has two
+  draws a try, as the first may wait for the queue, and so has the CPU's
+  first try if it took under 30 ms.
+- **A side that loses the draws has lost a try,** and waits as after one.
+  What it lost before counts on until it has kept the draws for as long as it
+  had waited for them. Where its side's time doubles, the object has changed
+  and the other's waits start anew.
+- **One long wait is soon forgotten.** A loss counts for no more than four
+  times what the other side takes, or than the loss before, and a side is
+  expected to take what its fastest draw since its last try did. So a shader linked or a
+  scene loading holds WebGL off for some 16 draws of the CPU's, while a side
+  that is slow each time has all of its loss counted within a few tries.
+- **A side never tried** is guessed at from the nearest size the object was
+  drawn at: as much for WebGL, and for the CPU its share by samples, both with
+  1 ms for each 384 Ki samples more. A picture saved in tiles, the last of
+  each row and column cut short, so has a single tile say which side they
+  all go to, and a sliver among them may still go to the other. With no size
+  to go by, WebGL is tried after 100 ms of the object's snapshots, whatever
+  their sizes, and the CPU at once for a
+  plain draw within the budget above, else only after 256 times
+  what it is expected to lose, and never where the parts count for more than
+  the samples: they are a floor of what the CPU takes.
+
+**New objects.** A script may draw a new object into each store. The first
+plain draws of all objects share such costs, of the same sizes and told apart
+by the scene list's entries too, and an object's first draw goes by them. Before they were kept,
+reads slow enough gave all such draws to the CPU, and nothing learned what it
+took: 250 ms a draw against 12 on WebGL, for good. Reads too fast for
+the budget above still leave new objects on WebGL, whatever the CPU would take.
+
+`tests/unit/player/scene/draw-costs.test.ts` simulates pictures in tiles, 1 to
+40 sizes of one object in turn, at random and as it is zoomed, slow first
+draws, a long wait at any draw, sides that grow two to twenty times slower or
+faster, and a queue the first readback of a frame waits for, of one object and
+of new ones. Each script of 4,000 draws has to stay within 1.4 times what the cheaper
+side of each draw would take and 200 times its longest draw, or 10 ms. Over
+18,400 random scripts the second term came to 180 in one and to 100 at most in the
+rest. All scripts of a sort took 1.01 to 1.10 times the best. By trials of equal draws in a
+row and verdicts that held for a count of draws, as the choice was once made,
+they took 1.06 to 9.6 times it, some of them for good.
+
+What this gets wrong: a WebGL slow for its first eight draws or more, by 800 ms each, is
+taken for one that is always so and waits up to 256 times that. And a draw
+past the CPU's ceiling has the object's next two wait for reads again.
+
+A missing read returns the object to ordinary readback training and keeps
+the times. Unread CPU uploads still count toward the four-upload switch. A
+refused CPU snapshot clears the object's times. The parts of a plain draw are
+not told apart.
 A new draw key can also start on the CPU for a stamp of at most 4,096
 supersampled pixels into at least one megapixel (1,048,576 pixels) of
 recently edited CPU data. This only applies when WebGL needs a pixel upload.
@@ -328,46 +367,42 @@ A snapshot is what `BitmapData.draw` takes for a blend mode other than
 normal where a script reads the pixels ([below](#draws-in-a-blend-mode)),
 and for the few draws `drawInto` and `drawTinted` refuse. A script
 may draw a new object each time, as a parent made anew around the same art,
-which then never has a trial of its own. So the same trials, with the same
-three draws, holds and waits, are kept for each **kind** of snapshot as
-well: those within the same power of two of samples and the same power of
-two of entries in the planned scene list. An object goes by its kind's
-trial until it has had one of its own, or its last CPU draw took under
-2 ms, which keeps it on the CPU whatever its kind does. From then on its
-CPU draws count for itself alone; WebGL's count for the kind's trial too.
+of which nothing is known. So the same times are kept for each **kind** of
+snapshot as well: those within the same power of two of samples and the same
+power of two of entries in the planned scene list. A new object goes by its
+kind's. One drawn on the CPU before goes by its own, its kind's telling what
+WebGL may take until it has been there. From then on, or where the CPU takes
+under 2 ms, its CPU draws count for itself alone; WebGL's count for the kind
+too.
 
-A trial by kind can wait over 100 ms for a busy GPU, so a kind has two
-more conditions. Its slow draws lead up to a trial only where the CPU's
-snapshots, all of them summed, take 30 ms or more in the frame so far or in
-the one before, one in any other frame breaking the streak. And after a
-lost trial it waits in frames as well as in draws, 96 and then twice as
-many each time, up to 3,072: at 40 draws a frame, 96 draws are two frames.
-A WebGL that won is rechecked in any frame.
+A try by kind can wait over 100 ms for a busy GPU, so the CPU's draws lead
+up to one only where its snapshots, all of them summed, take 30 ms or more in
+the frame so far or in the one before, and to the first only in such frames in
+a row. A WebGL that has them is held against the CPU in any frame.
 Snapshots past 6 Mi samples are `LargeDraws`' ([below](#threads)).
 
 What this gets wrong:
 
-- The first three slow draws of each kind are still the CPU's, so a script
-  that draws one heavy object of each size once never gains.
+- The first 100 ms of each kind are still the CPU's, so a script that draws
+  one heavy object of each size once never gains.
 - New objects that take the CPU under 30 ms a frame in all stay there,
   though WebGL might take 2 ms for a draw's 16.
-- Above that a trial against a GPU far behind waits for its queue, in one
-  or two frames at first and again after each wait, ever less often. New
-  objects never did so before.
+- Above that a try against a GPU far behind waits for its queue, in one or
+  two frames, less and less often down to 1 in 256 of the time.
 - A kind says nothing of paints or of how much its parts overlap. Where
-  light and heavy new objects of one kind take turns, no three slow draws
-  come in a row and all stay on the CPU.
-- Where a kind has gone to WebGL and its new objects grow light, or a kept
-  object does with as many entries as before, they wait for its readbacks
-  till the next CPU draw is timed: 96 draws and more later, and up to 3,072
-  where the CPU took over 100 ms. That is the price of not pausing for that
-  draw every few seconds.
+  light and heavy new objects of one kind take turns, all go to the side
+  that is cheaper in the mean.
+- Where new objects of a kind on WebGL grow light, or a kept object does
+  with as many entries as before, they wait for its readbacks till the
+  CPU's next try, up to 256 times the ms that the last one lost. That is the
+  price of not pausing for such a draw every few seconds.
 - An object that changes size or parts steadily starts a kind anew at each
   power of two.
 - Refused draws count for nothing, so a new object the CPU can never draw
   still costs the attempt each time, unless its kind is on WebGL.
 
-What a script takes a frame, in ms, before kinds had trials and after:
+What a script takes a frame, in ms, before kinds had times and after (measured with
+trials of three draws):
 SWFs written by `bench.ts --blended-draws` and played by `--swf` with
 `--pipelined`, at 24 frames a second on requestAnimationFrame, nothing but
 the draws' own readbacks waiting for the GPU, on an i9-13900H. Two runs of
@@ -437,9 +472,9 @@ choice is first by whether draws are read (`scene/blended-draws.ts`).
   place of reading the snapshot back: that saves the CPU's compositing, some
   5 ms at 512 by 650. Only a draw of over 4096 pixels, as a smaller snapshot
   is cheap to composite and may be kept, into a store of at most twice as
-  many, as all of the store is read back. Its read is timed for the trials,
+  many, as all of the store is read back. Its read is timed for the choice,
   less what the CPU would have taken to composite (`snapshotComposited`),
-  so that they go on, and may give the draws back.
+  so that it may give the draws back.
 - A small object stamped many times a frame into one bitmap is composited on
   the CPU from pixels kept (`scene/stamps.ts`), whatever its reads: WebGL
   takes some 45 us for each stamp, the CPU 8 for one of 20 by 20 pixels. What
