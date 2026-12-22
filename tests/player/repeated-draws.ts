@@ -3,7 +3,9 @@
 // from drawing it alone are composited in its place (drawStore, scene/store-draws.ts).
 // Each draw against a view that keeps nothing, byte for byte: random vector
 // art, matrices, sample counts and destinations, opaque ones too, and draws
-// that move or change between repeats.
+// that move or change between repeats. Then the same in the other blend modes
+// (scene/stamps.ts), whose draws the automatic drawer leaves on WebGL but where
+// an object is stamped many times a frame, held by counts of what drew them.
 //
 //   node tests/player/repeated-draws.ts [cases, 200] [seed, 1]
 import assert from "node:assert/strict";
@@ -17,7 +19,10 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     const { BitmapStore } = await import("/player/bitmap/bitmap.js");
     const { drawDisplayObject } = await import("/player/bitmap/draw.js");
     const { Container } = await import("/player/display/container.js");
+    const { BitmapObject } = await import("/player/display/bitmapobject.js");
     const { ShapeObject } = await import("/player/display/shapeobject.js");
+    const MODES = ["layer", "multiply", "screen", "lighten", "darken", "difference", "add",
+      "subtract", "invert", "alpha", "erase", "overlay", "hardlight"];
     const assert = (ok, message) => {
       if (!ok) {
         throw new Error(message);
@@ -46,8 +51,9 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       const sin = Math.sin(angle) * scale;
       return { a: cos, b: sin, c: -sin, d: cos, tx: pick(0, random() * 24 - 4), ty: random() * 24 - 4 };
     };
-    const leaf = () => {
-      const points = Array.from({ length: 3 + below(4) }, () => [random() * 16, random() * 16]);
+    const leaf = (whole = false) => {
+      const place = whole ? () => below(17) : () => random() * 16;
+      const points = Array.from({ length: 3 + below(4) }, () => [place(), place()]);
       const contour = [1, ...points[0]];
       for (const p of [...points.slice(1), points[0]]) {
         contour.push(2, ...p);
@@ -99,6 +105,125 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         v.paints.choice.cache.keeps = () => false;
       }
       return v;
+    };
+
+    // Stamps in a blend mode: the automatic drawer beside a GPU, against snapshots composited anew.
+    const stamped = async () => {
+      const v = new RenderView({ width: 64, height: 64, drawer: "auto", checked: false });
+      const anew = new RenderView({ width: 64, height: 64, drawer: "auto", checked: false });
+      assert((await v.drawerReady) && (await anew.drawerReady), "no automatic drawer");
+      const { choice } = v.paints;
+      choice.software = false;
+      anew.paints.choice.stamps.take = () => null;
+      anew.paints.choice.cache.get = () => null;
+      const { gl } = v;
+      const readPixels = gl.readPixels.bind(gl);
+      let reads = 0;
+      gl.readPixels = (...args) => {
+        reads++;
+        return readPixels(...args);
+      };
+      const counts = () => ({ ...v.drawerCounts, reads });
+      const since = (a) => {
+        const b = counts();
+        return { cpu: b.cpu - a.cpu, gpu: b.gpu - a.gpu, reused: b.reused - a.reused, reads: b.reads - a.reads };
+      };
+      const tint = { rMul: 0.5, gMul: 1, bMul: 1, aMul: 0.7, rAdd: 20, gAdd: 0, bAdd: 0, aAdd: 0 };
+      const whole = { x: 0, y: 0, width: 64, height: 64 };
+      const at = (tx, ty) => ({ a: 1, b: 0, c: 0, d: 1, tx, ty });
+      // Frames of stamps into two bitmaps, compared at the end as that reads them.
+      const play = (frames, draws, what) => {
+        const stores = [v, anew].map(() => new BitmapStore(64, 64, true, 0));
+        const made = [];
+        for (let f = 0; f < frames; f++) {
+          const before = counts();
+          for (const [i, store] of stores.entries()) {
+            store.fillRect(whole, 0x40302010 + f);
+            for (const [o, m, mode, ct, change] of draws) {
+              change?.();
+              drawDisplayObject(i ? anew : v, store, o, m, ct, mode, null, 2);
+            }
+          }
+          made.push(since(before));
+          v.paints.storeTexture(stores[0]);
+          choice.frame();
+        }
+        const wrong = differs(...stores);
+        assert(!wrong, what + ": " + wrong);
+        return made;
+      };
+      const told = (made) => JSON.stringify(made);
+      try {
+        // At whole pixels off the edges, each draw's rectangle is the same size.
+        const tile = () => {
+          const root = new Container();
+          root.addChildAt(leaf(true), 0);
+          return root;
+        };
+        // An object and a mode for each case, as what was read of others tells the drawer of new ones.
+        const times = (n, m, o, mode) => Array.from({ length: n }, (_, i) => [o, m(i), mode, null]);
+        const o = tile();
+        const apart = (i) => at(2 + (i * 7) % 40, 2 + (i * 5) % 40);
+
+        // Stamped 60 times a frame: from the second frame on, kept pixels and nothing of WebGL's.
+        let made = play(6, times(60, apart, o, "add"), "stamps");
+        for (const f of made.slice(1)) {
+          assert(f.gpu === 0 && f.reads === 0 && f.reused >= 58, "stamps went " + told(made));
+        }
+
+        // Five a frame are too few for the upload: WebGL's again.
+        made = play(14, times(5, apart, o, "add"), "a few");
+        for (const f of made.slice(-4)) {
+          assert(f.gpu === 5 && f.reused === 0, "a few went " + told(made));
+        }
+
+        // A place of its own for each leaves nothing to keep: WebGL's but for a few tried.
+        made = play(16, times(60, (i) => at(i / 3 + i / 64, 3), tile(), "screen"), "moving");
+        assert(made.every((f) => f.reused === 0), "moving ones went " + told(made));
+        assert(made.slice(-3).every((f) => f.gpu === 60), "moving ones went " + told(made));
+
+        // An object of WebGL's among them each frame: read back for the stamps once, not each time.
+        const large = new BitmapObject(new BitmapStore(64, 64, true, 0x30405060));
+        made = play(12, [[large, at(0, 0), "screen", null], ...times(40, apart, tile(), "multiply")], "over another");
+        const back = made.reduce((sum, f) => sum + f.reads, 0);
+        assert(back <= 2, "over another read back " + back + " times: " + told(made));
+
+        // More objects in turn than are kept: a few tried, then WebGL's.
+        const many = Array.from({ length: 12 }, tile);
+        const turns = Array.from({ length: 60 }, (_, i) => [many[i % 12], apart(i), "difference", null]);
+        made = play(6, turns, "many in turn");
+        assert(made.slice(-3).every((f) => f.gpu === 60), "many in turn went " + told(made));
+
+        // WebGL's draws in the midst of so many as would pay for one: not read back after each.
+        const heap = times(150, apart, tile(), "lighten");
+        for (const i of [120, 80, 40]) {
+          heap.splice(i, 0, [large, at(0, 0), "screen", null]);
+        }
+        made = play(12, heap, "others among them");
+        const midst = made.reduce((sum, f) => sum + f.reads, 0);
+        assert(midst <= 4, "others among them read back " + midst + " times: " + told(made));
+
+        // Every mode, whole and tinted, at any matrix, the art changed under way.
+        const seen = v.drawerCounts.reused;
+        for (const mode of MODES) {
+          for (const ct of [null, tint]) {
+            const root = shape();
+            const m = matrix();
+            const placed = [at(0, 0), at(below(5), 1)];
+            const draws = Array.from({ length: 50 }, (_, i) => [
+              root, { ...m, tx: m.tx + i % 32, ty: m.ty + i % 9 }, mode, ct,
+              i % 30 === 0 ? () => root.children[0].setMatrix(placed[i / 30]) : undefined,
+            ]);
+            play(3, draws, mode + (ct ? " tinted" : ""));
+          }
+        }
+        const reused = v.drawerCounts.reused - seen;
+        assert(reused > MODES.length * 100, "few stamps reused: " + reused);
+        return reused;
+      } finally {
+        v.destroy();
+        anew.destroy();
+      }
     };
 
     const keeping = await view(true);
@@ -168,10 +293,11 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         }
         assert(saves === 0, "kept " + saves + " draws into fresh bitmaps");
       }
+      const stamps = await stamped();
       const reused = keeping.drawerCounts.reused;
       assert(reused > ${cases}, "few repeated draws reused: " + reused);
       assert(plain.drawerCounts.reused === 0, "the plain view reused");
-      return JSON.stringify({ reused, cpu: keeping.drawerCounts.cpu });
+      return JSON.stringify({ reused, cpu: keeping.drawerCounts.cpu, stamps });
     } finally {
       keeping.destroy();
       plain.destroy();
@@ -183,5 +309,5 @@ assert.equal(exception, null, exception ?? "browser exception");
 const counts = JSON.parse(value as string);
 console.log(
   `repeated draws: ${counts.reused} composited from kept pixels, ${counts.cpu} drawn, ` +
-    `all as drawn alone`,
+    `${counts.stamps} stamped in blend modes, all as drawn alone`,
 );

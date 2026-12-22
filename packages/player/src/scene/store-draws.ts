@@ -5,6 +5,7 @@
 import { ALPHA, BLEND_NAMES, ERASE, NORMAL, type Tint, tintFits } from "@swf2es/render";
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import type { ColorTransformValues } from "../bitmap/composite.js";
+import { drawKept, drawsKeptQuickly } from "../bitmap/kept.js";
 import { type DisplayObject, pickWork } from "../display/displayobject.js";
 import { drawAlone, snapshotOnCpu } from "./snapshots.js";
 import type { RenderView } from "./view.js";
@@ -157,6 +158,14 @@ export function blendStore(
   }
 
   const choice = view.paints.choice;
+  if (
+    choice &&
+    !view.checked &&
+    stampKept(view, store, o, m, x, y, width, height, samples, ct, blend)
+  ) {
+    return true;
+  }
+
   const area = width * height * samples * samples;
   if (choice && !choice.leavesBlended(o, store, width * height, area, mode)) {
     return false;
@@ -207,6 +216,89 @@ export function blendStore(
 
   view.paints.drawn(store);
   choice?.wroteBlended(o, store, width * height, area, mode, entries, performance.now() - start);
+  return true;
+}
+
+/**
+ * The most pixels of a stamp in a mode without a loop of its own, or tinted:
+ * those take up to 33 ns a pixel, and WebGL some 45 us for a stamp of any size.
+ */
+const SLOWLY = 1024;
+
+/**
+ * A small object drawn just so before, many times a frame into one bitmap
+ * (Stamps): its pixels kept, from a draw on the CPU if there are none, and
+ * composited into the store there; whether they were.
+ */
+function stampKept(
+  view: RenderView,
+  store: BitmapStore,
+  o: DisplayObject,
+  m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  samples: number,
+  ct: ColorTransformValues | null,
+  blend: string,
+): boolean {
+  const { choice } = view.paints;
+  if (!choice) {
+    return false;
+  }
+
+  const pixels = width * height;
+  if (
+    !view.companion ||
+    view.backend.stale ||
+    !choice.cache.holds(o, pixels) ||
+    (pixels > SLOWLY && !drawsKeptQuickly(blend, ct))
+  ) {
+    choice.stamps.repeated = false;
+    return false;
+  }
+
+  const round = choice.stamps.take(o, store, m, width, height, samples, choice.frames);
+  if (!round) {
+    return false;
+  }
+
+  const { cache } = choice;
+  const quality = view.stageQuality;
+  let kept = cache.peek(o, m, width, height, samples, quality);
+  if (kept) {
+    choice.reused++;
+  } else {
+    const epoch = pickWork.changes;
+    if (!choice.stamps.missed(round) || !cache.keeps(o, m, pixels, epoch)) {
+      choice.stamps.fail(round);
+      return false;
+    }
+
+    const { companion } = view;
+    kept = drawAlone(view, o, m, width, height, samples, (n) =>
+      snapshotOnCpu(view, companion, o, width, height, n),
+    );
+    if (!kept) {
+      choice.stamps.fail(round);
+      return false;
+    }
+
+    // The bounds of one object can round a pixel apart at some places: those few keep out of
+    // the way of the others.
+    if (choice.stamps.repeated) {
+      cache.save(o, m, width, samples, quality, epoch, kept);
+    }
+  }
+
+  store.drawnByChoice = true;
+  try {
+    drawKept(store, kept, x, y, width, height, ct, blend);
+  } finally {
+    store.drawnByChoice = false;
+  }
+
   return true;
 }
 

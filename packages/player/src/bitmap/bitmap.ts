@@ -704,6 +704,11 @@ export class BitmapStore {
     return this.gpuNewer;
   }
 
+  /** Whether using the pixels here reads them back from a GPU: one filled whole is known. */
+  get needsReadBack(): boolean {
+    return this.gpuNewer && this.gpuFill === null;
+  }
+
   /** A draw wrote `copy`: the store changed, and the CPU's pixels and every other copy are behind it until read. */
   drawnOnGpu(copy: GpuCopy): void {
     this.gpuFill = null;
