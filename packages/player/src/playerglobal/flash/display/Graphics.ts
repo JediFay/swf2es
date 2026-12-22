@@ -8,7 +8,7 @@ import { BitmapStore } from "../../../bitmap/bitmap.js";
 import type { DisplayObject } from "../../../display/display.js";
 import { CONTENT, Container, ShapeObject } from "../../../display/display.js";
 import { Drawing } from "../../../display/drawing.js";
-import { concat } from "../../../display/geometry.js";
+import { concat, halfEven } from "../../../display/geometry.js";
 import { type GraphicsDatum, graphicsData } from "../../../display/graphicsdata.js";
 import type { GradientFill, ImageFill, Paint } from "../../../display/shapes.js";
 import type { Scripting } from "../../../scripting.js";
@@ -49,6 +49,12 @@ const NO_FILL = 0xffffffff;
 function argb(color: Value, alpha: Value): number {
   const a = Math.floor(Math.max(0, Math.min(1, Number(alpha))) * 255);
   return ((a << 24) | (Number(color) & 0xffffff)) >>> 0;
+}
+
+/** A focalPointRatio as Flash keeps it: in 255ths, taken for 256ths; NaN and past an int, -1. */
+function focalOf(ratio: number): number {
+  const n = halfEven(ratio * 255);
+  return Math.abs(n) < 2147483648 ? Math.max(-255, Math.min(255, n)) / 256 : -255 / 256;
 }
 
 export function graphicsNatives(s: Scripting): avm2.Natives {
@@ -126,7 +132,7 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
     const gradient: GradientFill = {
       type: "gradient",
       radial: kind === "radial",
-      focal: kind === "radial" ? num(focalPointRatio) : 0,
+      focal: kind === "radial" ? focalOf(Number(focalPointRatio)) : 0,
       stops: c.slice(0, 16).map((color, i) => ({ ratio: r[i], color: argb(color, a[i]) })),
       spread: spread === "reflect" ? 1 : spread === "repeat" ? 2 : 0,
       linearRgb: s.rt.toString(interpolationMethod) === "linearRGB",

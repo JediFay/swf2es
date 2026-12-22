@@ -144,7 +144,12 @@ with one keeps its lines in pieces, in order, each run of lines of a
 colour still together. A paint whose matrix collapses the plane, which
 has no inverse, a zero matrix or one of rank one, is drawn as adl draws
 it, a fill's or a line's alike: a gradient in the colour at its square's
-centre; a clipped bitmap in its bottom right texel; a repeating one a
+centre, unless a script began it and its matrix through its object's has
+a row left (`display/collapsed-gradients.ts`): then a linear one still
+runs along the target's x where the product scales along it and its b or
+c is 0, and a padded radial one centred on its circle is its last stop
+where both are 0 (`script-collapsed-gradients`); a clipped bitmap in its
+bottom right texel; a repeating one a
 texel to a stage pixel from the stage's corner, unturned, unscaled and
 not smoothed whatever the transform (`TARGET_TEXEL`, read at the pixel's
 centre; `collapsed-gradients`, `collapsed-bitmaps`), each such fill drawn
