@@ -5,19 +5,28 @@ package
 	import flash.display.Graphics;
 	import flash.display.Shape;
 	import flash.display.Sprite;
+	import flash.events.Event;
 	import flash.geom.Matrix;
 	import flash.geom.Point;
 
 	// Gradients begun with matrices that collapse the plane: a column for each, a
 	// row for each transform its shape is drawn through, as what Flash keeps of
 	// the ramp follows the two together. Each path is turned the other way, for
-	// an upright square on the stage, whose edges are Flash's exactly.
+	// an upright square on the stage, whose edges are Flash's exactly. Below them,
+	// under windows, parents that turn from frame to frame over children nothing
+	// else changes.
 	public class ScriptCollapsedGradients extends Sprite
 	{
 		private static const COLORS:Array = [0xe02020, 0x20b040, 0x2040e0];
 		private static const ALPHAS:Array = [1, 1, 1];
 		private static const RATIOS:Array = [0, 128, 255];
 		private static const A:Number = 48 / 1638.4;
+		// Each frame's turn, the fifth's the fourth's.
+		private static const TURNS:Array = [0, 30, 45, 90, 90, 0];
+
+		private const _turning:Vector.<Sprite> = new <Sprite>[];
+		private const _narrowing:Vector.<Sprite> = new <Sprite>[];
+		private var _frame:int = 0;
 
 		public function ScriptCollapsedGradients()
 		{
@@ -46,7 +55,83 @@ package
 			const drawn:Bitmap = new Bitmap(bitmap);
 			drawn.y = 6 * 32;
 			addChild(drawn);
+			turning();
 			trace("drawn");
+		}
+
+		private function turning():void
+		{
+			for (var i:int = 0; i < 12; i++)
+			{
+				const inner:Sprite = new Sprite();
+				const outer:Sprite = new Sprite();
+				inner.addChild(wide(i % 3));
+				outer.addChild(inner);
+				outer.x = i * 32 + 16;
+				outer.y = 250;
+				addChild(outer);
+				// Turned by a parent, by its parent, cached by itself and by its parent; the rest stand.
+				inner.cacheAsBitmap = i >= 6 && i < 9;
+				if (i < 9)
+				{
+					_turning.push(i < 3 ? inner : outer);
+				}
+				else if (i < 11)
+				{
+					_narrowing.push(outer);
+				}
+			}
+
+			const windows:Shape = new Shape();
+			windows.graphics.beginFill(0xffffff);
+			windows.graphics.drawRect(0, 224, 384, 48);
+			for (i = 0; i < 12; i++)
+			{
+				// Not down to 256, one row that Flash draws a radial ramp in and swf2es does not.
+				windows.graphics.drawRect(i * 32 + 6, 240, 20, 16);
+			}
+
+			addChild(windows);
+			addEventListener(Event.ENTER_FRAME, step);
+		}
+
+		private function step(e:Event):void
+		{
+			if (++_frame >= TURNS.length)
+			{
+				return;
+			}
+
+			for each (var turned:Sprite in _turning)
+			{
+				turned.rotation = TURNS[_frame];
+			}
+
+			for each (var narrowed:Sprite in _narrowing)
+			{
+				narrowed.scaleX = _frame % 2 ? -1.25 : 1;
+			}
+		}
+
+		/** A square no turn shows the edges of in its window. */
+		private function wide(i:int):Shape
+		{
+			const made:Shape = new Shape();
+			const g:Graphics = made.graphics;
+			if (i == 2)
+			{
+				g.lineStyle(30, 0, 1, false, "normal", "none");
+				g.lineGradientStyle("linear", COLORS, ALPHAS, RATIOS, new Matrix(A, 0, 0, 0));
+				g.moveTo(-15, 0);
+				g.lineTo(15, 0);
+			}
+			else
+			{
+				begin(g, i ? "radial" : "linear", new Matrix(A, 0, 0, 0));
+				g.drawRect(-15, -15, 30, 30);
+			}
+
+			return made;
 		}
 
 		private function row(at:int, own:Matrix, above:Matrix = null):void

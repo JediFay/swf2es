@@ -7,7 +7,9 @@ import {
   CONTENT,
   Container,
 } from "../../../../packages/player/dist/display/display.js";
+import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import { filterDefaults } from "../../../../packages/player/dist/display/filters.js";
+import { ShapeObject } from "../../../../packages/player/dist/display/shapeobject.js";
 import { pointerTarget } from "../../../../packages/player/dist/input/hit-test.js";
 import { RenderView } from "../../../../packages/player/dist/scene/view.js";
 import { CpuBackend } from "../../../../packages/render/dist/cpu/index.js";
@@ -158,6 +160,61 @@ test("a turn across 180 degrees takes the short arc and averages the two scales"
   reference.view.render(reference.stage);
   assert.equal(actual.view.renderPositions(actual.stage, "sample"), false);
   assert.deepEqual(actual.backend.takeFrame(), reference.backend.takeFrame());
+});
+
+test("a gradient whose matrix is singular draws as its turn on screen has it, halfway too", (t) => {
+  const degrees = (n: number) => {
+    const [cos, sin] = [Math.cos((n * Math.PI) / 180), Math.sin((n * Math.PI) / 180)];
+    return { a: cos, b: sin, c: -sin, d: cos, tx: 64, ty: 16 };
+  };
+  const [actual, reference] = [scene(), scene()];
+  for (const { view, sprite, marker } of [actual, reference]) {
+    t.after(() => view.destroy());
+    sprite.removeChild(marker);
+    for (const radial of [false, true]) {
+      const shape = new ShapeObject(null, "script");
+      shape.drawing = new Drawing();
+      shape.drawing.beginFill({
+        type: "gradient",
+        radial,
+        focal: 0,
+        stops: [
+          { ratio: 0, color: red },
+          { ratio: 255, color: 0xff0000ff },
+        ],
+        spread: 0,
+        linearRgb: false,
+        matrix: { a: 1 / 32, b: 0, c: 0, d: 0, tx: 0, ty: 0 },
+      });
+      shape.drawing.drawRect(radial ? 0 : -20, -10, 20, 20);
+      sprite.addChildAt(shape, 0);
+    }
+  }
+
+  const pictures = new Set<string>();
+  actual.sprite.setMatrix(degrees(0));
+  actual.draw("sample");
+  let before = 0;
+  for (const turned of [20, 40, 20, 0]) {
+    actual.sprite.setMatrix(degrees(turned));
+    for (const mode of ["midpoint", "sample"] as const) {
+      reference.sprite.setMatrix(degrees(mode === "midpoint" ? (before + turned) / 2 : turned));
+      reference.view.render(reference.stage);
+      assert.equal(actual.view.renderPositions(actual.stage, mode), mode === "midpoint");
+      const expected = reference.backend.takeFrame();
+      const pixels = actual.backend.takeFrame();
+      assert.ok(expected && pixels);
+      assert.ok(
+        Buffer.from(pixels.buffer).equals(Buffer.from(expected.buffer)),
+        `${turned} ${mode}`,
+      );
+      pictures.add(Buffer.from(pixels.buffer).toString("base64"));
+    }
+
+    before = turned;
+  }
+
+  assert.equal(pictures.size, 5);
 });
 
 test("a mask in a later sibling follows nested turns and scales", (t) => {

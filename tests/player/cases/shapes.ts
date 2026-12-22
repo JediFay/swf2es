@@ -1660,10 +1660,10 @@ export const shapeCases: PlayerCase[] = [
   },
   {
     name: "script-collapsed-gradients",
-    swf: (abc) => bare(abc, 1, "ScriptCollapsedGradients", 384, 224),
+    swf: (abc) => bare(abc, 6, "ScriptCollapsedGradients", 384, 272),
     script: "ScriptCollapsedGradients",
-    frames: 1,
-    capture: [1],
+    frames: 6,
+    capture: [1, 2, 3, 4, 5, 6],
     // The reflected ramp's, the steepest, half a pixel apart where it is turned.
     tolerance: 12,
     maxOutliers: 0,
