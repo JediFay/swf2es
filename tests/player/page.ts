@@ -2156,6 +2156,7 @@ async function playSwf(
   cpuProfile = false,
   census = false,
   bitmapResolution: "stage" | "display" = "stage",
+  pipelined = false,
 ): Promise<Played> {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const steps: PlayedStep[] = [];
@@ -2209,7 +2210,9 @@ async function playSwf(
       throw uncaught[0];
     }
 
-    const finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    // Pipelined, nothing but the SWF's own reads waits for the GPU, as on a page.
+    const finish = () =>
+      pipelined || gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     const length = frames > 0 ? frames : player.swf.frameCount;
     let played = 0;
     let origin = -1;

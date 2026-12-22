@@ -136,7 +136,9 @@
 // --pipelined waits for the GPU only every 30 frames, not after each, so
 // that its work goes on behind the next frames' as a page's does: the
 // frames' mean is then the slower of the page's and the GPU's share, where
-// the median of each part is the page's alone.
+// the median of each part is the page's alone. With --swf only what the SWF
+// reads itself waits for the GPU, at the SWF's own pace: how long a
+// readback stalls on a page.
 //
 // --scroll N plays instead a BitmapData of N by N shown in a Bitmap, into
 // which a script draws a sprite of drifting dots each frame and then
@@ -329,7 +331,7 @@
 //     [--checkout DIR] [--no-multi-draw]
 //   node tests/player/bench.ts --swf FILE [--frames N] [--resolution R] [--spike MS] [--top N]
 //     [--gpu] [--cpu-profile FILE] [--checkout DIR] [--census] [--no-multi-draw] [--json]
-//     [--bitmap-resolution display] [--drawer gpu|cpu|auto [--threads N]]
+//     [--bitmap-resolution display] [--drawer gpu|cpu|auto [--threads N]] [--pipelined]
 //
 // --no-multi-draw hides WEBGL_multi_draw from the renderer, which then draws
 // as it does in a browser without it, as Firefox is; with --swf too.
@@ -2679,6 +2681,17 @@ if (args.includes("--swf")) {
   process.exit(0);
 }
 
+function scriptStats(steps: { frames: number; advance: number }[]) {
+  const ms = steps.filter((s) => s.frames > 0).map((s) => s.advance);
+  return {
+    mean: ms.reduce((a, b) => a + b, 0) / Math.max(1, ms.length),
+    median: quantile(ms, 0.5),
+    p99: quantile(ms, 0.99),
+    max: Math.max(0, ...ms),
+    ...(args.includes("--json") ? { ticks: ms } : {}),
+  };
+}
+
 /**
  * --swf: the SWF at `path` played in real time, as the web element plays it, and each animation
  * frame's work timed: the frames that took longer than one of the SWF's listed with what the
@@ -2699,6 +2712,7 @@ async function playFile(path: string): Promise<void> {
       args[args.indexOf("--bitmap-resolution") + 1] === "display"
         ? "display"
         : "stage",
+    pipelined: args.includes("--pipelined"),
   });
   if (played.error) {
     console.error(played.error);
@@ -2746,6 +2760,8 @@ async function playFile(path: string): Promise<void> {
       p99: round(quantile(working, 0.99)),
       max: round(Math.max(0, ...total)),
     },
+    // The scripts' part of the frames that ran any.
+    script: scriptStats(steps),
     doubled,
     // Of the frames that drew, the median ms drawing and waiting for the GPU.
     drawMedian: round(
@@ -2794,6 +2810,9 @@ async function playFile(path: string): Promise<void> {
   );
   console.log(
     `  step    median ${ms(report.step.median)}  p90 ${ms(report.step.p90)}  p99 ${ms(report.step.p99)}  max ${ms(report.step.max)}; ${doubled} played more than one frame`,
+  );
+  console.log(
+    `  script  median ${ms(report.script.median)}  p99 ${ms(report.script.p99)}  max ${ms(report.script.max)}`,
   );
   if (report.displayMB > 0) {
     console.log(`  bitmaps ${report.displayMB} MB of texture at display resolution`);
