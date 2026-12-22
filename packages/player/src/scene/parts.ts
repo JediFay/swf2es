@@ -12,6 +12,7 @@ import { SLICES_KEPT } from "../display/scale9.js";
 import { type ShapeLayer, shapeLayers } from "../display/shapes.js";
 import { moveLast } from "../display/value-lists.js";
 import { type FillTessellator, fillsApart, type PartArea, partArea } from "./fills.js";
+import { Grown, maskedApart } from "./grown-fills.js";
 import { type KeptEntry, type KeptParts, keptParts } from "./kept-parts.js";
 import type { LineCache } from "./lines.js";
 import { bitmapQuad, layerParts, type PartPaint } from "./shapes.js";
@@ -62,6 +63,12 @@ export interface Made {
    * expire, rather than tessellated again.
    */
   kept: KeptEntry | null;
+  /**
+   * Its last fill, where it is of many contours, to be kept apart once it
+   * grows, and the layers it is then drawn as, whose parts these are.
+   */
+  grown: Grown | null;
+  apart: ShapeLayer[] | null;
 }
 
 /**
@@ -192,14 +199,25 @@ export class Parts {
       return;
     }
 
-    for (const { handle } of made.parts) {
-      if (this.geometries.alive(handle)) {
-        this.geometries.remove(handle.id);
+    if (made.apart) {
+      for (const own of made.apart) {
+        this.dropParts(cache, own);
       }
+    } else {
+      this.removeAll(made.parts);
     }
 
     this.kept.forget(made);
     cache.delete(layer);
+  }
+
+  /** The geometries of `parts` let go of, those still kept. */
+  private removeAll(parts: MadePart[]): void {
+    for (const { handle } of parts) {
+      if (this.geometries.alive(handle)) {
+        this.geometries.remove(handle.id);
+      }
+    }
   }
 
   /**
@@ -229,10 +247,15 @@ export class Parts {
       }
     }
 
-    for (const { handle } of made?.parts ?? []) {
-      if (this.geometries.alive(handle)) {
-        this.geometries.remove(handle.id);
-      }
+    const apart = made?.version === version ? made.apart : (made?.grown?.layers(layer) ?? null);
+    if (made && apart) {
+      return this.partsApart(cache, made, apart, version, masking);
+    }
+
+    if (made?.apart) {
+      this.dropParts(cache, layer);
+    } else {
+      this.removeAll(made?.parts ?? []);
     }
 
     if (made?.kept && made.version === version) {
@@ -258,7 +281,8 @@ export class Parts {
 
     const outcome = { refused: false };
     const started = this.kept.now();
-    const fresh = layerParts(layer, this.tessellator, masking, outcome);
+    const filled = masking ? maskedApart(layer) : layer;
+    const fresh = layerParts(filled, this.tessellator, masking, outcome);
     const ms = this.kept.now() - started;
     // The layer can outlive its handle. Let the registry release the tessellated buffers on expiry,
     // unless they were slow to make.
@@ -272,7 +296,15 @@ export class Parts {
       area: null,
       flat: false,
     }));
-    const entry: Made = { parts, version, checkedAt: this.geometries.removalVersion, kept: null };
+    const entry: Made = {
+      parts,
+      version,
+      checkedAt: this.geometries.removalVersion,
+      kept: null,
+      // A layer that never changes never grows.
+      grown: layer.version === undefined ? null : Grown.of(layer, masking),
+      apart: null,
+    };
     cache.set(layer, entry);
     // A fill refused is tried again when the geometries expire, as it would be otherwise.
     if (!outcome.refused) {
@@ -286,6 +318,38 @@ export class Parts {
     }
 
     return parts;
+  }
+
+  /**
+   * The parts of a layer, `made` in `cache` for a version of it before,
+   * whose last fill grew since: those of the layers it is now drawn as,
+   * `apart`, one after another, the ones it no longer is let go of.
+   */
+  private partsApart(
+    cache: WeakMap<ShapeLayer, Made>,
+    made: Made,
+    apart: ShapeLayer[],
+    version: number,
+    masking: boolean,
+  ): MadePart[] {
+    if (!made.apart) {
+      this.removeAll(made.parts);
+      this.kept.forget(made);
+      made.kept = null;
+    } else if (made.apart !== apart) {
+      const now = new Set(apart);
+      for (const own of made.apart) {
+        if (!now.has(own)) {
+          this.dropParts(cache, own);
+        }
+      }
+    }
+
+    made.parts = apart.flatMap((own) => this.partsOf(own, masking));
+    made.apart = apart;
+    made.version = version;
+    made.checkedAt = this.geometries.removalVersion;
+    return made.parts;
   }
 
   /**

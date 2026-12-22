@@ -68,7 +68,7 @@ export function pieceOf(contours: Path[], known?: Piece): Piece {
   }
 
   for (let i = from; i < count; i++) {
-    const wound = contours[i].length > 3 ? look(contours[i]) : NOTHING;
+    const wound = woundOf(contours[i]);
     if (wound === NOTHING) {
       continue;
     }
@@ -103,6 +103,11 @@ const NOTHING: Wound = {
   x1: Number.NEGATIVE_INFINITY,
   y1: Number.NEGATIVE_INFINITY,
 };
+
+/** `contour` looked at, closed: which way it winds, and its box. */
+export function woundOf(contour: Path): Wound {
+  return contour.length > 3 ? look(contour) : NOTHING;
+}
 
 /** Whether the boxes of two overlap, more than along a side. */
 export function overlap(a: Wound, b: Wound): boolean {

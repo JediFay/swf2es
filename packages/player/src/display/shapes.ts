@@ -318,6 +318,13 @@ export interface Stroke {
   paint?: LinePaint;
 }
 
+/** A fill's contours, filled together with one paint by one rule. */
+export interface ShapeFill {
+  fill: Paint;
+  contours: Path[];
+  winding: Winding;
+}
+
 export interface ShapeLayer {
   /**
    * The version of the drawing (Graphics) it is of as it last changed, what
@@ -325,7 +332,7 @@ export interface ShapeLayer {
    * a SWF's or one made of another.
    */
   version?: number;
-  fills: { fill: Paint; contours: Path[]; winding: Winding }[];
+  fills: ShapeFill[];
   strokes: Stroke[];
   /** drawTriangles' triangles textured through u, v and t, drawn after the fills, under the lines. */
   meshes?: TriangleMesh[];
