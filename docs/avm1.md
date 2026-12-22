@@ -1652,6 +1652,55 @@ deleted. The wheel asks of `Mouse`, and a camera of `onActivity` and
 What stops a listener refers to it weakly, as the page may keep that past
 the clip and its closure often holds the clip's handle.
 
+A page's hook (`hooks.ts`) is on the function itself. Every call of a
+SWF's function, `new`, `super()` and accessors among them, goes through its
+`ScriptFunction`'s `call`, so a hooked one gets a `call` of its own, which
+runs the hooks and then the prototype's with the depth it was called at,
+and `super` works. The function stays the object the SWF knows, and
+nothing asks whether one is hooked.
+Natives are refused: the compiler writes `stop()` and others as
+instructions, which a hook would miss in silence.
+
+A hook has a target and a name. The target is the object it was given or,
+for a class by its name, what the path from `_global` leads to now
+(`game`, `Hero`, `prototype`), each step looked up as the name is, no
+getter called. It runs for a call whose `this` is the target, or was before
+the class was made anew, or inherits from one. While the name gives the
+target's own function, it also runs for a call of it with any other `this`,
+but an object that has the function under the same name. A function the
+name no longer gives keeps the first rule alone, and not for the object
+whose hook is running: one the SWF wraps in another runs it once.
+
+To follow the names, each object the lookup passes has a `watchers` list,
+an empty one where the SWF has no watch on it, with a `changed` that `set`,
+`delete`, `addProperty`, an unload and a placed clip's class call. A set
+looks at `watchers` once as it is, so an object no hook follows pays for a
+delete's null check alone. Not followed are `ASSetPropFlags`, which can hide a function from
+a SWF's version or show it, and what an array's natives (`shift`, `push`,
+`length`) do to its elements; the next set of the name finds the function
+there then.
+
+A name is looked up at the version of a clip's own SWF, and at the main
+one's for any other object, whose SWF is not known. The root holds its
+hooks, `_global` a class's by its name; functions and prototypes, which
+outlive a clip, refer to them weakly, and a hook added to a function drops
+those gone.
+
+What `original` throws is a JavaScript Error to the hook, as from any call
+of the page's. What stops the scripts for good or for the rest of the
+frame goes on after the hook whatever it catches.
+
+A hook that calls the function through `call.self` recurses. It ends as any
+recursion of the SWF's does, at the recursion limit or where JavaScript's
+stack runs out: the scripts are disabled and nothing is told, with hooks or
+without. Where the stack runs out in the page's own code, the page gets
+that RangeError instead, and it is reported as its other errors are.
+
+`describe.ts` reads the stored properties, never `get`, and finds a class's
+name by walking `_global` through plain objects to a function with that
+prototype. An array's elements are data and are left out, wherever it
+keeps them.
+
 ### The network: XML, LoadVars, loadVariables and XMLSocket
 
 Requests go through the host fetch AS3's `URLLoader` uses, resolved

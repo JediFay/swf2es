@@ -72,7 +72,12 @@ copyTree(player, join(pub, "player"), (file) => !file.endsWith(".map"));
 await bundleApp(here, join(pub, "app"), `${BASE}player/swf2es.js`);
 
 // Keep completions and hover help in sync with the public scripting API.
-const declarations = ["web/dist/scripting", "web/dist/avm1-scripting", "runtime/dist/avm2/inspect"];
+const declarations = [
+  "web/dist/scripting",
+  "web/dist/avm1-scripting",
+  "runtime/dist/avm2/inspect",
+  "player/dist/avm1/describe",
+];
 await bundlePlayground(
   here,
   join(pub, "app"),

@@ -160,6 +160,17 @@ export interface Watcher {
 }
 
 /**
+ * An object's watchers. A host that follows its properties, as the
+ * player does for the page's hooks (its hooks.ts), puts `changed` on them,
+ * told after a property is set, deleted or given a getter, `name` null
+ * for any number of them: so that only an object with watchers, which
+ * those look at anyway, is asked for one.
+ */
+export interface Watchers extends Array<Watcher> {
+  changed?: (name: string | null) => void;
+}
+
+/**
  * How many calls of a property's getter, setter or watcher may run at once,
  * one inside another, for a SWF of `version`: past that the getter gives
  * the stored value and the setter and watcher are skipped. A SWF up to 6
@@ -240,7 +251,7 @@ export class Avm1Object {
   /** The property named `__proto__`, if any. */
   private protoProp: Property | null = null;
   /** By the name each watches, as set. */
-  watchers: Watcher[] | null = null;
+  watchers: Watchers | null = null;
   /** Whether it is an array, whose `length` follows its elements: what Array's constructor makes. */
   array = false;
   /**
@@ -788,6 +799,22 @@ export function set(o: Avm1Object, name: string, value: Value, version: number):
   }
 
   if (o.watchers !== null) {
+    setWatched(o, o.watchers, name, value, version, early);
+  } else {
+    store(o, name, value, version, early);
+  }
+}
+
+/** A set of an object that has watchers, or whose properties a host follows. */
+function setWatched(
+  o: Avm1Object,
+  watchers: Watchers,
+  name: string,
+  value: Value,
+  version: number,
+  early: boolean,
+): void {
+  if (watchers.length > 0) {
     try {
       value = watched(o, name, stored(o, name, version), value, version);
     } catch (error) {
@@ -802,6 +829,7 @@ export function set(o: Avm1Object, name: string, value: Value, version: number):
   }
 
   store(o, name, value, version, early);
+  o.watchers?.changed?.(name);
 }
 
 /**
@@ -1021,6 +1049,7 @@ export function removeOwn(o: Avm1Object, name: string, version: number): boolean
   }
 
   o.remove(own);
+  o.watchers?.changed?.(name);
   return true;
 }
 

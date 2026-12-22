@@ -25,6 +25,7 @@ export {
   caseSensitive,
   DONT_DELETE,
   DONT_ENUM,
+  elementIndex,
   find,
   fold,
   foundDepth,
