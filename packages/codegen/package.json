@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/codegen",
-  "version": "0.1.63",
+  "version": "0.1.64",
   "description": "ABC and AVM1 bytecode to ES module compiler (Zig → wasm); identical output in JIT and AOT modes",
   "keywords": [
     "swf",
