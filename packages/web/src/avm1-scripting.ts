@@ -1,5 +1,6 @@
 // Page access to an ActionScript 1 or 2 movie. Lookups use the movie's
 // original names, including custom variables and the _x and _y properties.
+// ActionScript that calls the page (fn, on) gives it handles too.
 import type { Avm1, Container } from "@swf2es/player";
 import {
   argument,
@@ -10,8 +11,12 @@ import {
   type Value,
 } from "./script-handles.js";
 
-export interface Avm1Clip {
+/** An object of the movie by reference: an instance, a class, a package. Its members are the SWF's. */
+export interface Avm1Object {
   [name: string]: unknown;
+}
+
+export interface Avm1Clip extends Avm1Object {
   _x: number;
   _y: number;
   _name: string;
@@ -25,11 +30,64 @@ export interface Avm1Clip {
   gotoAndPlay(frame: number | string): void;
   gotoAndStop(frame: number | string): void;
   createEmptyMovieClip(name: string, depth: number): Avm1Clip | undefined;
+  /** Put a new clip of the symbol exported as `linkage` on stage, as `name`. */
+  attachMovie(linkage: string, name: string, depth: number, init?: object): Avm1Clip | undefined;
+  getNextHighestDepth(): number;
   removeMovieClip(): void;
+}
+
+/** `_global`: Flash's own objects and classes, and those the SWF defines there. */
+export interface Avm1Global extends Avm1Object {
+  readonly Key: Avm1Object & {
+    isDown(code: number): boolean;
+    getCode(): number;
+    getAscii(): number;
+  };
+  readonly Mouse: Avm1Object;
+  readonly Selection: Avm1Object;
+  readonly Stage: Avm1Object & { width: number; height: number };
 }
 
 export interface Avm1Movie {
   readonly root: Avm1Clip;
+  /** `_global`, where ActionScript 2 keeps its classes and packages: `movie.global.game.Hero`. */
+  readonly global: Avm1Global;
+  /**
+   * ActionScript's `this` in the page function it is calling, one made by
+   * `fn` or a listener of `on`, the innermost where one is inside another:
+   * for an arrow function, which has no `this` of its own. Null outside
+   * one, and so after an `await`.
+   */
+  readonly self: Avm1Clip | null;
+  /**
+   * `new` of a class by its name from `_global`, `"game.Hero"`, in the
+   * SWF's case rule, or of a function by its reference, with these
+   * arguments, primitives or references.
+   */
+  create<T extends object = Avm1Object>(constr: string | object, ...args: unknown[]): T;
+  /**
+   * A function of the movie that calls `fn` with its arguments, as
+   * primitives or references, and its `this`, and returns its result: a
+   * reference to pass or set wherever ActionScript takes a function. An
+   * exception it throws is one ActionScript can catch, an Error with its
+   * message; one nothing catches is reported to the page.
+   */
+  fn<A extends unknown[]>(
+    fn: (this: Avm1Clip, ...args: A) => unknown,
+  ): (...args: unknown[]) => unknown;
+  /**
+   * Hear an event of `target` beside its own handler: `listener` is called
+   * after `target[handler]`, if it has one, with the same `this` and
+   * arguments, each time the player calls it. The SWF never sees it. A
+   * clip listened to for a button event takes the pointer as one with the
+   * handler. An error the listener throws is reported and the SWF goes on.
+   * Returns a function that stops listening.
+   */
+  on<A extends unknown[]>(
+    target: object,
+    handler: string,
+    listener: (this: Avm1Clip, ...args: A) => void,
+  ): () => void;
   /** After the movie's actions and timers, before drawing. */
   onFrame(listener: () => void): () => void;
   /** Throws: hooks are for ActionScript 3's classes (ScriptedMovie.hook). */
@@ -48,6 +106,8 @@ function bindings(vm: Avm1, stage: Container) {
 
 type Bindings = ReturnType<typeof bindings>;
 
+type PageFunction<A extends unknown[]> = (this: Avm1Clip, ...args: A) => unknown;
+
 function target(b: Bindings, receiver: object) {
   const raw = b.targets.get(receiver);
   if (!raw) {
@@ -60,6 +120,8 @@ function target(b: Bindings, receiver: object) {
 export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
   let live: Bindings | null = bindings(vm, stage);
   const frames = frameListeners(() => live?.vm.external);
+  // `movie.self`: the innermost page function's.
+  let self: Avm1Clip | null = null;
 
   function active() {
     if (!live || live.vm.halted) {
@@ -137,6 +199,54 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
     apply: caller(1),
   };
 
+  // A page function called from ActionScript, with its `this` and arguments as handles.
+  function enter<A extends unknown[]>(
+    fn: PageFunction<A>,
+    receiver: Value,
+    args: Value[],
+  ): unknown {
+    const outer = self;
+    const given = args.map((arg) => wrap(arg));
+    const inner = wrap(receiver);
+    self = (inner ?? null) as Avm1Clip | null;
+    try {
+      return Reflect.apply(fn as () => unknown, inner, given);
+    } finally {
+      self = outer;
+    }
+  }
+
+  // What the VM keeps of a page function, and what the page keeps of its
+  // subscription, reach the movie through `live` alone, never through `b`.
+  function called<A extends unknown[]>(fn: PageFunction<A>) {
+    return (receiver: Value, args: Value[]): Value => {
+      const b = live;
+      if (!b || b.vm.halted) {
+        return undefined;
+      }
+
+      try {
+        return argument(b, enter(fn, receiver, args));
+      } catch (error) {
+        throw b.vm.external.exception(error, b.targets.get(error as object));
+      }
+    };
+  }
+
+  function heard<A extends unknown[]>(fn: PageFunction<A>) {
+    return (receiver: Value, args: Value[]): void => {
+      if (!live || live.vm.halted) {
+        return;
+      }
+
+      try {
+        enter(fn, receiver, args);
+      } catch (error) {
+        reportError(error);
+      }
+    };
+  }
+
   vm.fileLifetime.signal.addEventListener(
     "abort",
     () => {
@@ -148,6 +258,32 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
 
   return Object.freeze({
     root: wrap(vm.root.avm1) as Avm1Clip,
+    global: wrap(vm.realm.global) as Avm1Global,
+    get self() {
+      return self;
+    },
+    create<T extends object>(constr: string | object, ...args: unknown[]): T {
+      const b = active();
+      unwrap(b, args);
+      const named = typeof constr === "string";
+      return wrap(b.vm.external.construct(named ? constr : target(b, constr), args)) as T;
+    },
+    fn<A extends unknown[]>(fn: PageFunction<A>) {
+      if (typeof fn !== "function") {
+        throw new TypeError("swf2es: expected a function");
+      }
+
+      return wrap(active().vm.external.newFunction(called(fn))) as (...args: unknown[]) => unknown;
+    },
+    on<A extends unknown[]>(object: object, handler: string, listener: PageFunction<A>) {
+      const b = active();
+      const raw = target(b, object);
+      if (typeof handler !== "string" || typeof listener !== "function") {
+        throw new TypeError("swf2es: expected a handler's name and a listener");
+      }
+
+      return b.vm.external.listen(raw, handler, heard(listener));
+    },
     onFrame: frames.onFrame,
     hook(): never {
       throw new TypeError("swf2es: AVM1 movies cannot be hooked");

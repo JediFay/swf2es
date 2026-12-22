@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { Avm1Clip, Swf2esPlayerElement } from "@swf2es/web";
+import type { Avm1Clip, Avm1Movie, Avm1Object, Swf2esPlayerElement } from "@swf2es/web";
 import { flashAssembler, script } from "../avm1-script.ts";
 import { square } from "../player/cases/common.ts";
 import { withPage } from "../player/chrome.ts";
@@ -61,6 +61,11 @@ function fixture(version: number) {
         Child.prototype = new Middle();
         var child = new Child();
         child.alias = Middle.prototype.value;
+        _global.game = new Object();
+        _global.game.Hero = function(name) { this.name = name; };
+        _global.game.Hero.prototype.greet = function() { return "I am " + this.name; };
+        function arm() { hero.onRelease = function() { trace("swf release"); }; }
+        function armed() { return typeof hero.onRelease; }
       `),
       w.showFrame(),
       w.end(),
@@ -75,6 +80,28 @@ function control(scripting: typeof import("@swf2es/web").scripting, element: Swf
   hero._x = 10;
   hero.gotoAndStop("walk");
   return movie;
+}
+
+// The guide's examples of the classes, page functions and events, and what the types make of them.
+function extend(movie: Avm1Movie, log: (line: string) => void) {
+  const { Key } = movie.global;
+  const hero = movie.root.hero as Avm1Clip;
+  const ann = movie.create<{ name: string; greet(): string }>("game.Hero", "Ann");
+  log(ann.greet());
+  const game = movie.global.game as Avm1Object;
+  log(String(movie.create(game.Hero as object, "Bo").name));
+
+  hero.onRollOver = movie.fn(function () {
+    this._alpha = 50;
+  });
+  hero.onRollOut = movie.fn(() => {
+    if (movie.self) {
+      movie.self._alpha = 100;
+    }
+  });
+  movie.on(Key, "onKeyDown", () => log(`key ${Key.getCode()}`));
+  movie.on(hero, "onSetFocus", (before: object | null) => log(`focus ${before}`));
+  return movie.on(hero, "onRelease", () => log("page release"));
 }
 
 const timeline = w.swf({
@@ -175,6 +202,43 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     step(6);
     check(hero._y === 1 && draws === 3, "getter changed stage");
     p.frameListener = null;
+    const log = [];
+    const outside = console.log;
+    console.log = line => log.push(line);
+    const off = (${extend.toString()})(movie, line => log.push(line));
+    check(log.splice(0).join() === "I am Ann,Bo", "classes by name and by reference");
+    fails(() => movie.create("GAME.hero"), "a class in another case");
+    hero._x = 0;
+    const cursor = () => p.player.pointer.cursor();
+    function press(x, y) {
+      p.player.pointer.handle("move", {x, y});
+      p.player.pointer.handle("down", {x, y, button: 0});
+      p.player.pointer.handle("up", {x, y, button: 0});
+    }
+    press(4, 4);
+    check(cursor() === "pointer" && hero._alpha === 50, "a page function as a handler, its this");
+    check(root.armed() === "undefined" && log.splice(0).join() === "page release", "a listener alone");
+    root.arm();
+    press(4, 4);
+    check(root.armed() === "function" && log.splice(0).join() === "swf release,page release", "a listener after the SWF's handler");
+    off();
+    press(4, 4);
+    check(log.splice(0).join() === "swf release", "a listener stopped");
+    p.player.pointer.handle("leave", {x: -1, y: -1});
+    check(hero._alpha === 100, "an arrow function's this");
+    p.player.avm1.input.key(true, 65, 65, 0);
+    p.player.avm1.input.key(false, 65, 65, 0);
+    check(log.splice(0).join() === "key 65", "Key's listeners");
+    const reports = [];
+    window.addEventListener("error", e => { reports.push(e.message); e.preventDefault(); }, {once: true});
+    const bad = movie.on(root, "onEnterFrame", () => { throw new Error("in a listener"); });
+    const ticked = root.ticks;
+    p.player.tick();
+    bad();
+    check(root.ticks === ticked + 1 && reports.join().includes("in a listener"), "a listener's error");
+    console.log = outside;
+    delete hero.onRelease;
+    hero._x = 10;
     const calls = [];
     const start = root.ticks;
     const a = movie.onFrame(() => {
@@ -199,6 +263,9 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     fails(() => movie.onFrame(() => {}), "stale frame subscription");
     const fresh = scripting(p, "avm1");
     check(fresh.root.HERO === fresh.root.hero && fresh.root.SCORE === 4, "SWF 6 case folding");
+    check(fresh.create("GAME.hero", "Cy").greet() === "I am Cy", "SWF 6 class names");
+    fails(() => movie.create("game.Hero"), "stale create");
+    fails(() => movie.on(root, "onLoad", () => {}), "stale listener");
     fails(() => fresh.root.hero._parent.extra = hero, "foreign handle");
     fresh.onFrame(() => p.player.destroy());
     fresh.onFrame(() => calls.push(5));
@@ -245,4 +312,6 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
 );
 assert.equal(exception, null, exception ?? "browser exception");
 assert.equal(value, "ok");
-console.log("AVM1 scripting: clips, variables, callbacks, frame order and unload passed");
+console.log(
+  "AVM1 scripting: clips, variables, classes, page functions, events, frame order and unload passed",
+);

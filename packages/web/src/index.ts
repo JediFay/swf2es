@@ -12,7 +12,7 @@ import { defineElement } from "./element.js";
 export { filtersGreyOutFiles } from "@swf2es/player";
 export { AirApp, type AirAppFile, openAirApp } from "./air.js";
 export { parseColor, parseFlashVars, type RelativeUrls, scriptAccess } from "./attributes.js";
-export type { Avm1Clip, Avm1Movie } from "./avm1-scripting.js";
+export type { Avm1Clip, Avm1Global, Avm1Movie, Avm1Object } from "./avm1-scripting.js";
 export {
   type Configuration,
   configuration,
