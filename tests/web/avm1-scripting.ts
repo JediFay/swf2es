@@ -165,6 +165,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       hooked++;
       return call.self === hero && call.original(...call.args);
     });
+    check(movie.describe(hero).methods.some((m) => m.name === "move" && !m.native), "described");
     check(root.HERO === undefined && root.unknown === undefined, "case and missing member");
     check(hero._x === 10 && hero._currentframe === 2 && hero.walked, "goto and queued frame action");
     check(hero.move(5) === hero && hero._x === 15 && root.same(root, hero._parent), "receiver and arguments");

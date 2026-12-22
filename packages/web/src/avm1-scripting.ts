@@ -1,7 +1,7 @@
 // Page access to an ActionScript 1 or 2 movie. Lookups use the movie's
 // original names, including custom variables and the _x and _y properties.
 // ActionScript that calls the page (fn, on, hook) gives it handles too.
-import type { Avm1, Container } from "@swf2es/player";
+import type { Avm1, Avm1Type, Container } from "@swf2es/player";
 import {
   argument,
   frameListeners,
@@ -48,6 +48,8 @@ export interface Avm1Global extends Avm1Object {
   readonly Selection: Avm1Object;
   readonly Stage: Avm1Object & { width: number; height: number };
 }
+
+export type { Avm1Type };
 
 /** One call of a hooked function, as a hook gets it. */
 export interface Avm1Call<This = Avm1Clip> {
@@ -135,6 +137,16 @@ export interface Avm1Movie {
     member: string,
     hook: (call: Avm1Call<Target>) => unknown,
   ): () => void;
+  /**
+   * What an object or a class has now, its own and what it inherits: which
+   * are functions, their classes' names, and no getter called.
+   */
+  describe(value: object): Avm1Type;
+  /**
+   * The names of the functions the SWF put on `_global`, its classes among
+   * them, and of the packages they are in: "game", "game.Hero".
+   */
+  getDefinitionNames(): string[];
 }
 
 function bindings(vm: Avm1, stage: Container) {
@@ -370,6 +382,13 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
       }
 
       return b.vm.external.hook(raw, member, hooked(hook as (call: Avm1Call<object>) => unknown));
+    },
+    describe(value: object) {
+      const b = active();
+      return b.vm.external.describe(target(b, value));
+    },
+    getDefinitionNames() {
+      return active().vm.external.definitions();
     },
   });
 }

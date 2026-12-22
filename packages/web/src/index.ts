@@ -18,6 +18,7 @@ export type {
   Avm1Global,
   Avm1Movie,
   Avm1Object,
+  Avm1Type,
 } from "./avm1-scripting.js";
 export {
   type Configuration,

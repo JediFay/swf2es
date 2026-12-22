@@ -94,16 +94,17 @@ async function start(
     document.body.append(element);
     await element.load(await swf.arrayBuffer());
     const avm1 = element.player?.avm1;
-    const movie = avm1 ? scripting(element, "avm1") : scripting(element);
+    const as3 = avm1 ? null : scripting(element);
+    const movie = as3 ?? scripting(element, "avm1");
     const ready: Output = { kind: "ready", vm: avm1 ? "avm1" : "avm2" };
-    if (declarations && "describe" in movie && element.player) {
+    if (declarations && as3 && element.player) {
       try {
         // Transfer just the linked ABCs. The player still owns the SWF.
         const { bytes, tags: records } = element.player.swf;
         const abcs = records
           .filter((tag) => tag.code === tags.DoABC || tag.code === tags.DoABC2)
           .map((tag) => readDoAbc(bytes, tag).abc.slice());
-        ready.definitions = { abcs, root: movie.describe(movie.root).name };
+        ready.definitions = { abcs, root: as3.describe(as3.root).name };
       } catch {
         console.warn("Could not read the movie's classes. Using the general scripting types.");
       }

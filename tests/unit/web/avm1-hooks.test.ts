@@ -674,18 +674,22 @@ test("nothing kept holds a removed clip that is hooked, nor an unloaded movie", 
     const { m, root } = p;
     kept.push(m, root.d, root.d.go);
     const off = m.hook(root.d, "go", (call) => [call.original(), root.d][0]);
-    kept.push(off);
+    kept.push(off, m.describe(root.d));
     root.run();
     p.player.destroy();
     off();
-    for (const use of [() => m.hook(root.d, "go", () => 0)]) {
+    for (const use of [
+      () => m.hook(root.d, "go", () => 0),
+      () => m.describe(root.d),
+      () => m.getDefinitionNames(),
+    ]) {
       assert.throws(use, /unloaded/);
     }
 
     return new WeakRef(p.avm1);
   })();
   await collected(vm, "an unloaded movie is held");
-  assert.equal(kept.length, 5);
+  assert.equal(kept.length, 6);
 });
 
 async function collected(ref: WeakRef<object>, what: string): Promise<void> {
@@ -696,6 +700,69 @@ async function collected(ref: WeakRef<object>, what: string): Promise<void> {
 
   // Never the object itself: a failure would print the whole movie's graph, which takes gigabytes.
   assert.ok(ref.deref() === undefined, what);
+}
+
+for (const version of [6, 7, 8]) {
+  test(`SWF ${version}: what an object and a class have, and no getter called`, async () => {
+    const p = await movie(
+      `${CLASSES}
+      game.Base.prototype.addProperty("hp", function() { trace("got"); return 1; }, null);
+      _global.config = {size: 3, list: [1, 2]}; _global.helper = function() {};
+      game.self = game; Object.prototype.added = function() {}; ASSetPropFlags(Object.prototype, "added", 1);
+      _global.app = new game.Base("app"); app.callback = function() {};
+      s.M = 1; game.Sub.prototype.m = 2;
+      _root.createEmptyMovieClip("wing", 1);`,
+      version,
+    );
+    const { m, root, global, lines } = p;
+    lines.length = 0;
+    assert.deepEqual(m.getDefinitionNames(), ["game", "game.Base", "game.Sub", "helper"]);
+
+    const type = m.describe(root.s);
+    assert.equal(type.type, "object");
+    assert.equal(type.name, "game.Sub");
+    assert.deepEqual(type.bases, ["game.Sub", "game.Base", "Object"]);
+    const method = (name: string) => type.methods.find((d) => d.name === name);
+    assert.deepEqual(method("move"), {
+      name: "move",
+      own: false,
+      declaredBy: "game.Sub",
+      native: false,
+    });
+    assert.equal(method("hasOwnProperty")?.native, true);
+    assert.equal(type.methods.filter((d) => d.name === "move").length, 1);
+    assert.equal(type.properties.filter((d) => /^m$/i.test(d.name)).length, version < 7 ? 1 : 2);
+    const own = type.properties.filter((d) => d.own && d.name !== "M");
+    assert.deepEqual(own, [
+      { name: "n", own: true, declaredBy: null, type: "string", access: "readwrite" },
+    ]);
+    assert.deepEqual(
+      type.properties.find((d) => d.name === "hp"),
+      { name: "hp", own: false, declaredBy: "game.Base", type: null, access: "readonly" },
+    );
+
+    const Base = m.describe(global.game.Base);
+    assert.deepEqual([Base.type, Base.name], ["function", "game.Base"]);
+    assert.deepEqual(
+      Base.methods.filter((d) => d.own).map((d) => d.name),
+      ["create"],
+    );
+    assert.deepEqual(
+      Base.instance?.methods.filter((d) => d.own).map((d) => [d.name, d.declaredBy]),
+      [["move", "game.Base"]],
+    );
+    assert.equal(Base.instance?.name, "game.Base");
+
+    const clip = m.describe(m.root);
+    assert.deepEqual([clip.type, clip.name], ["movieclip", "MovieClip"]);
+    assert.equal(clip.properties.find((d) => d.name === "wing")?.type, "movieclip");
+    assert.equal(clip.methods.find((d) => d.name === "gotoAndPlay")?.native, true);
+    assert.equal(clip.methods.find((d) => d.name === "run")?.native, false);
+    const later = clip.methods.some((d) => d.name === "getNextHighestDepth");
+    assert.equal(later, version > 6, "SWF 7's");
+    assert.deepEqual(take(p), [], "no getter called");
+    assert.equal(JSON.stringify(type).length > 0, true, "a plain snapshot");
+  });
 }
 
 /** What the types let a page write, which tsc checks: never run. */
@@ -715,4 +782,7 @@ export function types(movie: Avm1Movie): void {
   movie.hook("game.Hero", "move", (call) => call.self?.gotoAndStop(1));
   movie.hook<{ hp: number }>("game.Hero", "get hp", (call) => call.self?.hp);
   movie.hook((movie.global.game as Avm1Object).Hero as object, "create", (call) => call.original());
+  const names: string[] = movie.getDefinitionNames();
+  const native: boolean = movie.describe(ship).methods[0].native;
+  void [names, native];
 }

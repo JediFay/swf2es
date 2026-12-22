@@ -7,6 +7,7 @@ import { avm1 } from "@swf2es/runtime";
 import type { MovieClip } from "../display/display.js";
 import type { ExternalInterfaceHost } from "../hosts.js";
 import type { Avm1 } from "./avm1.js";
+import { type Avm1Type, Reflection } from "./describe.js";
 import type { ExternalHost } from "./globals/ExternalInterface.js";
 import { type PageHook, PageHooks, type Slot } from "./hooks.js";
 import { type PageListener, PageListeners } from "./listeners.js";
@@ -437,6 +438,16 @@ export class ExternalCalls implements ExternalHost {
         throw (end as { error: unknown }).error;
       }
     }
+  }
+
+  /** `object`'s members, its class and its prototypes' as they are now, no getter called. */
+  describe(object: object): Avm1Type {
+    return new Reflection(this.realm, this.movie.version).describe(this.live(object));
+  }
+
+  /** The classes the SWF put on `_global`, and the packages they are in. */
+  definitions(): string[] {
+    return new Reflection(this.realm, this.movie.version).definitions();
   }
 
   /** What a dotted name names from `_global`, looked up as the main SWF's code looks names up. */
