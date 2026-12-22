@@ -617,7 +617,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         : undefined;
     this.host = {
       trace: print,
-      uncaught: options.warnings ? (value) => this.warnUncaught(print, value) : undefined,
+      uncaught: (value, error) => {
+        this.external.uncaught(value, error);
+        if (options.warnings) {
+          this.warnUncaught(print, value);
+        }
+      },
       play: (target) => {
         if (target instanceof MovieClip) {
           target.playing = true;
@@ -1847,6 +1852,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
             ? avm1.invoke(method, o, args, this.version)
             : fallback;
       });
+      this.realm.called(o, name, args);
       this.queue.run();
     } finally {
       this.timers.end();
@@ -2265,8 +2271,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.movieRoot !== null && this.swfVersion >= 5 && this.delays(this.movieRoot);
   }
 
-  /** Whether `d` or a clip in it has an unload handler. */
-  private delays(d: DisplayObject): boolean {
+  /** Whether `d` or a clip in it has an unload handler, or the page's listener for one (listeners.ts). */
+  delays(d: DisplayObject): boolean {
     const native = nativeOf(d);
     if (d instanceof MovieClip && native !== null) {
       if (native.handlers?.some((h) => h.events & ClipEvent.unload)) {

@@ -301,6 +301,21 @@ test("a page function is an AS3 Function", { skip }, async () => {
   });
   assert.throws(() => Runner.call(failing, 0, 0), /from the page/);
   assert.throws(() => m.fn(42 as never), /expected a function/);
+
+  // A promise is undefined to ActionScript, and another object refused.
+  let ran = false;
+  const asynchronous = m.fn(async () => {
+    await null;
+    ran = true;
+  });
+  assert.equal(asynchronous(), undefined);
+  await null;
+  await null;
+  assert.ok(ran);
+  const listed = m.fn(function list() {
+    return [];
+  });
+  assert.throws(() => listed(), /the page's function "list" returned neither a primitive nor/);
   player.destroy();
 });
 

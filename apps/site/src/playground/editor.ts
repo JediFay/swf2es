@@ -160,6 +160,7 @@ export function scriptEditor(container: HTMLElement, base: string, run: () => vo
           type MovieObject = import("./scripting").MovieObject;
           type MovieEvent = import("./scripting").MovieEvent;
           type Avm1Clip = import("./avm1-scripting").Avm1Clip;
+          type Avm1Object = import("./avm1-scripting").Avm1Object;
           declare module "@swf2es/web" {
             export type ScriptedMovie = import("./scripting").ScriptedMovie;
           }

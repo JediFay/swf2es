@@ -223,7 +223,10 @@ export class Avm1Device implements CaptureClient {
   private listens(name: string): boolean {
     const handler = avm1.find(this.self, name, this.devices.movie.version);
     const fn = handler?.get ?? handler?.value;
-    return fn instanceof avm1.Avm1Function && this.devices.accepts(fn);
+    return (
+      (fn instanceof avm1.Avm1Function && this.devices.accepts(fn)) ||
+      this.devices.movie.external.hears(this.self, [name])
+    );
   }
 
   status(code: string): void {

@@ -149,7 +149,7 @@ export function styleSheetClass(host: LoadHost): avm1.Avm1Function {
           ? false
           : avm1.invoke(avm1.get(self, "parse", version), self, [data], version);
       avm1.set(self, "loaded", result, version);
-      avm1.invoke(avm1.get(self, "onLoad", version), self, [result], version);
+      realm.callHandler(self, "onLoad", [result], version);
       return undefined;
     }),
     callbackFlags,

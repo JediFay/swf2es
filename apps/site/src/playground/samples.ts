@@ -48,7 +48,10 @@ const ship = movie.root.ship as Avm1Clip & {
 // The SWF supplies the filter and the AS2 function.
 ship.blur.blurX = 14;
 ship.blur.blurY = 4;
-ship.onRelease = ship.toggleBlur;
+movie.on(ship, "onRelease", () => {
+  ship.toggleBlur();
+  console.log("Blur toggled");
+});
 
 let time = 0;
 movie.onFrame(() => {

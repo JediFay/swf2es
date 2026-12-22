@@ -292,6 +292,23 @@ export class Realm implements Boxer {
     return fn;
   }
 
+  /**
+   * Told once the handler `name` of `object` was called with `args`, or
+   * would have been had it one, by broadcastMessage or by callHandler: a
+   * no-op until the player's page listens, which puts its own in its place
+   * (the player's listeners.ts), so that other movies are asked nothing.
+   */
+  called(_object: Avm1Object, _name: string, _args: Value[]): void {}
+
+  /** `object[name](...args)`, a native calling a handler of its object's as code calls a method. */
+  callHandler(object: Avm1Object, name: string, args: Value[], version: number): Value {
+    try {
+      return invoke(get(object, name, version), object, args, version);
+    } finally {
+      this.called(object, name, args);
+    }
+  }
+
   /** `arguments` or `super` of a function's activation object, as it is first asked for. */
   pendingLocal(cx: Activation, o: Avm1Object, name: string, version: number): Property | undefined {
     return pendingLocal(cx, o, name, version);

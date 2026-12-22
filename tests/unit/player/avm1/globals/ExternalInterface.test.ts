@@ -124,6 +124,16 @@ trace(${EI}.addCallback("h", self, 5)); trace(${EI}.addCallback("h", self, {}));
   assert.equal(callbacks.has("h"), false);
 });
 
+test("a callback that throws answers undefined, the page given no error", async () => {
+  const { host, callbacks } = page(null);
+  await play(
+    `${EI}.addCallback("fail", null, function() { trace("in"); __op("Throw", new Error("own")); });`,
+    host,
+  );
+  const request = '<invoke name="fail" returntype="xml"><arguments></arguments></invoke>';
+  assert.equal(callbacks.get("fail")?.(request, null), undefined);
+});
+
 test("the helpers escape and convert as Flash's do", async () => {
   assert.deepEqual(
     await traces([

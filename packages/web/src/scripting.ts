@@ -1,7 +1,14 @@
 // Page access to one AS3 movie. Objects cross the boundary by handle.
 
 import { Container, type DisplayObject, MovieClip, type Scripting } from "@swf2es/player";
-import { argument, frameListeners, handle, unwrap, type Value } from "./script-handles.js";
+import {
+  argument,
+  frameListeners,
+  handle,
+  returned,
+  unwrap,
+  type Value,
+} from "./script-handles.js";
 
 /** A display object in one load. A missing child is undefined by property
  * and null by getChildByName. Only MovieClips have a playhead. */
@@ -107,7 +114,8 @@ export interface ScriptedMovie {
    * A Function of the movie that calls `fn` with its arguments, as
    * primitives or handles, and returns its result: a handle to pass
    * wherever ActionScript takes a function, such as addEventListener.
-   * An exception it throws is an ActionScript Error with its message.
+   * An exception it throws is an ActionScript Error with its message, and
+   * a Promise it returns, as an async function does, undefined.
    */
   fn(fn: (...args: never[]) => unknown): (...args: unknown[]) => unknown;
 }
@@ -481,7 +489,7 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
         args[i] = wrap(args[i]);
       }
 
-      return argument(b, (fn as (...args: unknown[]) => unknown)(...args));
+      return returned(b, (fn as (...args: unknown[]) => unknown)(...args), fn);
     } catch (error) {
       throw rethrown(b, error);
     }
