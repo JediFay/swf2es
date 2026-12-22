@@ -6,7 +6,7 @@
 import type { Race } from "../../../benchmarks.ts";
 import { benchmarks, number, REPOSITORY, url } from "../../site.ts";
 
-const { avm2, avm1, behind, run } = benchmarks;
+const { avm2, avm1, behind, run, untold } = benchmarks;
 const csp = url("docs/from-a-cdn/#content-security-policy");
 const aot = url("docs/compile-ahead-of-time/");
 const ahead = avm2.filter((race) => race.ratio > 1).length;
@@ -42,9 +42,9 @@ const sets = [
 /** Whether Ruffle's bar is longer than the track. */
 const cut = (race: Race, longest: number) =>
   typeof race.ruffle === "number" && race.ruffle > longest;
-/** Ruffle's time against swf2es', as printed. */
-const against = (ruffle: number, swf2es: number) =>
-  ruffle === swf2es ? "level" : ruffle > swf2es ? "slower" : "faster";
+/** One time against another, as printed, for those who do not see the bars. */
+const against = (time: number, other: number) =>
+  time === other ? "level with" : time > other ? "slower than" : "faster than";
 const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
 ---
 
@@ -99,7 +99,7 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
           <div id={`race-${set.id}`} role="tabpanel" aria-labelledby={`tab-${set.id}`} hidden={i !== 0}>
             <ol>
               {set.races.map((race) => (
-                <li class:list={{ behind: race.ratio < 1 }}>
+                <li>
                   <span class="name">{race.name}</span>
                   <span class="bars" aria-hidden="true">
                     <span class="swf2es" style={`width: ${(100 * race.swf2es) / set.longest}%`} />
@@ -108,7 +108,7 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
                   <span class="ratio">{times(race.ratio)}</span>
                   <span class="ms">
                     <span class="sr-only">swf2es </span>{number(race.swf2es)} vs{" "}
-                    <span class="sr-only">Flash </span>{number(race.flash)} ms
+                    <span class="sr-only">Flash </span>{number(race.flash)} ms<span class="sr-only">, swf2es {against(race.swf2es, race.flash)} Flash</span>
                   </span>
                   <span class="bars other" aria-hidden="true">
                     {typeof race.ruffle === "number" && (
@@ -128,10 +128,7 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
                       "Ruffle not comparable"
                     ) : (
                       <>
-                        Ruffle {number(race.ruffle)} ms, {against(race.ruffle, race.swf2es)}
-                        <span class="sr-only">
-                          {race.ruffle === race.swf2es ? " with swf2es" : " than swf2es"}
-                        </span>
+                        Ruffle {number(race.ruffle)} ms<span class="sr-only">, {against(race.ruffle, race.swf2es)} swf2es</span>
                       </>
                     )}
                   </span>
@@ -141,10 +138,11 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
             <p class="footnote">
               {set.run.made}.{set.run.ruffle && ` ${set.run.ruffle}.`}
               {set.id === "avm2" && behind > 0 && ` Within these totals, ${behind} sections are still behind Flash.`}{" "}
-              The figure is Flash's time over swf2es'. Ruffle is marked slower or faster than swf2es.
+              The figure is Flash's time over swf2es': below 1×, Flash is faster.
               {set.races.some((race) => cut(race, set.longest)) &&
                 " A broken bar with an arrow runs past the scale."}
-              {set.run.brackets && ` Ruffle's figure is not comparable where so marked: ${set.run.brackets}.`}{" "}
+              {set.run.brackets && ` Ruffle's figure is not comparable where so marked: ${set.run.brackets}.`}
+              {set.id === "avm2" && ` Timed but not shown: ${untold}.`}{" "}
               <a href={source}>docs/benchmarks.md</a> has
               every section and how to run them yourself.
             </p>
@@ -410,11 +408,6 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
     color: var(--swf2es-muted);
     font: 0.75rem var(--__sl-font-mono);
     text-align: end;
-  }
-
-  .behind .ratio,
-  .behind .name {
-    color: var(--swf2es-muted);
   }
 
   .footnote {

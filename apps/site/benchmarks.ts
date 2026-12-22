@@ -32,6 +32,8 @@ export interface Benchmarks {
   avm1: Race[];
   /** How many of AS3's sections, within those totals, are still behind Flash. */
   behind: number;
+  /** The AS3 benchmarks timed but not among its rows, and why, without its last full stop. */
+  untold: string;
   run: { avm2: Run; avm1: Run };
 }
 
@@ -54,6 +56,7 @@ const AVM2_NAMES: Record<string, string> = {
   "display-frames": "10,000 Sprites a frame",
   as3pb: "Protobuf, AMF3 and JSON",
   lz4: "LZ4 by Crossbridge",
+  "draw-path": "Path drawing",
 };
 
 /**
@@ -64,6 +67,8 @@ const RUFFLE =
   /\bRuffle(?:'s)?,?(?: (?:web build|build|release|version|is|at|the))*,? \(?(?:v?\d+\.\d+\.\d+(?![.\d]*\d)|nightly(?: build| release)?(?: of| from)?[ -]\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2} nightly)/;
 /** How the sentence starts that says why figures of Ruffle's are in brackets. */
 const BRACKETS = "Ruffle's bracketed figures are not comparable: ";
+/** How the paragraph starts that says which AS3 benchmarks the tables leave out, and why. */
+const UNTOLD = "Timed but not among these totals: ";
 /** A figure of Ruffle's marked as not comparable. */
 const bracketed = (cell: string) => /[([]/.test(cell);
 
@@ -150,7 +155,10 @@ function ruffle(row: Record<string, string>): Race["ruffle"] {
   return figure > 0 ? figure : fail(`"${row.Section}" has "${row.Ruffle}" for Ruffle`);
 }
 
-/** A row's medians and ratio, its ratio checked against the medians to its printed places. */
+/**
+ * A row's medians and ratio, its ratio checked against the medians to its printed places,
+ * rounded down, never in swf2es' favour.
+ */
 function race(name: string, row: Record<string, string>): Race {
   const figure = (cell: string) => Number(cell.replace(/[,×]/g, ""));
   const result = {
@@ -165,8 +173,9 @@ function race(name: string, row: Record<string, string>): Race {
   }
 
   const places = row["Flash / swf2es"].replace("×", "").split(".")[1]?.length ?? 0;
-  if ((result.flash / result.swf2es).toFixed(places) !== result.ratio.toFixed(places)) {
-    fail(`"${row.Section}" says ${row["Flash / swf2es"]}, not Flash over swf2es`);
+  const scale = 10 ** places;
+  if (Math.floor((result.flash * scale) / result.swf2es) !== Math.round(result.ratio * scale)) {
+    fail(`"${row.Section}" says ${row["Flash / swf2es"]}, not Flash over swf2es, rounded down`);
   }
 
   return result;
@@ -312,6 +321,16 @@ function run(lines: string[], races: Race[], names: Record<string, string> = {})
   };
 }
 
+/** Which AS3 benchmarks are timed but have no row, and why, from their paragraph. */
+function untold(lines: string[]): string {
+  const start = lines.findIndex((line) => line.startsWith(UNTOLD.trim()));
+  if (start < 0) {
+    return fail(`no line starts with "${UNTOLD.trim()}"`);
+  }
+
+  return paragraph(lines, start).slice(UNTOLD.length);
+}
+
 /** The figures in `text`, docs/benchmarks.md's. */
 export function readBenchmarks(text: string): Benchmarks {
   const avm2Lines = section(text, AVM2);
@@ -323,6 +342,7 @@ export function readBenchmarks(text: string): Benchmarks {
     avm2: races,
     avm1: sections,
     behind,
+    untold: untold(avm2Lines),
     run: { avm2: run(avm2Lines, races, AVM2_NAMES), avm1: run(avm1Lines, sections) },
   };
 }

@@ -18,6 +18,7 @@ const TOTALS = [
   "display-frames",
   "as3pb",
   "lz4",
+  "draw-path",
 ];
 const HEAD = "| Section | swf2es | Flash | Ruffle | Flash / swf2es |\n|---|---|---|---|---|";
 const MADE = "Medians of 5 runs on a machine\nin a browser on 2026-12-22, in ms.";
@@ -56,6 +57,9 @@ ${HEAD}
 ${made}
 
 ${brackets2}
+
+Timed but not among these totals: \`a\`, for a
+reason. And b, for another.
 
 ${HEAD}
 ${[...sections, ...rows].join("\n")}
@@ -126,6 +130,25 @@ test("a bracket without its reason, and a reason without its bracket, fail the b
     () => readBenchmarks(docs({ brackets2: `${why} in lz4 it stops.` })),
     /differ on LZ4 by Crossbridge/,
   );
+});
+
+test("the benchmarks without a row are named, and no ratio is rounded up", () => {
+  const text = docs({});
+  assert.equal(readBenchmarks(text).untold, "a, for a reason. And b, for another");
+  assert.throws(
+    () => readBenchmarks(text.replace("Timed but", "Timed and")),
+    /no line starts with "Timed but not among these totals:"/,
+  );
+
+  const row = "| lz4 total | 10 | 20 | 30 | 2.0× |";
+  const ratio = (cells: string) =>
+    readBenchmarks(text.replace(row, `| lz4 total | ${cells} |`)).avm2.find(
+      (race) => race.name === "LZ4 by Crossbridge",
+    )?.ratio;
+  assert.equal(ratio("100 | 199 | 30 | 1.9×"), 1.9);
+  assert.equal(ratio("1,000 | 999 | 30 | 0.99×"), 0.99);
+  assert.equal(ratio("100 | 115 | 30 | 1.15×"), 1.15);
+  assert.throws(() => ratio("100 | 199 | 30 | 2.0×"), /rounded down/);
 });
 
 test("Ruffle's version is a release or a nightly, beside the others' or in a sentence after", () => {

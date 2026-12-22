@@ -17,8 +17,10 @@ it needs. Its pages, under the base path:
   release or a nightly's date, in its first sentence or a later one, and
   the sentence "Ruffle's bracketed figures are not comparable: in
   <benchmark> it …; in <benchmark> its …", which must explain each total
-  or AVM1 section with a bracket and no other. The build fails where these
-  do not read so. Its first section plays the
+  or AVM1 section with a bracket and no other. The paragraph "Timed but not
+  among these totals: …" goes into the footnote whole. Ratios are rounded
+  down, so that none reads better than the medians. The build fails where
+  these do not read so. Its first section plays the
   Bounce demo when asked, by the browser build the player uses, over the function of
   `demos/Bounce.as` that draws each ball, read from the file as it builds. A link with `?swf=`, which
   the player took when it was the home page, goes on to `play/` with its

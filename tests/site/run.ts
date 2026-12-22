@@ -1377,7 +1377,9 @@ async function check(): Promise<void> {
               oldBookmark: boolean;
               races: number[];
               ratios: string[];
-              ruffle: { text: string; bar: number; cut: boolean }[];
+              flash: string[];
+              footnotes: string[];
+              ruffle: { text: string; shown: string; bar: number; cut: boolean }[];
               choosing: string[];
               title: string;
               ogTitle: string;
@@ -1399,9 +1401,14 @@ async function check(): Promise<void> {
                   oldBookmark: !!document.querySelector("#performance #speed"),
                   races: ["avm2", "avm1"].map((id) => document.querySelectorAll("#race-" + id + " li").length),
                   ratios: texts(document, "#performance .ratio"),
+                  flash: texts(document, "#performance .ms:not(.other)").map((t) => t.replace(/\\s+/g, " ")),
+                  footnotes: texts(document, "#performance .footnote").map((t) => t.replace(/\\s+/g, " ")),
                   ruffle: [...document.querySelectorAll("#performance li")].map((li) => {
                     const bar = li.querySelector(".bars .ruffle");
                     return {
+                      shown: [...li.querySelector(".ms.other").childNodes]
+                        .filter((n) => !n.classList?.contains("sr-only"))
+                        .map((n) => n.textContent).join("").replace(/\\s+/g, " ").trim(),
                       text: li.querySelector(".ms.other").textContent.replace(/\\s+/g, " ").trim(),
                       bar: bar ? parseFloat(bar.style.width) : 0,
                       cut: !!bar?.classList.contains("cut"),
@@ -1444,8 +1451,23 @@ async function check(): Promise<void> {
             for (const ratio of page.ratios) {
               assert.match(ratio, /^\d+(\.\d+)?×$/);
             }
-            // Ruffle's line of each row: its time against swf2es', either way round, its bar cut
-            // at the others' scale, or no bar where it has no figure or one not comparable.
+            // Each row's figures, and in their accessible name which is faster, either way round.
+            const sorted = [published.avm2, published.avm1].flatMap((races) =>
+              [...races].sort((a, b) => b.ratio - a.ratio),
+            );
+            assert.deepEqual(
+              page.flash,
+              sorted.map(({ swf2es, flash }) => {
+                const against =
+                  swf2es === flash ? "level with" : `${swf2es > flash ? "slower" : "faster"} than`;
+                const [mine, its] = [swf2es, flash].map((ms) => ms.toLocaleString("en-US"));
+                return `swf2es ${mine} vs Flash ${its} ms, swf2es ${against} Flash`;
+              }),
+            );
+            assert.ok(page.footnotes[0].includes(`Timed but not shown: ${published.untold}.`));
+            // Ruffle's line of each row: its time, and against swf2es' in its accessible name
+            // alone, its bar cut at the others' scale, or no bar where it has no figure or one
+            // not comparable.
             const ruffles = [published.avm2, published.avm1].flatMap((races) => {
               const longest = Math.max(...races.flatMap((race) => [race.swf2es, race.flash]));
               return [...races]
@@ -1473,6 +1495,9 @@ async function check(): Promise<void> {
             );
             for (const [i, { bar }] of page.ruffle.entries()) {
               assert.ok(Math.abs(bar - ruffles[i].bar) < 0.01, `${ruffles[i].text}: ${bar}%`);
+            }
+            for (const { shown } of page.ruffle) {
+              assert.match(shown, /^Ruffle (–|not comparable|[\d,]+ ms)$/);
             }
             assert.ok(page.choosing.includes("https://ruffle.rs/demo/"));
             assert.ok(page.choosing.includes(`${base}play/`));
