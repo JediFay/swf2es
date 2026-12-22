@@ -1608,12 +1608,12 @@ function avm1Functions(version: number): Uint8Array {
 // tests/avm1-script.ts as Flash's compiler writes it (a constant pool,
 // batched pushes, DefineFunction2 from SWF 7): the cases of the language's
 // classes, too long to read as the assembler's calls.
-function avm1Script(name: string, version: number): Uint8Array {
+function avm1Script(name: string, version: number, width = 40, height = 40): Uint8Array {
   const source = readFileSync(new URL(`../avm1/${name}.as`, import.meta.url), "utf8");
   return w.swf({
     version,
-    width: 40,
-    height: 40,
+    width,
+    height,
     frameRate: 24,
     frameCount: 1,
     tags: [
@@ -4450,6 +4450,34 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
+  ...[6, 7, 8].flatMap((version): PlayerCase[] => [
+    {
+      name: `avm1-fill-reads-swf${version}`,
+      swf: avm1Script("fill-reads", version),
+      traced: true,
+      frames: 2,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    },
+    {
+      name: `avm1-gradients-swf${version}`,
+      swf: avm1Script("gradients", version, 280, 112),
+      frames: 2,
+      capture: [2],
+      // Flash's fixed point steps along the ramps a little apart, most where they are steep.
+      tolerance: 5,
+      maxOutliers: 0,
+    },
+  ]),
+  {
+    name: "avm1-fills-swf8",
+    swf: avm1Script("fills", 8, 280, 84),
+    frames: 2,
+    capture: [2],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
   {
     // BitmapData.draw of a clip with erase and alpha, as AS3's (draw-erase).
     name: "avm1-draw-erase",

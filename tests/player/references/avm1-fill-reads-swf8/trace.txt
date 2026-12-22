@@ -1,0 +1,33 @@
+beginGradientFill function
+beginBitmapFill function
+lineGradientStyle function
+lineBitmapStyle undefined
+beginGradientFill
+matrix undefined type' a b c d tx ty
+box undefined type' h r w x y matrixType'
+all undefined type' a b c d e g h r w x y tx ty matrixType'
+type undefined type' a b c d tx ty
+lists undefined type' a b c d tx ty
+part undefined type' y matrixType'
+eight undefined type' spread' rgb' focal
+four undefined
+nine undefined
+lineGradientStyle
+matrix undefined type' a b c d tx ty
+box undefined type' h r w x y matrixType'
+all undefined type' a b c d e g h r w x y tx ty matrixType'
+type undefined type' a b c d tx ty
+lists undefined type' a b c d tx ty
+part undefined type' y matrixType'
+eight undefined type' spread' rgb' focal
+four undefined
+nine undefined
+filled 0,0,20,20,20,20 true,false,false,true
+refused 0,0,20,20,20,20 false,false,false,true
+beginBitmapFill
+bitmap undefined a b c d tx ty
+none undefined a b c d tx ty
+clear 0,0,20,20,20,20 true,false,false,true
+disposed 0,0,20,20,20,20 true,false,false,true
+none 0,0,20,20,20,20 false,false,false,true
+line -3,-3,23,23,26,26 false,false,true,true
