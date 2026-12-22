@@ -13,6 +13,7 @@
 // again, as in Flash, and bounds and hit tests leave it out.
 import type { Line } from "@swf2es/format";
 import { BitmapStore } from "../bitmap/bitmap.js";
+import { collapsesGradient } from "./collapsed-gradients.js";
 import { type Rect, union } from "./geometry.js";
 import {
   type Close,
@@ -130,6 +131,8 @@ export class Drawing {
    * a transform turns the drawing over.
    */
   culled = false;
+  /** Whether a gradient begun since the last clear has a matrix that collapses the plane. */
+  collapsed = false;
   private x = 0;
   private y = 0;
 
@@ -142,6 +145,7 @@ export class Drawing {
     const line = this.stroke?.line;
     const linePaint = this.stroke?.paint;
     this.dropStroke();
+    this.collapsed ||= collapsesGradient(fill);
     this.fill = { fill, contours: [], winding: "evenOdd" };
     // On in the last layer while it holds fills alone, as many as SHARED_FILLS: within a layer
     // fills draw in order, as across layers. A layer with lines, triangles or meshes ends where it
@@ -214,6 +218,7 @@ export class Drawing {
     }
 
     this.lineStyle(line);
+    this.collapsed ||= collapsesGradient(paint);
     (this.stroke as Stroke).paint = paint;
     this.version++;
   }
@@ -624,6 +629,7 @@ export class Drawing {
     this.pathed = false;
     this.resumed = null;
     this.culled = false;
+    this.collapsed = false;
     this.x = 0;
     this.y = 0;
   }
@@ -656,6 +662,7 @@ export class Drawing {
 
     this.unpainted = other.unpainted;
     this.culled = other.culled;
+    this.collapsed = other.collapsed;
 
     this.version++;
   }

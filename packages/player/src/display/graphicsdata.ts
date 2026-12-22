@@ -105,7 +105,8 @@ function datumOf(paint: Paint, m: Matrix, defaults: WeakSet<Paint>): GraphicsDat
         },
         spread: paint.spread === 1 ? "reflect" : paint.spread === 2 ? "repeat" : "pad",
         linearRgb: paint.linearRgb,
-        focal: paint.radial ? Math.round(Math.max(-1, Math.min(1, paint.focal)) * 255) / 255 : 0,
+        // Kept in 256ths, and read back in 255ths, a SWF's past 1 too.
+        focal: paint.radial ? Math.round(paint.focal * 256) / 255 : 0,
       };
     }
     case "image": {

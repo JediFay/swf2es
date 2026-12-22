@@ -4518,6 +4518,25 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     },
   ]),
+  ...[7, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-alphas-swf${version}`,
+      swf: avm1Script("alphas", version, 442, 14),
+      frames: 2,
+      capture: [2],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  {
+    name: "avm1-collapsed-gradients-swf8",
+    swf: avm1Script("collapsed-gradients", 8, 288, 96),
+    frames: 2,
+    capture: [2],
+    // The turned ramps, a part of a pixel apart along them.
+    tolerance: 6,
+    maxOutliers: 0,
+  },
   {
     name: "avm1-fills-swf8",
     swf: avm1Script("fills", 8, 280, 84),
