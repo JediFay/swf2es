@@ -89,7 +89,7 @@ export class Masks {
 
   /**
    * `o` and all in it drawn as a mask, under its parent's transform: fills
-   * alone, a drawing's together and with drawPath's lines (maskLayers),
+   * alone, a drawing's as one and with drawPath's lines (maskLayers),
    * glyphs and bitmaps' rectangles, whatever their visibility, as Flash
    * masks by them. `least` is a pixel of the screen, the least a line is
    * wide. `own` says (a b c d tx ty) is already `o`'s own place, as a mask
@@ -124,9 +124,10 @@ export class Masks {
     const ty = pb * m.tx + pd * m.ty + pty;
     const shape = o instanceof ShapeObject ? o.drawn() : null;
     const version = o.drawing ? o.drawing.version : 0;
-    const layers = o.drawing
+    const cover = o.drawing
       ? maskLayers(facing(o.drawing.layers, a * d - b * c < 0, version), version, a, b, c, d, least)
-      : (shape?.layers ?? null);
+      : null;
+    const layers = cover?.layers ?? shape?.layers ?? null;
     // A mask's drawing drawn again lets go of its old layers too.
     if (o.drawing && layers) {
       this.parts.dropUndrawn(o, layers, version);
@@ -137,7 +138,8 @@ export class Masks {
     let row = -1;
     if (layers) {
       for (let i = 0; i < layers.length; i++) {
-        for (const part of this.parts.partsOf(layers[i], version, o.drawing !== null)) {
+        const changed = cover?.versions?.[i] ?? version;
+        for (const part of this.parts.partsOf(layers[i], changed, o.drawing !== null)) {
           // A mesh of a bitmap disposed of draws nothing, as it is drawn, and so masks nothing.
           if (part.mesh?.image.disposed) {
             continue;

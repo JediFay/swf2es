@@ -1,13 +1,22 @@
 // What a drawing covers as a mask (scene/mask-fills.ts): its fills as one,
-// non-zero, with the lines drawPath and drawTriangles draw. adl's pictures
-// are the player's mask-windings case.
+// non-zero, with the lines drawPath and drawTriangles draw, however few of
+// them are filled together. adl's pictures are the player's mask-windings
+// case.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Tessellator } from "@swf2es/native/render";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
-import type { ShapeLayer } from "../../../../packages/player/dist/display/shapes.js";
+import {
+  LINE,
+  type Path,
+  type ShapeLayer,
+} from "../../../../packages/player/dist/display/shapes.js";
 import { resolveFills } from "../../../../packages/player/dist/scene/fills.js";
+import { KeptParts } from "../../../../packages/player/dist/scene/kept-parts.js";
+import { LineCache } from "../../../../packages/player/dist/scene/lines.js";
 import { maskLayers } from "../../../../packages/player/dist/scene/mask-fills.js";
+import { Parts } from "../../../../packages/player/dist/scene/parts.js";
+import { Geometries } from "../../../../packages/render/dist/index.js";
 
 const red = { type: "solid" as const, color: 0xffff0000 };
 const line = (width: number) => ({
@@ -39,8 +48,68 @@ function box(d: Drawing, x: number, y: number, size: number, clockwise: boolean)
   }
 }
 
+/** A fill of a circle, which drawRoundRect draws clockwise. */
+function circle(d: Drawing, x: number, y: number, radius: number): void {
+  d.beginFill(red);
+  d.drawRoundRect(x - radius, y - radius, 2 * radius, 2 * radius, 2 * radius, 2 * radius);
+  d.endFill();
+}
+
+/** A fill of a square, wound either way. */
+function filled(d: Drawing, x: number, y: number, size: number, clockwise: boolean): void {
+  d.beginFill(red);
+  box(d, x, y, size, clockwise);
+  d.endFill();
+}
+
+/** Numbers from 0 up to 1, the same every time. */
+function numbers(): () => number {
+  let seed = 7;
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+}
+
 const masked = (d: Drawing, a = 1, b = 0, c = 0, e = 1) =>
-  maskLayers(d.layers, d.version, a, b, c, e, 1);
+  maskLayers(d.layers, d.version, a, b, c, e, 1).layers;
+
+/** How many contours that hold something each fill of each layer has. */
+const shape = (layers: ShapeLayer[]) =>
+  layers.map((layer) => layer.fills.map((f) => f.contours.filter((c) => c.length > 3).length));
+
+/** How often `contours`, their curves as 8 lines each, go round the point. */
+function winding(contours: Path[], x: number, y: number): number {
+  let sum = 0;
+  for (const path of contours) {
+    let [px, py] = [path[1], path[2]];
+    const to = (qx: number, qy: number) => {
+      const side = (qx - px) * (y - py) - (qy - py) * (x - px);
+      sum += py <= y && qy > y && side > 0 ? 1 : py > y && qy <= y && side < 0 ? -1 : 0;
+      [px, py] = [qx, qy];
+    };
+    for (let i = 3; i < path.length; ) {
+      if (path[i] === LINE) {
+        to(path[i + 1], path[i + 2]);
+        i += 3;
+        continue;
+      }
+
+      const [, cx, cy, ex, ey] = path.slice(i, i + 5);
+      const [sx, sy] = [px, py];
+      for (let k = 1; k <= 8; k++) {
+        const [t, u] = [k / 8, 1 - k / 8];
+        to(u * u * sx + 2 * u * t * cx + t * t * ex, u * u * sy + 2 * u * t * cy + t * t * ey);
+      }
+
+      i += 5;
+    }
+
+    to(path[1], path[2]);
+  }
+
+  return sum;
+}
 
 /** Whether the triangles a mask draws of `layers` cover the point. */
 function covers(layers: ShapeLayer[], x: number, y: number): boolean {
@@ -179,4 +248,146 @@ test("a line around a turned fill leaves its hole on every side", () => {
     ].map(([x, y]) => covers(layers, x, y));
     assert.deepEqual(sides, [false, false, false, false], `${degrees} degrees`);
   }
+});
+
+test("only fills that may cancel are filled together, the others left in their layers", () => {
+  // Wound one way, however they overlap: the drawing's own layers, each with its own version.
+  const same = new Drawing();
+  for (let i = 0; i < 300; i++) {
+    circle(same, 100 + (i % 20) * 5, 100 + i, 20);
+  }
+
+  assert.equal(same.layers.length, 2);
+  assert.equal(masked(same), same.layers);
+  assert.equal(masked(same, -1), same.layers);
+
+  // Of those wound both ways, two that overlap; a side they share is no overlap.
+  const d = new Drawing();
+  filled(d, 0, 0, 30, true);
+  filled(d, 100, 0, 30, true);
+  filled(d, 130, 0, 30, false);
+  filled(d, 10, 10, 30, false);
+  const layers = masked(d);
+  assert.deepEqual(shape(layers), [[1, 1], [2]]);
+  assert.equal(layers[0].fills[0].contours, d.layers[0].fills[1].contours);
+
+  // One that joins two groups makes them one, without what is wound as it is and touches no other.
+  filled(d, 200, 0, 30, true);
+  filled(d, 210, 10, 30, false);
+  assert.equal(masked(d).length, 3);
+  filled(d, 20, 20, 200, false);
+  assert.deepEqual(shape(masked(d)), [[1], [6]]);
+});
+
+test("a mask covers what the winding of all its fills does, of whatever they are", () => {
+  const random = numbers();
+  for (let run = 0; run < 60; run++) {
+    const d = new Drawing();
+    const count = 2 + Math.floor(random() * 14);
+    for (let i = 0; i < count; i++) {
+      const [x, y] = [Math.floor(random() * 100), Math.floor(random() * 100)];
+      const size = 5 + Math.floor(random() * 50);
+      switch (Math.floor(random() * 4)) {
+        case 0:
+          circle(d, x, y, size / 2);
+          break;
+        case 1:
+          filled(d, x, y, size, random() < 0.5);
+          break;
+        case 2:
+          // A ring, its hole wound the other way.
+          d.beginFill(red);
+          box(d, x, y, size, true);
+          box(d, x + 2, y + 2, size - 4, false);
+          d.endFill();
+          break;
+        default: {
+          // Any four points, which may cross themselves.
+          d.beginFill(red);
+          d.moveTo(x, y);
+          for (let k = 0; k < 3; k++) {
+            d.lineTo(x + Math.floor(random() * size), y + Math.floor(random() * size));
+          }
+
+          d.lineTo(x, y);
+          d.endFill();
+        }
+      }
+    }
+
+    const all = d.layers.flatMap((layer) => layer.fills.flatMap((fill) => fill.contours));
+    const fills = masked(d).flatMap((layer) => layer.fills);
+    for (let i = 0; i < 400; i++) {
+      const [x, y] = [random() * 150, random() * 150];
+      const covered = fills.some((fill) => winding(fill.contours, x, y) !== 0);
+      assert.equal(covered, winding(all, x, y) !== 0, `run ${run} at ${x}, ${y}`);
+    }
+  }
+});
+
+test("a mask grown by a fill tessellates that one's layer again, not the thousands before", () => {
+  const tessellator = new Tessellator();
+  const geometries = new Geometries();
+  let tessellated = 0;
+  const counting = {
+    layer: (...args: Parameters<typeof tessellator.tessellate.layer>) => {
+      tessellated += args[0].length;
+      return tessellator.tessellate.layer(...args);
+    },
+    lines: tessellator.tessellate.lines,
+  };
+  const never = new KeptParts({ slowMs: Number.POSITIVE_INFINITY });
+  const parts = new Parts(geometries, counting, new LineCache(geometries, counting), never);
+  // As the mask's walk draws it (scene/masks.ts).
+  const drawn = (d: Drawing) => {
+    tessellated = 0;
+    const { layers, versions } = maskLayers(d.layers, d.version, 1, 0, 0, 1, 1);
+    for (const [i, layer] of layers.entries()) {
+      parts.partsOf(layer, versions?.[i] ?? d.version, true);
+    }
+
+    return tessellated;
+  };
+
+  const random = numbers();
+  const d = new Drawing();
+  for (let i = 0; i < 2000; i++) {
+    circle(d, random() * 600, random() * 400, 20);
+  }
+
+  assert.equal(drawn(d), 2000);
+  assert.equal(drawn(d), 0);
+  circle(d, 300, 200, 20);
+  assert.equal(drawn(d), 2001 % 256);
+
+  // And among those far away, one that cancels some of them makes one fill of these alone.
+  const mixed = new Drawing();
+  for (let i = 0; i < 1000; i++) {
+    filled(mixed, (i % 40) * 30, Math.floor(i / 40) * 30, 20, true);
+  }
+
+  assert.equal(drawn(mixed), 1000);
+  filled(mixed, 0, 0, 40, false);
+  // The first layer without the four it covers, the last, and those five as one.
+  assert.equal(drawn(mixed), 252 + 1 + (1000 - 3 * 256) - 1 + 1);
+  filled(mixed, 5000, 0, 40, false);
+  assert.equal(drawn(mixed), 1000 - 3 * 256 + 1);
+});
+
+test("past what is quick to fill together, each of a mask's fills covers on its own", () => {
+  const d = new Drawing();
+  filled(d, 1000, 0, 30, true);
+  filled(d, 1010, 10, 30, false);
+  for (let i = 0; i < 400; i++) {
+    filled(d, i % 20, Math.floor(i / 20), 100, i % 2 === 0);
+  }
+
+  // The two apart from the others still cancel.
+  const layers = masked(d);
+  assert.equal(covers(layers, 1020.1, 20), false);
+  assert.equal(covers(layers, 50.1, 50), true);
+  assert.deepEqual(
+    layers.map((layer) => layer.fills.length),
+    [254, 146, 1],
+  );
 });

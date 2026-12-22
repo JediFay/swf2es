@@ -90,6 +90,23 @@ screen, which leave a hole over a fill wound clockwise. No other line does
 (`mask-windings`). Flash's sum goes on through all of a mask's children;
 here each drawing covers on its own.
 
+Only what may cancel is filled together, as a script may add to a mask on
+every frame, a brush revealing a picture, and libtess2 takes seconds over
+thousands of circles that cross. One look at each fill, kept with it, tells
+its box and whether its contours all turn one way (`scene/mask-pieces.ts`),
+as circles, rectangles and rounded ones do. Fills wound one way cover
+together what they cover apart. The others, those wound both ways or not
+known to be, and the lines that count, are put in groups by the boxes that
+overlap one of another winding, each group one fill, and all else stays in
+the drawing's layers, each with its geometry till something is drawn into
+it: one circle more tessellates the last layer again, of 256 at most. Two
+bounds keep the worst small: a group whose contours cross others past what
+takes libtess2 a few milliseconds (`MOST_CROSSED`, some 300 pairs of
+circles, all groups counted), and a drawing whose fills would take more
+than a million comparisons (`MOST_PAIRS`, 1,000 wound each way), are not
+filled together, so there each fill and each line covers on its own, and
+nothing cancels. `tests/player/mask-bench.ts` times such masks.
+
 A drawing redrawn every frame, as a software 3D engine draws its
 triangles a fill each, is kept from piling up layers. Its new version
 releases the parts of the layers its last version drew and this one no

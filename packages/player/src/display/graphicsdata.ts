@@ -25,7 +25,6 @@ import {
   type Paint,
   type Path,
   type ShapeLayer,
-  type Stroke,
   type Winding,
 } from "./shapes.js";
 import type { BitmapCharacter } from "./timeline.js";
@@ -748,12 +747,9 @@ function quarters(s: Segment): Segment[] {
   });
 }
 
-/** The outlines of all of `stroke`'s paths through `m`, `h` twips out on either side, onto `w`. */
-export function outlineStroke(w: Writer, stroke: Stroke, m: Matrix, h: number): void {
-  for (const [i, path] of stroke.paths.entries()) {
-    const segments = strokeSegments(path, stroke.closes ?? [], i, m).flatMap(quarters);
-    writeStroke(w, segments, stroke.line, h);
-  }
+/** The outline of `path` stroked with `line` through `m`, `h` twips out on either side, onto `w`. */
+export function outlinePath(w: Writer, path: Path, line: Line, m: Matrix, h: number): void {
+  writeStroke(w, segmentsOf(path, m).flatMap(quarters), line, h);
 }
 
 /**
