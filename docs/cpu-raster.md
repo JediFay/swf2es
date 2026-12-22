@@ -316,7 +316,7 @@ geometry.
   what it is expected to lose, and never where the parts count for more than
   the samples: they are a floor of what the CPU takes.
 
-What that bounds, `tests/unit/player/scene/choice-costs.test.ts` simulates:
+What that bounds, `tests/unit/player/scene/draw-costs.test.ts` simulates:
 pictures in tiles, mixes of sizes, slow first draws, sides that grow two to
 twenty times slower or faster, and a queue the first readback of a frame waits
 for. Over 4,000 draws each script took at most 1.4 times what the cheaper
