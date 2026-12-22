@@ -205,6 +205,10 @@
 // frame, each new too, which the CPU draws in well under a millisecond;
 // alone with --blended-draws 0. --backdrop B moves B gradient ellipses the
 // stage's size behind it all: with --pipelined a readback waits for them.
+// --shown shows each bitmap in a Bitmap instead of reading it, --layer draws
+// them all into one bitmap the stage's size, cleared each frame (--trail:
+// faded by colorTransform, as a trail of particles is) and read once or shown,
+// and --in MODE draws in another blend mode.
 // It gives the first ten frames too, in which the drawer learns, and
 // --json every tick.
 //
@@ -318,7 +322,7 @@
 //     | --scripted N [--still] | --town N | --still-crowd N | --timelines N [--loop K] [--apart]
 //     | --scroll N | --stamps N | --pen N
 //     | --readback N [--opaque] [--readback-width W] [--readback-cycle RU...] [--readback-fresh]
-//     | --blended-draws N [--icons K] [--parts P] [--paint solid|gradient|bitmap] [--filtered K] [--kept] [--backdrop B]
+//     | --blended-draws N [--icons K] [--parts P] [--paint solid|gradient|bitmap] [--filtered K] [--kept] [--backdrop B] [--shown] [--layer [--trail]] [--in MODE]
 //     | --avatar N [--filtered K] [--pose-frames N] [--changing] [--node [--threads 0,1,3,7] [--runs R] [--digest]]
 //     | --triangles N [--culled] | --redraw N | --burst N [--every K] | --vectors N | --text N [--normal | --device [--still]]
 //     | --deck N [--paint solid|gradient|bitmap] [--ratio-change] [--deck-turn T]
@@ -458,6 +462,7 @@ if (!readbackCycle || !/^[RU]+$/.test(readbackCycle)) {
 
 const blendedDraws = option("blended-draws", -1);
 const icons = option("icons", 0);
+const drawnIn = args.includes("--in") ? args[args.indexOf("--in") + 1] : "add";
 const avatar = option("avatar", 0);
 const poseFrames = option("pose-frames", 0);
 if ((poseFrames | 0) !== poseFrames || poseFrames < 0) {
@@ -1329,15 +1334,22 @@ function blendedDrawsSwf(count: number, icons: number): Uint8Array {
   const parts = option("parts", 40);
   const backdrop = option("backdrop", 0);
   const kept = args.includes("--kept");
+  const show = args.includes("--shown");
+  const layer = args.includes("--layer");
+  const trail = args.includes("--trail");
   const fill = args.includes("--paint") ? paint : "gradient";
-  const name = `BenchBlendedDraws${count}I${icons}P${parts}F${filtered}B${backdrop}${fill}${kept ? "Kept" : ""}`;
+  const name = `BenchBlendedDraws${count}I${icons}P${parts}F${filtered}B${backdrop}${fill}${kept ? "Kept" : ""}${show ? "Shown" : ""}${layer ? "Layer" : ""}${trail ? "Trail" : ""}${drawnIn}`;
   const source = BLENDED_DRAWS_SOURCE.replaceAll("DRAWS", String(count))
     .replaceAll("ICONS", String(icons))
     .replaceAll("PARTS", String(parts))
     .replaceAll("FILTERED", String(filtered))
     .replaceAll("BACKDROP", String(backdrop))
     .replaceAll("PAINT_VALUE", fill)
-    .replaceAll("KEPT", String(kept));
+    .replaceAll("KEPT", String(kept))
+    .replaceAll("SHOWN", String(show))
+    .replaceAll("LAYER", String(layer))
+    .replaceAll("TRAIL", String(trail))
+    .replaceAll("BLEND_VALUE", drawnIn);
   const abc = compiler()(name, source);
   libraryAbcs();
   return w.swf({
@@ -3143,7 +3155,7 @@ const summary = {
                                                       : gradients > 0
                                                         ? `${gradients} gradients, ${copies} copies each, ${gradientSize} pixels, tint ${tint}`
                                                         : blendedDraws >= 0
-                                                          ? `${blendedDraws} objects of ${option("parts", 40)} parts and ${icons} icons drawn into bitmaps in add a frame, ${args.includes("--kept") ? "the same" : "new"} each time${args.includes("--backdrop") ? `, over ${option("backdrop", 0)} ellipses` : ""}`
+                                                          ? `${blendedDraws} objects of ${option("parts", 40)} parts and ${icons} icons drawn into ${args.includes("--layer") ? "one bitmap" : "bitmaps"} in ${drawnIn} a frame and ${args.includes("--shown") ? "shown" : "read"}, ${args.includes("--kept") ? "the same" : "new"} each time${args.includes("--backdrop") ? `, over ${option("backdrop", 0)} ellipses` : ""}`
                                                           : shapes,
   ...(drawer ? { drawer, threads: rasterThreads } : {}),
   ...(readback > 0 ? { readbackWidth, readbackCycle, readbackFresh, readbackAdd } : {}),
