@@ -133,7 +133,8 @@ export class Container extends DisplayObject {
     }
 
     let index = -1;
-    let ordered = true;
+    // A script's child on top, which has no depth, already says no.
+    let ordered = length === 0 || children[length - 1].depth !== null;
     let last = Number.NEGATIVE_INFINITY;
     for (let i = 0; i < length && (ordered || index < 0); i++) {
       const d = children[i].depth;
