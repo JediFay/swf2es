@@ -23,6 +23,7 @@ import {
   type Paint,
   type Path,
   type ShapeLayer,
+  type Stroke,
   type Winding,
 } from "./shapes.js";
 import type { BitmapCharacter } from "./timeline.js";
@@ -127,7 +128,7 @@ function datumOf(paint: Paint, m: Matrix, defaults: WeakSet<Paint>): GraphicsDat
 }
 
 /** A path as Flash writes it out, in twips: a move to where the pen is goes, and a curve along its chord is a line. */
-class Writer {
+export class Writer {
   readonly commands: number[] = [];
   readonly data: number[] = [];
   x = Number.NaN;
@@ -379,10 +380,10 @@ const unit = (x: number, y: number): [number, number] => {
  * -n sides, joined all around. Joins are drawn on the outer side of a
  * turn, the inner side going straight across; round ones, and round caps,
  * are arcs of at most 45° a quadratic, whose on-curve points lie halfway
- * between their control points in whole twips.
+ * between their control points in whole twips. `h` is half its width, 0 a
+ * hairline's.
  */
-function writeStroke(w: Writer, segments: Segment[], line: Line): void {
-  const h = halfWidth(line);
+function writeStroke(w: Writer, segments: Segment[], line: Line, h: number): void {
   const hairline = h === 0;
   const parts: Stroked[] = [];
   for (const s of segments) {
@@ -699,6 +700,37 @@ function strokeSegments(
   return segments;
 }
 
+/** A curve in quarters, each of whose sides a quadratic follows closely; a line as it is. */
+function quarters(s: Segment): Segment[] {
+  if (!s.curve) {
+    return [s];
+  }
+
+  // The curve's blossom: its points where both are one, a part's control point between its ends.
+  const at = (t: number, u: number, p0: number, c: number, p1: number) =>
+    Math.round((1 - t) * (1 - u) * p0 + (t * (1 - u) + u * (1 - t)) * c + t * u * p1);
+  return [0, 0.25, 0.5, 0.75].map((t) => {
+    const u = t + 0.25;
+    return {
+      x0: at(t, t, s.x0, s.cx, s.x1),
+      y0: at(t, t, s.y0, s.cy, s.y1),
+      curve: true,
+      cx: at(t, u, s.x0, s.cx, s.x1),
+      cy: at(t, u, s.y0, s.cy, s.y1),
+      x1: at(u, u, s.x0, s.cx, s.x1),
+      y1: at(u, u, s.y0, s.cy, s.y1),
+    };
+  });
+}
+
+/** The outlines of all of `stroke`'s paths through `m`, `h` twips out on either side, onto `w`. */
+export function outlineStroke(w: Writer, stroke: Stroke, m: Matrix, h: number): void {
+  for (const [i, path] of stroke.paths.entries()) {
+    const segments = strokeSegments(path, stroke.closes ?? [], i, m).flatMap(quarters);
+    writeStroke(w, segments, stroke.line, h);
+  }
+}
+
 /**
  * The layers' data, as seen through `m`, onto `out`. `defaults` holds the
  * gradients beginGradientFill was given no matrix for.
@@ -721,13 +753,14 @@ export function graphicsData(
       }
     }
 
-    // A drawTriangles' textured triangles are left out, as adl leaves them, and their lines are
-    // one path.
+    // A drawTriangles' textured triangles are left out, as adl leaves them; its lines, and
+    // drawPath's, are one path.
     for (const stroke of layer.strokes) {
       let w = new Writer();
       for (const [i, path] of stroke.paths.entries()) {
-        writeStroke(w, strokeSegments(path, stroke.closes ?? [], i, m), stroke.line);
-        if (!stroke.triangles || i === stroke.paths.length - 1) {
+        const segments = strokeSegments(path, stroke.closes ?? [], i, m);
+        writeStroke(w, segments, stroke.line, halfWidth(stroke.line));
+        if (!(stroke.triangles || stroke.path) || i === stroke.paths.length - 1) {
           writeLine(out, w, stroke.paint ? datumOf(stroke.paint, m, defaults) : null, stroke.line);
           w = new Writer();
         }

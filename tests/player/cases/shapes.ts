@@ -1873,6 +1873,30 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // drawPath's lines: joined to none drawn before or after them, and a run of calls one line,
+    // drawn once where it overlaps itself (scripts/DrawPathLines.as).
+    name: "draw-path-lines",
+    swf: (abc) => bare(abc, 1, "DrawPathLines", 240, 120),
+    script: "DrawPathLines",
+    frames: 1,
+    capture: [1],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
+    // A drawing as a mask: its fills one non-zero fill, with the lines drawPath and drawTriangles
+    // draw and no others (scripts/MaskWindings.as).
+    name: "mask-windings",
+    swf: (abc) => bare(abc, 1, "MaskWindings", 360, 180),
+    script: "MaskWindings",
+    frames: 1,
+    capture: [1],
+    // The slanted and curved edges anti-alias apart, 301 channels by more than 32; counting every
+    // line, or no triangles', or each fill on its own is 3,700 and more.
+    tolerance: 32,
+    maxOutliers: 320,
+  },
+  {
     name: "line-scale-modes",
     swf: (abc) => bare(abc, 1, "LineScaleModes", 240, 80),
     script: "LineScaleModes",

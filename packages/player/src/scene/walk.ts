@@ -395,8 +395,7 @@ export function walkObject(
   let stretch: Linear | null | undefined;
   let stretchRow = -1;
   if (layers) {
-    // A pixel of the screen, in the stage's pixels: the least a line is wide.
-    const least = 1 / (view.screenScale ?? view.scale * view.resolution);
+    const least = view.leastWidth;
     // Alpha left whole by the colour transform: a line's overlaps then draw nothing new.
     const opaque = !color || color.aMul + color.aAdd / 255 >= 1;
     // Read once for the object, not for each textured part.
@@ -852,6 +851,7 @@ export function walkObject(
           view.scene,
           view.rows,
           view.snapshotting,
+          view.leastWidth,
           child,
           a,
           b,

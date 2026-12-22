@@ -19,6 +19,7 @@ import { CLEAN, type DisplayObject } from "../display/displayobject.js";
 import { ShapeObject } from "../display/shapeobject.js";
 import { facing } from "../display/shapes.js";
 import { StaticTextObject, TextObject } from "../display/textobjects.js";
+import { maskLayers } from "./mask-fills.js";
 import type { Parts } from "./parts.js";
 import { unsupported } from "./shapes.js";
 import { fieldItems, staticItems, type TextOmissions } from "./text.js";
@@ -88,15 +89,18 @@ export class Masks {
 
   /**
    * `o` and all in it drawn as a mask, under its parent's transform: fills
-   * alone, a drawing's non-zero, glyphs and bitmaps' rectangles, whatever
-   * their visibility, as Flash masks by them. `own` says (a b c d tx ty) is
-   * already `o`'s own place, as a mask elsewhere on the list is found; else
-   * its own matrix is applied. Flags are cleared as the walk clears them.
+   * alone, a drawing's together and with drawPath's lines (maskLayers),
+   * glyphs and bitmaps' rectangles, whatever their visibility, as Flash
+   * masks by them. `least` is a pixel of the screen, the least a line is
+   * wide. `own` says (a b c d tx ty) is already `o`'s own place, as a mask
+   * elsewhere on the list is found; else its own matrix is applied. Flags
+   * are cleared as the walk clears them.
    */
   walkMask(
     scene: SceneList,
     rows: Rows,
     snapshotting: boolean,
+    least: number,
     o: DisplayObject,
     pa: number,
     pb: number,
@@ -121,7 +125,7 @@ export class Masks {
     const shape = o instanceof ShapeObject ? o.drawn() : null;
     const version = o.drawing ? o.drawing.version : 0;
     const layers = o.drawing
-      ? facing(o.drawing.layers, a * d - b * c < 0, version)
+      ? maskLayers(facing(o.drawing.layers, a * d - b * c < 0, version), version, a, b, c, d, least)
       : (shape?.layers ?? null);
     // A mask's drawing drawn again lets go of its old layers too.
     if (o.drawing && layers) {
@@ -181,7 +185,7 @@ export class Masks {
 
     if (o instanceof Container) {
       for (const child of o.children) {
-        this.walkMask(scene, rows, snapshotting, child, a, b, c, d, tx, ty, false);
+        this.walkMask(scene, rows, snapshotting, least, child, a, b, c, d, tx, ty, false);
       }
 
       if (!snapshotting) {

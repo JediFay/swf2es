@@ -82,7 +82,13 @@ lines or BitmapData's convolution. No overlapping paint is needed, including for
 gradients, bitmaps and masks (`crossing-fills`, `crossing-cones`). A
 Graphics drawing used as a stencil mask fills non-zero regardless of
 `drawPath`'s winding, while static shapes keep their authored winding
-(`static-mask-winding`); its mask's geometry is made apart.
+(`static-mask-winding`); its mask's geometry is made apart. As in Flash,
+the drawing is one fill there (`scene/mask-fills.ts`): two of its fills
+wound opposite ways cancel where they overlap, and the lines `drawPath` and
+`drawTriangles` drew count, as outlines wound counter-clockwise on the
+screen, which leave a hole over a fill wound clockwise. No other line does
+(`mask-windings`). Flash's sum goes on through all of a mask's children;
+here each drawing covers on its own.
 
 A drawing redrawn every frame, as a software 3D engine draws its
 triangles a fill each, is kept from piling up layers. Its new version
@@ -251,7 +257,11 @@ start or a line back over itself, the page draws it darker and adl does
 not; and adl fills a `drawPath` contour left open without closing it, in
 bands to the shape's edge, where the page closes it: limits noted. A stroke begins at `lineStyle` with a
 thickness and ends at one without, keeping the line's width, color,
-caps, joints, miter and scale mode. `drawRect`, `drawRoundRect` and
+caps, joints, miter and scale mode. `drawPath`'s lines are a stroke of
+their own, never joined to the ones before or after, and a run of its
+calls is one, whose overlaps draw once where it is translucent; the paths
+of `lineTo` and the others draw over each other (the `draw-path-lines`
+case). `drawRect`, `drawRoundRect` and
 `drawRoundRectComplex` are moves and lines with quadratic quarter
 circles, as Flash's; `drawCircle` and `drawEllipse` are playerglobal's
 own, over `curveTo`. `cubicCurveTo` adds a cubic command to the path

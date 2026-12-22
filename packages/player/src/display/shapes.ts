@@ -303,15 +303,18 @@ export type LinePaint = GradientFill | ImageFill;
 
 /**
  * A line and the paths it strokes. `triangles` marks drawTriangles'
- * outlines: each path closed, joined at its start, and all read back as
- * one path, as Flash keeps them. A `paint` fills the line's outline, its
- * colour then unused.
+ * outlines, each path closed and joined at its start; `path` the lines of
+ * drawPath. Flash keeps either's paths as one, drawn once where they
+ * overlap, read back together, and counted in a mask, where every other
+ * line is left out (scene/mask-fills.ts). A `paint` fills the line's
+ * outline, its colour then unused.
  */
 export interface Stroke {
   line: Line;
   paths: Path[];
   closes?: Close[];
   triangles?: boolean;
+  path?: boolean;
   paint?: LinePaint;
 }
 
