@@ -52,29 +52,33 @@ export class Reflection {
    */
   private walk(visit: (name: string, value: Obj) => void): void {
     const seen = new Set<Obj>();
-    const enter = (o: Obj, prefix: string) => {
-      for (const p of o.ownProperties()) {
-        const value = p.value;
-        if (
-          p.get !== null ||
-          !(value instanceof avm1.Avm1Object) ||
-          !avm1.allowed(p.flags, this.version) ||
-          seen.has(value)
-        ) {
-          continue;
-        }
-
-        seen.add(value);
-        const name = prefix + p.name;
-        visit(name, value);
-        // An instance of a class, a clip and an array hold data, not classes.
-        if (value.typeOf() === "object" && value.proto === this.realm.objectProto) {
-          enter(value, `${name}.`);
-        }
+    // Data on `_global`, such as a linked list, nests deeper than JavaScript's calls may.
+    const stack = [{ prefix: "", rest: this.realm.global.ownProperties().values() }];
+    for (let top = stack.at(-1); top !== undefined; top = stack.at(-1)) {
+      const { value: p } = top.rest.next();
+      if (p === undefined) {
+        stack.pop();
+        continue;
       }
-    };
 
-    enter(this.realm.global, "");
+      const value = p.value;
+      if (
+        p.get !== null ||
+        !(value instanceof avm1.Avm1Object) ||
+        !avm1.allowed(p.flags, this.version) ||
+        seen.has(value)
+      ) {
+        continue;
+      }
+
+      seen.add(value);
+      const name = top.prefix + p.name;
+      visit(name, value);
+      // An instance of a class, a clip and an array hold data, not classes.
+      if (value.typeOf() === "object" && value.proto === this.realm.objectProto) {
+        stack.push({ prefix: `${name}.`, rest: value.ownProperties().values() });
+      }
+    }
   }
 
   /** The names of the SWF's own functions `_global` leads to, its classes, each after the packages it is in. */
@@ -139,9 +143,10 @@ export class Reflection {
         bases.push(declaredBy);
       }
 
-      // Not an array's elements, but those of one with holes.
       for (const p of o.props.values()) {
-        if (!avm1.allowed(p.flags, version) || !fresh(p.name)) {
+        // An array's elements are data, wherever it keeps them: with holes, among its properties.
+        const element = o.array && avm1.elementIndex(p.name) >= 0;
+        if (element || !avm1.allowed(p.flags, version) || !fresh(p.name)) {
           continue;
         }
 

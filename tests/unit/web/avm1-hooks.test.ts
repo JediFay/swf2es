@@ -702,6 +702,26 @@ async function collected(ref: WeakRef<object>, what: string): Promise<void> {
   assert.ok(ref.deref() === undefined, what);
 }
 
+test("deep data on _global and an array's elements", async () => {
+  const p = await movie(
+    `_global.Hero = function() {}; _global.list = null;
+    for (var i = 0; i < 20000; i++) { _global.list = {next: _global.list}; }
+    _global.zoo = {deep: {Last: function() {}}};
+    var a = [1, 2, 3]; a.n = 1; var holes = [1, 2, 3]; holes.n = 1; delete holes[0];
+    var numbers = new Object(); numbers[5] = 1;`,
+  );
+  const { m, root } = p;
+  assert.deepEqual(m.getDefinitionNames(), ["Hero", "zoo", "zoo.deep", "zoo.deep.Last"]);
+  assert.ok(m.describe(root.numbers).properties.some((d) => d.name === "5"));
+  for (const list of [root.a, root.holes]) {
+    const own = m.describe(list).properties.filter((d) => d.own && d.name !== "length");
+    assert.deepEqual(
+      own.map((d) => d.name),
+      ["n"],
+    );
+  }
+});
+
 for (const version of [6, 7, 8]) {
   test(`SWF ${version}: what an object and a class have, and no getter called`, async () => {
     const p = await movie(
