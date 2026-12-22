@@ -147,6 +147,52 @@ test("AVM1 motion needs a handler and removing the clip closes its camera", asyn
   p.player.destroy();
 });
 
+test("a page's listener for a camera's onActivity has its motion looked for, as a handler does", async () => {
+  const cameras: CameraEvents[] = [];
+  const p = await play(
+    `var c = Camera.get(); c.setMotionLevel(0);
+    _root.attachMovie("holder", "clip", 1).screen.attachVideo(c);`,
+    {
+      capture: {
+        ...host,
+        openCamera(_id, _mode, events) {
+          cameras.push(events);
+          events.state("granted");
+          return { close() {}, setMode() {} };
+        },
+      },
+    },
+    8,
+    [
+      w.videoStream(1, 120, 90),
+      w.sprite(2, 1, [w.place({ character: 1, depth: 1, name: "screen" }), w.showFrame(), w.end()]),
+      w.exportAssets([[2, "holder"]]),
+    ],
+  );
+  const { external, root } = p.avm1;
+  const camera = external.getMember(root.avm1 as object, "c", (v) => v) as object;
+  const stop = external.listen(camera, "onActivity", (_, args) => p.lines.push(`page ${args}`));
+  const frame = {
+    image: {} as CameraPicture["image"],
+    width: 1,
+    height: 1,
+    time: 0,
+    motion: () => new Uint8Array([0]),
+    retain() {
+      return this;
+    },
+    readPixels() {
+      throw new Error("unexpected pixel copy");
+    },
+  };
+  cameras[0].frame(frame);
+  await p.deliver();
+  assert.deepEqual(take(p), ["page true"]);
+  stop();
+  assert.equal(external.hears(camera as never, ["onActivity"]), false);
+  p.player.destroy();
+});
+
 test("attachAudio plays under the clip's Sound transform and closes on removal", async () => {
   const microphones: MicrophoneEvents[] = [];
   const volumes: number[] = [];

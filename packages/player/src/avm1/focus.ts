@@ -230,7 +230,7 @@ export class FocusTracker implements TabHost {
       this.tell(root, (cx, _, version) => {
         this.movie.rt.call(cx, () => {
           const v = avm1.broadcastVersion(version);
-          avm1.broadcastMessage(selection, "onSetFocus", [old, next], v);
+          avm1.broadcastMessage(this.movie.realm, selection, "onSetFocus", [old, next], v);
         });
       });
     }

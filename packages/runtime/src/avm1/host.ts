@@ -2,6 +2,7 @@
 // runtime does not (docs/avm1.md, "Where each piece lives"). A clip is the
 // player's, opaque here.
 
+import type { Avm1Throw } from "./errors.js";
 import type { Avm1Object } from "./objects.js";
 import type { Value } from "./values.js";
 
@@ -94,9 +95,10 @@ export interface Host {
    * A value the code threw that nothing caught, which ended what ran
    * (Runtime.call): Flash Player's debug projector writes a warning of it
    * to its log, its release player and adl nothing. What converting the
-   * value throws is thrown, ended the same way and told next.
+   * value throws is thrown, ended the same way and told next. `error` is
+   * the throw itself, none for a value converting another threw.
    */
-  uncaught?(value: Value): void;
+  uncaught?(value: Value, error?: Avm1Throw): void;
   /**
    * What paths need of the display list (docs/avm1.md, "Scopes, targets
    * and names"), each a clip's AVM1 object: the `_root` of the code whose

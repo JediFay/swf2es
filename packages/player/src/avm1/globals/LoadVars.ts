@@ -306,7 +306,7 @@ export function loadVarsClass(host: LoadHost): avm1.Avm1Function {
       avm1.set(self, "loaded", true, v);
     }
 
-    call(self, "onLoad", [success], v);
+    realm.callHandler(self, "onLoad", [success], v);
     return undefined;
   });
   method("addRequestHeader", (self, args, v) => addRequestHeader(self, args, v));

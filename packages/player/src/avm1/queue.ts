@@ -262,7 +262,7 @@ export class ActionQueue {
         if (cx !== null && object !== null) {
           this.movie.rt.call(cx, () => {
             const version = avm1.broadcastVersion(this.movie.version);
-            avm1.broadcastMessage(object, q.name, q.args, version, (listener) => {
+            avm1.broadcastMessage(this.movie.realm, object, q.name, q.args, version, (listener) => {
               const display = listener.display;
               return display instanceof ClipNative && this.movie.removed(display.target);
             });

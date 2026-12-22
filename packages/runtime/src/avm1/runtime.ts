@@ -1191,7 +1191,7 @@ export class Runtime {
           throw error;
         }
 
-        this.uncaught(cx, error.value);
+        this.uncaught(cx, error);
       }
     } catch (error) {
       if (error instanceof Avm1Throw || error === BASE_REMOVED) {
@@ -1211,22 +1211,22 @@ export class Runtime {
   }
 
   /**
-   * Tell the host of `value`, thrown and caught by nothing, in the
+   * Tell the host of a value thrown and caught by nothing, in the
    * activation it ended (Host.uncaught): a value whose conversion throws
    * is followed by what it threw, as Flash Player 32's debug projector
    * writes one warning after the other, up to MAX_UNCAUGHT of them, as a
    * toString that throws a new such value each time would go on forever.
    */
-  private uncaught(cx: Activation, value: Value): void {
+  private uncaught(cx: Activation, first: Avm1Throw): void {
     const host = cx.host;
     if (!host.uncaught) {
       return;
     }
 
-    let thrown = value;
+    let thrown = first.value;
     for (let told = 0; told < MAX_UNCAUGHT; told++) {
       try {
-        host.uncaught(thrown);
+        host.uncaught(thrown, told === 0 ? first : undefined);
         return;
       } catch (error) {
         if (!(error instanceof Avm1Throw)) {
