@@ -27,7 +27,7 @@ const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE | avm1.READ_ONLY | avm1.VERSION_
 export function styleSheetClass(host: LoadHost): avm1.Avm1Function {
   const realm = host.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self) => {
       sheets.set(self, new Map());
@@ -149,7 +149,7 @@ export function styleSheetClass(host: LoadHost): avm1.Avm1Function {
           ? false
           : avm1.invoke(avm1.get(self, "parse", version), self, [data], version);
       avm1.set(self, "loaded", result, version);
-      avm1.invoke(avm1.get(self, "onLoad", version), self, [result], version);
+      realm.callHandler(self, "onLoad", [result], version);
       return undefined;
     }),
     callbackFlags,

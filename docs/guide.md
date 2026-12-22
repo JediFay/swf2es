@@ -62,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.63"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.64"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -80,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.63";
+import { configure } from "https://unpkg.com/swf2es@0.1.64";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -109,7 +109,7 @@ For a page with Flash `<object>` or `<embed>` tags, use this in
 `player.js` instead of creating a player yourself:
 
 ```js title="player.js"
-import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.63";
+import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.64";
 
 configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
 
@@ -127,7 +127,7 @@ plug-in detection and other options.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.63`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.64`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -139,8 +139,11 @@ only once a SWF asks for a context.
 A page with a Content-Security-Policy allows, in `script-src`, the CDN's
 origin, `'wasm-unsafe-eval'` and `'unsafe-eval'`: the player evaluates
 the JavaScript it compiles a SWF's ActionScript to, so without
-`'unsafe-eval'` only modules compiled ahead of time play
-([below](#compile-ahead-of-time)). Flash Workers also need `worker-src`
+`'unsafe-eval'` only modules compiled ahead of time play, ActionScript 3's
+and AVM1's (ActionScript 1 and 2) alike, and only in a player the page
+sets up itself, a `Scripting` or an `Avm1` given `precompiledModules`
+([below](#compile-ahead-of-time)): the element takes no precompiled
+modules. Flash Workers also need `worker-src`
 with the CDN's origin and `blob:` ([Workers](#workers)):
 
 ```
@@ -295,6 +298,7 @@ See the [full interface](#configuration-reference) and
 | `allownetworking` | `all`, `internal` or `none` for networking and page access. |
 | `base`, `relativeurls` | Where the SWF's relative asset URLs resolve. |
 | `cache` | `false` disables the module cache for this element. |
+| `loadingscreen` | `false` hides the [loading screen](#loading-screen) for this element, `true` shows it. |
 
 Capture, audio, fullscreen, API-version and worker attributes are
 described below and in [Worker settings](#workers).
@@ -429,9 +433,135 @@ movie.addEventListener("error", (event) => console.error(event.detail.error));
 await movie.load("another.swf");
 ```
 
-Events include `load`, `error` and `fscommand`. With Stage3D enabled,
+Events include `load`, `error`, `progress` and `fscommand`. `progress`
+is a `ProgressEvent` for the SWF's own download, with `loaded` and
+`total` bytes. `total` is 0 when the server sends no length. With Stage3D enabled,
 `stagelayout` reports changes to `scaleMode` and `align` in `event.detail`.
 Call `movie.destroy()` when the player is no longer needed.
+
+### Loading screen
+
+While a SWF downloads and its code compiles, the player shows the swf2es
+mark and a progress bar over the stage. It goes away once the SWF plays,
+fails, or another load replaces it.
+
+It only fades in once a load has taken 150 ms, so a fast or cached load
+shows nothing. It sits on the stage's colour: the element's `bgcolor`, or
+the SWF's own background once the player has read it, or the browser's
+light or dark background before then. Under `wmode="transparent"` it has
+no background, and the page shows through.
+
+Put your own markup in its place with a child in the `loading-screen`
+slot. Your page's CSS styles it, and the element's `progress` events
+drive it:
+
+```html
+<swf2es-player src="game.swf">
+  <div slot="loading-screen" class="my-loading">Loading the game…</div>
+</swf2es-player>
+```
+
+Or give a factory to `configure()`. It gets an empty container over the
+stage for each load and returns what should hear that load's progress.
+The container is inside the element's shadow root, so style what you put
+in it inline or with `adoptedStyleSheets`. The element's own children
+don't change.
+
+```js
+configure({
+  loadingScreen(container) {
+    const bar = document.createElement("progress");
+    bar.style.cssText = "place-self: center; width: 60%";
+    container.append(bar);
+    return {
+      progress(loaded, total) {
+        if (total > 0) bar.value = loaded / total;
+      },
+      remove() {
+        // The container goes after this. Stop any timers here.
+      },
+    };
+  },
+});
+```
+
+`total` is 0 when the size isn't known: the server sent no length, or
+more bytes came than it said, as with a compressed response whose
+encoding the browser hides.
+
+`configure({ loadingScreen: false })` shows nothing on any player, and
+`loadingscreen="false"` turns it off for one element. `loadingscreen="true"`
+brings the built-in screen back for an element when the page turned it
+off. Either attribute takes effect mid-load too: turned off and on again,
+the same screen hides and comes back, so a factory is called once for
+each load. A slotted child wins over both the built-in screen and a
+factory.
+
+Change the built-in screen's look with custom properties on the element:
+
+```css
+swf2es-player {
+  --swf2es-loading-screen-background: #101418;
+  --swf2es-loading-screen-color: #e8e8e8;
+  --swf2es-loading-screen-accent: #ff7a1a;
+}
+```
+
+The screen is exposed as `::part(loading-screen)` too. While a SWF
+loads, the player inside the element reports itself busy to assistive
+technology, and the built-in bar is a progressbar with its percentage.
+The element leaves its `ElementInternals` alone, so a subclass of it can
+still call `attachInternals()`.
+
+### Logging
+
+The player writes a SWF's `trace()` output, its warnings and the errors a
+SWF threw and nothing caught. By default they go to the browser console,
+`trace()` on `console.log` as before. Pick how much you want with
+`logLevel`:
+
+```js
+configure({ logLevel: "warn" });
+```
+
+| `logLevel` | Writes |
+| --- | --- |
+| `off` | Nothing. |
+| `error` | Uncaught errors from the SWF. |
+| `warn` | Those, and what the player couldn't do for the SWF. |
+| `info` | Those, and the SWF's `trace()`. The default. |
+| `debug` | Those, and each load's steps. |
+
+A single level writes it and everything above it in the table. To pick
+levels one by one, pass an array. This writes errors and the SWF's
+`trace()`, but no warnings:
+
+```js
+configure({ logLevel: ["error", "info"] });
+```
+
+An empty array writes nothing, like `"off"`. A value that isn't a level
+gets one console warning a page, however often `configure` is called
+with it, and a misspelt single level falls back to `"info"`.
+
+To send the lines somewhere else, give a `logger` with a method for each
+level you want. A level it has no method for isn't written. `console`
+works as one, `trace()` then landing on `console.info`:
+
+```js
+configure({
+  logLevel: "debug",
+  logger: {
+    error: (message) => myLog.push(["error", message]),
+    info: (message) => myLog.push(["info", message]),
+  },
+});
+```
+
+Both apply to every player on the page and take effect at the next line,
+so you can change them while a SWF plays. A background worker's lines
+come through the same logger. An error thrown by your logger is reported
+on the page and doesn't stop the SWF.
 
 ### Sound and unmute
 
@@ -541,7 +671,7 @@ SWFs get no Context3D unless the page turns Stage3D on: without it,
 #### Turn it on
 
 ```js
-import { configure } from "https://unpkg.com/swf2es@0.1.63";
+import { configure } from "https://unpkg.com/swf2es@0.1.64";
 
 configure({ stage3D: true });
 ```
@@ -600,7 +730,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.63/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.64/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -661,8 +791,8 @@ configure(options);
 ```
 
 The full interface has the following shape. `Stage3DSurfaceFactory`,
-`Stage3DSurfaceLoader`, `RelativeUrls`, `SocketProxy` and `WindowFullScreen`
-are exported by `@swf2es/web`; the other named types are exported by
+`Stage3DSurfaceLoader`, `RelativeUrls`, `SocketProxy`, `WindowFullScreen`,
+`LoadingScreenFactory`, `LoadingScreen`, `LogLevel`, `LogLineLevel` and `Logger` are exported by `@swf2es/web`; the other named types are exported by
 `@swf2es/player`. See the
 [typed source](../packages/web/src/config.ts) for each field's contract.
 
@@ -693,6 +823,9 @@ interface Configuration {
   interpolate?: boolean;
   bitmapResolution?: "stage" | "display";
   drawer?: "gpu" | "auto";
+  loadingScreen?: boolean | LoadingScreenFactory;
+  logLevel?: LogLevel | readonly LogLineLevel[];
+  logger?: Logger | null;
   build?: string;
   fullScreen?: WindowFullScreen | null;
   air?: {
@@ -773,10 +906,10 @@ the page's scripts (`crossorigin` lets it load on a cross-origin isolated
 page whose policy is `require-corp`, too):
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.63/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.64/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.63";
+  import { watchFlash } from "https://unpkg.com/swf2es@0.1.64";
 
   watchFlash();
 </script>
@@ -1039,7 +1172,8 @@ hero.addEventListener("click", listener);
 ```
 
 Its `length` is the function's. An exception it throws reaches ActionScript
-as an `Error` with its message.
+as an `Error` with its message. An `async` function works too: the promise it
+returns is `undefined` to ActionScript.
 
 ### Follow movie frames
 
@@ -1076,16 +1210,132 @@ if (hero) {
 }
 ```
 
-In TypeScript, use `movie.root.hero as Avm1Clip` for a known clip.
-The web package exports the `Avm1Clip` and `Avm1Movie` types.
+In TypeScript, use `movie.root.hero as Avm1Clip` for a known clip and
+`Avm1Object` for any other object. The web package exports both, with
+`Avm1Movie` and `Avm1Global`.
 
 Lookups follow the SWF version. SWF 6 and earlier ignore case. A removed
 clip reference can reach a new clip at the same path. Call methods on
 their object so they receive it as `this`. Use `onFrame` to follow the
 movie without replacing its own `onEnterFrame`.
 
+An ActionScript exception that nothing catches in a call, read or write of
+yours throws a JavaScript `Error` with its text. If a function of yours
+that ActionScript called lets it through, ActionScript can catch the
+original.
+
 For a timeline with no ActionScript, set `preloadavm1="true"` before
-loading. The class, reflection and event helpers above are for AS3.
+loading. `hook`, `describe` and `getDefinitionNames` are for AS3.
+
+#### Classes and objects
+
+`movie.global` is `_global`, where ActionScript 2 keeps its classes and
+packages and Flash its own objects. `movie.create(name, ...args)` runs a
+constructor by its name there, as `new` does.
+
+```js
+const Hero = movie.global.game.Hero;
+console.log(Hero.created); // a static variable
+const hero = movie.create("game.Hero", "Ann");
+const again = movie.create(Hero, "Bo");
+const list = movie.create("Array", hero, again);
+```
+
+A function on the timeline is not in `_global`. Pass its reference:
+`movie.create(movie.root.Hero)`. A name that is no function there throws an
+`Error`, as does an exception the constructor does not catch. The compiler
+puts a class in `_global` when the timeline reaches its first use, so one
+exported in a later frame is missing until then.
+
+A class linked to a library symbol, in the Linkage dialog or by
+`Object.registerClass`, gives an object with the class's methods but no
+clip, in Flash too. To put one on stage, attach the symbol by its linkage
+name, which runs the constructor on the new clip:
+
+```js
+const init = movie.create("Object");
+init.hp = 3; // set before the constructor runs
+const depth = movie.root.getNextHighestDepth(); // SWF 7 and later
+const hero = movie.root.attachMovie("HeroSymbol", "hero1", depth, init);
+```
+
+#### Pass a function
+
+`movie.fn(fn)` makes an ActionScript function that calls yours with its
+arguments as primitives or references. Set it as a handler or pass it as a
+callback. What it returns goes back to ActionScript.
+
+```js
+hero.onRelease = movie.fn(function () {
+  this._alpha = 50;
+});
+movie.root.list.sort(movie.fn((a, b) => a.score - b.score));
+```
+
+ActionScript's `this` is your function's `this`. An arrow function has none
+of its own, so `movie.self` gives the same: the `this` of the page function
+ActionScript is calling now, or `null` outside one. Read it before any
+`await`.
+
+```js
+const fade = movie.fn(() => {
+  movie.self._alpha -= 10;
+});
+hero.onPress = fade;
+villain.onPress = fade;
+```
+
+An `async` function works too: the promise it returns is `undefined` to
+ActionScript. An exception it throws can be caught in ActionScript, as an
+`Error` with its message, or as the value itself if you throw a primitive
+or a reference. One that nothing catches ends the calling script, as in
+Flash, and is reported as an uncaught error of the page. A function has no
+`length` in AVM1.
+
+Flash stops a movie whose scripts run for 15 seconds without a break, or
+the time the SWF sets. Time in your functions and listeners counts.
+
+#### Listen to events
+
+ActionScript 1 and 2 have one handler for each event, such as `onRelease`.
+Setting it from the page replaces the SWF's. `movie.on(target, handler,
+listener)` leaves it alone and calls your function after it, with the same
+arguments and `this`. It returns a function that stops listening.
+
+```js
+const off = movie.on(hero, "onRelease", () => console.log("clicked"));
+
+const { Key } = movie.global;
+movie.on(Key, "onKeyDown", () => console.log(Key.getCode()));
+movie.on(movie.root.loader, "onLoadInit", (clip) => clip.stop());
+```
+
+- The target can be a clip, a button, a text field, any object whose
+  handlers the player calls (`LoadVars`, `XML`, `Sound`, `XMLSocket`), or
+  one that broadcasts: `Key`, `Mouse`, `Stage`, `Selection`, a
+  `MovieClipLoader` or the SWF's own `AsBroadcaster`.
+- The SWF may set its handler later, change it, delete it, inherit it or
+  have none. Reading it gives the SWF's own, never yours.
+- While you listen for a button event (`onPress`, `onRelease`,
+  `onRollOver` and the others), a clip takes the pointer as one with that
+  handler does: it shows the hand cursor, Tab reaches it, and buttons
+  inside it no longer get the pointer. One listened to for `onUnload` stays
+  a frame after its removal. Listening for the wheel on `Mouse` keeps it
+  from scrolling the page.
+- Handlers have ActionScript's names: `onRelease`, not `click`. A name the
+  player never calls is not reported.
+- A clip you attach has had its `onLoad` before you can listen.
+- If the SWF's `onRelease` removes the clip, your listener still runs, and
+  `this` is the removed clip, with nothing on it. If the clip's own
+  `on(release)` removes it, Flash sends no `onRelease`, and nothing is heard.
+- Clips have these events from SWF 6. A disabled clip gets no button
+  events. `onKeyDown` on a clip needs the focus, so listen to `Key`.
+- An event is a call the player makes. A handler the SWF calls itself, as
+  in `hero.onRelease()`, is not one.
+- An error in your function is reported and the movie goes on.
+- Listeners go with their object, and stay when `loadMovie` loads into the
+  clip. If the timeline makes a new clip at the same path, listen to that
+  one.
 
 ## ExternalInterface
 
@@ -1130,6 +1380,13 @@ movie, the version from the SWF's header, or a SWF version, that of the
 root that loads it. A player at another version compiles the modules
 itself. In a checkout, `node packages/cli/dist/main.js` is the command.
 
+An AVM1 SWF (ActionScript 1 and 2) compiles to one module, `avm1.js`,
+which takes no library, so `--lib`, `--air` and `--api` do not apply:
+
+```sh
+swf2es movie.swf -o movie.swf2es
+```
+
 ### Use precompiled modules
 
 The player reads them as a module cache. Chain an IndexedDB cache behind
@@ -1155,6 +1412,31 @@ const player = new Player(await bytes("movie.swf"), scripting);
 await player.start(); // nothing compiled: every module came from movie.swf2es
 ```
 
+An AVM1 SWF's player is an `Avm1`, given the cache the same way. Each SWF
+it loads with `loadMovie` or imports has a module of its own, compiled
+by the command too and chained in:
+
+```js
+import { createCodegen } from "@swf2es/codegen";
+import { Avm1, Player } from "@swf2es/player";
+import { chainCaches, precompiledModules } from "@swf2es/player-hosts/precompiled";
+
+const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+const codegen = await createCodegen(await WebAssembly.compileStreaming(fetch("/codegen.wasm")));
+const avm1 = new Avm1(codegen, {
+  url: new URL("movie.swf", location.href).href,
+  moduleCache: chainCaches(
+    precompiledModules("/movie.swf2es/manifest.json", { importModules: true }),
+    precompiledModules("/child.swf2es/manifest.json", { importModules: true }),
+  ),
+});
+const player = new Player(await bytes("movie.swf"), null, avm1);
+await player.start(); // its actions came from movie.swf2es, child.swf's will from child.swf2es
+```
+
+The element (`swf2es-player`) does not take precompiled modules; an AVM1
+SWF there compiles its blocks as they first run.
+
 ### Matching domains and API versions
 
 A module the command wrote is found only for the SWF in the position it
@@ -1164,6 +1446,14 @@ nothing else, as the main movie or by a `Loader` into
 compiled with `--emit-libraries`, every module is imported rather than
 evaluated, so the page runs under `script-src 'self' 'wasm-unsafe-eval'`,
 without `'unsafe-eval'`.
+
+An AVM1 SWF's module has neither domains nor API versions: it is found
+for the SWF's bytes wherever the SWF plays, as the main movie, loaded by
+`loadMovie` or `MovieClipLoader`, imported, or loaded by an ActionScript 3
+`Loader` from a URL. One that `Loader.loadBytes` loads compiles as it
+runs. With `importModules`, an AVM1 SWF whose modules, and those of the
+SWFs it loads, were all compiled runs under that same policy.
+
 To draw the player, see `RenderView` (`@swf2es/player/scene`,
 `packages/player/src/scene/view.ts`) and how the element uses it
 (`packages/web/src/playback.ts`).
@@ -1628,6 +1918,7 @@ without extra options.
 | `--theme=dark` | The app's look for this run: `system`, `light` or `dark`, over View › Theme's, which stays as it was unless one is chosen from that menu during the run. |
 | `--interpolate` | Starts with [Smooth Animation](#smooth-animation-experimental) on for this run. Toggle it in View › Smooth Animation (2×) during playback. |
 | `--bitmap-resolution=display` | Keeps vector art the SWF draws into a bitmap at the screen's resolution for this run, over View › Sharp Bitmaps', as `configure({ bitmapResolution })` does; `stage`, Flash's, turns it off. |
+| `--raster-threads=3` | Shares large draws into bitmaps among that many threads besides the player's own, for this run: 0 to 16, none by default. Helps most with `--software-gl`: a 620 × 860 bitmap drawn and read each frame took 27 ms with 3, 73 without. On a fast GPU it changed nothing. The pixels are the same, and each thread takes up to 20 MB. |
 | `--software-gl` | Draws with SwiftShader, on the CPU: where Chromium takes no GPU (a server, Xvfb), or one that gives WebGL but not WebGL 2. Only for SWFs you trust. |
 | `--proxy=socks5://host:1080` | Sends the SWF's requests, sockets and WebSockets through a SOCKS5 proxy, for this run (`socks5h://` is the same). |
 | `--proxy=http://user:pass@host:3128` | The same through an HTTP proxy, by a `CONNECT` tunnel for each connection; either kind takes a username and password. |

@@ -79,7 +79,7 @@ export interface ChannelState {
 export const channels = new WeakMap<Scripting, Set<AsObject>>();
 
 /** SoundMixer's transform, applied over every channel's own. */
-export const mixerMixes = new WeakMap<Scripting, SoundMix>();
+const mixerMixes = new WeakMap<Scripting, SoundMix>();
 
 export const mixOf = (o: AsObject | null): SoundMix => ({
   volume: o?.$soundVolume ?? 1,

@@ -30,7 +30,9 @@ export type LevelOf = (d: DisplayObject) => number | null;
  * level 0 here, is `_root`, as Flash Player 32 names it there: `_root.a.b`.
  */
 export function pathOf(d: DisplayObject, levelOf: LevelOf, hosted = false): string {
-  const names: string[] = [];
+  // Built from its end, each name added before the rest: every clip removed keeps its path,
+  // which mostly nothing reads, and so is never written out.
+  let names = "";
   let level = 0;
   for (let o: DisplayObject | null = d; o !== null; o = o.parent) {
     const n = levelOf(o);
@@ -39,11 +41,10 @@ export function pathOf(d: DisplayObject, levelOf: LevelOf, hosted = false): stri
       break;
     }
 
-    names.push(o.name);
+    names = `.${o.name}${names}`;
   }
 
-  names.push(hosted && level === 0 ? "_root" : `_level${level}`);
-  return names.reverse().join(".");
+  return (hosted && level === 0 ? "_root" : `_level${level}`) + names;
 }
 
 /**

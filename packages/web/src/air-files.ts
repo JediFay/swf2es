@@ -5,6 +5,7 @@
 // an installed application finds its storage. The elements that play one
 // application at once share its files.
 import type { FileStat } from "@swf2es/player";
+import { log } from "./logging.js";
 
 interface Node {
   directory: boolean;
@@ -252,7 +253,7 @@ export class AirFiles {
       await done(tx);
     } catch (e) {
       // A quota, say: the files are still in memory while the page plays.
-      console.warn(`swf2es: the AIR application's files could not be kept: ${e}`);
+      log("warn", `swf2es: the AIR application's files could not be kept: ${e}`);
     }
   }
 }

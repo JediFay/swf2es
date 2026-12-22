@@ -28,7 +28,7 @@ export const LEAST_KEPT_BYTES = 64 * 1024;
  * blend of a hundred crossing contours keeps about 2 MB, and a tween of a
  * few dozen such blends fits.
  */
-export const KEPT_PARTS_BYTES = 64 * 1024 * 1024;
+const KEPT_PARTS_BYTES = 64 * 1024 * 1024;
 
 /** How a store keeps triangles: the defaults, or a test's. */
 export interface KeptPartsOptions {

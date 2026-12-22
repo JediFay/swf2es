@@ -79,7 +79,7 @@ export const BUTTON = 2;
 
 /**
  * Mark `o` as having a frame script due at or under it: it and everything a
- * round of frame scripts (Scripting.frameScriptRound) walks to reach it, its
+ * round of frame scripts (scripting/frame-scripts.ts' frameScriptRound) walks to reach it, its
  * parents and the buttons it is a state of, up to a clip or button marked
  * already, whose own were marked with it. A container of no frames is
  * climbed through even when marked: a walk of a button being made passes
@@ -131,6 +131,20 @@ export function markAdvanceDue(o: DisplayObject): void {
         markAdvanceDue(buttons[i]);
       }
     }
+  }
+}
+
+/**
+ * `o` was given a child, or listens for a frame's events from now on: an
+ * orphan, it or its parent, that had nothing to play may have something
+ * (Lifecycle.idle). Its parent and no higher, as one with grandchildren
+ * was never taken to have nothing.
+ */
+export function orphanGains(o: DisplayObject): void {
+  o.orphanEntry?.gained(o);
+  const parent = o.parent;
+  if (parent !== null) {
+    parent.orphanEntry?.gained(parent);
   }
 }
 
@@ -503,9 +517,14 @@ export class DisplayObject {
   hitTestOf: ButtonObject[] | null = null;
   /**
    * Its entry among the orphans (Lifecycle), whose `due` is its scriptsDue
-   * and `advances` its advanceDue, as an orphan; null for none.
+   * and `advances` its advanceDue, as an orphan, told by `gained`
+   * (orphanGains); null for none.
    */
-  orphanEntry: { due: boolean; advances: boolean } | null = null;
+  orphanEntry: {
+    due: boolean;
+    advances: boolean;
+    gained(display: DisplayObject): void;
+  } | null = null;
 
   private weakRef: WeakRef<this> | null = null;
 
@@ -554,7 +573,7 @@ export class DisplayObject {
    * mode other than normal and layer (blendsBelow), kept as modes change
    * and children come and go: a clip cached as a bitmap that holds one is
    * drawn as a layer, which they blend with as Flash blends them with its
-   * bitmap (scene/view.ts).
+   * bitmap (scene/walk.ts).
    */
   blendsWithin = 0;
   /**

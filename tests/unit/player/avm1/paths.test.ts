@@ -31,17 +31,21 @@ test("a display object's dot path starts at _level0, its slash path at /", () =>
 
   assert.equal(pathOf(root, levelOf), "_level0");
   assert.equal(pathOf(b, levelOf), "_level0.a.Bee");
+  assert.equal(pathOf(root, levelOf, true), "_root");
+  assert.equal(pathOf(b, levelOf, true), "_root.a.Bee");
   assert.equal(slashPathOf(root, levelOf), "/");
   assert.equal(slashPathOf(b, levelOf), "/a/Bee");
   assert.equal(slashPathOf(a, levelOf), "/a");
 });
 
 test("below another level, the dot path starts at its _levelN and the slash path with its name", () => {
-  const { root, a, b } = tree();
+  const { root, a, b, shape } = tree();
   const levelOf = (d: DisplayObject) => (d === root ? 2 : null);
 
   assert.equal(pathOf(root, levelOf), "_level2");
   assert.equal(pathOf(b, levelOf), "_level2.a.Bee");
+  assert.equal(pathOf(b, levelOf, true), "_level2.a.Bee");
+  assert.equal(pathOf(shape, levelOf), "_level2.");
   assert.equal(slashPathOf(root, levelOf), "/");
   assert.equal(slashPathOf(b, levelOf), "_level2/a/Bee");
   a.removeChild(b);

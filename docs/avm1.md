@@ -95,6 +95,19 @@ placeholder is replaced, so defined functions and ExternalInterface
 still know the code's SWF by it. AVM1 needs no domain: a block links to
 nothing at compile time.
 
+Given a module cache (`Avm1Options.moduleCache`) that may hold AVM1
+modules (`holdsAvm1`), as `precompiledModules` of the command's output
+does, the player asks it for
+each SWF's module by that key before the SWF's actions first run, and
+where it holds one, takes every block, function body and unit from it,
+imported from its URL or evaluated, and compiles nothing of the SWF
+(`player/src/avm1/precompiled.ts`): imported, the SWF plays on a page
+whose Content-Security-Policy has no `'unsafe-eval'`. The main movie, the
+SWFs `loadMovie` and ImportAssets bring and those an AS3 `Loader` loads
+from a URL are each found by their own key; one loaded from bytes by AS3
+compiles as it runs (docs/architecture/modules.md, "Modules compiled
+ahead of time in the player").
+
 A block needs the whole SWF, which its backward jumps may reach, so the
 wrapper copies a SWF into Wasm once and holds it (`actionsHold`) for the
 four SWFs it compiled last: a copy for each block cost some 2 ms a block
@@ -1198,9 +1211,16 @@ the corpus, where it is not what Ruffle does:
   is a loaded movie's, calls none.
 - `super(...)` by name, CallFunction of `super`, runs the class above's
   constructor, as CallMethod of it does.
-- Flash Player's log writes `Warning: Uncaught exception, ...` for a
-  value thrown that nothing catches, where adl writes nothing; the
-  player follows adl.
+- Flash Player's debug projector writes `Warning: Uncaught exception, ...`
+  to its log for a value thrown that nothing catches, where adl and the
+  release player write nothing; the player follows them unless asked for
+  the debug projector's warnings (Avm1Options' `warnings`, which the
+  corpus's page asks for). The text is the value's string at the SWF's
+  version (`undefined`, or nothing up to SWF 6); one whose `toString`
+  throws is written as `trace` writes it, `[type Object]` or `[type
+  Function]`, and what it threw is warned of next. A getter the player
+  calls for itself, as a `hitArea`'s, warns of nothing (the corpus's
+  `hitarea_sweep`).
 
 The pointer (`avm1/pointer.ts`) follows AVM1's rules in Ruffle's order
 (`update_mouse_state`, `mouse_pick_avm1`, `event_dispatch`). Each input
@@ -1390,7 +1410,14 @@ keeps the clip's colour transform as a clip keeps one, the multipliers
 in 8.8 fixed point and the offsets whole, 16 bits each, wrapped. A
 `SharedObject` keeps its data in the host's storage as the .sol file
 Flash writes for AVM1, AMF0, under the key AS3's SharedObject uses, so a
-SWF's saves are found whichever AVM reads them.
+SWF's saves are found whichever AVM reads them. As Flash Player 32 writes
+it: an XML document as its text, among the references, though its reader
+counts none for it; an object of native data (a Sound, a TextFormat, a
+BitmapData, a filter, an XMLNode that is no document, a String, Number or
+Boolean object and the like, which the runtime's `nativeObjects` holds)
+unsupported, outside them; a typed object read back as the class
+Object.registerClass gave its name, its properties set, then its
+constructor called with no arguments once the save is read and open.
 
 ### flash.geom
 
@@ -1571,6 +1598,60 @@ conversion (the corpus's `external_interface_*`). `_arrayToAS` and
 `_objectToAS`, which Ruffle leaves empty, read a node's `<property id>`
 children.
 
+### The page's scripting
+
+`@swf2es/web`'s controls of an AVM1 movie (docs/guide.md, "ActionScript 1
+and 2") go through `Avm1.external`, each call in the root's activation as a
+timer's callback runs, at the main SWF's version, what it queued run after
+it. `construct` reads a dotted name from `_global` as code reads members
+and constructs as NewObject does. `new` of a class registered for a symbol
+makes an object with no clip (adl: `typeof` "object", `_x` undefined), so a
+page attaches the symbol.
+
+`newFunction` makes a native function with a `prototype`, as a SWF's
+functions have, and without a `length`, which AVM1's lack (adl). It takes
+`this` unboxed. The web package gives `this` to a JavaScript function as
+its own `this` and as `movie.self`: an arrow function has none, and an
+argument more would shift ActionScript's. `self` is right or null,
+never another call's: a page function runs to its end before another does,
+and the outer's comes back after an inner one. What the page's code throws
+is an `Avm1Throw`, an Error made of a JavaScript error, never the
+JavaScript object itself. What ActionScript throws out of the page's call,
+read or write (`callOut`) is a JavaScript Error, which thrown on is the
+value it was, and is the page's own error where one of its functions threw
+it. Its stack is read as it is made, as V8 keeps the movie by an unread
+one's frames. `ExternalInterface`'s callbacks stay with `callIn`, whose
+throws give `undefined`. `Runtime.call` gives an uncaught throw to the host
+with the throw itself, by which one of the page's is known and given to
+`reportError`; the SWF's own stay silent.
+
+A page's listener (`listeners.ts`) is kept in a `WeakMap` by its object,
+never as a property, so nothing the SWF does finds it. It is called where
+the player calls the handler of its name:
+
+- `Runtime.callMethod`, by which the player calls events' methods: the
+  first listener puts one in its place on the movie's own `Runtime`, which
+  tells the listeners after it.
+- `Realm.called`, a method that does nothing until the first listener puts
+  one in its place too: `broadcastMessage` calls it for each listening
+  object and then for the broadcaster, and the natives that call a handler
+  themselves (`LoadVars`' and `XML`'s `onData`) through `callHandler`. No
+  other code calls it, member reads, calls and frames among them.
+- `Avm1.delays`, whether a removed clip stays a frame for its `onUnload`,
+  replaced by the first listener for one.
+
+Where the player asks whether an object has a handler, a listener counts as
+one. `buttonMode` asks along the prototypes only of objects marked as ever
+given a button handler, so listening for one marks the clip, and only a
+marked clip without a handler of its own is looked up among the listeners.
+The hand, Tab and `Selection.setFocus` follow, as in adl, where a clip can
+be focused with an `onRelease`, even an undefined one, and not once it is
+deleted. The wheel asks of `Mouse`, and a camera of `onActivity` and
+`onStatus`, only as they come.
+
+What stops a listener refers to it weakly, as the page may keep that past
+the clip and its closure often holds the clip's handle.
+
 ### The network: XML, LoadVars, loadVariables and XMLSocket
 
 Requests go through the host fetch AS3's `URLLoader` uses, resolved
@@ -1624,7 +1705,11 @@ failed request tells nothing. The values are AMF0 as a .sol file's, but
 a call's arguments share one table of references, the arguments' array
 its first and a header's value its own first (adl, through a server it
 POSTed to), an array of indices alone is a strict array, an XML node its
-text, a date's zone 0, and a typed object goes by the name
+text, which takes a place among the references below an object alone,
+not as an argument or in an array of them (Flash Player 32, for
+LocalConnection's messages too, whose AVM1 reader counts none, so that a
+reference after an XML property lands an object on, as in Flash), a
+date's zone 0, and a typed object goes by the name
 Object.registerClass last gave its constructor. A value writes at most
 2^20 values and cuts nesting at the reader's depth limit of 1,024, so a
 script's length of 2^31 - 1 or a long chain cannot hang the page.

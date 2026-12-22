@@ -34,11 +34,12 @@ import {
   Player,
   responseBytes,
   Scripting,
+  type SharedObjectStorage,
   type SocketHost,
 } from "@swf2es/player";
 import { RenderView } from "@swf2es/player/scene";
 import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";
-import { precompiledModules } from "@swf2es/player-hosts/precompiled";
+import { chainCaches, precompiledModules } from "@swf2es/player-hosts/precompiled";
 import { webRasterThreads, webWorkerHost } from "@swf2es/player-hosts/workers";
 import {
   type Commands,
@@ -78,6 +79,7 @@ import {
   playsAvm1,
   playsAvm2,
   scriptingOptions,
+  unheardEvent,
 } from "./play.ts";
 import { type RecordedEvent, Replay } from "./replay.ts";
 
@@ -137,13 +139,33 @@ if (new URLSearchParams(location.search).has("checked")) {
 // compared and the GPU's kept; under ?drawer=auto the view chooses. Whichever draws, a CheckingDrawer around it counts the draws
 // (check-drawer.ts), passing every call through. chrome.ts's `drawer` option sets it.
 const DRAWER = new URLSearchParams(location.search).get("drawer") ?? "gpu";
-// Under ?threads=N the CPU's drawer draws every draw's bands on N Web Workers besides the page's
-// thread, however small the draw (chrome.ts's `threads`): the pixels must be the same.
+// Under ?threads=N the CPU's drawer, or the view's automatic one, draws every draw's bands on N Web
+// Workers besides the page's thread, however small the draw (chrome.ts's `threads`): the pixels must
+// be the same. A bench shares only the draws large enough to, as an app does.
 const THREADS = Number(new URLSearchParams(location.search).get("threads") ?? 0);
+const rasterThreads = (minSamples?: number) =>
+  webRasterThreads({
+    url: "/worker/player-hosts/web-raster-thread.js",
+    threads: THREADS,
+    minSamples,
+  });
+/** The automatic drawer's threads (RenderView.rasterThreads), which its types leave out. */
+const views = RenderView as unknown as {
+  rasterThreads: ReturnType<typeof webRasterThreads> | null;
+};
 let cpuDigest = 0x811c9dc5;
 if (!["gpu", "cpu", "check", "auto"].includes(DRAWER)) {
   throw new Error(`?drawer=${DRAWER}: not gpu, cpu, check or auto`);
 }
+
+if (DRAWER === "auto" && THREADS) {
+  views.rasterThreads = rasterThreads(0);
+}
+
+/** The CPU's side of `view`'s automatic drawer, which its types leave out. */
+const companionOf = (view: RenderView) =>
+  (view as unknown as { companion: { startThreads(): Promise<number>; threadBands: number } })
+    .companion;
 
 /**
  * The drawer of BitmapData's draws for `surface`'s page under DRAWER, and the
@@ -160,13 +182,7 @@ async function drawerFor(
   const { cpuDrawer } = await import("@swf2es/player/cpu");
   const gl = surface.gl;
   const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-  const threads = THREADS
-    ? webRasterThreads({
-        url: "/worker/player-hosts/web-raster-thread.js",
-        threads: THREADS,
-        minSamples: 0,
-      })
-    : undefined;
+  const threads = THREADS ? rasterThreads(0) : undefined;
   const cpu = cpuDrawer({ textureLimit: Math.min(limit, 32768), threads });
   if (THREADS && (await cpu.startThreads()) !== THREADS) {
     throw new Error(`fewer than ${THREADS} of the CPU drawer's threads loaded`);
@@ -265,6 +281,50 @@ interface Run {
   /** What BitmapData's draws came to: how many, and under ?drawer=check how they compared. */
   drawer: DrawChecks<string> | null;
   error: string | null;
+  /** Its SharedObjects' files at the end, base64 by key, where it was given storage. */
+  storage?: Record<string, string> | null;
+}
+
+/**
+ * Storage in memory from `files`, base64 by key, as chrome.ts's job gives
+ * them: what a SWF finds of a run before it, and what it leaves.
+ */
+function memoryStorage(files: Record<string, string>): {
+  storage: SharedObjectStorage;
+  files: () => Record<string, string>;
+} {
+  const kept = new Map<string, Uint8Array>();
+  for (const [key, text] of Object.entries(files)) {
+    kept.set(
+      key,
+      Uint8Array.from(atob(text), (c) => c.charCodeAt(0)),
+    );
+  }
+
+  return {
+    storage: {
+      get: (key) => kept.get(key) ?? null,
+      set: (key, bytes) => {
+        kept.set(key, bytes.slice());
+      },
+      remove: (key) => {
+        kept.delete(key);
+      },
+    },
+    files: () => {
+      const out: Record<string, string> = {};
+      for (const [key, bytes] of kept) {
+        let text = "";
+        for (const byte of bytes) {
+          text += String.fromCharCode(byte);
+        }
+
+        out[key] = btoa(text);
+      }
+
+      return out;
+    },
+  };
 }
 
 /**
@@ -285,6 +345,9 @@ async function scriptingFor(
     logFetch = false,
     realTime = false,
     collections = { asked: false },
+    storage,
+    debugLog = false,
+    socket = null,
   }: {
     moduleCache?: ModuleCache | null;
     onCompile?: () => void;
@@ -298,6 +361,18 @@ async function scriptingFor(
     realTime?: boolean;
     /** Where its System.gc calls go, for playFrames. */
     collections?: Collections;
+    /** Where its SharedObjects are kept: the page's localStorage by default. */
+    storage?: SharedObjectStorage;
+    /**
+     * An AS3 error nothing caught written into `trace` as Flash's debug
+     * projector writes it into its log, its text, and played on as Flash
+     * plays on, not kept in `uncaught`; the stack Flash writes after the
+     * text is not, as the player's has no files and lines. A JavaScript
+     * error, the player's own, still goes to `uncaught`.
+     */
+    debugLog?: boolean;
+    /** What the server of each socket it opens does (scriptedSockets), as avm1For's. */
+    socket?: SocketStep[] | null;
   } = {},
 ): Promise<Scripting | null> {
   const swf = readSwf(bytes);
@@ -326,8 +401,26 @@ async function scriptingFor(
   const fileUrl = swfUrl
     ? `file:///${swfUrl.pathname.split("/").pop()}${swfUrl.search}`
     : undefined;
+  const options = scriptingOptions(
+    bytes,
+    trace,
+    uncaught,
+    () => scripting,
+    fileUrl,
+    air,
+    collections,
+  );
   const scripting: Scripting = new Scripting(codegen, {
-    ...scriptingOptions(bytes, trace, uncaught, () => scripting, fileUrl, air, collections),
+    ...options,
+    onUncaught: debugLog
+      ? (error) => {
+          if (error instanceof Error || unheardEvent(scripting.rt, error)) {
+            options.onUncaught?.(error);
+          } else {
+            trace.push(...describe(error, scripting).split(/\r|\n/));
+          }
+        }
+      : options.onUncaught,
     moduleCache,
     air,
     apiVersion,
@@ -340,6 +433,9 @@ async function scriptingFor(
       ? { screenResolutionX: 1536, screenResolutionY: 864, pixelAspectRatio: 1, screenDPI: 72 }
       : undefined,
     fetch: testFetch(swfUrl?.href, trace, logFetch, true),
+    // Only for a test that scripts its server: one without fails to connect, as it did before.
+    socket: socket === null ? undefined : scriptedSockets(socket, trace, logFetch, uncaught),
+    storage,
     // Background workers on Web Workers, which load the packages as serve.ts resolves them for one.
     workerHost: webWorkerHost({ codegen: wasm, url: "/worker/player-hosts/web-worker.js" }),
   });
@@ -568,6 +664,8 @@ async function avm1For(
   url: string | null,
   logFetch: boolean,
   socket: SocketStep[] | null,
+  storage?: SharedObjectStorage,
+  debugLog = false,
 ): Promise<Avm1 | null> {
   if (!playsAvm1(readSwf(bytes))) {
     return null;
@@ -585,6 +683,8 @@ async function avm1For(
     ...avm1Options(bytes, trace, uncaught, fileName),
     fetch: testFetch(swfUrl, trace, logFetch),
     socket: scriptedSockets(socket, trace, logFetch, uncaught),
+    storage,
+    warnings: debugLog,
     // A page is never opened: a test that logs fetches traces it as Ruffle's navigator logs it.
     navigate: logFetch
       ? (url, window, form) => {
@@ -683,6 +783,10 @@ interface RunSwfOptions {
   draw?: boolean;
   /** getTimer and timers by the wall clock rather than the frames (scriptingFor). */
   realTime?: boolean;
+  /** Its SharedObjects' files to start from, base64 by key, kept in memory and given back. */
+  storage?: Record<string, string>;
+  /** Played as Flash Player's debug projector logs (chrome.ts's PlayerJob). */
+  debugLog?: boolean;
 }
 
 async function runSwf(
@@ -704,6 +808,8 @@ async function runSwf(
     draw = false,
     realTime = false,
     measure = false,
+    storage: files,
+    debugLog = false,
   }: RunSwfOptions,
 ): Promise<Run> {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -723,6 +829,12 @@ async function runSwf(
       throw uncaught[0];
     }
   };
+  const kept = files ? memoryStorage(files) : null;
+  // What the SWF's SharedObjects come to as it played: what its scripts flushed. Flash's
+  // references were taken from a Flash Player stopped after the test's frames, not closed,
+  // so what a script changed after its last flush is not in them (the corpus's
+  // amf0_serde_suite deletes properties after it flushes, which a closing Flash writes).
+  const saved = () => kept?.files() ?? null;
   try {
     scripting = await scriptingFor(bytes, trace, url, uncaught, {
       air,
@@ -730,11 +842,14 @@ async function runSwf(
       logFetch,
       realTime,
       collections,
+      storage: kept?.storage,
+      debugLog,
+      socket,
     });
     const player = new Player(
       bytes,
       scripting,
-      await avm1For(bytes, trace, uncaught, url, logFetch, socket),
+      await avm1For(bytes, trace, uncaught, url, logFetch, socket, kept?.storage, debugLog),
     );
     // A host draws a pixel a stage pixel, not the grid of samples a capture averages.
     const n = draw ? 1 : (GRID[quality] ?? 4);
@@ -815,12 +930,30 @@ async function runSwf(
     const automatic = surface.drawerCounts;
     if (automatic) {
       checking.checks.automatic = automatic;
+      if (THREADS) {
+        checking.checks.threadBands = companionOf(surface).threadBands;
+      }
     }
 
     surface.destroy();
-    return { images, trace, gl, drawer: drawerRun(checking, cpu), error: null, timing };
+    return {
+      images,
+      trace,
+      gl,
+      drawer: drawerRun(checking, cpu),
+      error: null,
+      timing,
+      storage: saved(),
+    };
   } catch (e) {
-    return { images, trace, gl, drawer: drawerRun(checking, cpu), error: describe(e, scripting) };
+    return {
+      images,
+      trace,
+      gl,
+      drawer: drawerRun(checking, cpu),
+      error: describe(e, scripting),
+      storage: saved(),
+    };
   } finally {
     cpu?.destroy();
   }
@@ -865,6 +998,11 @@ async function surfaceFor(
     throw new Error("the automatic drawer did not load");
   }
 
+  if (DRAWER === "auto" && THREADS && (await companionOf(view).startThreads()) !== THREADS) {
+    view.destroy();
+    throw new Error(`fewer than ${THREADS} of the automatic drawer's threads loaded`);
+  }
+
   view.quality = player.quality;
   // The SWF's frame, which starts where its header says.
   view.setViewport(player.originX, player.originY, player.width, player.height);
@@ -877,9 +1015,15 @@ async function surfaceFor(
 // Leave the checking drawer and pixel digest out of the timings.
 async function benchCpu(view: RenderView) {
   const { cpuDrawer } = await import("@swf2es/player/cpu");
-  return cpuDrawer({
+  const cpu = cpuDrawer({
     textureLimit: Math.min(view.gl.getParameter(view.gl.MAX_TEXTURE_SIZE), 32768),
+    threads: THREADS ? rasterThreads() : undefined,
   });
+  if ((await cpu.startThreads()) !== THREADS) {
+    throw new Error(`fewer than ${THREADS} of the CPU drawer's threads loaded`);
+  }
+
+  return cpu;
 }
 
 interface Bench {
@@ -1630,6 +1774,10 @@ async function benchSwf(
     const scripting = await scriptingFor(bytes, [], null, uncaught);
     const player = new Player(bytes, scripting);
     const morphs = measureMorphs ? morphMetrics(player) : null;
+    if (DRAWER === "auto" && THREADS) {
+      views.rasterThreads = rasterThreads();
+    }
+
     // Its drawing buffer not kept: a bench's frames are read not.
     const view = await surfaceFor(player, 1, 1, 1, antialias, false);
     document.body.replaceChildren(view.canvas);
@@ -2008,6 +2156,7 @@ async function playSwf(
   cpuProfile = false,
   census = false,
   bitmapResolution: "stage" | "display" = "stage",
+  pipelined = false,
 ): Promise<Played> {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const steps: PlayedStep[] = [];
@@ -2020,6 +2169,10 @@ async function playSwf(
     const player = new Player(bytes, scripting);
     const morphs = morphMetrics(player);
     const meter = firstUses(links);
+    if (DRAWER === "auto" && THREADS) {
+      views.rasterThreads = rasterThreads();
+    }
+
     const made = performance.now();
     const view = await surfaceFor(player, 1, 1, 1, false, false, undefined, bitmapResolution);
     const renderer = performance.now() - made;
@@ -2057,7 +2210,9 @@ async function playSwf(
       throw uncaught[0];
     }
 
-    const finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    // Pipelined, nothing but the SWF's own reads waits for the GPU, as on a page.
+    const finish = () =>
+      pipelined || gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     const length = frames > 0 ? frames : player.swf.frameCount;
     let played = 0;
     let origin = -1;
@@ -3423,8 +3578,87 @@ async function precompiledSwf(
   }
 }
 
+/**
+ * Play an AVM1 SWF, at `url`, for `frames` frames, from the modules the
+ * swf2es command wrote beside each of `manifests`, its own and those of the
+ * SWFs it loads, imported from their URLs or evaluated; with none, compiled
+ * as it runs. What it loads is fetched from beside `url`.
+ */
+async function precompiledAvm1Swf(
+  url: string,
+  manifests: string[],
+  importModules: boolean,
+  frames: number,
+): Promise<PrecompiledRun> {
+  const trace: string[] = [];
+  const uncaught: unknown[] = [];
+  let compiled = 0;
+  let evalRefused = false;
+  // Out of DevTools' call, which lets code evaluate what the page's policy refuses.
+  await new Promise((r) => setTimeout(r, 0));
+  try {
+    new Function("return 1")();
+  } catch {
+    evalRefused = true;
+  }
+
+  try {
+    const swfUrl = new URL(url, location.href).href;
+    const bytes = new Uint8Array(await (await fetch(swfUrl)).arrayBuffer());
+    const codegen = await createCodegen(
+      await WebAssembly.compileStreaming(fetch("/codegen/codegen.wasm")),
+    );
+    const blocks = codegen.compileActionBlocks.bind(codegen);
+    const unit = codegen.compileActionUnit.bind(codegen);
+    codegen.compileActionBlocks = (b, actions, indices) => {
+      compiled += indices.length;
+      return blocks(b, actions, indices);
+    };
+    codegen.compileActionUnit = (b, actions, u) => {
+      compiled++;
+      return unit(b, actions, u);
+    };
+    const avm1 = new Avm1(codegen, {
+      print: (line) => trace.push(line),
+      onUncaught: (error) => uncaught.push(error),
+      realTime: null,
+      audio: null,
+      url: swfUrl,
+      fetch: async (request) => {
+        const response = await fetch(request.url);
+        const ok = response.ok;
+        return {
+          bytes: ok ? new Uint8Array(await response.arrayBuffer()) : null,
+          status: response.status,
+          headers: [],
+        };
+      },
+      moduleCache:
+        manifests.length > 0
+          ? chainCaches(...manifests.map((m) => precompiledModules(m, { importModules })))
+          : null,
+    });
+    const player = new Player(bytes, null, avm1);
+    await player.start();
+    for (let frame = 2; frame <= frames && uncaught.length === 0; frame++) {
+      await avm1.settled();
+      avm1.network();
+      player.tick();
+    }
+
+    if (uncaught.length > 0) {
+      throw uncaught[0];
+    }
+
+    return { trace, compiled, evalRefused, image: null, error: null };
+  } catch (e) {
+    return { trace, compiled, evalRefused, image: null, error: describe(e, null) };
+  }
+}
+
 const page = globalThis as unknown as {
   precompiledSwf: typeof precompiledSwf;
+  precompiledAvm1Swf: typeof precompiledAvm1Swf;
   moduleCacheSwf: typeof moduleCacheSwf;
   runSwf: typeof runSwf;
   benchSwf: typeof benchSwf;
@@ -3445,6 +3679,7 @@ const page = globalThis as unknown as {
 };
 page.runSwf = runSwf;
 page.precompiledSwf = precompiledSwf;
+page.precompiledAvm1Swf = precompiledAvm1Swf;
 page.moduleCacheSwf = moduleCacheSwf;
 page.benchSwf = benchSwf;
 page.playSwf = playSwf;

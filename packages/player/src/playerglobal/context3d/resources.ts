@@ -19,7 +19,7 @@ import {
 import { avm2 } from "@swf2es/runtime";
 import { dispatchEvent } from "../../scripting/events.js";
 import type { Scripting } from "../../scripting.js";
-import { storeOf } from "../flash/display/BitmapData.js";
+import { storeOf } from "../flash/display/bitmap-stores.js";
 
 import { argumentChecks } from "./arguments.js";
 import { flashError } from "./errors.js";

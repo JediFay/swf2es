@@ -22,7 +22,11 @@ and the player's paths in this document are relative to it:
   (`@swf2es/player/worker`, with the primordial's messages in `workers/protocol.ts`);
   `player.ts` runs a SWF,
   `scripting.ts` connects it to the runtime and the compiler, with its
-  parts in `scripting/`: `code.ts` compiles and links the SWFs' code
+  parts in `scripting/`: `frame.ts` runs a frame's phases and a goto's
+  cycle, `frame-scripts.ts` the rounds of frame scripts, `construct.ts`
+  makes what timelines placed alive, `api-version.ts` picks the API
+  version the SWFs run at, `connections.ts` keeps the hosts' sockets
+  for destroy to close, `code.ts` compiles and links the SWFs' code
   into their application domains and tells whose code runs, `sha256.ts`
   names the ABCs it compiles, `events.ts` dispatches events to AS3
   listeners, `lifecycle.ts` tells display objects they were added or
@@ -80,9 +84,11 @@ and the player's paths in this document are relative to it:
   the optional backend that a WebGL view loads with `drawer: "auto"`.
   Only this directory imports `@swf2es/render/cpu`.
 - `scene/`: the view that drives `@swf2es/render` (`view.ts`,
-  `RenderView`, `@swf2es/player/scene`: the display list's walk, its
-  passes for `BitmapData.draw` and 3D objects, the canvas and its
-  context) and what only it uses: shapes' fills resolved (`fills.ts`)
+  `RenderView`, `@swf2es/player/scene`: its state, the frame, the canvas
+  and its context), the display list's walk (`walk.ts`) with its spans
+  (`span-walk.ts`), masks (`mask-walk.ts`) and 3D objects' passes
+  (`plane-pass.ts`), `BitmapData.draw`'s passes (`snapshots.ts`,
+  `store-draws.ts`), and what only it uses: shapes' fills resolved (`fills.ts`)
   and made geometries (`shapes.ts`), kept while drawn with bitmaps'
   quads and glyphs' fills (`parts.ts`), the textures paints sample
   (`paints.ts`), a stale bitmap cache's shapes (`stale-shapes.ts`),
@@ -110,7 +116,11 @@ sounds and the channels' state, a display object's root.
 `Scripting` (`scripting.ts`) is the runtime with playerglobal registered,
 the display object its `create` hook takes, and the frame: its events,
 frame scripts, gotos' cycles and the construction of what timelines
-placed. What else scripts need that keeps state of its own is a part it
+placed, each in a module of its own in `scripting/` (`frame.ts`,
+`frame-scripts.ts`, `construct.ts`) as free functions given the
+`Scripting`, which keeps the methods the natives and the player call
+(`frame`, `runFrameScripts`, `gotoCycle`, `construct`), each calling into
+them. What else scripts need that keeps state of its own is a part it
 holds, a class in `scripting/` given the `Scripting` for what they
 share: `code`, `symbols`, `lifecycle`, `loads`, `timers` and `workers`. The natives
 and the player reach a part through it, as `s.loads.requestLoad`; the
@@ -651,7 +661,11 @@ stops too, where Flash's plays on; one whose subtree listens for a
 frame's events plays on: a strong listener holds it in Flash as well,
 and with weak ones only, a held orphan plays on as Flash's does, and one
 held by nothing until it is collected (the orphan's entry refers to it
-weakly). A clip a script makes with `new`, added or not, runs its first
+weakly). An orphan with nothing to play, no clip or button in it and no
+listener for a frame's events, is left out of the frame's walks, as the
+sprites and bitmaps a game removes by the thousand are; it joins them,
+with the frames it has left, once it or a child of it is given a child or
+such a listener. A clip a script makes with `new`, added or not, runs its first
 frame's script at the end of that frame's script phase, after the
 display list's, in the order made, and sits out the next frame's
 advance: made in frame 1, it is on its frame 1 through frame 2 and on

@@ -54,6 +54,7 @@ const KIND_ARRAY = 2;
 const KIND_BYTEARRAY = 3;
 const KIND_DICTIONARY = 4;
 const KIND_XML = 5;
+const KIND_XMLDOCUMENT = 6;
 
 const READ_SLOT = 0;
 const READ_GETTER = 1;
@@ -119,6 +120,8 @@ function traitKind(traits: Traits): number {
       kind = KIND_DICTIONARY;
     } else if (isA(traits, "XML")) {
       kind = KIND_XML;
+    } else if (isA(traits, "flash.xml::XMLDocument")) {
+      kind = KIND_XMLDOCUMENT;
     }
   }
 
@@ -310,6 +313,30 @@ function isA(traits: Traits, name: string): boolean {
   return false;
 }
 
+/**
+ * A double as avmplus writes one: NaN as 7FFFFFFF E0000000, the NaN its
+ * constants and conversions give (avmshell: writeObject(NaN), Number("x")),
+ * where JavaScript's is 7FF8 0000 0000 0000. A NaN that arithmetic made is
+ * FFF8 0000 0000 0000 there, which no JavaScript number tells apart.
+ */
+function writeDouble(view: DataView, at: number, v: number): void {
+  if (Number.isNaN(v)) {
+    view.setUint32(at, 0x7fffffff, false);
+    view.setUint32(at + 4, 0xe0000000, false);
+  } else {
+    view.setFloat64(at, v, false);
+  }
+}
+
+/** flash.xml.XMLDocument, where a player defines it; null in avmshell. */
+function xmlDocumentClass(rt: Runtime): AsObject | null {
+  try {
+    return rt.classNamed("flash.xml::XMLDocument");
+  } catch {
+    return null;
+  }
+}
+
 /** The kind of Vector a value is, or 0. */
 function vectorKind(traits: Traits): number {
   if (traits.cls?.$param === "float") {
@@ -406,7 +433,7 @@ export class Writer implements ExternalStream {
 
   private double(v: number): void {
     const at = this.out.shortWrite(8);
-    this.out.view.setFloat64(at, v, false);
+    writeDouble(this.out.view, at, v);
   }
 
   /** As WriteString: the empty string as 1, else a reference to it or its UTF-8. */
@@ -548,6 +575,15 @@ export class Writer implements ExternalStream {
           this.out.write(bytes);
         }
         return;
+      case KIND_XMLDOCUMENT:
+        // A player's flash.xml.XMLDocument, which avmshell lacks: its toString, as Flash writes it.
+        this.u8(kXmlDocument);
+        if (!this.reference(v)) {
+          const bytes = utf8(rt.toString(v));
+          this.uint29((bytes.length << 1) | 1);
+          this.out.write(bytes);
+        }
+        return;
       default:
         this.vector(v, kind);
         return;
@@ -648,7 +684,7 @@ export class Writer implements ExternalStream {
       const at = this.out.shortWrite(elements.length * 8);
       const view = this.out.view;
       for (let i = 0; i < elements.length; i++) {
-        view.setFloat64(at + i * 8, elements[i], false);
+        writeDouble(view, at + i * 8, elements[i]);
       }
     } else if (kind === kVectorInt || kind === kVectorUint) {
       const at = this.out.shortWrite(elements.length * 4);
@@ -979,14 +1015,16 @@ export class Reader implements ExternalStream {
         return this.vector(type);
       case kXmlDocument:
       case kXml: {
-        // As ReadXML: an XMLDocument's too is read as XML, made from its text.
+        // As ReadXML: an XMLDocument's too is read as XML, made from its text, where there is
+        // no flash.xml.XMLDocument; a player's is read as one, as Flash reads it.
         const ref = this.uint29();
         if ((ref & 1) === 0) {
           return this.find(this.objects, ref >>> 1);
         }
 
         const text = fromUtf8(this.input.readView(ref >>> 1));
-        const xml = rt.constructClass(rt.builtinClass("XML"), [text]);
+        const document = type === kXmlDocument ? xmlDocumentClass(rt) : null;
+        const xml = rt.constructClass(document ?? rt.builtinClass("XML"), [text]);
         this.objects.push(xml);
         return xml;
       }

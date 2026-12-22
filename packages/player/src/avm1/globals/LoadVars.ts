@@ -226,7 +226,7 @@ const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
 export function loadVarsClass(host: LoadHost): avm1.Avm1Function {
   const realm = host.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self) => self,
     () => undefined,
@@ -306,7 +306,7 @@ export function loadVarsClass(host: LoadHost): avm1.Avm1Function {
       avm1.set(self, "loaded", true, v);
     }
 
-    call(self, "onLoad", [success], v);
+    realm.callHandler(self, "onLoad", [success], v);
     return undefined;
   });
   method("addRequestHeader", (self, args, v) => addRequestHeader(self, args, v));

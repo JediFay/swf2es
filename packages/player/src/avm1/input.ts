@@ -26,7 +26,7 @@ const BUTTON_EVENTS =
   ClipEvent.keyPress;
 
 /** The AS2 methods that make a clip a button where its object, or what it inherits, has one. */
-const BUTTON_METHODS = [
+export const BUTTON_METHODS: readonly string[] = [
   "onPress",
   "onRelease",
   "onReleaseOutside",
@@ -331,13 +331,18 @@ export class Avm1Input implements InputState {
     }
   }
 
-  /** Whether Mouse has listeners, which the wheel would tell: the page keeps it otherwise. */
+  /** Whether Mouse has listeners, or the page's for the wheel, which it would tell: the page keeps it otherwise. */
   get mouseHeard(): boolean {
     const face = this.mouseFace;
-    const listeners = face === null ? undefined : avm1.get(face, "_listeners", this.movie.version);
+    if (face === null) {
+      return false;
+    }
+
+    const listeners = avm1.get(face, "_listeners", this.movie.version);
     return (
-      listeners instanceof avm1.Avm1Object &&
-      avm1.toNumber(avm1.get(listeners, "length", this.movie.version), this.movie.version) > 0
+      (listeners instanceof avm1.Avm1Object &&
+        avm1.toNumber(avm1.get(listeners, "length", this.movie.version), this.movie.version) > 0) ||
+      this.movie.external.hears(face, ["onMouseWheel"])
     );
   }
 
@@ -399,6 +404,11 @@ export class Avm1Input implements InputState {
             return true;
           }
         }
+
+        // A page's listener has it take the pointer as its own handler would.
+        if (depth === 0 && this.movie.external.hears(face, BUTTON_METHODS)) {
+          return true;
+        }
       }
 
       if (depth > 0 && o.display !== null) {
@@ -459,9 +469,13 @@ export class Avm1Input implements InputState {
     let value: avm1.Value;
     this.movie.timers.begin();
     try {
-      this.movie.rt.call(cx, () => {
-        value = avm1.get(face, name, this.movie.version);
-      });
+      this.movie.rt.call(
+        cx,
+        () => {
+          value = avm1.get(face, name, this.movie.version);
+        },
+        false,
+      );
     } finally {
       this.movie.timers.end();
     }

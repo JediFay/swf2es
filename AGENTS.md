@@ -75,7 +75,7 @@ node tests/player/run.ts --update [case...]  # draw the player's references in F
 node tests/player/run.ts --drawer cpu|check|auto [--all | case...] [--threads N]
                               # CPU_CASES vs Flash, CHECK_CASES on both drawers (check-floors.json)
                               # or the WebGL view's opt-in choice. --all skips only known gaps.
-                              # --threads N gives cpu and check N extra threads for the CPU's bands
+                              # --threads N gives the CPU's draws N extra threads for their bands
 node tests/player/auto-drawer.ts     # automatic choice, GPU readbacks, CPU uploads and fallback
 node tests/player/shared-draws.ts    # a shared view after GPU uploads released its sources
 node tests/player/node.ts [case...] [--threads N]   # the player's traces and stage PNGs in node
@@ -83,7 +83,7 @@ node tests/player/node.ts [case...] [--threads N]   # the player's traces and st
                               # Images that differ go to tests/player/out/node/ (pnpm test).
 node tests/player/corpus/fetch-ruffle.ts     # Ruffle's test corpus, for the two below
 pnpm corpus [--update-baseline] [--diff [--dump]] [prefix...]   # the player on the corpus's avm1, avm2,
-                              # timeline and import_assets tests vs corpus/baseline.json (Chrome; about 5 minutes; CI's
+                              # timeline, import_assets and mixed_avm tests vs corpus/baseline.json (Chrome; about 5 minutes; CI's
                               # corpus job); a regression shows where it parts from Flash, --diff does so
                               # for every failing test, --dump with its whole trace; --distance ranks the
                               # failing tests by the lines they differ on, nearest to passing first
@@ -250,6 +250,10 @@ node tests/site/run.ts [--serve]   # the built site in Chrome under SITE_BASE (/
                               # at (part of pnpm test)
 node tests/desktop/smoke.ts         # the desktop app in headless Electron: plays, draws, loads, a
                               # socket, a drop (part of pnpm test; skipped without Electron's binary)
+node tests/desktop/raster-threads.ts   # its threads for draws into bitmaps (--raster-threads):
+                              # none without the switch, started by a movie's first large draw,
+                              # ended with it, the pixels as with none (part of pnpm test,
+                              # skipped as the smoke test)
 node tests/desktop/relay-bench.ts [<checkout A> <checkout B>] [runs] [--burst N] [--busy MS]
                               # the desktop app's sockets and WebSockets relayed in node from servers
                               # sending many small messages: IPC messages, reads, buffers, CPU
@@ -257,7 +261,11 @@ node tests/player/raster-bench.ts [--before DIR] [--runs N] [case...]   # CPU bi
                               # Chrome, alternating with another built checkout, same pixel hashes
 node tests/player/bench.ts --readback N [--drawer gpu|auto|cpu] [--readback-width W] [--gpu]
                               # N edges drawn into a bitmap, its pixels read back each frame
-                              # (--readback-cycle RRUU uses R for read, U for display only)
+                              # (--readback-cycle RRUU uses R for read, U for display only);
+                              # --threads N with auto or cpu, in any scene, adds N Web Workers
+node tests/player/bench.ts --blended-draws N [--icons K] [--kept] [--backdrop B --pipelined] --drawer auto [--gpu]
+                              # N heavy and K small new objects a frame drawn into bitmaps in add and
+                              # read, which the automatic drawer knows by their kind alone
 node tests/player/bench.ts --avatar N [--filtered K] --node [--threads 0,1,3,7] [--digest]
                               # the CPU drawer alone with extra threads, checked by pixel hashes
 node tests/player/bench.ts --node --stage [--swf file.swf] [--resolution R] [--threads 0,3] [--digest]
@@ -274,6 +282,7 @@ node tests/player/bench.ts --swf file.swf [--frames N] [--resolution R] [--gpu] 
                               # it: frame times and the frames that overran one of its frames,
                               # each with what the renderer did then (links, first draws, uploads,
                               # filter passes, morphs) and, profiled, where its time went
+                              # (--pipelined: only the SWF's own reads wait for the GPU)
 node tests/player/bench.ts [scene | --swf file.swf] --census [--gpu] [--json]   # the renderer's
                               # census of each frame: sub-draws by path, fill runs' lengths and what
                               # ended them, repeats instancing would take, blend layers by content

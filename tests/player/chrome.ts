@@ -61,6 +61,21 @@ export interface PlayerJob {
   draw?: boolean;
   /** getTimer and timers by the wall clock, as a benchmark times itself, not by the frames. */
   realTime?: boolean;
+  /**
+   * Its SharedObjects kept in memory from these files, by key, rather than
+   * in the page's localStorage, and what they come to given back in the
+   * result's `storage`; "previous" for those the job before it ended with,
+   * as a SWF played again finds what it saved (corpus/run.ts's two runs).
+   */
+  storage?: Record<string, Uint8Array> | "previous";
+  /** The time zone its dates are in, by IANA name, rather than the machine's. */
+  timezone?: string;
+  /**
+   * Played as Flash Player's debug projector logs (page.ts): AVM1's
+   * warnings among the traces, and an AS3 error nothing caught written
+   * into them, the run playing on, as the corpus's references were recorded.
+   */
+  debugLog?: boolean;
 }
 
 /** How to run jobs: a time each job's scripts may take, a listener for each result, and more directories to serve. */
@@ -84,7 +99,7 @@ export interface RunOptions {
    * draw. The stage's WebGL view by default.
    */
   drawer?: "cpu" | "check" | "auto";
-  /** Threads the CPU's drawer draws every draw's bands on besides the page's (page.ts's ?threads). */
+  /** Threads the CPU's or automatic drawer draws every draw's bands on besides the page's (page.ts's ?threads). */
   threads?: number;
 }
 
@@ -107,6 +122,8 @@ export interface PlayerResult {
   drawer: DrawerResult | null;
   /** What stopped the player, if anything. */
   error: string | null;
+  /** The SharedObjects' files after the run, by key, for a job given `storage`; null otherwise. */
+  storage: Record<string, Uint8Array> | null;
 }
 
 /** What a call to the page answers when the page's renderer died before answering. */
@@ -484,6 +501,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
     async (evaluate, send, fresh) => {
       const results: PlayerResult[] = [];
       let run = 0;
+      let zone = "";
       // A document a job crashed or left running is of no use to the next.
       let stale = false;
       for (const [index, job] of jobs.entries()) {
@@ -494,6 +512,15 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
         }
 
         run++;
+        // An empty id gives the machine's zone back.
+        const timezone = job.timezone ?? "";
+        if (timezone !== zone) {
+          await send("Emulation.setTimezoneOverride", { timezoneId: timezone });
+          zone = timezone;
+        }
+
+        const storage =
+          job.storage === "previous" ? (results[index - 1]?.storage ?? {}) : job.storage;
         let value:
           | {
               images: Record<string, string>;
@@ -501,6 +528,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               gl: string;
               drawer: DrawChecks<string> | null;
               error: string | null;
+              storage: Record<string, string> | null;
             }
           | undefined;
         let exception: string | null = null;
@@ -523,6 +551,8 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               apiVersion: job.apiVersion,
               draw: job.draw,
               realTime: job.realTime,
+              storage: storage ? base64s(storage) : undefined,
+              debugLog: job.debugLog,
             })})`,
           );
           // The timeout stops a script that runs on, not one awaiting what never comes.
@@ -566,6 +596,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
           gl: value?.gl ?? "unknown",
           drawer: value?.drawer ? drawerResult(value.drawer) : null,
           error,
+          storage: value?.storage ? bytesOf(value.storage) : storage ? {} : null,
         };
         results.push(result);
         options.onResult?.(index, result);
@@ -576,6 +607,18 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
     options.gpu ?? false,
     // V8's collector at hand, for a SWF's System.gc (page.ts, collect).
     { ...options, args: ["--js-flags=--expose-gc", ...(options.args ?? [])] },
+  );
+}
+
+function base64s(files: Record<string, Uint8Array>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(files).map(([key, bytes]) => [key, Buffer.from(bytes).toString("base64")]),
+  );
+}
+
+function bytesOf(files: Record<string, string>): Record<string, Uint8Array> {
+  return Object.fromEntries(
+    Object.entries(files).map(([key, text]) => [key, new Uint8Array(Buffer.from(text, "base64"))]),
   );
 }
 
@@ -628,6 +671,8 @@ const HIDE_MULTI_DRAW = `{
 /** How benchPlayer plays: see page.ts's benchSwf, and bench.ts's options of the same names. */
 export interface BenchOptions {
   drawer?: "cpu" | "auto";
+  /** Threads the drawer draws its large draws on besides the page's. */
+  threads?: number;
   /** Let Chrome use the machine's GPU; software GL otherwise. */
   gpu?: boolean;
   /** Renders after each frame with no tick between. */
@@ -839,7 +884,7 @@ export function benchPlayer(
       );
     },
     gpu,
-    { mounts, drawer: options.drawer },
+    { mounts, drawer: options.drawer, threads: options.threads },
   );
 }
 
@@ -889,8 +934,11 @@ export function playPlayer(
     /** False hides WEBGL_multi_draw, as BenchOptions.multiDraw. */
     multiDraw?: boolean;
     drawer?: "cpu" | "auto";
+    threads?: number;
     /** The renderer's bitmapResolution (RenderViewOptions'). */
     bitmapResolution?: "stage" | "display";
+    /** No wait for the GPU after each frame drawn. */
+    pipelined?: boolean;
   } = {},
 ): Promise<PlayResult> {
   const {
@@ -901,6 +949,7 @@ export function playPlayer(
     census = false,
     multiDraw = true,
     bitmapResolution = "stage",
+    pipelined = false,
   } = options;
   return withPage(
     "playSwf",
@@ -922,7 +971,7 @@ export function playPlayer(
       }
 
       const { value, exception } = await evaluate<PlayResult>(
-        `playSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))}, ${frames}, ${resolution}, ${!!cpuProfilePath}, ${census}, "${bitmapResolution}")`,
+        `playSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))}, ${frames}, ${resolution}, ${!!cpuProfilePath}, ${census}, "${bitmapResolution}", ${pipelined})`,
       );
       if (value && !value.error && written) {
         await written;
@@ -947,7 +996,12 @@ export function playPlayer(
       );
     },
     gpu,
-    { mounts, drawer: options.drawer, args: ["--autoplay-policy=no-user-gesture-required"] },
+    {
+      mounts,
+      drawer: options.drawer,
+      threads: options.threads,
+      args: ["--autoplay-policy=no-user-gesture-required"],
+    },
   );
 }
 
@@ -1013,6 +1067,39 @@ export function playPrecompiled(
     },
     false,
     { mounts: [["/aot/", dir]], csp },
+  );
+}
+
+/**
+ * Play the AVM1 SWF `main` of `dir` in Chrome, `dir` served at /aot1/, from
+ * the modules the swf2es command wrote into each of `modules`' folders of
+ * `dir`, imported or evaluated, or compiled as it runs with none, on a
+ * page with Content-Security-Policy `csp` if given (see page.ts's
+ * precompiledAvm1Swf).
+ */
+export function playAvm1Precompiled(
+  dir: string,
+  main: string,
+  modules: string[],
+  importModules: boolean,
+  frames: number,
+  csp?: string,
+): Promise<PrecompiledRun> {
+  const manifests = modules.map((m) => `/aot1/${m}/manifest.json`);
+  return withPage(
+    "precompiledAvm1Swf",
+    async (evaluate) => {
+      const { value, exception } = await evaluate<PrecompiledRun>(
+        `precompiledAvm1Swf(${JSON.stringify(`/aot1/${main}`)}, ${JSON.stringify(manifests)}, ${importModules}, ${frames})`,
+      );
+      if (!value) {
+        throw new Error(exception ?? "no answer");
+      }
+
+      return value;
+    },
+    false,
+    { mounts: [["/aot1/", dir]], csp },
   );
 }
 

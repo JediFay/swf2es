@@ -31,6 +31,14 @@ export const DONT_ENUM = 1;
 export const DONT_DELETE = 2;
 /** Not changed by a set. */
 export const READ_ONLY = 4;
+
+/**
+ * The objects that hold native data: what a native class's constructor
+ * made (Realm.nativeClassOf), a subclass's through super() too, and what
+ * its methods make of it, as a clone. Flash's AMF0 writes one as
+ * unsupported, where a plain object is its properties.
+ */
+export const nativeObjects = new WeakSet<Avm1Object>();
 /** The bits from 0x8 up, which hide a property from SWFs before a version (ASSetPropFlags). */
 export const VERSION_BITS = 0xfff8;
 export const VERSION_6 = 0x80;

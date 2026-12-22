@@ -258,7 +258,7 @@ export function xmlSocketClass(host: XmlSocketHost, xml: avm1.Avm1Function): avm
   method("onClose", () => undefined);
   method("onData", (self, args, v) => {
     const document = realm.construct(xml, args, v);
-    avm1.invoke(avm1.get(self, "onXML", v), self, [document], v);
+    realm.callHandler(self, "onXML", [document], v);
     return undefined;
   });
   method("onXML", () => undefined);

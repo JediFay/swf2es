@@ -12,7 +12,8 @@
 // that is cross-origin isolated; without it the kernel draws alone, the
 // same pixels. The caller's thread waits for the others' last bands with
 // Atomics.wait, or where it may not wait, as a browser's page may not, by
-// reading till they are done: no longer than a band takes.
+// reading till they are done: no longer than a band takes, and half a second
+// at most for a thread that died with one, after which it draws alone.
 
 /** A thread the host started, running serveRasterThread. */
 export interface RasterThread {
@@ -131,6 +132,18 @@ const CLOSED = 0xffff;
 const SEQ_MASK = 0x7fff;
 /** How long the caller waits at most for the threads' last bands without one finishing. */
 const STALL_MS = 5000;
+/**
+ * The same where the caller may not sleep, as a browser's page: it reads
+ * the count meanwhile, its window frozen, and hears of no thread that ended
+ * till it is back in its event loop. A band is a few ms at most.
+ */
+const SPIN_MS = 500;
+/**
+ * The most of that one look at the count may use up. More went by only if
+ * the caller did not run: a machine suspended or a process stopped, its
+ * threads with it, or a clock set.
+ */
+const LOOK_MS = 100;
 
 /**
  * The next band of draw `seq` no thread has claimed, claimed; -1 with none
@@ -189,7 +202,7 @@ export class RasterPool {
   private attempt = 0;
   private drops: number[] = [];
   private seq = 0;
-  /** Whether a thread kept a band past STALL_MS, after which no draw is shared again. */
+  /** Whether a thread kept a band past reason (settle), after which no draw is shared again. */
   private stalled = false;
   /** Whether Atomics.wait may be called here: not on a browser's page. */
   private waits = true;
@@ -294,7 +307,9 @@ export class RasterPool {
   /**
    * A draw posted to the threads: its input, `bytes` of `memory` from
    * `at`, which `relocate` makes into a shared draw's; a `width` by
-   * `height` target; the textures it names, by id. Its sequence number.
+   * `height` target; the textures it names, by id, one with no bytes of
+   * its own copied from `held`, the caller's instance's copy. Its sequence
+   * number.
    */
   post(
     memory: ArrayBuffer,
@@ -304,6 +319,7 @@ export class RasterPool {
     width: number,
     height: number,
     textures: Iterable<SharedTextureSource>,
+    held: (id: number) => Uint8Array,
     relocate: (words: Uint32Array, index: Map<number, number>) => void,
   ): number {
     const seq = (this.seq + 1) & SEQ_MASK;
@@ -340,7 +356,7 @@ export class RasterPool {
     const index = new Map<number, number>();
     for (const texture of textures) {
       index.set(texture.id, table.length);
-      table.push(this.share(texture));
+      table.push(this.share(texture, held));
     }
 
     this.trim(index);
@@ -368,30 +384,37 @@ export class RasterPool {
    * Draw `seq`'s bands closed to the threads, and those they claimed waited
    * for, `mine` being those the caller drew. Then `states` say which bands
    * the threads drew into `output` and which they failed; but where a
-   * thread keeps one past STALL_MS, its band is left undrawn there, and no
-   * draw is shared again (`broken`).
+   * thread keeps one past STALL_MS (SPIN_MS on a page), its band is left
+   * undrawn there, and no draw is shared again (`broken`).
    */
   settle(seq: number, mine: number): void {
     const control = this.control;
     const claimed = Atomics.exchange(control, CLAIM, tagOf(seq) | CLOSED) & 0xffff;
     const theirs = claimed - mine;
     let done = Atomics.load(control, DONE);
-    let since = Date.now();
+    let last = Date.now();
+    let waited = 0;
     while (done < theirs) {
       if (this.waits) {
         try {
-          Atomics.wait(control, DONE, done, 100);
+          Atomics.wait(control, DONE, done, LOOK_MS);
         } catch {
           this.waits = false;
         }
       }
 
+      const time = Date.now();
+      waited += Math.min(Math.max(time - last, 0), LOOK_MS);
+      last = time;
       const now = Atomics.load(control, DONE);
       if (now !== done) {
         done = now;
-        since = Date.now();
-      } else if (Date.now() - since > STALL_MS) {
+        waited = 0;
+      } else if (waited > (this.waits ? STALL_MS : SPIN_MS)) {
         this.stalled = true;
+        warn(
+          "a raster thread stopped answering, so large draws are drawn on one thread from now on",
+        );
         return;
       }
     }
@@ -498,12 +521,7 @@ export class RasterPool {
     let fresh = 0;
     let wait = 0;
     for (const texture of textures.values()) {
-      if (!texture.pixels) {
-        // A lazy texture may have bytes only in the caller's instance.
-        if (texture.load) {
-          return false;
-        }
-
+      if (solid(texture)) {
         continue;
       }
 
@@ -560,14 +578,14 @@ export class RasterPool {
 
   /** Whether the shared copy has the requested generation, version and size. */
   private current(held: PostedTexture, texture: SharedTextureSource): boolean {
-    const solid = texture.pixels === null;
+    const one = solid(texture);
     return (
       held.generation === texture.generation &&
       held.version === texture.version &&
       held.width === texture.width &&
       held.height === texture.height &&
-      (held.pixels === null) === solid &&
-      (!solid || held.fill === texture.fill)
+      (held.pixels === null) === one &&
+      (!one || held.fill === texture.fill)
     );
   }
 
@@ -637,7 +655,7 @@ export class RasterPool {
   }
 
   /** Refresh a changed texture in place if its shared copy is the same size. */
-  private share(texture: SharedTextureSource): SharedTexture {
+  private share(texture: SharedTextureSource, instance: (id: number) => Uint8Array): SharedTexture {
     const held = this.shared.get(texture.id);
     if (held && this.current(held, texture)) {
       held.usedAt = this.attempt;
@@ -646,7 +664,9 @@ export class RasterPool {
       return held;
     }
 
-    const { id, generation, version, width, height, pixels: source } = texture;
+    const { id, generation, version, width, height } = texture;
+    // A lazy one's bytes are in the caller's instance, which set the draw up with them.
+    const source = solid(texture) ? null : (texture.pixels ?? instance(id));
     if (held && held.slots > this.posting) {
       this.drops.push(id);
     }
@@ -693,6 +713,16 @@ export interface SharedTextureSource {
   pixels: Uint8Array | null;
   load?: (id: number) => Uint8Array | null;
   fill: number;
+}
+
+/** Said on the console where there is one, which this package's types leave out. */
+function warn(text: string): void {
+  (globalThis as { console?: { warn(text: string): void } }).console?.warn(`swf2es: ${text}`);
+}
+
+/** Whether a texture is of one colour, its `fill`: one with pixels to load has them elsewhere. */
+export function solid(texture: Pick<SharedTextureSource, "pixels" | "load">): boolean {
+  return texture.pixels === null && !texture.load;
 }
 
 /** `buffer`, or one of twice the bytes and more where it holds fewer than `bytes`. */

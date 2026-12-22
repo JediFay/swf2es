@@ -39,13 +39,13 @@ function callMethod(o: Value, name: string, args: Value[], realm: Realm, version
 }
 
 /** broadcastMessage(name, ...args): each listener's method of that name called, the listeners as they were. */
-function broadcast(): Native {
+function broadcast(realm: Realm): Native {
   return (self, args, version) => {
     if (args.length === 0) {
       return undefined;
     }
 
-    return broadcastMessage(self, stringOf(args[0], version), args.slice(1), version);
+    return broadcastMessage(realm, self, stringOf(args[0], version), args.slice(1), version);
   };
 }
 
@@ -54,14 +54,31 @@ function broadcast(): Native {
  * and Mouse's: undefined where it has no listeners, else true. A listener
  * `removed` says is a clip taken off the display list hears nothing: a
  * clip is found by its path, at which there is none (the corpus's
- * `string_paths_keyevents`).
+ * `string_paths_keyevents`). The realm is told of the broadcast after its
+ * listeners, whatever they threw (Realm.called).
  */
 export function broadcastMessage(
+  realm: Realm,
   self: Avm1Object,
   name: string,
   rest: Value[],
   version: number,
   removed?: (listener: Avm1Object) => boolean,
+): Value {
+  try {
+    return tellListeners(realm, self, name, rest, version, removed);
+  } finally {
+    realm.called(self, name, rest);
+  }
+}
+
+function tellListeners(
+  realm: Realm,
+  self: Avm1Object,
+  name: string,
+  rest: Value[],
+  version: number,
+  removed: ((listener: Avm1Object) => boolean) | undefined,
 ): Value {
   const listeners = get(self, "_listeners", version);
   if (!(listeners instanceof Avm1Object)) {
@@ -90,9 +107,17 @@ export function broadcastMessage(
 
     if (name === "") {
       invoke(listener, listener, rest, version);
-    } else {
-      const method = get(listener, name, version, listener, false);
+      continue;
+    }
+
+    const method = get(listener, name, version, listener, false);
+    try {
       invoke(method, listener, rest, version, Math.max(foundDepth, 1));
+    } finally {
+      // A text field, its own first listener, is told of once, after the rest.
+      if (listener !== self) {
+        realm.called(listener, name, rest);
+      }
     }
   }
 
@@ -128,7 +153,7 @@ export function initializeBroadcaster(o: Avm1Object, realm: Realm, swfVersion: n
       p.flags |= hidden;
     }
   };
-  install("broadcastMessage", realm.method(broadcast()));
+  install("broadcastMessage", realm.method(broadcast(realm)));
   install("addListener", get(constr, "addListener", version));
   install("removeListener", get(constr, "removeListener", version));
   install("_listeners", realm.newArray([], version));
@@ -150,7 +175,7 @@ export function broadcasterClass(realm: Realm): { constr: Avm1Function; proto: A
   proto.define("__proto__", realm.objectProto, DONT_ENUM | DONT_DELETE);
 
   const flags = DONT_ENUM | DONT_DELETE | VERSION_6;
-  constr.define("broadcastMessage", realm.method(broadcast()), flags);
+  constr.define("broadcastMessage", realm.method(broadcast(realm)), flags);
   constr.define(
     "addListener",
     realm.method((self, args, version) => {

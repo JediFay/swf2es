@@ -22,7 +22,7 @@
 // tables. What the player writes it never writes in the old form, so the
 // key cannot misfire.
 import { avm2 } from "@swf2es/runtime";
-import { AMF3_KEY } from "../../../hosts.js";
+import { AMF3_KEY, sharedObjectPath } from "../../../hosts.js";
 import { loadedSandbox } from "../../../scripting/loads.js";
 import type { Scripting } from "../../../scripting.js";
 import * as amf0 from "./amf0.js";
@@ -119,7 +119,15 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
     b.write(header);
     const w3 = amf3 ? new avm2.Amf3Writer(s.rt, b) : null;
     const w0 = amf3 ? null : new amf0.Writer(s.rt, b);
+    // Flash writes what for-in finds, functions left out, as it does an object's properties.
+    const hidden: Set<string> | undefined = o.$data.$dontEnum;
+    let written = 0;
     for (const [key, value] of entries) {
+      if (hidden?.has(key) || value?.$f) {
+        continue;
+      }
+
+      written++;
       if (w3) {
         w3.string(String(key));
         w3.value(value);
@@ -129,6 +137,10 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
       }
 
       b.write(END);
+    }
+
+    if (written === 0) {
+      return new Uint8Array(0);
     }
 
     const file = b.buffer.slice(0, b.length);
@@ -230,12 +242,15 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
       const own = url.pathname.endsWith("/") ? `${url.pathname}[swf]` : url.pathname;
       const explicitPath = localPath !== null && localPath !== undefined;
       let path = own;
+      let named = own;
       if (explicitPath) {
-        path = s.rt.toString(localPath);
-        const directory = path.endsWith("/") ? path : `${path}/`;
-        if (path !== own && !own.startsWith(directory)) {
+        named = s.rt.toString(localPath);
+        const normal = sharedObjectPath(own, named);
+        if (normal === null) {
           throw s.rt.error("Error", 2134);
         }
+
+        path = normal;
       }
 
       // Flash puts localWithNetwork saves under #localWithNet, apart from localWithFile.
@@ -261,6 +276,23 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
       // or directory keys, so clear() and empty flushes stick.
       if (stored === null && !explicitPath && localNet) {
         const legacyKey = `${url.host}${own.startsWith("/") ? "" : "/"}${own}/${text}${secure ? "#secure" : ""}`;
+        amf3 = s.storage.get(legacyKey + AMF3_KEY);
+        stored = amf3 ?? s.storage.get(legacyKey);
+        if (stored !== null) {
+          try {
+            s.storage.set(amf3 !== null ? key + AMF3_KEY : key, stored);
+            remove(legacyKey);
+            remove(legacyKey + AMF3_KEY);
+          } catch {
+            // Keep the read bytes in memory without deleting the old key if storage refuses writes.
+          }
+        }
+      }
+
+      // swf2es 0.1.63 and earlier kept a directory named with a slash at its end apart, under
+      // the path as named: move what it kept there.
+      if (stored === null && named !== path && named.startsWith("/")) {
+        const legacyKey = `${domain}${named}/${text}${secure ? "#secure" : ""}`;
         amf3 = s.storage.get(legacyKey + AMF3_KEY);
         stored = amf3 ?? s.storage.get(legacyKey);
         if (stored !== null) {
@@ -318,8 +350,14 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
       return this.$encoding;
     }
 
+    // AMF0 or AMF3 alone: Flash refuses 1, 2 and the rest with #2008.
     set objectEncoding(v: Value) {
-      this.$encoding = s.rt.toUint(v) === 0 ? 0 : 3;
+      const encoding = s.rt.toUint(v);
+      if (encoding !== 0 && encoding !== 3) {
+        throw s.rt.error("ArgumentError", 2008, "objectEncoding");
+      }
+
+      this.$encoding = encoding;
     }
 
     get client(): Value {

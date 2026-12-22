@@ -117,7 +117,7 @@ let native: Promise<NativeImage | null> | null = null;
  * time it is asked for: never in a browser. Null where the module cannot be
  * loaded or read the image.
  */
-export async function decodeNatively(
+async function decodeNatively(
   data: Uint8Array,
   format: "jpeg" | "png" | "gif",
 ): Promise<DecodedImage | null> {

@@ -140,7 +140,7 @@ export class Avm1Printing {
     const proto = new avm1.Avm1Object();
 
     let measured = false;
-    const constr = realm.classOf(
+    const constr = realm.nativeClassOf(
       proto,
       (self) => {
         if (this.active) {

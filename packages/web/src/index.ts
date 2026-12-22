@@ -12,7 +12,7 @@ import { defineElement } from "./element.js";
 export { filtersGreyOutFiles } from "@swf2es/player";
 export { AirApp, type AirAppFile, openAirApp } from "./air.js";
 export { parseColor, parseFlashVars, type RelativeUrls, scriptAccess } from "./attributes.js";
-export type { Avm1Clip, Avm1Movie } from "./avm1-scripting.js";
+export type { Avm1Clip, Avm1Global, Avm1Movie, Avm1Object } from "./avm1-scripting.js";
 export {
   type Configuration,
   configuration,
@@ -23,6 +23,8 @@ export {
 export { defineElement, Swf2esPlayerElement, type SwfSource, scripting, TAG } from "./element.js";
 export { ExternalInterfaceError, type PageValue } from "./external.js";
 export { type Placement, place, type ScaleMode, scaleMode } from "./layout.js";
+export type { LoadingScreen, LoadingScreenFactory } from "./loading-screen.js";
+export type { Logger, LogLevel, LogLineLevel } from "./logging.js";
 export type { MeterCorner } from "./meter.js";
 export type { FrameListener, FrameStats } from "./playback.js";
 export { installFlashPlugin } from "./plugin.js";

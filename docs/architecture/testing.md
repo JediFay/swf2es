@@ -120,14 +120,21 @@
   `visual/` within their tolerance or a pixel's anti-aliasing of it, so
   the oracle decides, not the corpus's PNGs (`tests/player/corpus/check-references.ts`).
 - **Ruffle's corpus, as a baseline for the player** (`pnpm corpus`,
-  `tests/player/corpus/run.ts`): the player plays each `avm1/`, `avm2/`
-  and `timeline/` test that has Flash's `output.txt` for the frames its
-  `test.toml` names, in Chrome as the player's tests run, and its trace is
+  `tests/player/corpus/run.ts`): the player plays each `avm1/`, `avm2/`,
+  `timeline/`, `import_assets/` and `mixed_avm/` test that has Flash's
+  `output.txt` for the frames its `test.toml` names, in Chrome as the
+  player's tests run, and its trace is
   compared to Flash's line by line. The page runs the runtime as the
   debugger player, since Ruffle recorded its traces with one and adl is
   one: an uncaught error's line carries its text, "Error #1010: A term is
   undefined and has no properties.", where the release player's and
-  avmshell's has the number alone. Flash recorded each test as its own
+  avmshell's has the number alone. And it plays as Flash Player's debug
+  projector logs (`debugLog`): AVM1 writes its warnings among the traces
+  ("Warning: Uncaught exception, …" where a throw nothing caught ends a
+  block, Avm1Options' `warnings`), and an AS3 error nothing caught is
+  written into the trace as its text, the run playing on as Flash's does;
+  the stack Flash writes after it is not, the player's having no files and
+  lines. An error of the player's own, a JavaScript one, still ends the run. Flash recorded each test as its own
   root, so the player plays each at its root's API version (`apiVersion:
   "root"`), not at the player's default, the latest. `baseline.json`
   records each test's standing, as `tests/tamarin/swf2es-baseline.json` records swf2es's on
@@ -135,7 +142,21 @@
   and what stopped the player, if anything. A change may not lower a
   standing, and one that raises it updates the baseline with
   `--update-baseline`; a test whose standing varies from run to run is
-  set to null and not compared. Only the traces are compared: the frames
+  set to null and not compared. The traces are compared, and the `.sol`
+  files of the SharedObjects a test names (`[shared_objects]`), byte for
+  byte after its run, as its scripts flushed them, a difference its error:
+  the references come from a Flash Player stopped after the test's frames,
+  not closed, which would also write what a script changed after its last
+  flush (`avm1/amf0_serde_suite` deletes properties after it flushes). Each
+  test's SharedObjects
+  start empty, in memory, apart from every other test's; the tests Ruffle
+  plays twice (`avm1/shared_object` and the others its
+  `tests/tests/shared_object/mod.rs` lists, with no `test.toml`) are
+  played twice, a frame each, the second run finding what the first flushed,
+  their trace the two runs' one after the other (`output1.txt`, then
+  `output2.txt`), and the file the first wrote compared. Flash Player 32
+  writes those files byte for byte in UTC, the zone a date's offset is
+  written in, so these tests play in UTC. The frames
   Flash drew are the oracle's matter (above), and a test needing audio,
   video or a default font is ignored, as the collector marks it. A test's
   `input.json`, the mouse, keys and text Ruffle's runner plays into it, is

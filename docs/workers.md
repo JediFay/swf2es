@@ -344,7 +344,7 @@ without cookies, the gentler choice for a page that plays Flash content
 them is below.
 
 A shareable ByteArray (`Bytes` in `natives/bytes.ts`, the sharing in
-`natives/shared-bytes.ts`) keeps memory of its own until it first
+`natives/shared-memory.ts` and `natives/shared-bytes.ts`) keeps memory of its own until it first
 crosses to another worker: its bytes then move, once, to a growable
 `SharedArrayBuffer` (`new SharedArrayBuffer(capacity, {
 maxByteLength })`, up to the 2 GB a ByteArray holds, or as much as the

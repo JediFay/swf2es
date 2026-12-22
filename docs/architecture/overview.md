@@ -314,8 +314,8 @@ entry per block, in the list's order, each the array of its regions'
 functions, the block's code first and then its functions' bodies, each in
 the dispatcher form. A block compiles alone to its entry byte for byte
 (`compileActionBlocks`), as `pnpm determinism` checks; its key
-(`actionsKey`) names the compiler, the version and the SHA-256 of the SWF's
-decompressed bytes. What the module calls, and what is built of it so far,
+(`actionsKey`) names the compiler, the version, the SHA-256 of the SWF's
+decompressed bytes and the blocks' ranges, which number its entries. What the module calls, and what is built of it so far,
 is in [avm1.md](../avm1.md).
 
 `runtime/src/avm1/` has AVM1's values and their conversions by version

@@ -364,6 +364,7 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
         status: OK,
       };
       nodes.bind(self, doc.root);
+      nodes.documents.add(self);
       documents.set(self, doc);
       // No text, undefined or null, is no parse (adl: new XML(undefined) is empty).
       if (args[0] !== undefined && args[0] !== null) {
@@ -463,11 +464,11 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
   method("onData", (self, args, v) => {
     const src = args[0];
     if (src === undefined) {
-      call(self, "onLoad", [false], v);
+      realm.callHandler(self, "onLoad", [false], v);
     } else {
       call(self, "parseXML", [avm1.stringOf(src, v)], v);
       avm1.set(self, "loaded", true, v);
-      call(self, "onLoad", [true], v);
+      realm.callHandler(self, "onLoad", [true], v);
     }
 
     return undefined;

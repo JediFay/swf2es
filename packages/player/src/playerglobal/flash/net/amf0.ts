@@ -3,7 +3,8 @@
 // of AMF0. avmshell has none (Toplevel::writeObject refuses it with #1508),
 // so this is the player's, after what adl writes and reads:
 //
-// - A number is always a double, an int's too, -0 kept; a string past
+// - A number is always a double, an int's too, -0 kept, NaN as avmplus
+//   keeps it (7FFFFFFF E0000000); a string past
 //   0xffff bytes a long string (0x0c).
 // - An object, an Array, a Date, an XMLDocument or anything else not a
 //   primitive takes the next place in one table of references, from 0 at
@@ -96,9 +97,15 @@ export class Writer {
     this.out.view.setUint32(at, v);
   }
 
+  /** As AMF3's: NaN as 7FFFFFFF E0000000, as Flash writes its own NaN. */
   private double(v: number): void {
     const at = this.out.shortWrite(8);
-    this.out.view.setFloat64(at, v);
+    if (Number.isNaN(v)) {
+      this.out.view.setUint32(at, 0x7fffffff);
+      this.out.view.setUint32(at + 4, 0xe0000000);
+    } else {
+      this.out.view.setFloat64(at, v);
+    }
   }
 
   /**

@@ -11,7 +11,7 @@
 // another SWF each time; kept weakly, whether its #initclip ran again would
 // be the collector's choice.
 
-import type { Swf } from "@swf2es/format";
+import type { ActionList, Swf } from "@swf2es/format";
 import { decodeImages, type ImageDecode } from "../bitmap/images.js";
 import { type Library, readLibrary } from "../display/timeline.js";
 import {
@@ -54,6 +54,11 @@ export class Avm1Imports {
     private readonly decodeImage: ImageDecode | null,
     private readonly capture?: CaptureSession,
     private readonly deviceFonts?: DeviceFontProvider,
+    /** Looks up the module of a SWF's actions compiled ahead of time (Avm1.findModule). */
+    private readonly findModule?: (
+      bytes: Uint8Array,
+      list: ActionList | null,
+    ) => Promise<void> | null,
   ) {}
 
   /** The imports of `swf`, at `url`, each fetched and read with its own; none for a SWF of none. */
@@ -87,9 +92,10 @@ export class Avm1Imports {
 
     const library = readLibrary(swf, this.deviceFonts);
     const ready = this.capture?.prepareActions(swf, library.actions);
+    const found = this.findModule?.(swf.bytes, library.actions ?? null);
     await decodeImages(library, this.decodeImage);
-    if (ready) {
-      await ready;
+    if (ready || found) {
+      await Promise.all([ready, found]);
     }
 
     return { swf, library };

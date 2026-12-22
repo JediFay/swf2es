@@ -592,7 +592,7 @@ blend mode composites the drawn bitmap, its filters' result included,
 with what is behind it (`three-d-filter-blend`); and its
 scrollRect counts for nothing, Flash drawing, bounding and hitting all of
 it (`three-d-mixed`, the same in adl and Flash Player). The view does the
-same (`scene/view.ts`, `drawPlane`, with `scene/planes.ts` and
+same (`scene/plane-pass.ts`, `drawPlane`, with `scene/planes.ts` and
 `display/plane.ts`): what the
 object and its children draw, coloured from the stage down, is drawn in
 a pass of its own before the frame's into a bitmap of the object's

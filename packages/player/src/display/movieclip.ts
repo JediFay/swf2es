@@ -131,6 +131,9 @@ interface Jump {
   placed: boolean;
 }
 
+/** The frame scripts of a clip without any, one for them all. */
+const NO_SCRIPTS: Map<number, avm2.Value> = new Map();
+
 export class MovieClip extends Container {
   /** A clip always has its library: the one its timeline came from. */
   declare library: Library;
@@ -140,7 +143,8 @@ export class MovieClip extends Container {
    */
   avm1Entry = 0;
   private frame = 0;
-  private scripts = new Map<number, avm2.Value>();
+  /** The scripts addFrameScript registered, by frame: a map of its own once there is one (setFrameScript). */
+  private scripts = NO_SCRIPTS;
   private making = false;
   private placedByTimeline = false;
   private running = true;
@@ -170,7 +174,7 @@ export class MovieClip extends Container {
    * (scriptsDue) never taken off: a clip of a SWF before version 10 with an
    * AS3 object, whose gotos run no cycle, so that it may become due in a
    * round after the round listed what was due, and must be in its place in
-   * the round's order then (Scripting.pruning).
+   * the round's order then (scripting/frame-scripts.ts' pruning).
    */
   listedAlways = false;
   /** A goto a frame script asked for, taken when the script returns, as Flash defers it; null for none. */
@@ -306,6 +310,10 @@ export class MovieClip extends Container {
     if (script === null || script === undefined) {
       this.scripts.delete(frame);
     } else {
+      if (this.scripts === NO_SCRIPTS) {
+        this.scripts = new Map();
+      }
+
       this.scripts.set(frame, script);
     }
 

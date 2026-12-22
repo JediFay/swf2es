@@ -71,7 +71,7 @@ import { asRgba, LayerOutputs, LITTLE_ENDIAN, OUTPUT_BYTES } from "./layer-outpu
  * The widest or tallest target the raster kernel draws, in samples
  * (raster.zig's max_side): 8192 pixels at 4 samples a side. A draw's
  * samples are halved till its side fits, as for a GPU's texture limit
- * (RenderView's drawAlone).
+ * (the player's drawAlone, scene/snapshots.ts).
  */
 const TEXTURE_LIMIT = 32768;
 
@@ -271,8 +271,6 @@ export class CpuBackend implements Backend {
   private readonly stage = new Float32Array(4);
   /** Owners to ask for pixels only after the whole plan passed the feature probe. */
   private readonly needed: number[] = [];
-  /** Only a shared, single-threaded draw can use the instance's copy alone. */
-  private readonly reuse: boolean;
   private sources: Textures | null = null;
   private readonly load = (id: number): Uint8Array | null => {
     const bytes = this.sources?.read(id)?.pixels;
@@ -299,7 +297,6 @@ export class CpuBackend implements Backend {
 
     this.textureLimit = textureLimit;
     this.drains = drainsRegistries;
-    this.reuse = !this.drains && !kernel.threads;
     this.kernel = new RasterKernel(kernel);
     this.outputs = new LayerOutputs(this.kernel);
   }
@@ -1849,7 +1846,8 @@ export class CpuBackend implements Backend {
       : (data.pixels as Uint8Array | null);
     // Retain no owner or upload bytes. After the draw, load can get
     // the same version back should an instance be discarded mid-draw.
-    texture.load = this.reuse && data.recover && !data.ramp && data.pixels ? this.load : undefined;
+    texture.load =
+      !this.drains && data.recover && !data.ramp && data.pixels ? this.load : undefined;
     texture.fill = data.fill ?? 0;
     return texture;
   }

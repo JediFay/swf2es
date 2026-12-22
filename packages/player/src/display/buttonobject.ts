@@ -298,6 +298,7 @@ export class ButtonObject extends Container {
       }
 
       this.children.splice(0, 0, current);
+      this.inDepthOrder = false;
       advancing.watch?.children(this, 0, current, null);
       current.listed = true;
       countBlends(this, current.blendsWithin);

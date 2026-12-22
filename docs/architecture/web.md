@@ -234,6 +234,51 @@ root was another, such as one a wrapper of another version loaded; and
 ahead of time are found only at the version they were compiled at
 (`--api`; see [precompilation](../guide.md#compile-ahead-of-time)).
 
+### Loading screen and logging
+
+`loading-screen.ts` shows a screen over the stage from the moment a load
+starts until the SWF plays, fails or another load replaces it: the
+default is swf2es's mark and a bar of the SWF's bytes, as Ruffle's splash
+shows its own. The whole screen fades in only after 150 ms, so a load
+that is done by then shows nothing, and it sits on the stage's colour:
+`bgcolor`, or the SWF's SetBackgroundColor once `readSwf` has run (before
+the compile, most of a large SWF's wait), or Canvas before that, with
+text dark or light against it; under `wmode="transparent"` it has no
+background. It sits in a `loading-screen` slot, so a page's child in
+`slot="loading-screen"` takes its place and keeps the page's CSS. A
+`configure({ loadingScreen })` factory fills a fresh container in the
+slot's fallback, in the shadow root, for each load, so the element's
+children never change; a page's slotted child added later takes its
+place, as fallback content gives way. Its `LoadingScreen` hears progress
+and removal; what that code throws is reported as uncaught without
+stopping the load. `fetchMovie` reads the SWF's body through the same
+`FetchProgress` a SWF's loads use, and the element fires `progress` from
+it whether a screen shows or not. A `Content-Length` the bytes outrun, as
+a cross-origin gzip'd response's whose `Content-Encoding` is not exposed,
+turns the total to 0 for the rest of the load. The `loadingscreen`
+attribute decides per element, as `unmuteprompt` does, mid-load too,
+where taken away and given back it conceals the load's view and shows
+the same one again, so a factory is called at most once a load. The
+built-in bar is the progressbar, so a page's slotted content keeps its own
+semantics, and the player's box in the shadow root is `aria-busy` while it
+loads; not the element's internals, which `attachInternals()` gives once
+and a page's subclass may want.
+
+`logging.ts` is the one way out for what the element and its SWFs write:
+traces at info, what the player could not do at warn, uncaught errors at
+error and the steps of a load at debug. `logLevel` is a threshold, or a
+list of the levels to write and no others, worked out into a mask once
+for each configuration `configure` makes, so a line costs a comparison
+and a bit test; a value it does not know is warned of then, once a page
+for each such value, which a page may configure again and again. A
+`logger` may leave out levels, which are then not written. The default
+logger keeps `trace()` on `console.log`, where the site's console and
+the desktop app's `--trace` look for it. The player itself takes `print` for the
+runtime and AVM1 and a `warn` for `Scripting`, which Context3D's
+translated errors and what a SWF caught but the player did not support
+go through, and a background worker posts its warnings to the primordial
+as it posts its traces.
+
 ### Performance meter
 
 The player's context menu has a "Show stats" item ("Hide stats" while it

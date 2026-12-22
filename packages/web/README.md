@@ -42,7 +42,10 @@ before loading. The SWF needs no access to the page.
 
 For ActionScript 1 and 2, use `const legacy = scripting(movie, "avm1")`.
 Read and set variables, call methods such as `legacy.root.hero.gotoAndStop("walk")`
-and listen with `legacy.onFrame(fn)`. Set `preloadavm1="true"` before
+and listen with `legacy.onFrame(fn)`. Hear a clip's event beside the SWF's
+own handler with `legacy.on(legacy.root.hero, "onRelease", fn)`, construct
+a class with `legacy.create("game.Hero")` and pass a JavaScript function to
+ActionScript as `legacy.fn(fn)`. Set `preloadavm1="true"` before
 loading a timeline with no code of its own.
 
 Or turn a page's Flash `<object>` and `<embed>` tags into players:
@@ -84,6 +87,19 @@ Where the browser holds a page's sound until the user's first click, the
 element shows a "Click to unmute" button over the SWF and fires
 `audioblocked`, then `audiounblocked` once the sound plays;
 `unmuteprompt="false"` leaves the button to the page.
+
+While a SWF loads, the element shows a loading screen over the stage:
+swf2es's mark and a bar of the SWF's bytes, faded in only once the load
+has taken a moment. A child in `slot="loading-screen"` replaces it, as
+does a factory given as `configure({ loadingScreen })`, and
+`loadingscreen="false"` or `configure({ loadingScreen: false })` turns it
+off. The element fires `progress` events for the SWF's download either
+way.
+
+What the players write, a SWF's `trace()`, warnings and uncaught errors,
+goes to the console by default. `configure({ logLevel })` takes `"off"`,
+`"error"`, `"warn"`, `"info"` or `"debug"`, or an array of the levels to
+write, and `configure({ logger })` sends the lines elsewhere.
 
 A SWF's relative URLs resolve as Flash Player's plug-in resolved them:
 against the page, or against the element's `base`, where `base="."` is

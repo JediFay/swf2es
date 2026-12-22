@@ -50,6 +50,7 @@ import {
   defaultStorage,
   type ExternalInterfaceHost,
   type FetchHost,
+  type ModuleCache,
   type Navigate,
   type PlatformCapabilities,
   platformCapabilities,
@@ -122,6 +123,7 @@ import { Avm1Input } from "./input.js";
 import { MovieLoads, queryVariables } from "./loads.js";
 import { Avm1Net, textFor } from "./net.js";
 import { asciiLower, atPath, childByName, pathOf, under } from "./paths.js";
+import { findActions, precompiledBlocks } from "./precompiled.js";
 import {
   ActionQueue,
   BLOCK,
@@ -283,6 +285,14 @@ export interface Avm1Options {
   /** System.capabilities.isDebugger: AS3's runtime's where AS3 loaded the SWF, else false. */
   debugger?: boolean;
   /**
+   * Whether `print` also writes the warnings Flash Player's debug
+   * projector writes to its log among the traces: "Warning: Uncaught
+   * exception, " and the value's text for a throw nothing caught, which
+   * ends the block or call silently in the release player and in adl
+   * (measured in Flash Player 32). False by default.
+   */
+  warnings?: boolean;
+  /**
    * System.security.sandboxType, as the host placed the SWF: "remote" by
    * default, a web page's; a local SWF's "localWithFile" or
    * "localWithNetwork" by its FileAttributes, as AS3's Scripting has it.
@@ -306,6 +316,15 @@ export interface Avm1Options {
    * page's XML invocations whatever arguments come with them.
    */
   externalInterface?: ExternalInterfaceHost;
+  /**
+   * Where the SWF's module may be, and those of the SWFs it loads and
+   * imports, as the swf2es command compiles them ahead of time
+   * (player-hosts' precompiledModules): each asked for by its key before
+   * the SWF's first frame's actions, and imported or evaluated in place of
+   * compiling its blocks as they run. Without one, or for a SWF it does not
+   * hold, they compile as they run. Nothing is stored in it.
+   */
+  moduleCache?: ModuleCache | null;
 }
 
 /**
@@ -405,6 +424,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    */
   private readonly codeBytes = new WeakMap<avm1.Blocks, Uint8Array>();
   private readonly codeLive = new Set<Uint8Array>();
+  /** Where the modules of its SWFs compiled ahead of time are looked up. */
+  private readonly moduleCache: ModuleCache | null;
   private readonly swfs = new WeakMap<Library, Avm1Swf>();
   /** The levels, the main SWF's root level 0, by number, and each one's number. */
   private readonly levels = new Map<number, MovieClip>();
@@ -465,6 +486,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   newInvalidBounds = false;
   /** XMLNode's nodes, once the class is made: what a remoting call writes as XML. */
   private xmlNodes: XmlNodes | null = null;
+  /** XML's constructor, which SharedObject reads an XML document back with. */
+  private xmlConstr: avm1.Avm1Function | null = null;
   /** NetConnection's connections, whose calls go at each frame's end. */
   readonly remoting = new Remoting(this);
   /** The filter objects a display object's `filters` reads, once flash.filters is made. */
@@ -557,6 +580,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.drawing = options.drawing ?? { drawer: null };
     this.deferLocalTo = options.deferLocal ?? null;
     this.storage = options.storage ?? defaultStorage();
+    this.moduleCache = options.moduleCache ?? null;
     this.net = new Avm1Net(
       options.fetch ?? null,
       options.socket ?? null,
@@ -573,6 +597,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       decode,
       this.capture.session,
       this.deviceFonts,
+      (bytes, list) => this.findModule(bytes, list),
     );
     this.external = new ExternalCalls(this, options.externalInterface ?? null);
     this.media = new Avm1Sounds(this, this.audio, options.mixer ?? null);
@@ -592,6 +617,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         : undefined;
     this.host = {
       trace: print,
+      uncaught: (value, error) => {
+        this.external.uncaught(value, error);
+        if (options.warnings) {
+          this.warnUncaught(print, value);
+        }
+      },
       play: (target) => {
         if (target instanceof MovieClip) {
           target.playing = true;
@@ -747,6 +778,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.xmlNodes = xmlNodes;
     realm.global.define("XMLNode", xmlNodes.constr, avm1.DONT_ENUM);
     const xml = xmlClass(this, xmlNodes);
+    this.xmlConstr = xml;
     realm.global.define("XML", xml, avm1.DONT_ENUM);
     realm.global.define(
       "LocalConnection",
@@ -942,8 +974,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    */
   async load(swf: Swf): Promise<void> {
     const ready = this.capture.session.prepareActions(swf, this.main.list);
-    if (ready) {
-      await ready;
+    const found = this.findModule(swf.bytes, this.main.list);
+    if (ready || found) {
+      await Promise.all([ready, found]);
       if (this.destroyed) {
         return;
       }
@@ -1078,14 +1111,26 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     const ready = this.capture.session.prepareActions(swf, list);
-    if (ready) {
-      await ready;
+    const found = this.findModule(swf.bytes, list);
+    if (ready || found) {
+      await Promise.all([ready, found]);
     }
 
     return this.lazyBlocks(swf.bytes, list);
   }
 
+  /** The module of the SWF of `bytes` looked up for lazyBlocks; null where there is nothing to ask. */
+  private findModule(bytes: Uint8Array, list: ActionList | null): Promise<void> | null {
+    return findActions(this.codegen, this.moduleCache, bytes, list);
+  }
+
+  /** A SWF's blocks: from its module compiled ahead of time, if one was found, else compiled as they run. */
   private lazyBlocks(bytes: Uint8Array, list: ActionList): avm1.Blocks {
+    const precompiled = precompiledBlocks(this.codegen, bytes, list, this.rt);
+    if (precompiled !== null) {
+      return precompiled;
+    }
+
     const blocks = lazyBlocks(this.codegen, bytes, list, this.rt);
     this.codeBytes.set(blocks, bytes);
     this.codeLive.add(bytes);
@@ -1562,6 +1607,23 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.classes.registeredName(constr);
   }
 
+  /** The class Object.registerClass bound to `name`, as SharedObject reads a typed object back. */
+  registeredClass(name: string, version: number): avm1.Avm1Function | null {
+    return this.classes.registeredClass(name, version);
+  }
+
+  /** An XML document's text, as its toString gives it, which a .sol file writes; null for anything else. */
+  xmlDocumentText(o: avm1.Avm1Object): string | null {
+    return this.xmlNodes?.documents.has(o) ? this.xmlText(o) : null;
+  }
+
+  /** An XML document of `text`, of the player's own XML class whatever a script made `_global.XML`. */
+  xmlDocument(text: string, version: number): Value {
+    return this.xmlConstr === null
+      ? undefined
+      : this.realm.construct(this.xmlConstr, [text], version);
+  }
+
   /** SharedObject writes what its scripts changed, as Flash did as a SWF closed: the page may be going. */
   saveSharedObjects(): void {
     this.sharedObjects?.flush(this.swfVersion);
@@ -1790,6 +1852,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
             ? avm1.invoke(method, o, args, this.version)
             : fallback;
       });
+      this.realm.called(o, name, args);
       this.queue.run();
     } finally {
       this.timers.end();
@@ -1828,6 +1891,29 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     } finally {
       this.timers.end();
     }
+  }
+
+  /**
+   * The debug projector's warning of `value`, thrown and caught by
+   * nothing: its text as the SWF's version converts it, "undefined" or
+   * "" for undefined; where its toString throws, what trace writes then,
+   * and the throw goes on to be told next (Flash Player 32).
+   */
+  private warnUncaught(print: (line: string) => void, value: avm1.Value): void {
+    let text: string;
+    try {
+      text = this.rt.version(this.swfVersion).toString(value);
+    } catch (error) {
+      if (error instanceof avm1.Avm1Throw) {
+        print(
+          `Warning: Uncaught exception, [type ${value instanceof avm1.Avm1Function ? "Function" : "Object"}]`,
+        );
+      }
+
+      throw error;
+    }
+
+    print(`Warning: Uncaught exception, ${text}`);
   }
 
   /**
@@ -2080,8 +2166,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.focusTracker.focusable(d);
   }
 
+  private readonly levelNumber = (d: DisplayObject) => this.levelOf(d);
+
   pathOf(d: DisplayObject): string {
-    return pathOf(d, (o) => this.levelOf(o), !this.standalone);
+    return pathOf(d, this.levelNumber, !this.standalone);
   }
 
   /** What has the focus Selection reads: the host's one focus, where an AS3 host loaded the movie. */
@@ -2111,20 +2199,17 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** Where `d` and what is in it are, the paths their references keep. */
   private markPaths(d: DisplayObject): void {
-    const mark = (o: DisplayObject) => {
-      this.capture.removed(o);
-      const native = o.avm1?.display;
-      if (native instanceof ClipNative && native.removedAt === null) {
-        native.removedAt = this.pathOf(o);
-      }
+    this.capture.removed(d);
+    const native = d.avm1?.display;
+    if (native instanceof ClipNative && native.removedAt === null) {
+      native.removedAt = this.pathOf(d);
+    }
 
-      if (o instanceof MovieClip || o instanceof ButtonObject) {
-        for (const child of o.children) {
-          mark(child);
-        }
+    if (d instanceof MovieClip || d instanceof ButtonObject) {
+      for (let i = 0; i < d.children.length; i++) {
+        this.markPaths(d.children[i]);
       }
-    };
-    mark(d);
+    }
   }
 
   /** `d` and what is in it unloaded, the children first, each clip's unload dispatched once. */
@@ -2136,7 +2221,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       this.capture.unload(this.swfOf(d));
     }
 
-    if (d instanceof Container) {
+    if (d instanceof Container && d.children.length > 0) {
       for (const child of [...d.children]) {
         this.unload(child);
       }
@@ -2186,8 +2271,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.movieRoot !== null && this.swfVersion >= 5 && this.delays(this.movieRoot);
   }
 
-  /** Whether `d` or a clip in it has an unload handler. */
-  private delays(d: DisplayObject): boolean {
+  /** Whether `d` or a clip in it has an unload handler, or the page's listener for one (listeners.ts). */
+  delays(d: DisplayObject): boolean {
     const native = nativeOf(d);
     if (d instanceof MovieClip && native !== null) {
       if (native.handlers?.some((h) => h.events & ClipEvent.unload)) {
@@ -2200,7 +2285,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
     }
 
-    return d instanceof Container && d.children.some((child) => this.delays(child));
+    return (
+      d instanceof Container &&
+      d.children.length > 0 &&
+      d.children.some((child) => this.delays(child))
+    );
   }
 
   /** The clips kept a frame for their unload handlers go, as the next frame starts. */

@@ -21,7 +21,7 @@ function placeholderClass(
   made?: (self: avm1.Avm1Object, args: avm1.Value[]) => void,
 ): { constr: avm1.Avm1Function; proto: avm1.Avm1Object } {
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self, args) => {
       made?.(self, args);

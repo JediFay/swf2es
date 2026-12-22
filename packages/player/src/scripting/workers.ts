@@ -692,6 +692,9 @@ export class Workers {
       case "trace":
         this.s.rt.print(message.line);
         break;
+      case "warn":
+        this.s.warn(message.message);
+        break;
       case "uncaught":
         this.s.reportUncaught(new Error(`a background worker: ${message.text}`));
         break;

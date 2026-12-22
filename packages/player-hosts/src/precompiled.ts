@@ -2,9 +2,11 @@
 // read-only: each found by the key the command wrote beside it, which is
 // the one the player asks for when the SWF loads in the position the
 // command compiled it for, with its log, which the player replays as it
-// does a cached module's. A key the manifest lacks, as one taken by
-// another compiler, whose identity keys name, is a miss, and the player
-// compiles (see docs/architecture/modules.md, Caching modules).
+// does a cached module's. An AVM1 SWF's module, `avm1`, has no log: it
+// fixes nothing in codegen's domain, and its key names the SWF alone. A
+// key the manifest lacks, as one taken by another compiler, whose identity
+// keys name, is a miss, and the player compiles (see
+// docs/architecture/modules.md, Caching modules).
 import type { CachedModule, ModuleCache } from "@swf2es/player";
 
 export interface PrecompiledModulesOptions {
@@ -24,7 +26,8 @@ const MANIFEST_VERSION = 2;
 
 interface Entry {
   module: URL;
-  log: URL;
+  /** None for an AVM1 module. */
+  log: URL | null;
   lengths: [number, number];
 }
 
@@ -66,11 +69,17 @@ export function precompiledModules(
       }
     }
 
+    const { key, module, length } = parsed.avm1 ?? {};
+    if (typeof key === "string" && typeof module === "string" && typeof length === "number") {
+      map.set(key, { module: new URL(module, base), log: null, lengths: [length, 0] });
+    }
+
     return map;
   };
 
   return {
     minBytes: 0,
+    holdsAvm1: true,
     async get(key: string): Promise<CachedModule | undefined> {
       if (rejected.has(key)) {
         return undefined;
@@ -93,16 +102,19 @@ export function precompiledModules(
       // which an HTTP cache may hold under the same name, is never this
       // key's, and an imported module's length is not checked.
       const { lengths } = found;
-      const [module, log] = [found.module, found.log].map((url) => {
-        const keyed = new URL(url);
-        keyed.search = key;
-        return keyed;
-      });
+      const keyed = (url: URL) => {
+        const at = new URL(url);
+        at.search = key;
+        return at;
+      };
+      const module = keyed(found.module);
+      const log = found.log && keyed(found.log);
+      const readLog = () => (log ? read(log) : Promise.resolve(""));
       if (options.importModules) {
-        return { module: "", log: await read(log), lengths, url: module.href };
+        return { module: "", log: await readLog(), lengths, url: module.href };
       }
 
-      const [text, logText] = await Promise.all([read(module), read(log)]);
+      const [text, logText] = await Promise.all([read(module), readLog()]);
       return { module: text, log: logText, lengths };
     },
     async put() {},
@@ -130,7 +142,8 @@ async function fetchText(url: URL): Promise<string> {
  * the key no more, so that the player, which asks again once, reads the
  * next one's; one naming none goes to each. One that fails is passed
  * over. Asks for the ABCs the member that asks for the smallest does,
- * every member then asked for them.
+ * every member then asked for them, and may hold AVM1 modules if any
+ * member may.
  */
 export function chainCaches(...caches: ModuleCache[]): ModuleCache {
   const sizes = caches.flatMap((c) => (c.minBytes === undefined ? [] : [c.minBytes]));
@@ -142,6 +155,7 @@ export function chainCaches(...caches: ModuleCache[]): ModuleCache {
   };
   return {
     ...(sizes.length ? { minBytes: Math.min(...sizes) } : {}),
+    holdsAvm1: caches.some((c) => c.holdsAvm1 === true),
     async get(key) {
       for (const cache of caches) {
         try {

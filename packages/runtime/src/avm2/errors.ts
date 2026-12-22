@@ -47,7 +47,11 @@ export function stackOf(error: Value): string | null {
  * the unchecked one it calls ("$u" after the name) are one frame; frames
  * of anything else are left out.
  */
-export function stackNames(stack: string | undefined, omitNativeEntry = false): string[] {
+export function stackNames(
+  stack: string | undefined,
+  omitNativeEntry = false,
+  omitEntry = false,
+): string[] {
   const names: string[] = [];
   let previous = "";
   for (const line of stack?.split("\n") ?? []) {
@@ -70,7 +74,20 @@ export function stackNames(stack: string | undefined, omitNativeEntry = false): 
     previous = id as string;
   }
 
+  // A method that refused its arguments: Flash refuses them before entering it.
+  if (omitEntry) {
+    names.shift();
+  }
+
   return names;
+}
+
+/**
+ * The name of compiled method `f`, as stackNames reads it from its
+ * identifier, without the stack: null for a function codegen did not name.
+ */
+export function methodName(f: { name: string }): string | null {
+  return /^\$_[\w$]+$/.test(f.name) ? decodeStackName(f.name) : null;
 }
 
 /** The name in identifier `id` (see stackNames), or null for one no method has. */

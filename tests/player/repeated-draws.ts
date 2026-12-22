@@ -1,6 +1,6 @@
 // BitmapData.draw of one display object again and again, as a game stamps a
 // tile into its bitmaps: from the second draw on the CPU, the pixels kept
-// from drawing it alone are composited in its place (RenderView.drawStore).
+// from drawing it alone are composited in its place (drawStore, scene/store-draws.ts).
 // Each draw against a view that keeps nothing, byte for byte: random vector
 // art, matrices, sample counts and destinations, opaque ones too, and draws
 // that move or change between repeats.

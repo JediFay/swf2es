@@ -146,6 +146,12 @@ function within(previous: Promise<unknown>, ms: number): Promise<unknown> {
 /** What a clip unloaded or in error shows: no frames, which it never enters. */
 const NO_FRAMES: Timeline = { ...EMPTY_TIMELINE, frameCount: 0 };
 
+/**
+ * An image's one frame, which its clip enters: a timeline of its own, as
+ * EMPTY_TIMELINE is a clip's a script made empty, whose _currentframe is 0.
+ */
+const IMAGE_FRAME: Timeline = { ...EMPTY_TIMELINE };
+
 /** loadMovie's and MovieClipLoader's loads, which the movie owns. */
 export class MovieLoads {
   /** The loads asked, in order, until they are done with. */
@@ -440,7 +446,7 @@ export class MovieLoads {
       case "image": {
         // An image is a movie of no version, its one frame the image at depth 1.
         const swf = new Avm1Swf(null, null, 0, load.url, arrived.size);
-        this.movie.fill(target, swf);
+        this.movie.fill(target, swf, IMAGE_FRAME);
         if (arrived.pixels !== null) {
           const { width, height } = arrived.pixels;
           swf.frameSize = { xMin: 0, yMin: 0, xMax: 20 * width, yMax: 20 * height };

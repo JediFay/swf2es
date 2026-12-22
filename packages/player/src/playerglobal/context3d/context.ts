@@ -31,7 +31,7 @@ import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../as3/types.js";
 import { LITTLE_ENDIAN } from "../../bitmap/bitmap.js";
 import type { Scripting } from "../../scripting.js";
-import { storeOf } from "../flash/display/BitmapData.js";
+import { storeOf } from "../flash/display/bitmap-stores.js";
 
 import { argumentChecks, most } from "./arguments.js";
 import type { AsObject, Bindings, ContextState } from "./lifecycle.js";

@@ -247,9 +247,9 @@ counts as shown once the GPU takes the draw.
   3,072), and a GPU win ends the wait. A trial pays a synchronous readback, which waits for the GPU's
   whole queue: on some systems (ANGLE over Direct3D 11 among them) tens of
   milliseconds however small the draw, so a losing trial repeated is a
-  repeated stall. Only the object's own trials count, and snapshots and
-  draws into stores each keep their own; another object's reads say
-  nothing about what this one's would cost. The wait is the object's, not
+  repeated stall. Snapshots and draws into stores each keep their own, and
+  only an object's own trials count once it has had one; until then a
+  snapshot goes by those of its kind ([below](#new-objects)). The wait is the object's, not
   the trial's, so a trial made anew for a new size waits too. Three CPU
   draws in a row more than twice as slow as the lost trial measured end it,
   as one may be a pause.
@@ -265,11 +265,12 @@ counts as shown once the GPU takes the draw.
   where every draw has a fresh key and no key ever reaches 4 U.
 
 **Budget.** A GPU read taking `ms` at `StoreCopy.read` earns
-`max(64 Ki, (ms − 0.4) × 384 Ki)` samples, capped at **6 Mi**. Use
+`max(64 Ki, (ms − 0.4) × 384 Ki)` samples, capped at **6 Mi**, or
+with threads more once WebGL has proved slow ([below](#threads)). Use
 the smallest budget of the streak or of the qualifying reads for a
 fresh key. This discounts a slow first shader compile. Count the area
 at the samples actually taken after fitting the texture limit. Snapshots
-that already need the CPU pixels use the 6 Mi ceiling directly. The
+that already need the CPU pixels use the ceiling directly. The
 forced GPU path takes no timings.
 
 On a Ryzen 9 9950X3D under Chrome for Testing 159.0.8154.6,
@@ -288,7 +289,18 @@ For a recurring object, three CPU draws of at least 2 ms at similar sample
 counts earn two trials on WebGL. Each trial draws the requested frame once.
 Two consecutive WebGL draws must each take less than 80% of the fastest
 CPU draw to select WebGL. Either decision holds for 96 comparable,
-eligible draws. A CPU draw under 2 ms breaks the streak leading up to
+eligible draws. Then one CPU draw is timed again: where WebGL's still take
+less than 80% of it, WebGL holds for as many more draws as keep that one
+to a tenth of their time, 96 to 3,072. Where the CPU takes over 100 ms,
+a pause anyone sees, WebGL holds for 3,072 from the trial on. While WebGL
+holds, the mean of each 16 of its draws must stay under the CPU's time, or
+the trial is lost after all: where a frame draws several, the first waits
+for all the GPU has queued and the trial may have timed only the others.
+A mean may miss that first draw too, so only a CPU draw that WebGL beats
+again ends a run of lost trials. A snapshot's verdict lapses where the
+object comes to more than twice or less than half the entries of the scene
+list it was tried at.
+A CPU draw under 2 ms breaks the streak leading up to
 a trial but keeps a settled decision. A refused CPU snapshot clears its
 trial, since the fallback includes the failed CPU attempt. Snapshot
 times include the synchronous readback.
@@ -308,6 +320,81 @@ the stage displays a CPU result, it uploads the final pixels then. A key that
 returned to WebGL after unread uploads still needs readbacks to switch again.
 Checked runs use the existing eligibility rules because drawing their extra
 reference would distort the CPU timing.
+
+#### New objects
+
+A snapshot is what `BitmapData.draw` takes for a blend mode other than
+normal, and for the few draws `drawInto` and `drawTinted` refuse. A script
+may draw a new object each time, as a parent made anew around the same art,
+which then never has a trial of its own. So the same trials, with the same
+three draws, holds and waits, are kept for each **kind** of snapshot as
+well: those within the same power of two of samples and the same power of
+two of entries in the planned scene list. An object goes by its kind's
+trial until it has had one of its own, or its last CPU draw took under
+2 ms, which keeps it on the CPU whatever its kind does. From then on its
+CPU draws count for itself alone; WebGL's count for the kind's trial too.
+
+A trial by kind can wait over 100 ms for a busy GPU, so a kind has two
+more conditions. Its slow draws lead up to a trial only where the CPU's
+snapshots, all of them summed, take 30 ms or more in the frame so far or in
+the one before, one in any other frame breaking the streak. And after a
+lost trial it waits in frames as well as in draws, 96 and then twice as
+many each time, up to 3,072: at 40 draws a frame, 96 draws are two frames.
+A WebGL that won is rechecked in any frame.
+Snapshots past 6 Mi samples are `LargeDraws`' ([below](#threads)).
+
+What this gets wrong:
+
+- The first three slow draws of each kind are still the CPU's, so a script
+  that draws one heavy object of each size once never gains.
+- New objects that take the CPU under 30 ms a frame in all stay there,
+  though WebGL might take 2 ms for a draw's 16.
+- Above that a trial against a GPU far behind waits for its queue, in one
+  or two frames at first and again after each wait, ever less often. New
+  objects never did so before.
+- A kind says nothing of paints or of how much its parts overlap. Where
+  light and heavy new objects of one kind take turns, no three slow draws
+  come in a row and all stay on the CPU.
+- Where a kind has gone to WebGL and its new objects grow light, or a kept
+  object does with as many entries as before, they wait for its readbacks
+  till the next CPU draw is timed: 96 draws and more later, and up to 3,072
+  where the CPU took over 100 ms. That is the price of not pausing for that
+  draw every few seconds.
+- An object that changes size or parts steadily starts a kind anew at each
+  power of two.
+- Refused draws count for nothing, so a new object the CPU can never draw
+  still costs the attempt each time, unless its kind is on WebGL.
+
+What a script takes a frame, in ms, before kinds had trials and after:
+SWFs written by `bench.ts --blended-draws` and played by `--swf` with
+`--pipelined`, at 24 frames a second on requestAnimationFrame, nothing but
+the draws' own readbacks waiting for the GPU, on an i9-13900H. Two runs of
+each in turn, 40 to 240 frames, the first ones among them: the slower
+run's median, and in brackets the slowest frame of both. A heavy object is
+40 gradient ellipses at 580 by 600.
+
+| new objects a frame | RTX 4060, before | after | SwiftShader, before | after |
+|---|---|---|---|---|
+| one heavy | 591 (621) | 24 (622) | 592 (639) | 244 (631) |
+| one of 8 gradient ellipses | 120 (146) | 18 (166) | 121 (148) | 69 and 121 (159) |
+| four of 1 gradient ellipse | 62 (92) | 22 (86) | 63 (93) | 63 (135) |
+| one of 1 gradient ellipse | 22 (35) | 23 (35) | 21 (37) | 23 (38) |
+| the same, the GPU busy | 25 (33) | 25 (33) | 22 (37) | 20 (38) |
+| one of 1 ellipse in one colour, the GPU busy | 8 (14) | 8 (21) | 6 (23) | 6 (17) |
+| one heavy and 20 icons, the GPU busy | 597 (618) | 99 (620) | | |
+| 40 of 1 ellipse in one colour, the GPU far behind | 130 (189) | 130 (386) | 156 (185) | 161 (253) |
+
+Busy is 1,200 gradient ellipses the stage's size behind, and far behind
+4,000; 10 for SwiftShader. The slowest frames are the CPU's three draws
+where the object is heavy, and in the last row a trial, one or two frames
+of it at first, and again after 96, 192 and so on frames. One draw a frame
+that takes the CPU 16 to 23 ms stays there as before. SwiftShader won with
+8 ellipses in one run and lost the trial in the other.
+
+Over 3,400 frames of one heavy object each, unpaced, the CPU drew the first
+three and then one, a pause of 650 ms after 3,074 frames, over two minutes
+at 24 a second. An object kept for 700 frames had 21 such pauses before and
+now has the first three.
 
 Run the hardware checks in a built checkout using the pinned Chrome:
 
@@ -1151,7 +1238,8 @@ one outside the safe integer range starts no threads.
   whichever draws each band: the unit tests, `node.ts`, `run.ts --drawer cpu`
   and `check`, and `raster-filters.ts` hold it at 1, 2, 4 and 8 threads (the
   latter three print a digest of every pixel the CPU drew). A thread that
-  keeps a band 5 s ends the sharing: the caller draws that band and every
+  keeps a band 5 s, or half a second where the caller is a page and cannot
+  sleep meanwhile, ends the sharing: the caller draws that band and every
   later draw alone. A band the caller fails ends the draw at once, refused
   as a draw alone is; a thread missing a texture the draw names claims no
   band; a host that cannot start a thread (no `Worker` in that scope, a
@@ -1217,8 +1305,8 @@ one outside the safe integer range starts no threads.
   evicts idle textures first. This lets a new scene take the room.
   With five or more competing requests between uses a texture can
   still be evicted each time.
-  Lazy textures whose pixels may exist only in the caller's instance
-  still keep the draw on the caller.
+  A lazy texture, whose bytes only its owner can make again, is copied
+  from the caller's instance, which has them once the draw is set up.
 - **How many workers.** If the higher allowance covers the shared copy
   and only some of the workers, post the draw to that many in readiness
   order. Allow for workers still starting. Each shared texture records
@@ -1287,6 +1375,78 @@ kernels on the threads too is the next gain, not done here.
 
 The default stops at 3 threads besides the caller's: 2.6 to 3.6 times
 faster for 12 to 23% more CPU, where 7 give 3.3 to 5.4 for 37 to 112% more.
+
+**The automatic drawer.** A WebGL view's automatic drawer takes threads
+from `RenderView.rasterThreads`, which the desktop app sets to
+`webRasterThreads()`'s before its first movie where it was started with
+`--raster-threads=N`. Without that switch, and in web pages, there are
+none and the drawer is as described in section 2. The member is internal,
+left out of the published types. The threads start with a view's first
+draw large enough to share, and end as the view is destroyed.
+
+With threads loaded the ceiling is 6 Mi samples times √(1 + N), so 12 Mi
+with 3 and 17 Mi with 7. They share the bands, not the planning, which
+is why it is not 1 + N. A draw past 6 Mi has to earn it
+(`scene/large-draws.ts`). WebGL has them all until the fastest of its last
+six, pixels read back, was slower than 192 Ki samples a millisecond, 32 ms
+at 6 Mi. The threads start then, if they have not, and WebGL draws until
+they have loaded. The CPU keeps the draws while the middle one of its own
+last six is faster than that WebGL time. So three slow ones send them
+back, whether their content is heavy or their bitmaps change too much to
+share. Both are kept for the view, as an object may be new each draw.
+
+Until a draw had to earn it, a script that drew a new object each time
+went straight to the CPU past 6 Mi, where nothing had timed WebGL. An
+800 × 880 snapshot of 40 gradient ellipses then took 167 ms a frame
+with 3 threads against 22 with none on an RTX 4060. Chrome, script and
+stage ms a frame, medians of 3 runs in turn on a quiet machine (the
+slowest frame's median in brackets):
+
+| an 800 × 880 snapshot each frame, of | RTX 4060, none | 3 threads | SwiftShader, none | 3 threads |
+|---|---|---|---|---|
+| 40 gradient ellipses, a new object each time | 25.2 (50) | 23.9 (51) | 258.7 (347) | 166.0 (348) |
+| the same, the object kept | 24.5 (53) | 25.0 (50) | 263.0 (364) | 165.7 (350) |
+| some filled with a changing 1200 × 1200 bitmap | 27.4 (63) | 26.3 (57) | 263.8 (371) | 267.2 (644) |
+| some glowing | 25.9 (65) | 25.5 (61) | | |
+| 8 ellipses | 21.8 (42) | 21.2 (41) | | |
+
+The GPU kept every draw and no thread started. The changing bitmap is too
+large to share, so the CPU drew three alone under SwiftShader, at 640 ms,
+and WebGL had the rest.
+
+Smaller draws start on the CPU, and a new object's go by what others of
+its kind took ([above](#new-objects)).
+
+What the higher ceiling is worth, measured before a draw had to earn it,
+which now leaves the first two scenes' first draws to WebGL. Medians of
+runs' median frames in ms, in turn, in Chrome on the i9-13900H,
+`bench.ts --drawer auto --threads 3`:
+
+| scene | samples | one thread | 3 more, 6 Mi | 3 more, 12 Mi |
+|---|---|---|---|---|
+| SwiftShader, `--avatar 40` | 8.5 M | 81.7 | 81.9 | 27.7 |
+| SwiftShader, `--readback 500 --readback-width 800` | 11.4 M | 92.6 | 99.3 | 10.3 |
+| RTX 4060, `--avatar 40` | 8.5 M | 4.7 | 4.3 | 4.5 |
+| RTX 4060, the readback with `--readback-add` | 11.4 M | 21.2 | 21.0 | 20.3 |
+
+The first two went to WebGL under the lower ceiling. What a read earns per
+millisecond is as it was, for want of a scene that a steeper slope helped.
+
+In the desktop app with `--software-gl`, where the switch helps most,
+playing the first scene at 24 fps (medians of 5 runs in turn on a quiet
+machine, 4 s each from the third second on, the draws earned as above):
+
+| `--raster-threads` | script ms a frame | fps | CPU ms a frame, all processes | page's process, MB |
+|---|---|---|---|---|
+| 0 | 73.4 | 13.3 | 927 | 218 |
+| 1 | 44.3 | 22.0 | 106 | 199 |
+| 3 | 27.0 | 23.9 | 122 | 217 |
+| 7 | 32.8 | 23.9 | 241 | 274 |
+
+Most of the CPU time saved is SwiftShader's, which draws on every core. On
+the RTX 4060 the app left every draw of both scenes to WebGL, whose reads
+are fast enough, started no thread and gained nothing. No integrated GPU
+has been measured, which with that gap is why the switch is off by default.
 
 **Large bitmap fills in node.** On a Ryzen 9 9950X3D with Node 24 and
 three workers, repeatedly drawing a 2048 × 2048 bitmap into 512 × 512

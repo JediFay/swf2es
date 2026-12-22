@@ -50,6 +50,26 @@ export function argument(b: Handles, value: unknown): Value {
   return target;
 }
 
+/**
+ * What a page function the movie called returned, as a value of the movie:
+ * nothing for a Promise, so that an async function can be a handler, whose
+ * rejection the browser tells of as any other's.
+ */
+export function returned(b: Handles, value: unknown, fn: { readonly name: string }): Value {
+  if (value instanceof Promise) {
+    return undefined;
+  }
+
+  try {
+    return argument(b, value);
+  } catch {
+    const name = fn.name ? ` ${JSON.stringify(fn.name)}` : "";
+    throw new TypeError(
+      `swf2es: the page's function${name} returned neither a primitive nor a handle from this movie`,
+    );
+  }
+}
+
 // Reuse the rest parameter array. In particular, never put a page's own
 // functions or objects into ActionScript slots or constructor arguments.
 export function unwrap(b: Handles, args: unknown[]): asserts args is Value[] {

@@ -24,7 +24,7 @@ import {
  * Bytes a vertex in the atlas: its position's two floats, its texel's two, then its colour's four
  * bytes, or a mesh's depth's float.
  */
-export const VERTEX_BYTES = 20;
+const VERTEX_BYTES = 20;
 /** Bytes a vertex of advanced text's glyph quads, in an atlas of their own. */
 const GLYPH_BYTES = GLYPH_FLOATS * 4;
 /** The fewest glyph vertices the glyph atlas holds once a text needs it. */

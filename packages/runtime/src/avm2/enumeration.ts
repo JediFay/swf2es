@@ -194,7 +194,7 @@ export function sparseElement(o: AsObject, index: number, plain: boolean, missin
  * as a dictionary (see scattered), or `missing` for a hole: read here,
  * apart from where every other Array's are.
  */
-export function scatteredElement(a: Value[], element: number, missing: Value): Value {
+function scatteredElement(a: Value[], element: number, missing: Value): Value {
   const value = a[element];
   return value !== undefined || element in a ? value : missing;
 }

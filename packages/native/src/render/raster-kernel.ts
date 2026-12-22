@@ -1159,6 +1159,7 @@ export class RasterKernel {
         this.width,
         this.height,
         this.named.values(),
+        (id) => this.heldBytes(id),
         (words, index) => this.relocate(words, input, index),
       );
       return this.shareBands(into, pool, seq, input);
@@ -1482,6 +1483,16 @@ export class RasterKernel {
     }
 
     return this.pool;
+  }
+
+  /** The instance's copy of texture `id`, which a draw it was set up for names. */
+  private heldBytes(id: number): Uint8Array {
+    const held = this.copies.get(id);
+    if (!held) {
+      throw new Error(`texture ${id} is not in the raster instance`);
+    }
+
+    return new Uint8Array(this.buffer as ArrayBuffer, this.keptAt + held.offset, held.bytes);
   }
 
   /**

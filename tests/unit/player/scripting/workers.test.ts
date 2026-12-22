@@ -124,11 +124,13 @@ async function play(
   primordial: string,
   background: string,
   options: { frames?: number; workerHost?: WorkerHost; blocking?: boolean; base?: string } = {},
-): Promise<{ lines: string[]; uncaught: string[]; scripting: Scripting }> {
+): Promise<{ lines: string[]; uncaught: string[]; warned: string[]; scripting: Scripting }> {
   const lines: string[] = [];
   const uncaught: string[] = [];
+  const warned: string[] = [];
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
+    warn: (message) => warned.push(message),
     realTime: null,
     // An AS3 error is no JavaScript Error: its own text.
     onUncaught: (error) =>
@@ -189,7 +191,7 @@ ${background}
       player.tick();
     }
 
-    return { lines, uncaught, scripting };
+    return { lines, uncaught, warned, scripting };
   } finally {
     scripting.destroy();
   }
@@ -234,21 +236,28 @@ test("a channel's sender is closed once its receiver has taken what was queued",
   ]);
 });
 
+// b starts once a has closed: started together, b's thread may take the first
+// message before a's thread has reached its close, and see the channel open,
+// in Flash too. adl dispatches what was queued before b started as it
+// dispatches the rest, so these lines are Flash's either way.
 test("a channel between two background workers closes on the primordial too", {
   skip,
 }, async () => {
   const { lines, uncaught } = await play(
     "CloseBetween",
     `      var a:Worker = WorkerDomain.current.createWorker(loaderInfo.bytes);
-      var b:Worker = WorkerDomain.current.createWorker(loaderInfo.bytes);
-      ch = a.createMessageChannel(b);
+      w = WorkerDomain.current.createWorker(loaderInfo.bytes);
+      ch = a.createMessageChannel(w);
       a.setSharedProperty("role", "a");
-      b.setSharedProperty("role", "b");
+      w.setSharedProperty("role", "b");
       a.setSharedProperty("ch", ch);
-      b.setSharedProperty("ch", ch);
+      w.setSharedProperty("ch", ch);
       a.start();
-      b.start();
       addEventListener(Event.ENTER_FRAME, function(e:Event):void {
+        if (ch.state != MessageChannelState.OPEN && w.state == WorkerState.NEW) {
+          w.start();
+        }
+
         if (++n == 30) {
           trace("primordial " + ch.state);
         }
@@ -368,6 +377,51 @@ test("a terminated worker is let go, its channels' undelivered messages with it"
     "after false terminated 1",
   ]);
   assert.equal(held(scripting), 0);
+});
+
+test("a background worker's warnings reach the primordial's host", { skip }, async () => {
+  const { lines, uncaught, warned } = await play(
+    "WorkerWarns",
+    `      w = WorkerDomain.current.createWorker(loaderInfo.bytes);
+      w.start();`,
+    `      try {
+        var Shared:Object = getDefinitionByName("flash.net.SharedObject");
+        Shared.getLocal("worker").send("hello");
+      } catch (e:Error) {
+        trace("caught in the worker");
+      }`,
+  );
+
+  assert.deepEqual(uncaught, []);
+  assert.deepEqual(lines, ["caught in the worker"]);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0] ?? "", /SharedObject.*send.*\(caught by the SWF\)$/);
+});
+
+test("a call on a NetConnection never connected sends nothing and goes on, in a worker too", {
+  skip,
+}, async () => {
+  const call = (who: string): string => {
+    return `      var C:Class = getDefinitionByName("flash.net.NetConnection") as Class;
+      var c:Object = new C();
+      try {
+        c.call("hello", null, 1);
+        trace("${who} after the call");
+      } catch (e:Error) {
+        trace("${who} caught " + describe(e));
+      }`;
+  };
+  const { lines, uncaught, warned } = await play(
+    "UnconnectedCall",
+    `${call("primordial")}
+      w = WorkerDomain.current.createWorker(loaderInfo.bytes);
+      w.start();`,
+    call("worker"),
+  );
+
+  assert.deepEqual(uncaught, []);
+  assert.deepEqual(warned, []);
+  assert.deepEqual(lines, ["primordial after the call", "worker after the call"]);
 });
 
 test("a background worker that terminates itself is terminated on the primordial", {

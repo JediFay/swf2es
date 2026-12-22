@@ -526,7 +526,7 @@ export function elementWindow(element: HTMLElement, title: string | null): AirWi
  * free part's place among all the screens and not its own screen's, so
  * its corner is held to the room the bars take.
  */
-export function pageScreens(): AirScreen[] {
+function pageScreens(): AirScreen[] {
   const { width, height, availWidth, availHeight, colorDepth } = screen;
   // availLeft and availTop are not in every browser, nor in the standard.
   const { availLeft = 0, availTop = 0 } = screen as Screen & {

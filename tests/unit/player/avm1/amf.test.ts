@@ -230,3 +230,45 @@ test("a remoting value's huge length and deep nesting are written bounded, a cyc
   const out = Buffer.from(c.finish()).toString("hex");
   assert.equal(out, "0a00000002003ff0000000000000070001");
 });
+
+test("a typed object's alias is read with no class to look it up, and the value after it is whole", () => {
+  // 10, the alias "A", one property, the end; then a string.
+  const typed = h("10 00 01 41 00 01 78 00 3f f0 00 00 00 00 00 00 00 00 09");
+  const reader = new Reader(Uint8Array.from([...typed, ...h("02 00 01 7a")]), realm, 8);
+  const o = reader.value() as avm1.Avm1Object;
+
+  assert.equal(avm1.get(o, "x", 8), 1);
+  assert.equal(reader.value(), "z");
+});
+
+test("an XML object a call writes takes a place among its references below an object alone, as Flash's", () => {
+  // Flash Player 32's LocalConnection: an XML argument, or one in an array of arguments, takes
+  // no place, one below an object does; from 1 here, the array of arguments 1. Written with
+  // the XML a property, the object after it is 3 and the second sight of it a reference to 3.
+  const xml = new avm1.Avm1Object(realm.objectProto);
+  const other = new avm1.Avm1Object(realm.objectProto);
+  const xmlText = (o: avm1.Avm1Object) => (o === xml ? "<a />" : null);
+  const written = (v: avm1.Value) => {
+    const w = new Writer(none, 8, null, { xmlText, first: 1 });
+    w.value(v);
+    return Buffer.from(w.finish());
+  };
+
+  assert.deepEqual(
+    written(realm.newArray([xml, other, other], 8)),
+    Buffer.from(h("0a 00 00 00 03 0f 00 00 00 05 3c 61 20 2f 3e 03 00 00 09 07 00 02")),
+  );
+  const holder = realm.newObject(8);
+  holder.define("x", xml, 0);
+  holder.define("a", other, 0);
+  holder.define("b", other, 0);
+  assert.deepEqual(
+    written(holder),
+    Buffer.from(
+      h(
+        "03 00 01 78 0f 00 00 00 05 3c 61 20 2f 3e 00 01 61 03 00 00 09 " +
+          "00 01 62 07 00 03 00 00 09",
+      ),
+    ),
+  );
+});

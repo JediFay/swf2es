@@ -1,15 +1,38 @@
 // What an AVM1 movie's calls out to the page are let through by: the page's
 // ExternalInterface, where every SWF calling it is allowed, and the URLs of
 // the SWFs whose code calls it or fscommand, known by their compiled blocks
-// (docs/avm1.md, "ExternalInterface").
+// (docs/avm1.md, "ExternalInterface"); and what the page's own scripting of
+// the movie goes through (docs/avm1.md, "The page's scripting").
 import { avm1 } from "@swf2es/runtime";
 import type { MovieClip } from "../display/display.js";
 import type { ExternalInterfaceHost } from "../hosts.js";
 import type { Avm1 } from "./avm1.js";
 import type { ExternalHost } from "./globals/ExternalInterface.js";
+import { type PageListener, PageListeners } from "./listeners.js";
 import type { Avm1Swf } from "./swf.js";
 
 type Value = avm1.Value;
+
+/** JavaScript's primitives that ActionScript has none of. */
+const NOT_AVM1 = new Set(["symbol", "bigint"]);
+
+/**
+ * `error`, its stack made text now: V8 keeps the frames an unread stack is
+ * made of, and through them the movie an Error the page keeps came out of.
+ */
+function settled<T extends Error>(error: T): T {
+  void error.stack;
+  return error;
+}
+
+/** The message of whatever the page threw, whose members may throw or be anything. */
+function messageOf(error: unknown): string {
+  try {
+    return String(error instanceof Error ? settled(error).message : error);
+  } catch {
+    return "the page threw an exception";
+  }
+}
 
 /** The page's ExternalInterface, and the SWFs that call out to the page. */
 export class ExternalCalls implements ExternalHost {
@@ -22,6 +45,14 @@ export class ExternalCalls implements ExternalHost {
   private readonly codeSwfs = new WeakMap<avm1.Region[], Avm1Swf>();
   /** The URLs of every SWF that has had code to run, unloaded ones too. */
   private readonly codeUrls = new Set<string>();
+  /** The page's listeners for the movie's events, once it has one. */
+  private listeners: PageListeners | null = null;
+  /** The ActionScript value each Error the page was given stands for, which thrown again is it again. */
+  private readonly thrown = new WeakMap<object, { value: Value }>();
+  /** What the page threw, by the throw it became, and by the Error made of it. */
+  private readonly faults = new WeakMap<object, unknown>();
+  /** What tells the page of an error of its code that nothing caught; the player's onUncaught without one. */
+  report: ((error: unknown) => void) | null = null;
 
   constructor(
     private readonly movie: Avm1,
@@ -105,12 +136,38 @@ export class ExternalCalls implements ExternalHost {
     return result;
   }
 
+  /**
+   * `callIn` for the page's scripting, which hears what ActionScript threw
+   * and did not catch as an Error: ExternalInterface's callbacks give
+   * undefined, as Flash's do, and stay with callIn.
+   */
+  private callOut(body: (cx: avm1.Activation) => Value): Value {
+    let failure: Error | null = null;
+    const result = this.callIn((cx) => {
+      try {
+        return body(cx);
+      } catch (error) {
+        if (error instanceof avm1.Avm1Throw) {
+          failure = this.caught(error, this.faultOf(error));
+          return undefined;
+        }
+
+        throw error;
+      }
+    });
+    if (failure !== null) {
+      throw failure;
+    }
+
+    return result;
+  }
+
   /** Use GetMember and SetMember so a removed clip follows its path,
    * and lookups and conversions use the main SWF's version. */
   getMember(o: object, key: string, wrap: (value: Value, depth: number) => Value): Value {
     const version = this.movie.version;
     let depth = 1;
-    const value = this.callIn((cx) => {
+    const value = this.callOut((cx) => {
       const member = this.movie.rt.version(version).getMember(cx, key, o);
       // Capture super's starting point before a queued action or another
       // property read can change it, as CallMethod does for this version.
@@ -126,7 +183,7 @@ export class ExternalCalls implements ExternalHost {
 
   setMember(o: object, key: string, value: Value): void {
     this.hostCalls++;
-    this.callIn((cx) => {
+    this.callOut((cx) => {
       this.movie.rt.version(this.movie.version).setMember(cx, value, key, o);
       return undefined;
     });
@@ -134,7 +191,7 @@ export class ExternalCalls implements ExternalHost {
 
   invoke(fn: object, receiver: object | undefined, args: Value[], depth: number): Value {
     this.hostCalls++;
-    return this.callIn(() => {
+    return this.callOut(() => {
       const self =
         receiver instanceof avm1.Avm1Object && receiver.display
           ? receiver.display.live()
@@ -149,5 +206,178 @@ export class ExternalCalls implements ExternalHost {
 
   callable(value: object): boolean {
     return value instanceof avm1.Avm1Function;
+  }
+
+  /**
+   * `new` of a function, or of the class a dotted name names from
+   * `_global`, looked up as the main SWF's code looks names up. A name or
+   * an object that is no function throws a TypeError, and what the lookup
+   * or the constructor throws and does not catch an Error with its text.
+   */
+  construct(constr: object | string, args: Value[]): Value {
+    const movie = this.movie;
+    const version = movie.version;
+    let outcome: "stopped" | "refused" | "made" = "stopped";
+    this.hostCalls++;
+    const made = this.callOut((cx) => {
+      let fn: Value = constr;
+      if (typeof constr === "string") {
+        fn = this.realm.global;
+        for (const name of constr.split(".")) {
+          fn = movie.rt.version(version).getMember(cx, name, fn);
+        }
+      }
+
+      if (!(fn instanceof avm1.Avm1Function)) {
+        outcome = "refused";
+        return undefined;
+      }
+
+      const object = this.realm.construct(fn, args, version);
+      outcome = "made";
+      return object;
+    });
+
+    switch (outcome as "stopped" | "refused" | "made") {
+      case "stopped":
+        throw settled(new Error("swf2es: this movie's scripts no longer run"));
+      case "refused": {
+        const what =
+          typeof constr === "string" ? `called ${JSON.stringify(constr)}` : "to construct";
+        throw settled(new TypeError(`swf2es: no ActionScript class ${what}`));
+      }
+      case "made":
+        return made;
+    }
+  }
+
+  /**
+   * What ActionScript threw to the page, as an Error the page's code may
+   * throw on for the same value (`exception`): the page's own Error where
+   * it was one of its functions that threw it, else one with its text.
+   */
+  private caught({ value }: avm1.Avm1Throw, fault?: unknown): Error {
+    let error: Error;
+    if (fault instanceof Error) {
+      error = fault;
+    } else {
+      let text = "ActionScript threw an exception";
+      try {
+        text = avm1.stringOf(value, this.movie.version) || text;
+      } catch (thrown) {
+        if (!(thrown instanceof avm1.Avm1Throw)) {
+          throw thrown;
+        }
+      }
+
+      error = settled(new Error(text));
+    }
+
+    this.thrown.set(error, { value });
+    return error;
+  }
+
+  /**
+   * A function of the movie's that runs `run` with its `this` and
+   * arguments, with a `prototype` of its own as the SWF's functions have.
+   * What `run` throws should come of `exception`.
+   */
+  newFunction(run: (self: Value, args: Value[]) => Value): avm1.Avm1Function {
+    const realm = this.realm;
+    const fn = realm.rawMethod(run);
+    const prototype = new avm1.Avm1Object(realm.objectProto);
+    prototype.define("constructor", fn, avm1.DONT_ENUM);
+    fn.define("prototype", prototype, avm1.DONT_ENUM | avm1.DONT_DELETE);
+    return fn;
+  }
+
+  /**
+   * What to throw in ActionScript for `error`, which the page's code threw:
+   * `object` where it is a handle's, a primitive as it is, what
+   * ActionScript threw to the page again, and else an Error of its message.
+   * It throws nothing itself, whatever the page threw.
+   */
+  exception(error: unknown, object: object | undefined): Error {
+    // The SWF stopped for good under the page's call: no ActionScript catches that.
+    if (this.stops(error)) {
+      return error;
+    }
+
+    let value: Value;
+    if (object !== undefined) {
+      value = object;
+    } else if (avm1.isPrimitive(error as Value) && !NOT_AVM1.has(typeof error)) {
+      value = error as Value;
+    } else {
+      const known = this.thrown.get(error as object);
+      if (known !== undefined) {
+        value = known.value;
+      } else {
+        const message = messageOf(error);
+        try {
+          value = this.realm.construct(this.realm.Error.constr, [message], this.movie.version);
+          // ActionScript that catches it may throw it on.
+          this.faults.set(value as object, error);
+        } catch (failure) {
+          // A setter the SWF put on Error's prototype threw, or the stack has run out.
+          if (!(failure instanceof avm1.Avm1Throw)) {
+            return failure as Error;
+          }
+
+          value = message;
+        }
+      }
+    }
+
+    const thrown = new avm1.Avm1Throw(value);
+    this.faults.set(thrown, error);
+    return thrown;
+  }
+
+  /** Whether `error` ends the SWF's code for good, and is no error of the page's nor of the player's. */
+  stops(error: unknown): error is Error {
+    return error instanceof avm1.Halt;
+  }
+
+  /** What the page threw that became `thrown`, or the Error made of it that ActionScript threw on. */
+  private faultOf(thrown: avm1.Avm1Throw): unknown {
+    return this.faults.get(thrown) ?? this.faults.get(thrown.value as object);
+  }
+
+  /** A throw nothing caught: one of the page's own code told to the page. */
+  uncaught(value: Value, thrown: avm1.Avm1Throw | undefined): void {
+    for (const key of [thrown, value]) {
+      if (key instanceof Object && this.faults.has(key)) {
+        const fault = this.faults.get(key);
+        if (this.report !== null) {
+          this.report(fault);
+        } else {
+          this.movie.onUncaught(fault);
+        }
+
+        return;
+      }
+    }
+  }
+
+  /**
+   * `call` called after `object`'s handler `name` each time the player
+   * calls it, until what this gives is called; a removed clip's reference
+   * listens to the clip at its path, and throws where there is none.
+   */
+  listen(object: object, name: string, call: PageListener): () => void {
+    const live =
+      object instanceof avm1.Avm1Object && object.display !== null ? object.display.live() : object;
+    if (!(live instanceof avm1.Avm1Object)) {
+      throw settled(new TypeError("swf2es: this clip was removed"));
+    }
+
+    this.listeners ??= new PageListeners(this.movie);
+    return this.listeners.add(live, name, call);
+  }
+
+  /** Whether the page listens to `object` for one of the handlers `names`. */
+  hears(object: avm1.Avm1Object, names: readonly string[]): boolean {
+    return this.listeners?.hears(object, names) ?? false;
   }
 }

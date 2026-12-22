@@ -20,6 +20,8 @@
 // --theme=system|light|dark is the app's look for this run, over View › Theme's (theme.ts).
 // --bitmap-resolution=display|stage keeps vector art drawn into bitmaps at the screen's
 //   resolution, or Flash's, for this run, over View › Sharp Bitmaps' (bitmap-resolution.ts).
+// --raster-threads=N draws large draws into bitmaps on N threads besides the page's
+//   (raster-threads.ts), none by default; most use with --software-gl.
 // --flashvars and --param give the SWF what a page's <object> or <embed> would (embedding.ts).
 //
 // The second runs an AIR application by its descriptor, as adl does.
@@ -102,6 +104,7 @@ import {
   network,
   proxied,
   proxy,
+  rasterThreads,
   softwareGl,
   themeOverride,
   trace,
@@ -367,6 +370,7 @@ function listen(): void {
       interpolate,
       apiVersion,
       bitmapResolution: bitmapResolutionOverride ?? settings.bitmapResolution,
+      rasterThreads,
       libraries: settings.libraries(),
       movie: current?.movie ?? null,
       build,
@@ -590,6 +594,13 @@ if (!first) {
     process.stderr.write(
       "swf2es: handed to the app already open, which keeps its theme: " +
         "--theme counts only for the first start\n",
+    );
+  }
+
+  if (rasterThreads > 0) {
+    process.stderr.write(
+      "swf2es: handed to the app already open, which draws as it started: " +
+        "--raster-threads counts only for the first start\n",
     );
   }
 

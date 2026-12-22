@@ -23,7 +23,7 @@ export function localConnectionClass(
   const realm = movie.realm;
   const states = new WeakMap<Obj, LocalEndpoint>();
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
+  const constr = realm.nativeClassOf(
     proto,
     (self) => {
       const origin = localDomain(movie.currentSwf().url);
