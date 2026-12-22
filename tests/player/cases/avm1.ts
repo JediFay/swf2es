@@ -1889,6 +1889,54 @@ stop();`,
   });
 }
 
+// What AVM1's beginFill and lineStyle take for a colour and an alpha: a
+// column for each colour, a row for each alpha, fills above lines, on grey
+// to tell white from nothing. undefined is no fill, and 0xffffffff, AS3's
+// (the no-fill-colour case), is white; an undefined alpha is transparent.
+function avm1NoFill(): Uint8Array {
+  return w.swf({
+    version: 8,
+    width: 200,
+    height: 160,
+    frameCount: 2,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0x808080),
+      as1(
+        `var colours = [0xff8000, 0xffffffff, -1, 0xfffffffe, 0x1ffffff, -2, NaN, undefined, null, "4294967295"];
+function rect(d) { d.moveTo(2, 2); d.lineTo(16, 2); d.lineTo(16, 16); d.lineTo(2, 16); d.lineTo(2, 2); }
+function tell(what, d) {
+  var b = d.getBounds(d);
+  trace(what + " " + d._width + " " + d._height + " " + b.xMin + " " + b.yMin + " " + b.xMax + " " + b.yMax + " " +
+    d.hitTest(d._x + 9, d._y + 9, true) + " " + d.hitTest(d._x + 9, d._y + 2, true) + " " + d.hitTest(d._x + 9, d._y + 9, false));
+}
+var alphas = [100, 50, undefined, NaN];
+var depth = 1;
+for (var i = 0; i < colours.length; i++) {
+  for (var j = 0; j < 4; j++) {
+    var alpha = alphas[j];
+    var fill = createEmptyMovieClip("f" + depth, depth); depth++;
+    fill._x = i * 20; fill._y = j * 20;
+    if (j == 0) { fill.beginFill(colours[i]); } else { fill.beginFill(colours[i], alpha); }
+    rect(fill);
+    tell("fill " + colours[i] + " " + alpha, fill);
+    var line = createEmptyMovieClip("l" + depth, depth); depth++;
+    line._x = i * 20; line._y = 80 + j * 20;
+    if (j == 0) { line.lineStyle(4, colours[i]); } else { line.lineStyle(4, colours[i], alpha); }
+    rect(line);
+    tell("line " + colours[i] + " " + alpha, line);
+  }
+}`,
+        8,
+      ),
+      w.showFrame(),
+      as1("stop();", 8),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 /** A DefineSprite of the frames' tags, each frame ended by a ShowFrame. */
 const avm1Sprite = (id: number, frames: Uint8Array[][]) =>
   w.sprite(id, frames.length, [...frames.flatMap((f) => [...f, w.showFrame()]), w.end()]);
@@ -4450,6 +4498,16 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
+  {
+    // The tolerance is for the lines' round corners alone.
+    name: "avm1-no-fill-colour",
+    swf: avm1NoFill(),
+    traced: true,
+    frames: 2,
+    capture: [2],
+    tolerance: 24,
+    maxOutliers: 0,
+  },
   {
     // BitmapData.draw of a clip with erase and alpha, as AS3's (draw-erase).
     name: "avm1-draw-erase",

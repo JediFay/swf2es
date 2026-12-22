@@ -1151,6 +1151,15 @@ export const scriptingCases: PlayerCase[] = [
     alone: true,
   },
   {
+    name: "no-fill-colour",
+    swf: (abc) => bare(abc, 2, "NoFillColour", 100, 50),
+    script: "NoFillColour",
+    frames: 3,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "stage-hits",
     swf: (abc) => bare(abc, 2, "StageHits", 100, 50),
     script: "StageHits",
