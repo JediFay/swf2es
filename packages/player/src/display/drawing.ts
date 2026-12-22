@@ -7,7 +7,7 @@
 // next: a line open at beginFill goes on in the new layer, and one drawn
 // after endFill stays above the fill before it. A fill begun while the
 // last layer holds fills alone goes on in it, as fills in a layer draw in
-// order, up to SHARED_FILLS. A fill's contour left open is closed with
+// order, up to SHARED_FILLS, or DRAWN_PIECES once drawn. A fill's contour left open is closed with
 // a line in the line style of the time, as Flash closes it, kept apart from
 // the paths (shapes.ts' Close): a line drawn on after endFill takes it away
 // again, as in Flash, and bounds and hit tests leave it out.
@@ -50,6 +50,15 @@ const COS_45 = Math.SQRT1_2;
  * of it takes with it, stay bounded.
  */
 const SHARED_FILLS = 256;
+
+/**
+ * The fills, or the lines alone, after which a layer drawn already takes no
+ * more: what a script adds on every frame makes the layer it goes into
+ * anew, so that a small one is cheaper then, while a drawing made of many
+ * small ones is slower to walk. What is drawn between two frames shares
+ * layers as ever.
+ */
+const DRAWN_PIECES = 32;
 
 /** Whether `layer` holds fills alone, which a fill begun next may go on after. */
 function fillsOnly(layer: ShapeLayer): boolean {
@@ -96,6 +105,9 @@ export class Drawing {
    * the count as it last changed. Only the last layer ever changes.
    */
   version = 0;
+  /** The versions the last layer was begun at and the drawing last drawn at (shown). */
+  private begunAt = 0;
+  private shownAt = 0;
   /** The bounds without lines and with them, as of a version: a 9-slice's owner asks on every change. */
   private kept: ({ version: number; r: Rect | null; reported: Rect | null } | null)[] = [
     null,
@@ -155,14 +167,15 @@ export class Drawing {
     // fills draw in order, as across layers. A layer with lines, triangles or meshes ends where it
     // is.
     const last = this.layers[this.layers.length - 1];
-    if (last && fillsOnly(last) && last.fills.length < SHARED_FILLS) {
+    const most = this.drawnOn() ? DRAWN_PIECES : SHARED_FILLS;
+    if (last && fillsOnly(last) && last.fills.length < most) {
       this.fillLayer = last;
       this.fillStart = last.fills.length;
       last.fills.push(this.fill);
     } else {
-      this.fillLayer = { version: this.version, fills: [this.fill], strokes: [] };
+      this.fillLayer = this.beginLayer();
+      this.fillLayer.fills.push(this.fill);
       this.fillStart = 0;
-      this.layers.push(this.fillLayer);
     }
 
     this.beginContour();
@@ -257,9 +270,8 @@ export class Drawing {
     }
 
     let layer = this.layers[this.layers.length - 1];
-    if (!layer) {
-      layer = { version: this.version, fills: [], strokes: [] };
-      this.layers.push(layer);
+    if (!layer || (layer.strokes.length >= DRAWN_PIECES && this.drawnOn() && !this.fill)) {
+      layer = this.beginLayer();
     }
 
     layer.strokes.push(this.stroke);
@@ -598,8 +610,7 @@ export class Drawing {
       return;
     }
 
-    const next: ShapeLayer = { version: this.version, fills: [], strokes: [] };
-    this.layers.push(next);
+    const next = this.beginLayer();
     this.resumed = next;
     if (fill) {
       this.fill = { fill: fill.fill, contours: [], winding: fill.winding };
@@ -731,6 +742,24 @@ export class Drawing {
     }
   }
 
+  /** The drawing drawn as it is now. */
+  shown(): void {
+    this.shownAt = this.version;
+  }
+
+  /** Whether the last layer has been drawn since it was begun, and so is made anew by what is added. */
+  private drawnOn(): boolean {
+    return this.shownAt > this.begunAt;
+  }
+
+  /** A layer after the others, which what is drawn goes into from here on. */
+  private beginLayer(): ShapeLayer {
+    const layer: ShapeLayer = { version: this.version, fills: [], strokes: [] };
+    this.layers.push(layer);
+    this.begunAt = this.version;
+    return layer;
+  }
+
   /** The last layer, the only one ever written into, changed, and the drawing with it. */
   private changed(): void {
     this.version++;
@@ -770,7 +799,20 @@ export class Drawing {
     }
 
     if (this.stroke) {
+      this.endLines(this.stroke);
       this.begin(this.stroke.paths);
+    }
+  }
+
+  /**
+   * The line on in a layer after this one, where its paths are many and
+   * drawn already: but for drawPath's, which are one, nothing tells its
+   * paths from those of two lines alike.
+   */
+  private endLines(stroke: Stroke): void {
+    if (stroke.paths.length >= DRAWN_PIECES && !stroke.path && !this.fill && this.drawnOn()) {
+      this.stroke = strokeOf(stroke.line, [], stroke.paint);
+      this.beginLayer().strokes.push(this.stroke);
     }
   }
 

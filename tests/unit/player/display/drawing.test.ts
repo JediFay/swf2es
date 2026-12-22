@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
+import { graphicsData } from "../../../../packages/player/dist/display/graphicsdata.js";
 import {
   facing,
   LINE,
@@ -478,4 +479,97 @@ test("a layer's version moves on with every change of it, and only the last laye
       }
     }
   }
+});
+
+test("a layer drawn already takes no more past a few dozen fills, lines or a line's paths", () => {
+  const red = { type: "solid" as const, color: 0xffff0000 };
+  const line = {
+    width: 20,
+    color: 0xff000000,
+    startCap: 0,
+    endCap: 0,
+    join: 0,
+    miterLimit: 3,
+    noHScale: false,
+    noVScale: false,
+    pixelHinting: false,
+    noClose: false,
+    fill: null,
+  };
+  const pieces: [string, (d: Drawing, i: number) => void][] = [
+    [
+      "fills",
+      (d, i) => {
+        d.beginFill(red);
+        d.drawRect(i, 0, 1, 1);
+        d.endFill();
+      },
+    ],
+    [
+      "lines",
+      (d, i) => {
+        d.lineStyle(line);
+        d.moveTo(i, 0);
+        d.lineTo(i, 9);
+      },
+    ],
+    [
+      "paths",
+      (d, i) => {
+        if (i === 0) {
+          d.lineStyle(line);
+        }
+
+        d.moveTo(i, 0);
+        d.lineTo(i, 9);
+      },
+    ],
+  ];
+  for (const [name, draw] of pieces) {
+    const many = (d: Drawing) =>
+      d.layers.map(
+        ({ fills, strokes }) => fills.length + strokes.reduce((n, s) => n + s.paths.length, 0),
+      );
+    const drawn = new Drawing();
+    const atOnce = new Drawing();
+    for (let i = 0; i < 320; i++) {
+      draw(drawn, i);
+      drawn.shown();
+      draw(atOnce, i);
+    }
+
+    // A line's paths count one begun with its style, which draws nothing.
+    assert.ok(Math.max(...many(drawn)) <= 64, `${name}: ${many(drawn)}`);
+    assert.ok(atOnce.layers.length <= 2, name);
+  }
+});
+
+test("a drawing reads back and measures the same however often it was drawn meanwhile", () => {
+  const identity = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  const read = (d: Drawing) => {
+    const out: Parameters<typeof graphicsData>[4] = [];
+    graphicsData(d.layers, identity, new WeakSet(), true, out);
+    return [out, d.bounds(true), d.bounds(false, true)];
+  };
+  let ended = 0;
+  for (let seed = 1; seed <= 200; seed++) {
+    const drawn = new Drawing();
+    const undrawn = new Drawing();
+    // The same few commands over and over, then others: enough alike for layers to end.
+    for (let i = 0; i < 240; i++) {
+      const few = seed * 10 + Math.floor(i / 80);
+      const [one, other] = [numbers(few), numbers(few)];
+      for (let k = 0; k < 4; k++) {
+        randomCommand(drawn, one);
+        randomCommand(undrawn, other);
+      }
+
+      drawn.shown();
+    }
+
+    ended += drawn.layers.length > undrawn.layers.length ? 1 : 0;
+    assert.deepEqual(read(drawn), read(undrawn), `seed ${seed}`);
+  }
+
+  assert.ok(ended > 20, `${ended} drawings of more layers`);
 });

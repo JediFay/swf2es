@@ -127,17 +127,13 @@ export class Parts {
     const source = o.drawing?.layers ?? layers;
     let last = this.drawnLayers.get(o);
     if (!last || last.source !== source || last.version !== version) {
-      if (last) {
-        const now = new Set(layers);
-        if (last.plain) {
-          this.dropMissing(last.plain, now);
-        }
+      o.drawing?.shown();
+      if (last?.plain) {
+        this.dropMissing(last.plain, layers);
+      }
 
-        if (last.variants) {
-          for (const variant of last.variants) {
-            this.dropMissing(variant, now);
-          }
-        }
+      for (const variant of last?.variants ?? []) {
+        this.dropMissing(variant, layers);
       }
 
       last = { version, source, plain: null, variants: null };
@@ -166,9 +162,22 @@ export class Parts {
     }
   }
 
-  private dropMissing(layers: ShapeLayer[], now: Set<ShapeLayer>): void {
-    for (const layer of layers) {
-      if (!now.has(layer)) {
+  /** The parts of those of `layers` that are not in `now` let go of. */
+  private dropMissing(layers: ShapeLayer[], now: ShapeLayer[]): void {
+    // A drawing added to has all it had where it was, or all but its last layers.
+    let same = 0;
+    while (same < layers.length && layers[same] === now[same]) {
+      same++;
+    }
+
+    if (same === layers.length) {
+      return;
+    }
+
+    const left = new Set(now);
+    for (let i = same; i < layers.length; i++) {
+      const layer = layers[i];
+      if (!left.has(layer)) {
         this.dropParts(this.made, layer);
         this.dropParts(this.maskMade, layer);
         this.lineCache.drop(layer);
