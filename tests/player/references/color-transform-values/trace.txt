@@ -1,0 +1,109 @@
+multiplier 0.1 0.09765625 0.09765625 0.09765625
+alpha 0.1 0.09765625 0.09765625
+multiplier 0.4 0.3984375 0.3984375 0.3984375
+alpha 0.4 0.3984375 0.3984375
+multiplier 0.5 0.5 0.5 0.5
+alpha 0.5 0.5 0.5
+multiplier 0.999 0.99609375 0.99609375 0.99609375
+alpha 0.999 0.99609375 0.99609375
+multiplier 1.001 1 1 1
+alpha 1.001 1 1
+multiplier 0.00390625 0.00390625 0.00390625 0.00390625
+alpha 0.00390625 0.00390625 0.00390625
+multiplier 0.0038910505836575876 0 0 0
+alpha 0.0038910505836575876 0 0
+multiplier 0.99609375 0.99609375 0.99609375 0.99609375
+alpha 0.99609375 0.99609375 0.99609375
+multiplier -0.1 -0.09765625 -0.09765625 -0.09765625
+alpha -0.1 -0.09765625 -0.09765625
+multiplier -0.4 -0.3984375 -0.3984375 -0.3984375
+alpha -0.4 -0.3984375 -0.3984375
+multiplier -0.0038910505836575876 0 0 0
+alpha -0.0038910505836575876 0 0
+multiplier -1 -1 -1 -1
+alpha -1 -1 -1
+multiplier 127.5 127.5 127.5 127.5
+alpha 127.5 127.5 127.5
+multiplier 127.999 127.99609375 127.99609375 127.99609375
+alpha 127.999 127.99609375 127.99609375
+multiplier 128 -128 -128 -128
+alpha 128 -128 -128
+multiplier 200.3 -55.703125 -55.703125 -55.703125
+alpha 200.3 -55.703125 -55.703125
+multiplier 255.9 -0.1015625 -0.1015625 -0.1015625
+alpha 255.9 -0.1015625 -0.1015625
+multiplier 256 0 0 0
+alpha 256 0 0
+multiplier 257.1 1.09765625 1.09765625 1.09765625
+alpha 257.1 1.09765625 1.09765625
+multiplier -128 -128 -128 -128
+alpha -128 -128 -128
+multiplier -128.1 127.90234375 127.90234375 127.90234375
+alpha -128.1 127.90234375 127.90234375
+multiplier -200.3 55.703125 55.703125 55.703125
+alpha -200.3 55.703125 55.703125
+multiplier -257.1 -1.09765625 -1.09765625 -1.09765625
+alpha -257.1 -1.09765625 -1.09765625
+multiplier 40000.7 64.69921875 64.69921875 64.69921875
+alpha 40000.7 64.69921875 64.69921875
+multiplier 8388607.9 -0.1015625 -0.1015625 -0.1015625
+alpha 8388607.9 -0.1015625 -0.1015625
+multiplier 8388608 0 0 0
+alpha 8388608 0 0
+multiplier -8388608 0 0 0
+alpha -8388608 0 0
+multiplier -8388609 0 0 0
+alpha -8388609 0 0
+multiplier 10000000000 0 0 0
+alpha 10000000000 0 0
+multiplier -10000000000 0 0 0
+alpha -10000000000 0 0
+multiplier 1e+300 0 0 0
+alpha 1e+300 0 0
+multiplier NaN 0 0 0
+alpha NaN 0 0
+multiplier Infinity 0 0 0
+alpha Infinity 0 0
+multiplier -Infinity 0 0 0
+alpha -Infinity 0 0
+offset 0.5 0 0
+offset 45.9 45 45
+offset -0.5 0 0
+offset -45.9 -45 -45
+offset 255 255 255
+offset 300.7 300 300
+offset -300.7 -300 -300
+offset 32767.9 32767 32767
+offset 32768 -32768 -32768
+offset 40000.5 -25536 -25536
+offset 65536 0 0
+offset -32768 -32768 -32768
+offset -32768.5 -32768 -32768
+offset -32769 32767 32767
+offset -40000.5 25536 25536
+offset 2147483647 -1 -1
+offset 2147483648 0 0
+offset -2147483648 0 0
+offset -2147483649 0 0
+offset 10000000000 0 0
+offset -10000000000 0 0
+offset NaN 0 0
+offset Infinity 0 0
+offset -Infinity 0 0
+own (redMultiplier=0.1, greenMultiplier=-0.4, blueMultiplier=200.3, alphaMultiplier=0.4, redOffset=45.9, greenOffset=-45.9, blueOffset=40000.5, alphaOffset=0.5)
+read (redMultiplier=0.09765625, greenMultiplier=-0.3984375, blueMultiplier=-55.703125, alphaMultiplier=0.3984375, redOffset=45, greenOffset=-45, blueOffset=-25536, alphaOffset=0)
+own concat (redMultiplier=0.03, greenMultiplier=-0.12, blueMultiplier=60.09, alphaMultiplier=0.12, redOffset=46.05, greenOffset=-46.5, blueOffset=40300.95, alphaOffset=1.1)
+copied (redMultiplier=0.09765625, greenMultiplier=-0.3984375, blueMultiplier=-55.703125, alphaMultiplier=0.3984375, redOffset=45, greenOffset=-45, blueOffset=-25536, alphaOffset=0)
+faded 43 -0.00390625
+detached (redMultiplier=0.09765625, greenMultiplier=0.3984375, blueMultiplier=0.69921875, alphaMultiplier=0.8984375, redOffset=45, greenOffset=45, blueOffset=-45, alphaOffset=7)
+three (redMultiplier=0.0234375, greenMultiplier=0.24609375, blueMultiplier=0.14453125, alphaMultiplier=0.48046875, redOffset=25, greenOffset=32, blueOffset=-7, alphaOffset=-5)
+two (redMultiplier=0.265625, greenMultiplier=0.625, blueMultiplier=0.20703125, alphaMultiplier=0.53515625, redOffset=14, greenOffset=4, blueOffset=3, alphaOffset=-8)
+under the root (redMultiplier=0.015625, greenMultiplier=0.171875, blueMultiplier=0.09765625, alphaMultiplier=0.33203125, redOffset=26, greenOffset=30, blueOffset=4, alphaOffset=5)
+detached (redMultiplier=-0.09765625, greenMultiplier=-0.3984375, blueMultiplier=100, alphaMultiplier=20, redOffset=45, greenOffset=-45, blueOffset=300, alphaOffset=32000)
+three (redMultiplier=0.0234375, greenMultiplier=0.25, blueMultiplier=-88, alphaMultiplier=32, redOffset=-18, greenOffset=32, blueOffset=-2100, alphaOffset=-32255)
+two (redMultiplier=-0.26953125, greenMultiplier=-0.62890625, blueMultiplier=-6, alphaMultiplier=40, redOffset=-5, greenOffset=4, blueOffset=-300, alphaOffset=-1535)
+under the root (redMultiplier=0.015625, greenMultiplier=0.17578125, blueMultiplier=92.46875, alphaMultiplier=47.375, redOffset=-4, greenOffset=30, blueOffset=-1461, alphaOffset=22255)
+detached (redMultiplier=0.5, greenMultiplier=0.5, blueMultiplier=0.5, alphaMultiplier=0.5, redOffset=1, greenOffset=-1, blueOffset=3, alphaOffset=-3)
+three (redMultiplier=0.375, greenMultiplier=0.24609375, blueMultiplier=31.75, alphaMultiplier=0, redOffset=0, greenOffset=-1, blueOffset=190, alphaOffset=0)
+two (redMultiplier=0.75, greenMultiplier=0.4921875, blueMultiplier=63.5, alphaMultiplier=0, redOffset=0, greenOffset=0, blueOffset=0, alphaOffset=0)
+under the root (redMultiplier=0.26171875, greenMultiplier=0.171875, blueMultiplier=22.19921875, alphaMultiplier=0, redOffset=9, greenOffset=8, blueOffset=142, alphaOffset=9)

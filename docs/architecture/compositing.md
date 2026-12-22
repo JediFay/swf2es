@@ -79,6 +79,15 @@ while retaining ancestor transforms (`scene/masks.ts`, `walkMask`).
 tinted ancestors, moving them, and removing and restoring the masks against
 Flash.
 
+A display object keeps a colour transform a script sets, and `alpha`, in 16
+bits a value: the multipliers cut toward zero to 256ths, the offsets to
+whole numbers, both wrapped, and 0 for NaN and what an int does not hold.
+An `alpha` of 0.4 so reads back as 0.3984375, and a fade by steps cuts at
+each. A `ColorTransform` of its own keeps its values as given.
+`concatenatedColorTransform` multiplies in the same fixed point from the
+stage down, rounding each product down; off the stage it is the object's
+own (`color-transform-values`).
+
 ## Blend modes
 
 adl composites an object with a blend mode as a layer, its children
