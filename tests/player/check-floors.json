@@ -20,6 +20,7 @@
   "filter-masks": 1,
   "filtered-colors": 2,
   "filters-draw-quality": 72,
+  "focal-point-ratios": 252,
   "hidden-render-groups": 1,
   "hidden-strokes": 1,
   "line-close": 1,

@@ -170,6 +170,7 @@ const CHECK_CASES = [
   "filter-masks",
   "filtered-colors",
   "filters-draw-quality",
+  "focal-point-ratios",
   "hidden-render-groups",
   "hidden-strokes",
   "line-close",

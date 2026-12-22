@@ -1659,6 +1659,16 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 60,
   },
   {
+    name: "focal-point-ratios",
+    swf: (abc) => bare(abc, 1, "FocalPointRatios", 120, 140),
+    script: "FocalPointRatios",
+    frames: 1,
+    capture: [1],
+    // The pixel between a focal point near the circle and the circle, two entries apart.
+    tolerance: 24,
+    maxOutliers: 0,
+  },
+  {
     name: "record-styles",
     swf: recordStyles(),
     frames: 2,

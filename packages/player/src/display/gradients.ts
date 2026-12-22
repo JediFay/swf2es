@@ -137,6 +137,14 @@ function toByte(v: number): number {
   return v <= 0 ? 0 : v >= 255 ? 255 : Math.floor(v);
 }
 
+/** How far out Flash draws a focal point at most, one on the circle too. */
+const FOCAL_MOST = 250 / 256;
+
+/** A radial gradient's focal point as Flash draws it, a SWF's or a script's. */
+export function drawnFocal(focal: number): number {
+  return Math.max(-FOCAL_MOST, Math.min(FOCAL_MOST, focal));
+}
+
 /** A region of a shape, in its pixels: where radialPixels computes a radial gradient. */
 export interface Region {
   x: number;
@@ -163,7 +171,7 @@ export function radialPixels(
   rows: number,
 ): Uint32Array {
   const out = new Uint32Array(columns * rows);
-  const f = Math.max(-1, Math.min(1, focal));
+  const f = drawnFocal(focal);
   // The inverse, from the shape to the unit circle (the square is 819.2 a half side); a matrix
   // that collapses the plane, its determinant taken as infinite, takes every point to the centre.
   const det = m.a * m.d - m.b * m.c || Number.POSITIVE_INFINITY;

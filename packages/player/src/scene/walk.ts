@@ -26,7 +26,7 @@ import { BitmapObject } from "../display/bitmapobject.js";
 import { concatColorInto, IDENTITY_COLOR } from "../display/color.js";
 import { Container } from "../display/container.js";
 import { blendsBelow, CLEAN, type DisplayObject, LOCAL_MATRIX } from "../display/displayobject.js";
-import { leastEntry, transformsStops } from "../display/gradients.js";
+import { drawnFocal, leastEntry, transformsStops } from "../display/gradients.js";
 import { sliceDrawn, sliceLayers } from "../display/scale9.js";
 import { cached, ShapeObject } from "../display/shapeobject.js";
 import { facing, type GradientFill } from "../display/shapes.js";
@@ -991,7 +991,7 @@ function rampRow(view: RenderView, row: number, line: number, radial: GradientFi
   }
 
   if (radial) {
-    view.rows.radial(row, Math.max(-1, Math.min(1, radial.focal)), leastEntry(radial));
+    view.rows.radial(row, drawnFocal(radial.focal), leastEntry(radial));
   }
 }
 

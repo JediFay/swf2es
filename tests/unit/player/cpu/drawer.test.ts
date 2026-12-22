@@ -24,6 +24,7 @@ import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import { filterDefaults } from "../../../../packages/player/dist/display/filters.js";
 import type { Rect } from "../../../../packages/player/dist/display/geometry.js";
 import {
+  drawnFocal,
   index,
   leastEntry,
   radialPixels,
@@ -1477,6 +1478,7 @@ test("a radial gradient is radialPixels', each pixel's place about the focal poi
     const expected = radialPixels(entries, m, focal, spread, region, width, height);
     const det = m.a * m.d - m.b * m.c || Number.POSITIVE_INFINITY;
     const least = leastEntry(fill);
+    const drawn = drawnFocal(focal);
     // A point of the shape on the gradient's square, a unit its radius, as radialPixels finds it.
     const squareAt = (x: number, y: number) => {
       const [sx, sy] = [x - m.tx, y - m.ty];
@@ -1495,8 +1497,7 @@ test("a radial gradient is radialPixels', each pixel's place about the focal poi
         }
 
         // Another entry than radialPixels' only where a point within a single float's error of
-        // the pixel's on the square has it: beside the edge between two entries, or beside
-        // the line through a focal point on the circle, past which the place has no end.
+        // the pixel's on the square has it: beside the edge between two entries.
         apart++;
         const [px, py] = squareAt(x, y);
         let [from, to] = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
@@ -1511,20 +1512,20 @@ test("a radial gradient is radialPixels', each pixel's place about the focal poi
           [0, -1],
           [0, 1],
         ]) {
-          const place = radialPlace(px + ex * error, py + ey * error, focal) * 256 + 0.5;
+          const place = radialPlace(px + ex * error, py + ey * error, drawn) * 256 + 0.5;
           from = Math.min(from, place * (1 - FLOAT_ERROR) - FLOAT_ERROR);
           to = Math.max(to, place * (1 + FLOAT_ERROR) + FLOAT_ERROR);
         }
 
-        const drawn = (pixels[at] >>> 16) & 0xff;
-        let found = to - from >= 512;
+        const entry = (pixels[at] >>> 16) & 0xff;
+        let found = false;
         for (let p = Math.floor(from); !found && p <= Math.floor(to); p++) {
-          found = spreadOf(p, spread, least) === drawn;
+          found = spreadOf(p, spread, least) === entry;
         }
 
         assert.ok(
           pixels[at] >>> 24 === 0xff && found,
-          `focal ${focal}, spread ${spread}, (${x}, ${y}): entry ${drawn}, places ${from} to ${to}`,
+          `focal ${focal}, spread ${spread}, (${x}, ${y}): entry ${entry}, places ${from} to ${to}`,
         );
       }
     }
