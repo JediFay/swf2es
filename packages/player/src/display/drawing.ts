@@ -7,7 +7,7 @@
 // next: a line open at beginFill goes on in the new layer, and one drawn
 // after endFill stays above the fill before it. A fill begun while the
 // last layer holds fills alone goes on in it, as fills in a layer draw in
-// order, up to SHARED_FILLS. A fill's contour left open is closed with
+// order, up to SHARED_FILLS, or DRAWN_PIECES once drawn. A fill's contour left open is closed with
 // a line in the line style of the time, as Flash closes it, kept apart from
 // the paths (shapes.ts' Close): a line drawn on after endFill takes it away
 // again, as in Flash, and bounds and hit tests leave it out.
@@ -51,6 +51,15 @@ const COS_45 = Math.SQRT1_2;
  */
 const SHARED_FILLS = 256;
 
+/**
+ * The fills, or the lines alone, after which a layer drawn already takes no
+ * more: what a script adds on every frame makes the layer it goes into
+ * anew, so that a small one is cheaper then, while a drawing made of many
+ * small ones is slower to walk. What is drawn between two frames shares
+ * layers as ever.
+ */
+const DRAWN_PIECES = 32;
+
 /** Whether `layer` holds fills alone, which a fill begun next may go on after. */
 function fillsOnly(layer: ShapeLayer): boolean {
   return !layer.strokes.length && !layer.meshes && !layer.extent;
@@ -90,8 +99,15 @@ function append(paths: Path[], kind: number, points: readonly number[]): void {
 
 export class Drawing {
   readonly layers: ShapeLayer[] = [];
-  /** Counts the changes to `layers`, which change in place: what is kept of them goes by it. */
+  /**
+   * Counts the changes to `layers`, which change in place: what is kept of
+   * them all goes by it, and what is kept of one by its own (ShapeLayer's),
+   * the count as it last changed. Only the last layer ever changes.
+   */
   version = 0;
+  /** The versions the last layer was begun at and the drawing last drawn at (shown). */
+  private begunAt = 0;
+  private shownAt = 0;
   /** The bounds without lines and with them, as of a version: a 9-slice's owner asks on every change. */
   private kept: ({ version: number; r: Rect | null; reported: Rect | null } | null)[] = [
     null,
@@ -151,14 +167,15 @@ export class Drawing {
     // fills draw in order, as across layers. A layer with lines, triangles or meshes ends where it
     // is.
     const last = this.layers[this.layers.length - 1];
-    if (last && fillsOnly(last) && last.fills.length < SHARED_FILLS) {
+    const most = this.drawnOn() ? DRAWN_PIECES : SHARED_FILLS;
+    if (last && fillsOnly(last) && last.fills.length < most) {
       this.fillLayer = last;
       this.fillStart = last.fills.length;
       last.fills.push(this.fill);
     } else {
-      this.fillLayer = { fills: [this.fill], strokes: [] };
+      this.fillLayer = this.beginLayer();
+      this.fillLayer.fills.push(this.fill);
       this.fillStart = 0;
-      this.layers.push(this.fillLayer);
     }
 
     this.beginContour();
@@ -199,11 +216,11 @@ export class Drawing {
 
     if (from > 0) {
       layer.fills.length = from;
+      this.changed();
     } else {
       this.layers.pop();
+      this.version++;
     }
-
-    this.version++;
   }
 
   /**
@@ -220,7 +237,7 @@ export class Drawing {
     this.lineStyle(line);
     this.collapsed ||= collapsesGradient(paint);
     (this.stroke as Stroke).paint = paint;
-    this.version++;
+    this.changed();
   }
 
   /**
@@ -235,7 +252,7 @@ export class Drawing {
     }
 
     stroke.paint = paint;
-    this.version++;
+    this.changed();
   }
 
   /** A stroke from here on with `line`, or none for null; the one before it ends either way. */
@@ -253,9 +270,8 @@ export class Drawing {
     }
 
     let layer = this.layers[this.layers.length - 1];
-    if (!layer) {
-      layer = { fills: [], strokes: [] };
-      this.layers.push(layer);
+    if (!layer || (layer.strokes.length >= DRAWN_PIECES && this.drawnOn() && !this.fill)) {
+      layer = this.beginLayer();
     }
 
     layer.strokes.push(this.stroke);
@@ -370,7 +386,7 @@ export class Drawing {
    * the pen, and none it draws is closed with a line, as in Flash.
    */
   drawPath(commands: readonly number[], data: readonly number[], winding: Winding): void {
-    this.version++;
+    this.changed();
     if (this.fill && this.fillLayer && this.fill.winding !== winding) {
       if (this.fill.contours.some((c) => c.length > 3)) {
         this.fill = { fill: this.fill.fill, contours: [], winding };
@@ -574,6 +590,7 @@ export class Drawing {
     };
     const own = parts(kept);
     const layer: ShapeLayer = {
+      version: this.version,
       fills: own.fills,
       strokes: own.stroke ? [own.stroke] : [],
       extent: e,
@@ -593,8 +610,7 @@ export class Drawing {
       return;
     }
 
-    const next: ShapeLayer = { fills: [], strokes: [] };
-    this.layers.push(next);
+    const next = this.beginLayer();
     this.resumed = next;
     if (fill) {
       this.fill = { fill: fill.fill, contours: [], winding: fill.winding };
@@ -643,6 +659,7 @@ export class Drawing {
     this.clear();
     for (const layer of other.layers) {
       this.layers.push({
+        version: this.version,
         fills: layer.fills.map((f) => ({ ...f, contours: f.contours.map((c) => c.slice()) })),
         strokes: layer.strokes.map((s) => ({
           line: s.line,
@@ -716,10 +733,39 @@ export class Drawing {
     }
 
     // Always the layer's last.
-    this.version++;
     layer.strokes.pop();
     if (!layer.fills.length && !layer.strokes.length) {
       this.layers.pop();
+      this.version++;
+    } else {
+      this.changed();
+    }
+  }
+
+  /** The drawing drawn as it is now. */
+  shown(): void {
+    this.shownAt = this.version;
+  }
+
+  /** Whether the last layer has been drawn since it was begun, and so is made anew by what is added. */
+  private drawnOn(): boolean {
+    return this.shownAt > this.begunAt;
+  }
+
+  /** A layer after the others, which what is drawn goes into from here on. */
+  private beginLayer(): ShapeLayer {
+    const layer: ShapeLayer = { version: this.version, fills: [], strokes: [] };
+    this.layers.push(layer);
+    this.begunAt = this.version;
+    return layer;
+  }
+
+  /** The last layer, the only one ever written into, changed, and the drawing with it. */
+  private changed(): void {
+    this.version++;
+    const last = this.layers[this.layers.length - 1];
+    if (last) {
+      last.version = this.version;
     }
   }
 
@@ -753,7 +799,22 @@ export class Drawing {
     }
 
     if (this.stroke) {
+      this.endLines(this.stroke);
       this.begin(this.stroke.paths);
+    }
+  }
+
+  /**
+   * The line on in a layer after this one, where its paths are many and
+   * drawn already: but for drawPath's, which are one, nothing tells its
+   * paths from those of two lines alike. A painted line's are one too:
+   * sliced, its paint goes by the box around them all (scale9.ts).
+   */
+  private endLines(stroke: Stroke): void {
+    const one = stroke.path || stroke.paint;
+    if (stroke.paths.length >= DRAWN_PIECES && !one && !this.fill && this.drawnOn()) {
+      this.stroke = strokeOf(stroke.line, [], stroke.paint);
+      this.beginLayer().strokes.push(this.stroke);
     }
   }
 
@@ -765,13 +826,13 @@ export class Drawing {
 
   /** A contour or stroke path begins at the pen. */
   private begin(paths: Path[]): void {
-    this.version++;
+    this.changed();
     paths.push([MOVE, this.x, this.y]);
   }
 
   /** `points` added to the open contour and path with `kind`, copied: they may be scratch. */
   private command(kind: number, points: readonly number[]): void {
-    this.version++;
+    this.changed();
     this.unclose();
     if (this.stroke?.path && !this.inPath) {
       this.restroke(false);
@@ -851,7 +912,7 @@ export class Drawing {
   /** The closing line taken off, for the contour or the line style to go on. */
   private unclose(): void {
     if (this.closing) {
-      this.version++;
+      this.changed();
       this.spareClose = this.closing.closes?.pop() ?? null;
       this.closing = null;
     }
@@ -874,7 +935,7 @@ export class Drawing {
       stroke.closes = stroke.closes ?? [];
       stroke.closes.push(close);
       this.closing = stroke;
-      this.version++;
+      this.changed();
     }
   }
 }

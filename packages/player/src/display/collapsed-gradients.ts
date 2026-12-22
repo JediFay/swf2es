@@ -7,7 +7,14 @@
 // where both are 0. Any other, and every one of a SWF's own shapes, is the
 // colour at its square's centre (scene/shapes.ts).
 import type { Matrix } from "@swf2es/format";
-import type { GradientFill, LinePaint, Paint, ShapeLayer } from "./shapes.js";
+import {
+  type GradientFill,
+  type LinePaint,
+  type Paint,
+  type Remade,
+  remade,
+  type ShapeLayer,
+} from "./shapes.js";
 
 /** Less than Flash's fixed point holds, as the cosine of an object's quarter turn is. */
 const NOTHING = 1 / 65536;
@@ -22,11 +29,11 @@ export function collapsesGradient(paint: Paint): boolean {
   return m.a * m.d - m.b * m.c === 0;
 }
 
-/** Layers as last settled, through a transform's linear part, as of their drawing's version. */
+/** Layers as last settled, through a transform's linear part: `drawn`, or themselves. */
 interface Settled {
-  version: number;
   through: Float64Array;
-  layers: ShapeLayer[];
+  made: Remade;
+  drawn: ShapeLayer[];
 }
 
 const settled = new WeakMap<ShapeLayer[], Settled>();
@@ -54,14 +61,15 @@ export function settleGradients(
     upright ? 1 : still(d),
   );
   const kept = settled.get(layers);
-  if (kept?.version === version && through.every((n, i) => n === kept.through[i])) {
-    return kept.layers;
+  const before = kept && through.every((n, i) => n === kept.through[i]) ? kept : null;
+  if (before?.made.version === version) {
+    return before.drawn;
   }
 
-  const each = layers.map((layer) => settleLayer(layer, through));
-  const made = each.some((layer, i) => layer !== layers[i]) ? each : layers;
-  settled.set(layers, { version, through, layers: made });
-  return made;
+  const made = remade(before?.made, layers, version, (layer) => settleLayer(layer, through));
+  const drawn = made.layers.some((layer, i) => layer !== layers[i]) ? made.layers : layers;
+  settled.set(layers, { through, made, drawn });
+  return drawn;
 }
 
 /** `layer` with its gradients settled, itself where each draws as it is. */

@@ -17,9 +17,10 @@
 // (MOST_CROSSED, MOST_PAIRS).
 import type { Line, Matrix } from "@swf2es/format";
 import { outlinePath, Writer } from "../display/graphicsdata.js";
-import { MOVE, type Path, pointsOf, type ShapeLayer, type Stroke } from "../display/shapes.js";
-import { CLOCKWISE, COUNTER, overlap, type Piece, pieceOf, UNSURE } from "./mask-pieces.js";
+import { MOVE, type Path, pointsOf, type ShapeLayer } from "../display/shapes.js";
+import { CLOCKWISE, COUNTER, overlap, type Piece, pieceOf } from "./mask-pieces.js";
 import { strokeWidth } from "./strokes.js";
+import { pairsOf, Together } from "./together.js";
 
 /** Outlines are worked out in whole 320ths of a stage pixel, finer than the twips Writer divides by. */
 const FINE = 16;
@@ -49,18 +50,14 @@ const MOST_PAIRS = 1 << 20;
  */
 const MOST_CROSSED = 1 << 15;
 
-/** Lines' outlines a layer, as fills share the drawing's own (display/drawing.ts, SHARED_FILLS). */
-const SHARED_LINES = 256;
+/** Lines' outlines a layer: few, as a line added makes the last layer anew (display/drawing.ts, DRAWN_PIECES). */
+const SHARED_LINES = 32;
 
 const WHITE = { type: "solid" as const, color: 0xffffffff };
 
-/** One of a drawing's layers, its fills and lines that count as last looked at. */
+/** One of a drawing's layers, its fills and lines that count, as looked at as of its version. */
 interface Look {
-  version: number;
-  strokes: number;
-  /** Its last stroke, and how many paths that had: one that counts is whole once drawn. */
-  last: Stroke | undefined;
-  paths: number;
+  version: number | undefined;
   pieces: Piece[];
   lines: { line: Line; path: Path }[];
   /** What is left of it to draw without the pieces filled together. */
@@ -97,58 +94,25 @@ export function maskLayers(
   c: number,
   d: number,
   least: number,
-): MaskCover {
+): ShapeLayer[] {
   let cover = covers.get(layers);
   if (!cover) {
     cover = new MaskCover(layers);
     covers.set(layers, cover);
   }
 
-  cover.update(version, a, b, c, d, least);
-  return cover;
-}
-
-/** The boxes of pieces that wind one way, packed to be looked through, and the pieces' numbers. */
-class Boxes {
-  count = 0;
-  boxes = new Float64Array(64);
-  numbers = new Int32Array(16);
-
-  add(number: number, piece: Piece): void {
-    if (this.count === this.numbers.length) {
-      const { boxes, numbers } = this;
-      this.boxes = new Float64Array(boxes.length * 2);
-      this.boxes.set(boxes);
-      this.numbers = new Int32Array(numbers.length * 2);
-      this.numbers.set(numbers);
-    }
-
-    const at = this.count * 4;
-    this.numbers[this.count++] = number;
-    this.boxes[at] = piece.x0;
-    this.boxes[at + 1] = piece.y0;
-    this.boxes[at + 2] = piece.x1;
-    this.boxes[at + 3] = piece.y1;
-  }
+  return cover.update(version, a, b, c, d, least);
 }
 
 /** A drawing's layers as a mask (maskLayers), and what is known of their pieces. */
-export class MaskCover {
-  layers: ShapeLayer[];
-  /** The version each layer of `layers` last changed at, for its geometry; null for the drawing's. */
-  versions: number[] | null = null;
+class MaskCover {
+  private layers: ShapeLayer[];
   private version = -1;
   private lined = false;
   private through: readonly number[] = [];
   private pieces: Piece[] = [];
-  /** How many of the pieces have been compared, and which are filled with which: a forest, and its roots' sizes. */
-  private compared = 0;
-  private parents: number[] = [];
-  private sizes: number[] = [];
-  private joined = false;
-  private clockwise = new Boxes();
-  private counter = new Boxes();
-  private unsure = new Boxes();
+  /** Which of the pieces are filled with which, of as many as have been compared. */
+  private together = new Together();
   /** The groups by their first piece, and the lines' layers. */
   private groups = new Map<Piece, Group>();
   private lines: Made[] = [];
@@ -157,10 +121,11 @@ export class MaskCover {
     this.layers = source;
   }
 
-  update(version: number, a: number, b: number, c: number, d: number, least: number): void {
+  /** The layers as of the drawing's `version`, seen through (a b c d). */
+  update(version: number, a: number, b: number, c: number, d: number, least: number): ShapeLayer[] {
     const now = [a, b, c, d, least];
     if (version === this.version && (!this.lined || alike(now, this.through))) {
-      return;
+      return this.layers;
     }
 
     this.version = version;
@@ -169,11 +134,10 @@ export class MaskCover {
     this.lined = false;
     if (!several(source)) {
       this.layers = source;
-      this.versions = null;
-      return;
+      return source;
     }
 
-    const seen = source.map((layer) => lookAt(layer, version));
+    const seen = source.map(lookAt);
     const pieces: Piece[] = [];
     for (const look of seen) {
       for (const piece of look.pieces) {
@@ -187,115 +151,39 @@ export class MaskCover {
     }
 
     this.compare(pieces);
-    this.assemble(seen);
+    this.layers = this.assemble(seen);
+    return this.layers;
   }
 
   /** `pieces` compared, on from those before where they were added to, unless that is too much. */
   private compare(pieces: Piece[]): void {
     const before = this.pieces;
     this.pieces = pieces;
-    for (let i = 0; i < this.compared; i++) {
+    for (let i = 0; i < this.together.count; i++) {
       if (before[i] !== pieces[i]) {
-        this.compared = 0;
-        this.parents = [];
-        this.sizes = [];
-        this.joined = false;
-        this.clockwise = new Boxes();
-        this.counter = new Boxes();
-        this.unsure = new Boxes();
+        this.together = new Together();
       }
     }
 
-    const counts = [0, 0, 0];
-    for (const { sense } of pieces) {
-      if (sense !== null) {
-        counts[sense + 1]++;
-      }
-    }
-
-    const [counter, unsure, clockwise] = counts;
-    const pairs = clockwise * counter + unsure * (clockwise + counter + unsure / 2);
-    if (pairs > MOST_PAIRS) {
+    if (pairsOf(pieces.map((piece) => piece.sense)) > MOST_PAIRS) {
       return;
     }
 
-    for (; this.compared < pieces.length; this.compared++) {
-      this.add(this.compared, pieces[this.compared]);
+    while (this.together.count < pieces.length) {
+      const piece = pieces[this.together.count];
+      this.together.add(piece, piece.sense);
     }
-  }
-
-  /** `piece`, number `at`, joined with those before it that it overlaps and may cancel. */
-  private add(at: number, piece: Piece): void {
-    this.parents.push(at);
-    this.sizes.push(1);
-    switch (piece.sense) {
-      case CLOCKWISE:
-        this.join(at, piece, this.counter);
-        this.join(at, piece, this.unsure);
-        this.clockwise.add(at, piece);
-        break;
-      case COUNTER:
-        this.join(at, piece, this.clockwise);
-        this.join(at, piece, this.unsure);
-        this.counter.add(at, piece);
-        break;
-      case UNSURE:
-        this.join(at, piece, this.clockwise);
-        this.join(at, piece, this.counter);
-        this.join(at, piece, this.unsure);
-        this.unsure.add(at, piece);
-        break;
-    }
-  }
-
-  /** `piece`, number `at`, joined with each of `others` that it overlaps. */
-  private join(at: number, piece: Piece, others: Boxes): void {
-    const { x0, y0, x1, y1 } = piece;
-    const { boxes, numbers, count } = others;
-    for (let i = 0, k = 0; i < count; i++, k += 4) {
-      if (x0 < boxes[k + 2] && boxes[k] < x1 && y0 < boxes[k + 3] && boxes[k + 1] < y1) {
-        this.unite(this.root(at), this.root(numbers[i]));
-      }
-    }
-  }
-
-  private unite(one: number, other: number): void {
-    if (one !== other) {
-      const [from, to] = this.sizes[one] > this.sizes[other] ? [other, one] : [one, other];
-      this.parents[from] = to;
-      this.sizes[to] += this.sizes[from];
-      this.joined = true;
-    }
-  }
-
-  private root(i: number): number {
-    const { parents } = this;
-    let at = i;
-    while (parents[at] !== at) {
-      parents[at] = parents[parents[at]];
-      at = parents[at];
-    }
-
-    return at;
   }
 
   /** The layers: the drawing's own without what is filled together, that, and the lines alone. */
-  private assemble(seen: Look[]): void {
+  private assemble(seen: Look[]): ShapeLayer[] {
     const together: ShapeLayer[] = [];
     const taken = this.gather(together);
     if (together.length === 0 && !this.lined) {
-      this.layers = this.source;
-      this.versions = seen.map((look) => look.version);
-      return;
+      return this.source;
     }
 
     const layers: ShapeLayer[] = [];
-    const versions: number[] = [];
-    // Those made here never change.
-    const add = (layer: ShapeLayer, version = 0) => {
-      layers.push(layer);
-      versions.push(version);
-    };
     const alone: Piece[][] = [];
     let line = 0;
     let at = 0;
@@ -306,14 +194,14 @@ export class MaskCover {
       const rest = look.pieces.filter(left);
       at += look.pieces.length;
       if (rest.length === look.pieces.length) {
-        add(layer, look.version);
+        layers.push(layer);
       } else if (rest.length > 0 || layer.meshes) {
         look.rest = kept(look.rest, rest, () => ({
           fills: layer.fills.filter(left),
           strokes: [],
           meshes: layer.meshes,
         }));
-        add(look.rest.layer);
+        layers.push(look.rest.layer);
       }
 
       // By their place among the lines, so that a group taking one in moves none to another layer.
@@ -329,27 +217,22 @@ export class MaskCover {
     this.lines = alone.map((pieces, i) =>
       kept(this.lines[i], pieces, () => filled(pieces.map((piece) => [piece]))),
     );
-    for (const { layer } of this.lines) {
-      add(layer);
-    }
-
-    for (const layer of together) {
-      add(layer);
-    }
-
-    this.layers = layers;
-    this.versions = versions;
+    return layers.concat(
+      this.lines.map((made) => made.layer),
+      together,
+    );
   }
 
-  /** The groups filled together put in `together`, and which pieces they take. */
-  private gather(together: ShapeLayer[]): Uint8Array {
+  /** The groups filled together put in `layers`, and which pieces they take. */
+  private gather(layers: ShapeLayer[]): Uint8Array {
+    const { together } = this;
     const taken = new Uint8Array(this.pieces.length);
     const groups = new Map<Piece, Group>();
     const members = new Map<number, number[]>();
-    const all = this.joined && this.compared === this.pieces.length;
+    const all = together.joined && together.count === this.pieces.length;
     for (let i = 0; all && i < this.pieces.length; i++) {
-      const root = this.root(i);
-      if (this.sizes[root] > 1) {
+      const root = together.root(i);
+      if (together.size(root) > 1) {
         const group = members.get(root);
         if (group) {
           group.push(i);
@@ -375,7 +258,7 @@ export class MaskCover {
 
       crossed += group.crossed;
       group.layer ??= filled([pieces]);
-      together.push(group.layer);
+      layers.push(group.layer);
       for (const i of numbers) {
         taken[i] = 1;
       }
@@ -399,35 +282,16 @@ function several(layers: ShapeLayer[]): boolean {
   return false;
 }
 
-/**
- * `layer` as looked at, as of its drawing's `version`: as it was before
- * unless something was drawn into it since, which comes after what was.
- */
-function lookAt(layer: ShapeLayer, version: number): Look {
+/** `layer` as looked at: what was drawn into it since comes after what was. */
+function lookAt(layer: ShapeLayer): Look {
   const known = looks.get(layer);
-  const strokes = layer.strokes.length;
-  const last = layer.strokes[strokes - 1];
-  const paths = last?.paths.length ?? 0;
-  const fills = layer.fills;
-  // Those before the last are done with: a fill is drawn on till the next begins.
-  const end = fills.length - 1;
-  if (
-    known &&
-    known.strokes === strokes &&
-    known.last === last &&
-    known.paths === paths &&
-    known.pieces.length === fills.length &&
-    (end < 0 || pieceOf(fills[end].contours, known.pieces[end]) === known.pieces[end])
-  ) {
+  if (known && known.version === layer.version) {
     return known;
   }
 
   const look: Look = {
-    version,
-    strokes,
-    last,
-    paths,
-    pieces: fills.map((fill, i) => pieceOf(fill.contours, known?.pieces[i])),
+    version: layer.version,
+    pieces: layer.fills.map((fill, i) => pieceOf(fill.contours, known?.pieces[i])),
     lines: [],
     rest: known?.rest ?? null,
   };
@@ -476,7 +340,11 @@ function outlineOf(line: Line, path: Path, through: readonly number[]): Piece {
     }
   }
 
-  const piece = pieceOf(contours);
+  // Its contours sum to the one way, the inner of a ring taking from the outer, but for slivers
+  // where a curve bends tighter than the line is wide.
+  const looked = pieceOf(contours);
+  const piece =
+    looked.sense === null ? looked : { ...looked, sense: det > 0 ? COUNTER : CLOCKWISE };
   outlines.set(path, { through, piece });
   return piece;
 }

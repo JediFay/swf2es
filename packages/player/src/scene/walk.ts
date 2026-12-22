@@ -419,7 +419,7 @@ export function walkObject(
       layers[0].strokes.length === 0;
 
     for (let i = 0; i < layers.length; i++) {
-      const parts = view.parts.partsOf(layers[i], version);
+      const parts = view.parts.partsOf(layers[i]);
       // A CPU stage capture must keep the same rounding when repeated.
       // Promoting a part to a direct blend after its first frame would
       // skip the intermediate layer's rounding to bytes.
@@ -496,13 +496,13 @@ export function walkObject(
         lineBy = ownSlice ? [pa, pb, pc, pd] : childLineSpace(view, o);
       }
 
-      const layerLines = view.lineCache.of(layers[i], version);
+      const layerLines = view.lineCache.of(layers[i]);
       const even = !lineBy && layerLines.even;
       if (even && stretch === undefined) {
         // Settled for the widest line of the object's layers that scale both ways (evenWidth).
         let widest = 0;
         for (let k = 0; k < layers.length; k++) {
-          widest = Math.max(widest, view.lineCache.of(layers[k], version).width);
+          widest = Math.max(widest, view.lineCache.of(layers[k]).width);
         }
 
         const m = view.stretchScratch;
@@ -526,10 +526,10 @@ export function walkObject(
       const painted = layerLines.painted;
       const lines = painted
         ? null
-        : view.lineCache.take(layers[i], version, key, by ? null : lineBy, opaque, layerLines);
+        : view.lineCache.take(layers[i], key, by ? null : lineBy, opaque, layerLines);
       const pieces = !painted
         ? null
-        : view.lineCache.pieces(layers[i], version, key, by ? null : lineBy, opaque, layerLines);
+        : view.lineCache.pieces(layers[i], key, by ? null : lineBy, opaque, layerLines);
       // Stroked to nothing, or not built, which a later frame tries again.
       if (!lines && !pieces?.length) {
         view.unkept++;

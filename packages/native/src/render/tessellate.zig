@@ -1,7 +1,8 @@
 // libtess2 for wasm32-freestanding, with the curves of a layer's fills
-// flattened first (flatten.zig), lyon (lyon.zig) for the fills of densely
-// crossing contours libtess2 is slow at (crossings.zig), and the band filler
-// (bands.zig) for what either refuses or fails at. The host resets the module's bounded bump
+// flattened first (flatten.zig), contours apart from each other filled one by
+// one (apart.zig), lyon (lyon.zig) for the fills of densely crossing contours
+// libtess2 is slow at (crossings.zig), and the band filler (bands.zig) for
+// what either refuses or fails at. The host resets the module's bounded bump
 // arena (arena.zig) before each call, a fill (run) or a layer's fills (layer), and copies the
 // resulting geometry into owned buffers.
 // The vendored C uses its allocator callbacks; libc allocation and longjmp
@@ -9,6 +10,7 @@
 const std = @import("std");
 const c = @import("c");
 const flatten = @import("flatten.zig");
+const apart = @import("apart.zig");
 const arena = @import("arena.zig");
 const bands = @import("bands.zig");
 const earclip = @import("earclip.zig");
@@ -35,9 +37,10 @@ var made_in: u32 = 0;
 var libtess = true;
 
 /// What filled the last fill, for tests (filledBy): none, a fan, the
-/// monotone cut, ear clipping, libtess2, lyon sweeping along y, the bands, or
-/// lyon sweeping along x once its sweep along y failed the check.
-const Filler = enum(u32) { none, fan, monotone, earclip, libtess2, lyon, bands, lyon_x };
+/// monotone cut, ear clipping, libtess2, lyon sweeping along y, the bands,
+/// lyon sweeping along x once its sweep along y failed the check, or each
+/// group of its contours apart from the others on its own (apart.zig).
+const Filler = enum(u32) { none, fan, monotone, earclip, libtess2, lyon, bands, lyon_x, apart };
 var filler: Filler = .none;
 
 export fn filledBy() u32 {
@@ -186,6 +189,106 @@ fn valid(coords: []const f64, ends: []const u32, nonzero: i32) bool {
 /// Tessellates a valid fill into `out`: 0, or -1 where neither libtess2 nor
 /// the bands could fill it in the memory left.
 fn tessellate(coords: []const f64, ends: []const u32, nonzero: bool) i32 {
+    if (libtess and ends.len > 1) {
+        const mark = arena.top;
+        if (eachApart(coords, ends, nonzero)) |result| {
+            out = result;
+            filler = .apart;
+            return 0;
+        }
+
+        arena.top = mark;
+    }
+
+    return together(coords, ends, nonzero);
+}
+
+/// `coords` filled a group of contours apart from the others at a time, their triangles one after
+/// another: null where they are one group, or one of them could not be filled.
+fn eachApart(coords: []const f64, ends: []const u32, nonzero: bool) ?Output {
+    const allocator = arena.allocator;
+    const groups = apart.groups(allocator, coords, ends) orelse return null;
+    const own = allocator.alloc(f64, coords.len) catch return null;
+    const own_ends = allocator.alloc(u32, ends.len) catch return null;
+    const kept = allocator.alloc(Kept, groups.ends.len) catch return null;
+    var vertex_total: usize = 0;
+    var index_total: usize = 0;
+    var at: usize = 0;
+    for (kept, groups.ends) |*chunk, group_end| {
+        // Its contours side by side, their ends counted from its first's start.
+        var points: usize = 0;
+        const from = at;
+        while (at < group_end) : (at += 1) {
+            const contour = groups.order[at];
+            const start = if (contour == 0) 0 else ends[contour - 1];
+            const contour_points = coords[start * 2 .. ends[contour] * 2];
+            @memcpy(own[points * 2 ..][0..contour_points.len], contour_points);
+            points += ends[contour] - start;
+            own_ends[at] = @intCast(points);
+        }
+
+        const mark = arena.top;
+        if (together(own[0 .. points * 2], own_ends[from..group_end], nonzero) != 0) {
+            return null;
+        }
+
+        chunk.* = keep(out orelse return null, mark) orelse return null;
+        vertex_total += chunk.vertices;
+        index_total += chunk.indices;
+    }
+
+    const positions = allocator.alloc(f64, vertex_total * 2) catch return null;
+    const triangles = allocator.alloc(c.TESSindex, index_total) catch return null;
+    var vertex: usize = 0;
+    var index: usize = 0;
+    for (kept) |chunk| {
+        const result = chunk.output();
+        @memcpy(positions[vertex * 2 ..][0..result.positions.len], result.positions);
+        for (triangles[index..][0..result.indices.len], result.indices) |*to, local| {
+            to.* = local + @as(c.TESSindex, @intCast(vertex));
+        }
+
+        vertex += chunk.vertices;
+        index += chunk.indices;
+    }
+
+    return .{ .positions = positions, .indices = triangles };
+}
+
+/// An output kept in the arena past the scratch it was made in: its positions, then its indices.
+const Kept = struct {
+    at: usize,
+    vertices: u32,
+    indices: u32,
+
+    fn output(chunk: Kept) Output {
+        const positions = @as([*]const f64, @ptrFromInt(chunk.at))[0 .. chunk.vertices * 2];
+        const indices_at = chunk.at + positions.len * @sizeOf(f64);
+        return .{ .positions = positions, .indices = @as([*]const c.TESSindex, @ptrFromInt(indices_at))[0..chunk.indices] };
+    }
+};
+
+/// `result` copied past the scratch and then down over it, to `mark`, which the arena goes on
+/// after: null, with `result` as it was, where the copy does not fit.
+fn keep(result: Output, mark: usize) ?Kept {
+    const position_bytes = result.positions.len * @sizeOf(f64);
+    const bytes = position_bytes + result.indices.len * @sizeOf(c.TESSindex);
+    const staged = arena.alloc(bytes);
+    if (staged == 0) {
+        return null;
+    }
+
+    const to: [*]u8 = @ptrFromInt(staged);
+    @memcpy(to[0..position_bytes], std.mem.sliceAsBytes(result.positions));
+    @memcpy(to[position_bytes..bytes], std.mem.sliceAsBytes(result.indices));
+    const at = std.mem.alignForward(usize, mark, 16);
+    @memmove(@as([*]u8, @ptrFromInt(at))[0..bytes], to[0..bytes]);
+    arena.top = at + bytes;
+    return .{ .at = at, .vertices = @intCast(result.positions.len / 2), .indices = @intCast(result.indices.len) };
+}
+
+/// tessellate's fill of contours all together.
+fn together(coords: []const f64, ends: []const u32, nonzero: bool) i32 {
     out = null;
     filler = .none;
     made_in = arena.generation;
@@ -514,13 +617,13 @@ fn flattened(commands: []const f64, from: usize, ends: []const u32, rule: u8) i3
 export fn layer(commands: [*]const f64, length: usize, ends: [*]const u32, contours: usize, fills: [*]const u32, rules: [*]const u8, count: usize) usize {
     out = null;
     const head = arena.alloc(@sizeOf(Layer) + count * @sizeOf(Range));
-    const kept = arena.alloc(count * @sizeOf(usize));
+    const kept = arena.alloc(count * @sizeOf(Kept));
     if (head == 0 or kept == 0) {
         return 0;
     }
 
     const ranges = @as([*]Range, @ptrFromInt(head + @sizeOf(Layer)))[0..count];
-    const chunks = @as([*]usize, @ptrFromInt(kept))[0..count];
+    const chunks = @as([*]Kept, @ptrFromInt(kept))[0..count];
     var command: usize = 0;
     var contour: usize = 0;
     var vertex_total: u64 = 0;
@@ -543,7 +646,7 @@ export fn layer(commands: [*]const f64, length: usize, ends: [*]const u32, conto
         }
 
         range.* = .{ .status = 0, .vertex_start = 0, .vertex_count = 0, .index_start = 0, .index_count = 0 };
-        chunk.* = 0;
+        chunk.* = .{ .at = 0, .vertices = 0, .indices = 0 };
         const mark = arena.top;
         range.status = flattened(commands[0..length], from, own, rules[i]);
         const result = out orelse {
@@ -556,30 +659,18 @@ export fn layer(commands: [*]const f64, length: usize, ends: [*]const u32, conto
             continue;
         }
 
-        // Its output, copied past the scratch and then down over it.
-        const position_bytes = result.positions.len * @sizeOf(f64);
-        const bytes = position_bytes + result.indices.len * @sizeOf(c.TESSindex);
-        const staged = arena.alloc(bytes);
-        if (staged == 0) {
+        chunk.* = keep(result, mark) orelse {
             range.status = -1;
             arena.top = mark;
             out = null;
             continue;
-        }
-
-        const to: [*]u8 = @ptrFromInt(staged);
-        @memcpy(to[0..position_bytes], std.mem.sliceAsBytes(result.positions));
-        @memcpy(to[position_bytes..bytes], std.mem.sliceAsBytes(result.indices));
-        const at = std.mem.alignForward(usize, mark, 16);
-        @memmove(@as([*]u8, @ptrFromInt(at))[0..bytes], to[0..bytes]);
-        arena.top = at + bytes;
+        };
         out = null;
 
-        chunk.* = at;
         range.vertex_start = @intCast(vertex_total);
-        range.vertex_count = @intCast(result.positions.len / 2);
+        range.vertex_count = chunk.vertices;
         range.index_start = @intCast(index_total);
-        range.index_count = @intCast(result.indices.len);
+        range.index_count = chunk.indices;
         vertex_total += range.vertex_count;
         index_total += range.index_count;
     }
@@ -597,13 +688,13 @@ export fn layer(commands: [*]const f64, length: usize, ends: [*]const u32, conto
 
     const all_positions = @as([*]f64, @ptrFromInt(positions));
     for (ranges, chunks) |range, chunk| {
-        if (chunk == 0) {
+        if (chunk.at == 0) {
             continue;
         }
 
-        const from = @as([*]const f64, @ptrFromInt(chunk))[0 .. range.vertex_count * 2];
-        @memcpy(all_positions[range.vertex_start * 2 ..][0..from.len], from);
-        const local = @as([*]const c.TESSindex, @ptrFromInt(chunk + from.len * @sizeOf(f64)))[0..range.index_count];
+        const result = chunk.output();
+        const local = result.indices;
+        @memcpy(all_positions[range.vertex_start * 2 ..][0..result.positions.len], result.positions);
         if (index_size == 2) {
             gather(u16, @as([*]u16, @ptrFromInt(indices_at))[range.index_start..][0..local.len], local, range.vertex_start);
         } else {

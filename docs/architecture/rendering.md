@@ -22,7 +22,7 @@ the CPU can draw.
 A shape layer's fills are geometries of the renderer's, made once for
 the layer and shared by every instance that draws it (`scene/parts.ts`,
 `partsOf`), a
-drawing's for each version of it, and let go of once undrawn for 300
+drawing's for each version of the layer, and let go of once undrawn for 300
 frames (`IDLE_FRAMES`). Their arrays on the CPU go sooner: three frames
 after the GPU backend has copied them into a context not known to be
 lost (`Geometries.release`, called only by `webgl/atlas.ts` after the
@@ -65,7 +65,10 @@ sides, a seam Flash Pro leaves inside a fill, goes to neither, so it
 cannot change the winding, `shared-fill-edges`) and tessellated by
 `@swf2es/native`'s libtess2, a layer in one call (`scene/fills.ts`,
 `resolveFills`; [packages/native](../../packages/native/README.md)), which
-flattens their curves too. A fill of four contours or more and a thousand
+flattens their curves too. Contours of a fill whose boxes do not touch are
+filled apart, a group that touches at a time (`native/src/render/apart.zig`),
+as libtess2's time over all of them goes up with the square of their
+number: 2,000 circles of one fill take 6 ms, not 47. A fill of four contours or more and a thousand
 points or more whose contours stack eight deep or more (their boxes' areas
 over the fill's) and whose edges cross each other 1,000 times or more, as a
 morph of near-identical outlines each turned a little does, goes to lyon instead, its
@@ -99,13 +102,33 @@ together what they cover apart. The others, those wound both ways or not
 known to be, and the lines that count, are put in groups by the boxes that
 overlap one of another winding, each group one fill, and all else stays in
 the drawing's layers, each with its geometry till something is drawn into
-it: one circle more tessellates the last layer again, of 256 at most. Two
+it. The contours of one fill go the same way, each that cancels with no
+other tessellated on its own (`scene/grown-fills.ts`, `maskedApart`). Two
 bounds keep the worst small: a group whose contours cross others past what
 takes libtess2 a few milliseconds (`MOST_CROSSED`, some 300 pairs of
 circles, all groups counted), and a drawing whose fills would take more
 than a million comparisons (`MOST_PAIRS`, 1,000 wound each way), are not
 filled together, so there each fill and each line covers on its own, and
-nothing cancels. `tests/player/mask-bench.ts` times such masks.
+nothing cancels.
+
+A drawing a script adds to on every frame and never clears, a paint
+program's, a graph, a brush's marks, makes anew only what it draws into.
+Only its last layer ever changes, and a layer has a version of its own
+(`ShapeLayer.version`), the drawing's as the layer last changed, which all
+that is kept of the layer goes by: its fills' and lines' geometries, what
+a mask knows of it, and the layers derived from it, mirrored, settled or
+9-sliced, each remade alone (`display/shapes.ts`, `remade`). Any new way to
+write into a layer must go through `Drawing.changed`, or what is drawn is
+stale; a test of random commands compares what is kept with what is made
+anew. A layer once drawn takes 32 fills or lines and no more
+(`DRAWN_PIECES`), so that one circle more in a drawing of 2,000
+tessellates 16 and sends 37 KB on average, not half a megabyte. And the
+contours of one fill that goes on growing are kept in layers of 32
+(`scene/grown-fills.ts`, `Grown`), on the stage those whose boxes touch in
+one layer, as they may cancel. What is drawn on by `lineTo` alone, one
+long line or one outline, is still made whole each time.
+`tests/player/growing-counts.ts` holds the work of one piece more to those
+small numbers, and `growing-bench.ts` times it.
 
 A drawing redrawn every frame, as a software 3D engine draws its
 triangles a fill each, is kept from piling up layers. Its new version
@@ -113,26 +136,26 @@ releases the parts of the layers its last version drew and this one no
 longer does (`scene/parts.ts`), rather than leaving them for their idle
 frames. A `beginFill` while the drawing's last layer holds fills alone
 carries on in that layer, up to 256 fills (`display/drawing.ts`,
-`SHARED_FILLS`), which draw in their order as they would in layers of
-their own; a layer with lines, triangles or meshes still ends where it
-is, so that its lines stay over the fills before them. Adjacent fills of
-one bitmap, sampled alike, make one geometry, each vertex's texels by
-its own fill's matrix. And the module fills a single convex contour as a
-fan, with no sweep: convex when every turn goes the same way and its
-edges reverse along each axis at most twice, so a pentagram still goes
-to libtess2. A single concave contour of at most 64 vertices can instead
-use ear clipping (`native/src/render/earclip.zig`), after checking every
-non-adjacent edge pair for crossings and touches. It keeps the input
-vertices and allocates only triangle indices. Repeated points, overlaps,
-non-finite cross products or a stalled ear search leave it to libtess2.
-A contour that goes once along an axis and once back, a crescent or a
-leaf of two curves, needs no such check: a pass along the axis shows its
-two chains to meet only at their ends (`native/src/render/monotone.zig`).
-A thin one is then cut into a strip of triangles between the chains in
-another pass; a wide one is ear clipped without the check, since a
-strip's long triangles would cost the rasteriser more each frame than
-the cut saved once. The fast paths stay within libtess2's coordinate
-range.
+`SHARED_FILLS`; fewer once drawn, as above), which draw in their order
+as they would in layers of their own; a layer with lines, triangles or
+meshes still ends where it is, so that its lines stay over the fills
+before them. Adjacent fills of one bitmap, sampled alike, make one
+geometry, each vertex's texels by its own fill's matrix. And the module
+fills a single convex contour as a fan, with no sweep: convex when every
+turn goes the same way and its edges reverse along each axis at most
+twice, so a pentagram still goes to libtess2. A single concave contour
+of at most 64 vertices can instead use ear clipping
+(`native/src/render/earclip.zig`), after checking every non-adjacent
+edge pair for crossings and touches. It keeps the input vertices and
+allocates only triangle indices. Repeated points, overlaps, non-finite
+cross products or a stalled ear search leave it to libtess2. A contour
+that goes once along an axis and once back, a crescent or a leaf of two
+curves, needs no such check: a pass along the axis shows its two chains
+to meet only at their ends (`native/src/render/monotone.zig`). A thin
+one is then cut into a strip of triangles between the chains in another
+pass; a wide one is ear clipped without the check, since a strip's long
+triangles would cost the rasteriser more each frame than the cut saved
+once. The fast paths stay within libtess2's coordinate range.
 
 Lines (`scene/strokes.ts`) are stroked in the stage's axes, because
 Flash strokes a transformed line with one width all along, not the local
