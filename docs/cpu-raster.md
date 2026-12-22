@@ -470,7 +470,7 @@ What it gets wrong:
   CPU, as plain ones may.
 - A snapshot kept from before (`SnapshotCache`) is not composited again for a
   draw left on WebGL, which draws the object anew: 1,000 stamps a frame of
-  one icon of 30 parts went from 19 to 43 ms, as plain draws do.
+  one icon of 30 parts went from 22 to 63 ms, as plain draws do.
 - As for plain draws, a bitmap drawn each frame and dropped without `dispose`
   keeps its texture until the engine collects it: a test that dropped one of
   400 by 300 each frame came to about 1,200 textures. And a context lost
