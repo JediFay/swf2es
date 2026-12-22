@@ -1652,6 +1652,36 @@ deleted. The wheel asks of `Mouse`, and a camera of `onActivity` and
 What stops a listener refers to it weakly, as the page may keep that past
 the clip and its closure often holds the clip's handle.
 
+A page's hook (`hooks.ts`) is on the function itself. Every call of a
+SWF's function, `new`, `super()` and accessors among them, goes through its
+`ScriptFunction`'s `call`, so a hooked one gets a `call` of its own, which
+runs the hooks and then the prototype's with the depth it was called at,
+and `super` works. The function stays the object the SWF knows, and
+nothing asks whether one is hooked.
+Natives are refused: the compiler writes `stop()` and others as
+instructions, which a hook would miss in silence.
+
+A hook has a target, the object it was given, and a name. It runs for a
+call whose `this` is the target or inherits from it, and, where the
+function is the target's own, for one with any other `this` but an object
+that has the function under the same name. To follow the name, each object
+the lookup passes has a `watchers` list, an empty one where the SWF has no
+watch on it, with a `changed` that `set`, `delete`, `addProperty` and an
+unload call. `set` looks at `watchers` anyway, so an object no hook
+follows pays nothing for it on a set, and one null check on a `delete`. A
+function that was under the name before stays hooked but inside its own
+hook, so one the SWF wraps in another runs it once. Only the target holds
+its hooks; functions and prototypes, which outlive a clip, refer to them
+weakly.
+
+What `original` throws is a JavaScript Error to the hook, as from any call
+of the page's. What stops the scripts for good or for the rest of the
+frame goes on after the hook whatever it catches.
+
+`describe.ts` reads the stored properties, never `get`, and finds a class's
+name by walking `_global` through plain objects to a function with that
+prototype.
+
 ### The network: XML, LoadVars, loadVariables and XMLSocket
 
 Requests go through the host fetch AS3's `URLLoader` uses, resolved

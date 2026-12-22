@@ -1149,8 +1149,9 @@ unhook();
   as it was. Throwing a reference throws its object.
 - Methods of the Flash library that run as native code, such as
   `addChild`, the methods of `int`, `uint`, `Number`, `Boolean`, `String`
-  and `Namespace`, which compiled code calls directly on their values, and
-  AVM1 movies cannot be hooked.
+  and `Namespace`, which compiled code calls directly on their values,
+  cannot be hooked. For ActionScript 1 and 2, see
+  [below](#hook-a-function).
 
 Until the first hook, the player runs as it does without the scripting
 API: nothing checks whether a method is hooked. While a hook is on, its
@@ -1225,7 +1226,7 @@ that ActionScript called lets it through, ActionScript can catch the
 original.
 
 For a timeline with no ActionScript, set `preloadavm1="true"` before
-loading. `hook`, `describe` and `getDefinitionNames` are for AS3.
+loading.
 
 #### Classes and objects
 
@@ -1336,6 +1337,93 @@ movie.on(movie.root.loader, "onLoadInit", (clip) => clip.stop());
 - Listeners go with their object, and stay when `loadMovie` loads into the
   clip. If the timeline makes a new clip at the same path, listen to that
   one.
+
+#### Hook a function
+
+`movie.hook(target, name, hook)` runs `hook` in place of a function the SWF
+defines. `call.original` runs that function, with the same or other
+arguments, and what the hook returns is the call's result. It returns a
+function that removes this hook alone.
+
+```js
+const { ship } = movie.root;
+const unhook = movie.hook(ship, "toggleBlur", (call) => {
+  console.log("Intercepting toggleBlur");
+  return call.original(...call.args);
+});
+// later
+unhook();
+```
+
+Give a clip or another object to hook the function for it alone, its own
+or inherited. Give a class's name in `_global`, or its prototype, to hook a
+method for all its instances:
+
+```js
+movie.hook("game.Hero", "move", (call) => call.original(call.args[0] * 2));
+movie.hook("game.Hero", "static create", (call) => call.original("Ann"));
+movie.hook("game.Hero", "get hp", () => 100);
+movie.hook(movie.global.game, "Hero", (call) => call.original()); // the constructor
+```
+
+- `call.self` is ActionScript's `this`, `call.args` the arguments.
+- `"get hp"` and `"set hp"` name the getter and setter of a property made
+  by `addProperty` or AS2's `get` and `set`. `"static "` works with a
+  class's name. For the class by reference, leave it out:
+  `movie.hook(movie.global.game.Hero, "create", hook)`.
+- The function stays the same object to the SWF. A hook on `ship` runs for
+  every call on `ship`, by another name too: after
+  `ship.onRelease = ship.toggleBlur`, set before the hook or after, a click
+  runs it.
+- A function that is `ship`'s own also runs the hook when called alone or
+  through another object, such as a button it was given to as a handler.
+  An object that has the same function under the same name is left alone.
+  An inherited function belongs to all that inherit it, so its hook runs
+  only for calls on `ship`.
+- The hook follows the name. If a frame script makes the function again on
+  each loop, or the SWF replaces or deletes it, the function found there
+  next is hooked. A clip the timeline makes anew is another clip: hook that
+  one, or its class.
+- Several hooks on one function run in the order you added them. Each one's
+  `original` calls the next.
+- A subclass's own method runs instead of the hooked one, and reaches the
+  hook when it calls `super`.
+- An exception the function throws reaches the hook as an `Error`. If the
+  hook throws it on, or another, ActionScript can catch it.
+- Only the SWF's own functions can be hooked. Flash's, such as
+  `gotoAndPlay` and `Array.prototype.push`, and those made by `movie.fn`
+  throw: the SWF runs `stop()` and others as instructions, not as calls.
+
+A movie without hooks runs as before. With one, other functions run as
+fast as ever. Setting a property on the hooked object, or on a prototype it
+inherits from, costs a few nanoseconds more until the hook is removed.
+
+#### Look at objects and classes
+
+`movie.getDefinitionNames()` lists the functions the SWF put in `_global`,
+its classes among them, and their packages. A class appears once its code
+has run. `movie.describe(value)` gives a plain JavaScript snapshot of an
+object, a clip or a class:
+
+```js
+console.log(movie.getDefinitionNames()); // ["game", "game.Hero"]
+const type = movie.describe(movie.root.ship);
+console.log(type.type, type.name, type.bases); // "movieclip", "Ship", ["Ship", "MovieClip", "Object"]
+console.table(type.methods);
+console.table(movie.describe(movie.global.game.Hero).instance.methods);
+```
+
+- `methods` and `properties` hold what the object has now, its own (`own`)
+  and what it inherits, with the class whose prototype has it as
+  `declaredBy`. `native` marks Flash's own functions, which cannot be hooked.
+- ActionScript 1 and 2 keep no declarations at run time. A variable
+  appears once it is set, with the `typeof` its value has now. Parameters and
+  declared types are unknown.
+- No getter is called, so a getter's `type` is `null`.
+- A clip's named children are listed. Its built-in properties, such as
+  `_x`, are the same for every clip and are not.
+- A class that `_global` does not lead to has no name: `name` is `null`, or
+  that of the nearest class it extends that has one.
 
 ## ExternalInterface
 
