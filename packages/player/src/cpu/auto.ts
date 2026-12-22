@@ -25,6 +25,7 @@ export function automatic(limit: number, threads: RasterThreadHost | null) {
 
   // As CpuDrawer.frame, return the instance's memory after 120 idle frames.
   function frame(): void {
+    choice.frame();
     idle = backend.held && last === choice.cpu ? idle + 1 : 0;
     last = choice.cpu;
     if (idle > 120) {

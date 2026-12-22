@@ -937,6 +937,8 @@ export function playPlayer(
     threads?: number;
     /** The renderer's bitmapResolution (RenderViewOptions'). */
     bitmapResolution?: "stage" | "display";
+    /** No wait for the GPU after each frame drawn. */
+    pipelined?: boolean;
   } = {},
 ): Promise<PlayResult> {
   const {
@@ -947,6 +949,7 @@ export function playPlayer(
     census = false,
     multiDraw = true,
     bitmapResolution = "stage",
+    pipelined = false,
   } = options;
   return withPage(
     "playSwf",
@@ -968,7 +971,7 @@ export function playPlayer(
       }
 
       const { value, exception } = await evaluate<PlayResult>(
-        `playSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))}, ${frames}, ${resolution}, ${!!cpuProfilePath}, ${census}, "${bitmapResolution}")`,
+        `playSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))}, ${frames}, ${resolution}, ${!!cpuProfilePath}, ${census}, "${bitmapResolution}", ${pipelined})`,
       );
       if (value && !value.error && written) {
         await written;
