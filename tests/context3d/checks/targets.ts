@@ -31,6 +31,35 @@ export async function renderTargets() {
     rejects(() => other.backend.setRenderTarget(texture));
     tiny.dispose();
     cube.dispose();
+    // A target drawn into with a second colour output keeps none of it once that is disposed,
+    // though never drawn into again, and takes another after.
+    const attached = (framebuffer: WebGLFramebuffer) => {
+      const bound = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      const type = gl.getFramebufferAttachmentParameter(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT1,
+        gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
+      );
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bound);
+      return type === gl.TEXTURE;
+    };
+    for (let i = 0; i < 2; i++) {
+      const second = c.createTexture(32, 16);
+      c.setRenderTarget(texture);
+      c.setColorOutput(1, second);
+      c.clear(0, 1, 0, 1);
+      const framebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer;
+      check(attached(framebuffer), "the second colour output was not attached");
+      c.setColorOutput(1, null);
+      c.setRenderTarget(null);
+      c.clear(0, 0, 1, 1);
+      second.dispose();
+      check(!attached(framebuffer), "a target keeps a disposed colour output");
+      check(color(c.read(), 32, 32, 64) === "ff0000ff", "disposing an output moved the target");
+    }
+
+    check(gl.getError() === gl.NO_ERROR, "disposing an output polluted GL state");
     const show = () => {
       c.setRenderTarget(null);
       c.setTexture(0, texture);

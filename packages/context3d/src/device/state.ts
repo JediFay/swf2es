@@ -216,4 +216,11 @@ export class GlState {
       }
     }
   }
+
+  /** A framebuffer deleted: GL binds none in its place, and it is not thought bound any more. */
+  dropFramebuffer(framebuffer: WebGLFramebuffer): void {
+    if (this.framebuffer === framebuffer) {
+      this.framebuffer = undefined;
+    }
+  }
 }
