@@ -839,6 +839,70 @@ With 12 reads followed by 20 displays at width 96, repeated over
 170 draws, the old rule uploaded all 100 displays from
 the CPU. The new one uploaded 25 on SwiftShader and none on the Radeon.
 
+## A large scene captured in tiles
+
+A script draws a scene of many parts at five times its size, a tile at a
+time in one frame, and reads each, as a page does that saves a large scene
+as an image. The tiles at the right and bottom are cut short, so that one
+object is drawn at four sizes: 50 tiles, 36 of them of 512 by 512.
+
+    node tests/player/bench.ts --tiles 2500 --frames 37 --pace 300 --drawer auto --gpu
+    node tests/player/bench.ts --tiles 800 --tile-scale 3 --frames 20 --drawer auto
+
+`--pace` leaves the time between frames in which a GPU lowers its clock:
+its readbacks are then slow enough for the drawer to try the CPU. Ticks of
+the captures in turn, in ms, on an i9-13900H, 2026-12-22, Chrome for Testing
+159. Before, a win of WebGL's held for one size of tile alone, and each row
+began on the CPU again:
+
+| Renderer | Drawer | Captures | Tiles on the CPU |
+| --- | --- | --- | --- |
+| RTX 4060 | auto, before | 933 5,104 6,220 6,172 6,182 6,241 | 102 of 300 |
+| RTX 4060 | auto | 506 733 985 1,006 1,011 1,019 | 0 of 300 |
+| RTX 4060 | gpu | 499 473 811 1,099 918 1,067 | 0 |
+| SwiftShader | auto, before | 2,449 2,098 2,093 2,044 | 65 of 72 |
+| SwiftShader | auto | 2,495 2,073 2,010 2,015 | 60 of 72 |
+| SwiftShader | gpu | 2,731 2,694 2,673 2,669 | 0 |
+| SwiftShader | cpu | 2,097 2,033 2,026 2,008 | 72 |
+
+The RTX 4060's captures move with its clock, by up to twice, whichever
+draws. In another of three runs before, no three readbacks were slow till the
+last capture, which then took 5,871 ms after 876. Of three with the choice as
+it is, one drew a single tile on the CPU, in a capture of 1,181 ms.
+
+## Small bitmaps drawn at once and read later
+
+A game may draw some hundred pictures into small bitmaps of their own as a
+scene begins, and copy from each much later, as it is first needed, while
+the stage is busy. Each first copy is a readback, which waits for the whole
+frame the GPU is at.
+
+    node tests/player/bench.ts --small-draws 200 --frames 260 --pipelined --backdrop 600 --drawer auto --gpu
+
+draws 200 new objects every 120 frames into bitmaps of 15 to 54 pixels a
+side and reads one each third frame. `--shown` puts them on the stage and
+reads none, `--at-once` reads each as it is drawn.
+
+Medians of three runs on an i9-13900H, 2026-12-22, Chrome for Testing 159.
+Before, each read waited alone;
+now the first brings the other small bitmaps along
+([how](architecture/bitmaps.md)):
+
+| Renderer | Drawer | Mean tick, ms | Ticks of the three bursts | Readbacks |
+| --- | --- | --- | --- | --- |
+| RTX 4060 | auto, before | 9.57 | 66 46 40 | 87 |
+| RTX 4060 | auto | 0.37 | 72 34 36 | 1 |
+| RTX 4060 | gpu | 0.34 | 75 32 37 | not counted |
+| RTX 4060 | cpu | 1.11 | 157 134 124 | 0 |
+| SwiftShader, `--backdrop 20` | auto, before | 53.6 | 175 166 163 | 87 |
+| SwiftShader, `--backdrop 20` | auto | 0.47 | 171 68 42 | 1 |
+| SwiftShader, `--backdrop 20` | gpu | 0.45 | 210 63 41 | not counted |
+| SwiftShader, `--backdrop 20` | cpu | 1.02 | 161 127 118 | 0 |
+
+With `--shown` nothing is read, and the means are 0.32 for 0.38 before. With
+`--at-once` each bitmap is read as it is drawn, none waits beside it, and the
+drawer moves to the CPU after a dozen as before: 1.08 against 1.08.
+
 ## Repeated tinted snapshots
 
 Run the same four vector icons through `BitmapData.draw`'s display-object

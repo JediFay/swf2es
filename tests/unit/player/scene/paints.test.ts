@@ -157,6 +157,7 @@ test("a full GPU fill supplies the next CPU pixels and lets the texture go idle"
     const paints = new Paints(textures, {
       fill: () => true,
       copy: () => true,
+      readAll: () => null,
       read: () => assert.fail("read back a full fill"),
     });
     const store = BitmapStore.of({ width: 2, height: 2, transparent, pixels: shared });
@@ -188,6 +189,7 @@ test("reading a full fill after context loss leaves a reused texture id pinned",
   const paints = new Paints(textures, {
     fill: () => true,
     copy: () => true,
+    readAll: () => null,
     read: () => assert.fail("read back a full fill"),
   });
   const a = new BitmapStore(2, 1, true, 0);
@@ -225,6 +227,7 @@ test("a draw, partial fill or copy after a full GPU fill still reads the texture
   const paints = new Paints(textures, {
     fill: () => true,
     copy: () => true,
+    readAll: () => null,
     read: () => {
       reads++;
       return Uint8Array.of(0x10, 0x20, 0x30, 0xff, 0, 0, 0, 0);
@@ -474,6 +477,7 @@ test("readAllBack reads drawn stores back, uncounted by the drawer's choice, and
   const paints = new Paints(textures, {
     fill: () => true,
     copy: () => true,
+    readAll: () => null,
     read: () => {
       reads++;
       return Uint8Array.of(0x10, 0x20, 0x30, 0xff);

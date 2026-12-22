@@ -1185,8 +1185,20 @@ function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<str
     gl,
     "readPixels",
     (args, ms) => {
-      add("readbacks");
       add("readbackPixels", (args[2] as number) * (args[3] as number));
+      // Into a buffer it waits for nothing: the read of the buffer does.
+      if (typeof args[6] !== "number") {
+        add("readbacks");
+        add("readbackMs", ms);
+      }
+    },
+    true,
+  );
+  wrap(
+    gl,
+    "getBufferSubData",
+    (_args, ms) => {
+      add("readbacks");
       add("readbackMs", ms);
     },
     true,

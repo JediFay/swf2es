@@ -752,7 +752,7 @@ copies of bitmaps.
 A snapshot already needs the pixels on the CPU. A plain source-over
 draw may keep them on the GPU until a script reads them. For the latter
 the view learns from readbacks and uploads, limiting CPU work by the
-cost of the fastest recent readback. The [choice and budget](cpu-raster.md#2-where-it-plugs-in)
+cost of the fastest recent readback and counting the parts drawn. The [choice and budget](cpu-raster.md#2-where-it-plugs-in)
 and [benchmark results](benchmarks.md#bitmap-draws-followed-by-a-read)
 describe when switching helps. Hardware GPUs vary in both speed and rounding. A checked view compares each CPU
 source to WebGL before composition. Use SwiftShader for this check.

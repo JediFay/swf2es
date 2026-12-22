@@ -60,8 +60,8 @@ export function takeSnapshot(
         }
         return cpu;
       }
-      // A refused CPU draw breaks the timing streak. Its fallback includes
-      // the failed CPU attempt and cannot measure an independent GPU trial.
+      // A refused CPU draw is not timed. Its fallback includes the failed
+      // CPU attempt and does not say what WebGL takes.
       if (timed) {
         choice.refusedSnapshot(o);
       }

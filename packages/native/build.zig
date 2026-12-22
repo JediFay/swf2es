@@ -208,8 +208,11 @@ fn compress(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.built
         flags.append(b.allocator, b.fmt("-D{s}", .{name})) catch @panic("OOM");
     }
 
-    root.addCSourceFiles(.{ .root = zlib, .files = &zlib_sources, .flags = flags.items });
     root.addCSourceFiles(.{ .root = sdk, .files = &sdk_sources, .flags = flags.items });
+    // Matches compared two bytes at a time, which wasm reads at any address:
+    // the same matches, and a filtered PNG in a fifth less time.
+    flags.append(b.allocator, "-DUNALIGNED_OK") catch @panic("OOM");
+    root.addCSourceFiles(.{ .root = zlib, .files = &zlib_sources, .flags = flags.items });
 
     const module = b.addExecutable(.{ .name = "compress", .root_module = root });
     module.entry = .disabled;

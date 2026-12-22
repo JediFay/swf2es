@@ -187,6 +187,10 @@ export interface Backend {
   ): boolean;
   /** Texture `id`'s `width` by `height` texels read back, premultiplied RGBA; null where it cannot. */
   readTexture(id: number, width: number, height: number): Uint8Array | null;
+  /** Several textures' texels, each as readTexture gives them, in one wait for all; null where it cannot. */
+  readTextures(
+    reads: readonly { id: number; width: number; height: number }[],
+  ): readonly Uint8Array[] | null;
   /** Texture `id`'s rectangle cleared to `pixel`, premultiplied ARGB; whether it was. */
   fillTexture(
     textures: Textures,
