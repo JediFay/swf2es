@@ -1,6 +1,12 @@
 import { BitmapStore } from "./bitmap.js";
 import { type ColorTransformValues, drawBitmap } from "./composite.js";
 
+/**
+ * The most pixels `over` composites: past about 24 by 24 the draw kernel is
+ * the faster, by three to four times at the size of a stage.
+ */
+const SMALL = 24 * 24;
+
 /** A plain source-over draw. On a snapshot, use drawObject's usual
  * composition. The rasterizer can also do it while it owns the bands. */
 export class BitmapOutput {
@@ -64,7 +70,7 @@ export class BitmapOutput {
     height: number,
     ct: ColorTransformValues | null = null,
   ): void {
-    if (this.written === undefined && !ct && this.fits(width, height)) {
+    if (this.written === undefined && !ct && width * height <= SMALL && this.fits(width, height)) {
       this.over(pixels, width, height);
     } else if (this.written === undefined) {
       const at = { a: 1, b: 0, c: 0, d: 1, tx: this.x, ty: this.y };
@@ -85,7 +91,7 @@ export class BitmapOutput {
   }
 
   /**
-   * `pixels` source over the store where they fit whole, as the rasterizer
+   * Few `pixels` source over the store where they fit whole, as the rasterizer
    * composites (pixels.zig's overOne): drawBitmap's placing and sampling
    * is most of the cost of a small draw composited again from kept pixels.
    */
