@@ -811,6 +811,7 @@ interface Configuration {
   fetch?: FetchHost;
   loadPolicyFile?: (url: string) => void;
   memory?: (() => MemoryUsage) | null;
+  storage?: SharedObjectStorage | null;
   sandboxType?: string;
   relativeUrls?: RelativeUrls;
   cache?: boolean | { maxBytes?: number };
