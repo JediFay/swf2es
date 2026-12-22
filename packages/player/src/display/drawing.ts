@@ -122,6 +122,8 @@ export class Drawing {
   private bent = false;
   /** Whether drawPath drew the open contour, which Flash never closes with a line. */
   private pathed = false;
+  /** Whether drawPath is drawing: its lines are a stroke of their own (Stroke's path). */
+  private inPath = false;
   /** The layer the fill and line went on in after drawTriangles, which endFill drops while empty. */
   private resumed: ShapeLayer | null = null;
   /**
@@ -379,8 +381,10 @@ export class Drawing {
     }
 
     // A contour of its own from the pen, as in Flash, which closes the one before it.
+    this.restroke(true);
     this.move(this.x, this.y);
     this.pathed = true;
+    this.inPath = true;
 
     let i = 0;
     for (const command of commands) {
@@ -424,6 +428,8 @@ export class Drawing {
           break;
       }
     }
+
+    this.inPath = false;
   }
 
   /**
@@ -643,6 +649,7 @@ export class Drawing {
           paths: s.paths.map((c) => c.slice()),
           closes: s.closes?.map((c) => ({ ...c })),
           triangles: s.triangles,
+          path: s.path,
           paint: s.paint,
         })),
         // A mesh's arrays never change once drawn.
@@ -716,6 +723,26 @@ export class Drawing {
     }
   }
 
+  /**
+   * The line on in a stroke of its own, drawPath's where `path`, others'
+   * where not, if the open one is of the other kind: Flash joins neither
+   * to the other.
+   */
+  private restroke(path: boolean): void {
+    let stroke = this.stroke;
+    if (!stroke || Boolean(stroke.path) === path) {
+      return;
+    }
+
+    if (strokeDrawn(stroke)) {
+      stroke = strokeOf(stroke.line, [], stroke.paint);
+      this.layers[this.layers.length - 1].strokes.push(stroke);
+      this.stroke = stroke;
+    }
+
+    stroke.path = path;
+  }
+
   /** A move, closing the open contour for good: a fill's contour and a stroke's path begin there. */
   private move(x: number, y: number): void {
     this.closing = null;
@@ -746,6 +773,11 @@ export class Drawing {
   private command(kind: number, points: readonly number[]): void {
     this.version++;
     this.unclose();
+    if (this.stroke?.path && !this.inPath) {
+      this.restroke(false);
+      this.begin(this.stroke.paths);
+    }
+
     if (this.fill) {
       append(this.fill.contours, kind, points);
     }

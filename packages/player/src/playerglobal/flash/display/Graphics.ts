@@ -148,10 +148,10 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
   /** The data of `display`'s drawing, a timeline shape's too, and with `recurse` its children's, each through `m`. */
   const gather = (display: DisplayObject, m: Matrix, recurse: boolean, out: GraphicsDatum[]) => {
     if (display instanceof ShapeObject) {
-      graphicsData(display.drawn()?.layers ?? [], m, unplaced, out);
+      graphicsData(display.drawn()?.layers ?? [], m, unplaced, s.air, out);
     }
 
-    graphicsData(display.drawing?.layers ?? [], m, unplaced, out);
+    graphicsData(display.drawing?.layers ?? [], m, unplaced, s.air, out);
     if (recurse && display instanceof Container) {
       for (const child of display.children) {
         gather(child, concat(child.matrix, m), true, out);
@@ -208,6 +208,19 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
 
         return make("GraphicsBitmapFill", bitmap, matrixOf(datum.matrix), true, false);
       }
+      case "stroke":
+        return datum.fill
+          ? make(
+              "GraphicsStroke",
+              datum.width,
+              false,
+              "normal",
+              "none",
+              "round",
+              3,
+              objectOf(datum.fill),
+            )
+          : make("GraphicsStroke");
       case "path":
         return make(
           "GraphicsPath",
@@ -227,6 +240,11 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
     "flash.display:Graphics::nativeGetGraphicsData"(target: Value, recurse: Value): void {
       const out: GraphicsDatum[] = [];
       gather(this.$display, IDENTITY, !!recurse, out);
+      // Flash Player's own end after a line, whatever fills there were before it.
+      if (out[out.length - 1]?.type === "stroke") {
+        out.push({ type: "end" });
+      }
+
       const list: Value[] = (target as AsObject).$a;
       for (const datum of out) {
         list.push(objectOf(datum));
@@ -354,8 +372,8 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
         endCap: cap,
         join: JOINTS[String(joints ?? "round")] ?? 0,
         miterLimit: num(miterLimit, 3),
-        noHScale: scaleMode === "none" || scaleMode === "vertical",
-        noVScale: scaleMode === "none" || scaleMode === "horizontal",
+        noHScale: scaleMode === "none" || scaleMode === "horizontal",
+        noVScale: scaleMode === "none" || scaleMode === "vertical",
         pixelHinting: !!pixelHinting,
         noClose: false,
         fill: null,
