@@ -54,15 +54,17 @@ jobs:
           node packages/player-hosts/build-thread.ts
           node packages/swf2es/build.ts
 
-      - name: Fetch Electron & package EXE
+      - name: Isolate desktop app & package EXE
         shell: bash
         run: |
           pnpm --filter @swf2es/desktop fetch-electron
-          pnpm --filter @swf2es/desktop exec electron-builder --win portable
+          pnpm --filter @swf2es/desktop --prod deploy deploy-desktop
+          cd deploy-desktop
+          pnpm dlx electron-builder --win portable --config.appId=dev.swf2es.desktop --config.productName=swf2es
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
           name: swf2es-windows-portable
-          path: apps/desktop/dist/*.exe
+          path: deploy-desktop/dist/*.exe
           if-no-files-found: error
