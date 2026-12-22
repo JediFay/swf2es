@@ -1721,6 +1721,16 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 800,
   },
   {
+    // What a display object keeps of its colour transform and alpha, and what they concatenate to.
+    name: "color-transform-values",
+    swf: (abc) => bare(abc, 1, "ColorTransformValues"),
+    script: "ColorTransformValues",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "shared-colors",
     swf: sharedColors,
     script: "SharedColors",
