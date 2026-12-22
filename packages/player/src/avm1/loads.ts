@@ -384,6 +384,8 @@ export class MovieLoads {
           face.remove(p);
         }
       }
+
+      face.watchers?.changed?.(null);
     }
 
     this.movie.fill(target, new Avm1Swf(null, null, version, load.url, 0));

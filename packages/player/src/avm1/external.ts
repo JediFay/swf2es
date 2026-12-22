@@ -8,6 +8,7 @@ import type { MovieClip } from "../display/display.js";
 import type { ExternalInterfaceHost } from "../hosts.js";
 import type { Avm1 } from "./avm1.js";
 import type { ExternalHost } from "./globals/ExternalInterface.js";
+import { type PageHook, PageHooks, type Slot } from "./hooks.js";
 import { type PageListener, PageListeners } from "./listeners.js";
 import type { Avm1Swf } from "./swf.js";
 
@@ -47,6 +48,8 @@ export class ExternalCalls implements ExternalHost {
   private readonly codeUrls = new Set<string>();
   /** The page's listeners for the movie's events, once it has one. */
   private listeners: PageListeners | null = null;
+  /** The page's hooks on the movie's functions, once it has one. */
+  private hooks: PageHooks | null = null;
   /** The ActionScript value each Error the page was given stands for, which thrown again is it again. */
   private readonly thrown = new WeakMap<object, { value: Value }>();
   /** What the page threw, by the throw it became, and by the Error made of it. */
@@ -215,19 +218,11 @@ export class ExternalCalls implements ExternalHost {
    * or the constructor throws and does not catch an Error with its text.
    */
   construct(constr: object | string, args: Value[]): Value {
-    const movie = this.movie;
-    const version = movie.version;
+    const version = this.movie.version;
     let outcome: "stopped" | "refused" | "made" = "stopped";
     this.hostCalls++;
     const made = this.callOut((cx) => {
-      let fn: Value = constr;
-      if (typeof constr === "string") {
-        fn = this.realm.global;
-        for (const name of constr.split(".")) {
-          fn = movie.rt.version(version).getMember(cx, name, fn);
-        }
-      }
-
+      const fn = typeof constr === "string" ? this.named(cx, constr) : constr;
       if (!(fn instanceof avm1.Avm1Function)) {
         outcome = "refused";
         return undefined;
@@ -366,14 +361,103 @@ export class ExternalCalls implements ExternalHost {
    * listens to the clip at its path, and throws where there is none.
    */
   listen(object: object, name: string, call: PageListener): () => void {
+    const live = this.live(object);
+    this.listeners ??= new PageListeners(this.movie);
+    return this.listeners.add(live, name, call);
+  }
+
+  /**
+   * `call` run in the place of a function of the SWF's, until what this
+   * gives is called: the one `member` names on `target`, or on the
+   * instances of the class a dotted name names from `_global`, on the
+   * class itself after "static ". "get " or "set " before a property's name
+   * is its getter or setter.
+   */
+  hook(target: object | string, member: string, call: PageHook): () => void {
+    let name = member;
+    let on: Value = target;
+    if (typeof target === "string") {
+      const isStatic = name.startsWith("static ");
+      name = isStatic ? name.slice(7) : name;
+      const path = isStatic ? target : `${target}.prototype`;
+      on = this.callOut((cx) => this.named(cx, path));
+      if (!(on instanceof avm1.Avm1Object)) {
+        throw settled(
+          new TypeError(`swf2es: no ActionScript class called ${JSON.stringify(target)}`),
+        );
+      }
+    }
+
+    const slot: Slot = name.startsWith("get ") ? "get" : name.startsWith("set ") ? "set" : "value";
+    this.hooks ??= new PageHooks(this.movie);
+    return this.hooks.add(
+      this.live(on as object),
+      slot === "value" ? name : name.slice(4),
+      slot,
+      (self, args, original) => this.hooked(call, self, args, original),
+    );
+  }
+
+  /** One call of a page's hook, which gets what the function throws as an Error, as its own calls' throws. */
+  private hooked(
+    call: PageHook,
+    self: Value,
+    args: Value[],
+    original: (args: Value[]) => Value,
+  ): Value {
+    // What ends the scripts, past a limit or for good, ends them whatever the page makes of it.
+    let end: { error: unknown } | null = null;
+    const proceed = (given: Value[]): Value => {
+      // After an `await` no ActionScript is running for it to be called from.
+      if (this.realm.current === null) {
+        this.hostCalls++;
+        return this.callOut(() => original(given));
+      }
+
+      try {
+        try {
+          return original(given);
+        } catch (error) {
+          throw error instanceof avm1.Avm1Throw ? this.caught(error, this.faultOf(error)) : error;
+        }
+      } catch (error) {
+        if (!this.thrown.has(error as object)) {
+          end = { error };
+        }
+
+        throw error;
+      }
+    };
+
+    try {
+      return call(self, args, proceed);
+    } finally {
+      if (end !== null) {
+        // biome-ignore lint/correctness/noUnsafeFinally: it replaces what the page returned or threw.
+        throw (end as { error: unknown }).error;
+      }
+    }
+  }
+
+  /** What a dotted name names from `_global`, looked up as the main SWF's code looks names up. */
+  private named(cx: avm1.Activation, path: string): Value {
+    let value: Value = this.realm.global;
+    for (const name of path.split(".")) {
+      value = this.movie.rt.version(this.movie.version).getMember(cx, name, value);
+    }
+
+    return value;
+  }
+
+  /** The object a reference reaches now, a clip's the one at its path: none for one removed, which throws. */
+  private live(object: object): avm1.Avm1Object {
     const live =
       object instanceof avm1.Avm1Object && object.display !== null ? object.display.live() : object;
     if (!(live instanceof avm1.Avm1Object)) {
       throw settled(new TypeError("swf2es: this clip was removed"));
     }
 
-    this.listeners ??= new PageListeners(this.movie);
-    return this.listeners.add(live, name, call);
+    return live;
   }
 
   /** Whether the page listens to `object` for one of the handlers `names`. */
