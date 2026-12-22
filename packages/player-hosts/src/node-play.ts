@@ -36,6 +36,7 @@ import {
   nodeWorkerHost,
   redirectOf,
 } from "./node.js";
+import { collectBetweenFrames, collectionDue } from "./node-collect.js";
 import { forbiddenHeader } from "./policy.js";
 
 export interface NodePlayOptions
@@ -373,6 +374,9 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
       played++;
       this.played(1);
       await new Promise((next) => setImmediate(next));
+      if (collectionDue()) {
+        collectBetweenFrames();
+      }
     }
 
     return played;
@@ -562,6 +566,9 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
     this.played(n);
     if (!this.ended && this.quitting === null) {
       this.schedule();
+      if (collectionDue()) {
+        setImmediate(collectBetweenFrames);
+      }
     }
   }
 
