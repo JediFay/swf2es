@@ -392,7 +392,21 @@ However it was drawn, the texture is
 then the store's newest pixels, its GPU copy (`GpuCopy`): shown as it
 is, with nothing read back nor uploaded, and kept however long it goes
 undrawn. The CPU's pixels are behind it till an operation reads them,
-which brings the texture back once (`BitmapStore.readable`). A scroll, a
+which brings the texture back once (`BitmapStore.readable`).
+
+A read waits for all the GPU has queued, a busy frame's drawing often, and
+as long for a bitmap of 20 by 20 as for a large one. A game that draws its
+icons into some hundred small bitmaps and copies from each as it is first
+needed would wait once for each. So the first read of a bitmap of up to
+128 by 128 brings along the others whose newest pixels are on the GPU alone
+(`ReadsAhead` in `scene/reads-ahead.ts`): all go into one pixel buffer,
+4 MiB at most, and from there with one wait. Their bytes are kept beside the
+textures, which stay the newest pixels, and a later read takes them unless
+the bitmap was changed since. A script that reads few of what it draws loses
+little: 2,048 may be fetched for nothing, then one for each read, until reads
+find their bitmaps fetched again. Every drawer reads so.
+
+A scroll, a
 fill and a copy that only moves whole pixels or replaces them with a
 colour run on the texture too (`onGpu`), as copies and clears the GPU
 does exactly, so that a SWF that draws and then scrolls on every frame,

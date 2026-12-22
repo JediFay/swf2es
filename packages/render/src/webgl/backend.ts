@@ -1075,6 +1075,60 @@ export class WebGLBackend implements Backend {
   }
 
   /**
+   * Several textures read back as readTexture does one, into one buffer of
+   * the GPU's and from there at once: they wait for its queue once, where
+   * each read alone would. Null as well where the GPU has no memory for the
+   * buffer, or lost its context on the way.
+   */
+  readTextures(
+    reads: readonly { id: number; width: number; height: number }[],
+  ): readonly Uint8Array[] | null {
+    if (!this.live) {
+      return null;
+    }
+
+    const { gl } = this;
+    let size = 0;
+    for (const { width, height } of reads) {
+      size += width * height * 4;
+    }
+
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, size, gl.STREAM_READ);
+    let at = 0;
+    for (const { id, width, height } of reads) {
+      const framebuffer = this.gpu.framebuffer(id);
+      if (!framebuffer) {
+        break;
+      }
+
+      this.state.bindFramebuffer(framebuffer);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, at);
+      at += width * height * 4;
+    }
+
+    const all = new Uint8Array(size);
+    if (at === size) {
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, all);
+    }
+
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.deleteBuffer(buffer);
+    if (at !== size || gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
+      return null;
+    }
+
+    // Each its own bytes, so that one kept does not keep them all.
+    at = 0;
+    return reads.map(({ width, height }) => {
+      const start = at;
+      at += width * height * 4;
+      return all.slice(start, at);
+    });
+  }
+
+  /**
    * Texture `id`'s `width` by `height` texels at (x, y) cleared to `pixel`,
    * premultiplied ARGB, which comes back exactly; false on a lost context
    * or without the texture.

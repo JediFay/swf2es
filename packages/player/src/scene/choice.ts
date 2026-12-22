@@ -994,8 +994,13 @@ export class DrawChoice {
     write.gpu = cpu ? 0 : this.advance();
   }
 
-  /** R: a successful readPixels before the result was shown or changed. */
-  read(store: BitmapStore, ms: number, totalMs = ms): void {
+  /**
+   * R: a successful readPixels before the result was shown or changed. One
+   * that found its pixels fetched with another's (ReadsAhead) counts as any
+   * other but in `readbacks`: a script reads what it draws all the same, and
+   * on the CPU the one that waited for them all would not have.
+   */
+  read(store: BitmapStore, ms: number, totalMs = ms, waited = true): void {
     // Not one for the CPU to composite a draw it was given: that says nothing of what scripts read.
     if (!store.drawnByChoice) {
       this.blended.read(store, totalMs);
@@ -1008,7 +1013,7 @@ export class DrawChoice {
     }
 
     write.version = -1;
-    this.readbacks++;
+    this.readbacks += waited ? 1 : 0;
     write.ms += totalMs;
     this.took(write.samples, false, write.ms);
     const budget = readBudget(ms);

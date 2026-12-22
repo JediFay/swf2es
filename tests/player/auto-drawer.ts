@@ -294,6 +294,55 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       stamps.destroy();
     }
 
+    // Small bitmaps drawn and read later: the first read brings the others, each its own
+    // pixels, but for those drawn, filled or copied into since, which hold what they do now.
+    for (const drawer of ["gpu", "auto"]) {
+      const many = new RenderView({ ...auto, checked: false, drawer });
+      await many.drawerReady;
+      try {
+        let waits = 0;
+        const { readTexture, readTextures } = many.backend;
+        many.backend.readTexture = function (...args) {
+          waits++;
+          return readTexture.apply(this, args);
+        };
+        many.backend.readTextures = function (...args) {
+          waits++;
+          return readTextures.apply(this, args);
+        };
+        const make = (view, i) => {
+          const dst = new BitmapStore(7 + (i % 13), 9 + (i % 5), i % 3 > 0, 0x44112233);
+          const art = new BitmapObject(new BitmapStore(5, 4, true, 0x80000000 + i * 0x31415));
+          assert(view.drawInto(dst, art, m, i % 4, i % 3, 5, 4, 2), "draw refused");
+          return dst;
+        };
+        const alter = (view, stores) => {
+          draw(view, object(), stores[3]);
+          stores[5].onGpu((copy) => copy.fill({ x: 1, y: 1, width: 3, height: 2 }, 0xff204060));
+          stores[8].onGpu((copy) =>
+            copy.copy(stores[9], { x: 0, y: 0, width: 4, height: 4 }, 2, 2));
+        };
+        const stores = Array.from({ length: 60 }, (_, i) => make(many, i));
+        const alone = Array.from({ length: 60 }, (_, i) => make(reference, i));
+        reference.paints.readsAhead.take = () => null;
+        same(stores[20], alone[20].readable);
+        assert(waits === 1 && many.paints.readsAhead.fetched === 59, "one read brought " +
+          many.paints.readsAhead.fetched + " of 59 others");
+        alter(many, stores);
+        alter(reference, alone);
+        for (let i = 59; i >= 0; i--) {
+          same(stores[i], alone[i].readable);
+        }
+
+        // The three altered: one's read brings the other two.
+        assert(waits === 2, waits + " waits for 60 small bitmaps");
+        assert(!many.drawerCounts || many.drawerCounts.readbacks <= 2, "reads that waited for nothing told");
+      } finally {
+        delete reference.paints.readsAhead.take;
+        many.destroy();
+      }
+    }
+
     // What the CPU keeps refusing, as art past the kernel's memory, is not planned for it
     // again after every three reads. The choice hears of each draw's parts too.
     const refusing = new RenderView({ ...auto, checked: false });

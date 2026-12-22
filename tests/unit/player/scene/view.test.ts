@@ -157,6 +157,11 @@ class RecordingBackend implements Backend {
     return null;
   }
 
+  readTextures(): null {
+    this.calls.push("readTextures");
+    return null;
+  }
+
   fillTexture(): boolean {
     this.calls.push("fillTexture");
     return false;
