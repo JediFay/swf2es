@@ -1,12 +1,13 @@
 package
 {
+	import flash.display.Bitmap;
 	import flash.display.BitmapData;
-	import flash.display.BlendMode;
 	import flash.display.GradientType;
 	import flash.display.Shape;
 	import flash.display.Sprite;
 	import flash.events.Event;
 	import flash.filters.GlowFilter;
+	import flash.geom.ColorTransform;
 	import flash.geom.Matrix;
 
 	public class Main extends Sprite
@@ -19,6 +20,10 @@ package
 		private var picture:BitmapData = new BitmapData(1200, 1200, true, 0x80ff0000);
 		private var matrix:Matrix = new Matrix();
 		private var frame:int = 0;
+		private var layer:BitmapData = new BitmapData(LAYER ? 800 : 1, LAYER ? 600 : 1, true, 0);
+		private var shown:Vector.<Bitmap> = new Vector.<Bitmap>();
+		private var drawn:int = 0;
+		private var fade:ColorTransform = new ColorTransform(1, 1, 1, 0.9);
 
 		public function Main()
 		{
@@ -43,12 +48,21 @@ package
 			icon.graphics.endFill();
 			for (i = 0; i < BACKDROP; i++)
 			{
-				var layer:Shape = new Shape();
-				ellipse(layer, i, 0, 0, 800, 600);
-				backdrop.addChild(layer);
+				var back:Shape = new Shape();
+				ellipse(back, i, 0, 0, 800, 600);
+				backdrop.addChild(back);
 			}
 
 			addChild(backdrop);
+			for (i = 0; SHOWN && i < (LAYER ? 1 : DRAWS + ICONS); i++)
+			{
+				var place:Bitmap = new Bitmap(LAYER ? layer : null);
+				place.x = LAYER ? 0 : (i * 48) % 768;
+				place.y = LAYER ? 0 : int(i / 16) * 48;
+				shown.push(place);
+				addChild(place);
+			}
+
 			addEventListener(Event.ENTER_FRAME, step);
 		}
 
@@ -96,6 +110,19 @@ package
 				picture.setPixel32(frame % 1200, 5, 0xff00ff00);
 			}
 
+			drawn = 0;
+			if (LAYER)
+			{
+				if (TRAIL)
+				{
+					layer.colorTransform(layer.rect, fade);
+				}
+				else
+				{
+					layer.fillRect(layer.rect, 0);
+				}
+			}
+
 			for (var i:int = 0; i < DRAWS; i++)
 			{
 				draw(holder(art), 580, 600, ((frame * DRAWS + i) % 80) / 4);
@@ -105,13 +132,40 @@ package
 			{
 				draw(holder(icon), 48, 48, ((frame * ICONS + i) % 16) / 4);
 			}
+
+			if (LAYER && !SHOWN)
+			{
+				layer.getPixel32(3, 3);
+			}
 		}
 
 		private function draw(o:*, width:int, height:int, x:Number):void
 		{
+			if (LAYER)
+			{
+				matrix.tx = x + (drawn * 53) % (800 - width + 1);
+				matrix.ty = (drawn * 31) % (600 - height + 1);
+				layer.draw(o, matrix, null, "BLEND_VALUE");
+				drawn++;
+				return;
+			}
+
 			var data:BitmapData = new BitmapData(width, height, true, 0x40102030);
 			matrix.tx = x;
-			data.draw(o, matrix, null, BlendMode.ADD);
+			data.draw(o, matrix, null, "BLEND_VALUE");
+			if (SHOWN)
+			{
+				var place:Bitmap = shown[drawn++];
+				var last:BitmapData = place.bitmapData;
+				place.bitmapData = data;
+				if (last)
+				{
+					last.dispose();
+				}
+
+				return;
+			}
+
 			data.getPixel32(3, 3);
 			data.dispose();
 		}

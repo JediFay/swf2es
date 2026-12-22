@@ -210,6 +210,10 @@ node tests/player/raster-blends.ts [--gpu] [cases, 1500]   # and its layers: eve
                               # alpha masks, nested, masked, colour-transformed, drawn straight,
                               # halved and held, across the target's sides and bands, through the
                               # CPU backend byte for byte, each formula mutated (part of pnpm test)
+node tests/player/blended-draws.ts [cases, 1300] [seed, 1] [--gpu]   # BitmapData.draw's blend modes
+                              # composited on the GPU against the CPU's (bitmap/composite.ts), byte
+                              # for byte, each formula mutated; which the automatic drawer leaves
+                              # there (part of pnpm test)
 node tests/player/raster-filters.ts [--gpu] [cases, 600]   # and its filtered layers: random chains
                               # of every filter it runs, held and nested, against the GPU's: one
                               # filter's within the checking drawer's bounds, chains' measured
