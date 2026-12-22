@@ -1,4 +1,4 @@
-name: Build swf2es Player EXE
+name: Build Desktop Player EXE
 
 on:
   workflow_dispatch:
@@ -6,26 +6,39 @@ on:
     branches: [main]
 
 jobs:
-  build-player:
+  build-exe:
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "pnpm"
 
-      - name: Install packages
-        run: npm install
+      - name: Install dependencies
+        run: pnpm install
 
-      - name: Build Windows EXE
-        run: npm run build:win
+      - name: Build monorepo
+        run: pnpm build
 
-      - name: Upload Player EXE
+      - name: Isolate @swf2es/desktop for packaging
+        run: pnpm --filter @swf2es/desktop --prod deploy deploy-desktop
+
+      - name: Package portable Windows EXE
+        working-directory: deploy-desktop
+        run: npx electron-builder --win portable --config.appId=dev.swf2es.desktop --config.productName=swf2es
+
+      - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: swf2es-player-win
-          path: dist/*.exe
+          name: swf2es-desktop-win
+          path: deploy-desktop/dist/*.exe
