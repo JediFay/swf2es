@@ -1093,29 +1093,31 @@ export class WebGLBackend implements Backend {
       size += width * height * 4;
     }
 
+    const all = new Uint8Array(size);
     const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, size, gl.STREAM_READ);
     let at = 0;
-    for (const { id, width, height } of reads) {
-      const framebuffer = this.gpu.framebuffer(id);
-      if (!framebuffer) {
-        break;
+    try {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, size, gl.STREAM_READ);
+      for (const { id, width, height } of reads) {
+        const framebuffer = this.gpu.framebuffer(id);
+        if (!framebuffer) {
+          return null;
+        }
+
+        this.state.bindFramebuffer(framebuffer);
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, at);
+        at += width * height * 4;
       }
 
-      this.state.bindFramebuffer(framebuffer);
-      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, at);
-      at += width * height * 4;
-    }
-
-    const all = new Uint8Array(size);
-    if (at === size) {
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, all);
+    } finally {
+      // Left bound, every later read into an array would be refused.
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      gl.deleteBuffer(buffer);
     }
 
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    gl.deleteBuffer(buffer);
-    if (at !== size || gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
+    if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
       return null;
     }
 

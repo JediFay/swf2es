@@ -612,7 +612,8 @@ readbacks and memory. Displayed fps can fall below played fps when
 rendering falls behind or exceed it with
 [smooth animation](#smooth-animation-experimental). The readbacks figure
 counts the times the player read pixels back from the GPU since the meter
-appeared, their total wait and the longest one. Each read waits for the
+appeared, their total wait and the longest one. Small bitmaps read back
+together count once. Each read waits for the
 GPU to finish its queued work, which takes tens of milliseconds on some
 systems. A stutter that coincides with a new readback points there.
 It does no ongoing work while hidden.

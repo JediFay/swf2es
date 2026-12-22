@@ -343,6 +343,57 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       }
     }
 
+    // The performance meter wraps the context's reads while it shows: it leaves them as they
+    // were called, counts a batch as the one wait it is, and nothing stays bound after.
+    {
+      const { PerformanceMeter } = await import("/web/meter.js");
+      const view = new RenderView({ ...auto, checked: false, drawer: "gpu" });
+      const host = document.createElement("div");
+      document.body.append(host);
+      const meter = new PerformanceMeter(host.attachShadow({ mode: "open" }), () => ({ codegen: 0, native: 0 }));
+      try {
+        const { gl } = view;
+        const colors = [0xffc04020, 0xff20c040, 0xff4020c0, 0xffa0a020, 0xff20a0a0, 0xffa020a0];
+        const batch = (message) => {
+          const stores = colors.map((color) =>
+            draw(view, new BitmapObject(new BitmapStore(5, 4, false, color))));
+          const { fetched } = view.paints.readsAhead;
+          stores.forEach((dst, i) =>
+            assert(dst.getPixel32(3, 4) === colors[i], message + ": wrong pixels"));
+          assert(view.paints.readsAhead.fetched === fetched + 5, message + ": not read together");
+          assert(gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) === null, message + ": buffer left bound");
+          assert(gl.getError() === gl.NO_ERROR, message + ": GL error");
+        };
+        meter.attach(gl, true);
+        meter.show(true);
+        batch("meter shown");
+        assert(meter.counter.reads === 1, meter.counter.reads + " readbacks metered for one wait");
+        assert(draw(view, object()).getPixel32(3, 4) !== 0, "a read alone after a batch");
+        assert(meter.counter.reads === 2, "a read alone not metered");
+        meter.show(false);
+        batch("meter hidden");
+        assert(!Object.hasOwn(gl, "readPixels") && !Object.hasOwn(gl, "getBufferSubData"), "still wrapped");
+
+        // A read that throws midway leaves the next ones as they were.
+        gl.readPixels = () => { throw new Error("refused"); };
+        const [a, b] = [draw(view, object()), draw(view, object())];
+        let thrown = "";
+        try {
+          void a.readable;
+        } catch (e) {
+          thrown = e.message;
+        }
+        delete gl.readPixels;
+        assert(thrown === "refused", "no read thrown");
+        same(b);
+        same(a);
+      } finally {
+        meter.attach(null, false);
+        host.remove();
+        view.destroy();
+      }
+    }
+
     // What the CPU keeps refusing, as art past the kernel's memory, is not planned for it
     // again after every three reads. The choice hears of each draw's parts too.
     const refusing = new RenderView({ ...auto, checked: false });
