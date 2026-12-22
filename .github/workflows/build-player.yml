@@ -78,13 +78,20 @@ jobs:
             pkg.devDependencies = { ...pkg.devDependencies, electron: pkg.dependencies.electron };
             delete pkg.dependencies.electron;
             pkg.author = pkg.author || "swf2es";
+            pkg.build = {
+              appId: "dev.swf2es.desktop",
+              productName: "swf2es",
+              directories: { output: "release" },
+              files: ["dist/**/*", "package.json"],
+              win: { target: "portable" }
+            };
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
           '
-          pnpm dlx electron-builder --win portable --publish never --config.appId=dev.swf2es.desktop --config.productName=swf2es
+          pnpm dlx electron-builder --win portable --publish never
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
           name: swf2es-windows-portable
-          path: deploy-desktop/dist/*.exe
+          path: deploy-desktop/release/*.exe
           if-no-files-found: error
