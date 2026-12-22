@@ -10,6 +10,9 @@ jobs:
     runs-on: windows-latest
 
     steps:
+      - name: Prevent CRLF line-ending conversion
+        run: git config --global core.autocrlf false
+        
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
