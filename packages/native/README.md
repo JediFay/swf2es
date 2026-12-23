@@ -680,6 +680,10 @@ boxes are looked through in order along the longer way, at most 256 pairs a
 contour, past which the fill goes on whole, as one with a contour around
 all the others does at once.
 
+A convex group is cut into a strip of steep triangles from left to right,
+as libtess2 cuts it, and not into a fan: gradients in many small fans took
+the CPU's rasterizer a fifth to a half longer.
+
 A fill, or a group, of one convex contour, a triangle above all, is a
 fan from its first point, its points as given, with no sweep: convex as
 every turn goes one way and its edges go back along each axis at most

@@ -200,7 +200,7 @@ fn tessellate(coords: []const f64, ends: []const u32, nonzero: bool) i32 {
         arena.top = mark;
     }
 
-    return together(coords, ends, nonzero);
+    return together(coords, ends, nonzero, .fan);
 }
 
 /// `coords` filled a group of contours apart from the others at a time, their triangles one after
@@ -228,7 +228,7 @@ fn eachApart(coords: []const f64, ends: []const u32, nonzero: bool) ?Output {
         }
 
         const mark = arena.top;
-        if (together(own[0 .. points * 2], own_ends[from..group_end], nonzero) != 0) {
+        if (together(own[0 .. points * 2], own_ends[from..group_end], nonzero, .strip) != 0) {
             return null;
         }
 
@@ -287,8 +287,11 @@ fn keep(result: Output, mark: usize) ?Kept {
     return .{ .at = at, .vertices = @intCast(result.positions.len / 2), .indices = @intCast(result.indices.len) };
 }
 
+/// How a convex contour is cut: a fan from its first point, or a strip across it.
+const Cut = enum { fan, strip };
+
 /// tessellate's fill of contours all together.
-fn together(coords: []const f64, ends: []const u32, nonzero: bool) i32 {
+fn together(coords: []const f64, ends: []const u32, nonzero: bool, cut: Cut) i32 {
     out = null;
     filler = .none;
     made_in = arena.generation;
@@ -298,7 +301,7 @@ fn together(coords: []const f64, ends: []const u32, nonzero: bool) i32 {
     // a fan, which either rule fills alike, and no sweep. Within libtess2's range alone, where its
     // turns' cross products are finite: past it they may overflow and pass a concave contour.
     if (libtess and ends.len == 1 and in_range) {
-        if (fan(coords)) |result| {
+        if (convex(coords, cut)) |result| {
             out = result;
             filler = .fan;
             return 0;
@@ -369,12 +372,12 @@ fn together(coords: []const f64, ends: []const u32, nonzero: bool) i32 {
     return 0;
 }
 
-/// `coords`, one contour, as a fan from its first point, its positions
-/// those given: null where the contour is not convex, as where it turns
-/// both ways, or turns one way but winds round more than once, which its
-/// edges' going back and forth along an axis more than twice shows; or
-/// where memory runs out.
-fn fan(coords: []const f64) ?Output {
+/// `coords`, one contour, cut as `cut` says, its positions those given:
+/// null where the contour is not convex, as where it turns both ways, or
+/// turns one way but winds round more than once, which its edges' going
+/// back and forth along an axis more than twice shows; or where memory
+/// runs out.
+fn convex(coords: []const f64, cut: Cut) ?Output {
     const n = coords.len / 2;
     if (n < 3) {
         return null;
@@ -428,13 +431,53 @@ fn fan(coords: []const f64) ?Output {
     }
 
     const triangles = arena.allocator.alloc(c.TESSindex, (n - 2) * 3) catch return null;
-    for (0..n - 2) |k| {
-        triangles[k * 3] = 0;
-        triangles[k * 3 + 1] = @intCast(k + 1);
-        triangles[k * 3 + 2] = @intCast(k + 2);
+    switch (cut) {
+        .fan => for (0..n - 2) |k| {
+            triangles[k * 3] = 0;
+            triangles[k * 3 + 1] = @intCast(k + 1);
+            triangles[k * 3 + 2] = @intCast(k + 2);
+        },
+        .strip => strip(coords, triangles),
     }
 
     return .{ .positions = coords, .indices = triangles };
+}
+
+/// A convex contour's triangles from its leftmost point on, each time to the nearer next point of
+/// its two sides, wound as the contour is: steep cuts, as libtess2's are, where a fan's go every
+/// way. The CPU's rasterizer shades four rows of a gradient or a bitmap at a time, as far as the
+/// longest goes, which differ most beside a shallow cut, and it copies rows of a gradient along an
+/// axis in triangles with sides along the axes alone.
+fn strip(coords: []const f64, triangles: []c.TESSindex) void {
+    const n = coords.len / 2;
+    var leftmost: usize = 0;
+    for (1..n) |i| {
+        if (coords[i * 2] < coords[leftmost * 2]) {
+            leftmost = i;
+        }
+    }
+
+    // Its sides, one going on from the leftmost point and one back from it.
+    var on = leftmost;
+    var back = leftmost;
+    for (0..n - 1) |k| {
+        const next = if (on + 1 == n) 0 else on + 1;
+        const before = if (back == 0) n - 1 else back - 1;
+        const goes_on = coords[next * 2] <= coords[before * 2];
+        const added = if (goes_on) next else before;
+        if (k > 0) {
+            const corners: [3]usize = if (goes_on) .{ back, on, added } else .{ added, back, on };
+            for (triangles[(k - 1) * 3 ..][0..3], corners) |*to, corner| {
+                to.* = @intCast(corner);
+            }
+        }
+
+        if (goes_on) {
+            on = added;
+        } else {
+            back = added;
+        }
+    }
 }
 
 fn inRange(coords: []const f64) bool {
