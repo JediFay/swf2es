@@ -20,8 +20,13 @@ export interface TextureState {
   multisample: MultisampleTarget | null;
   samples: number;
   antiAlias: number;
-  /** The extra colour outputs its framebuffer has attached, a bit each from output 1. */
+  /**
+   * The extra colour outputs its framebuffer has attached, a bit each from output 1; -1 where
+   * they were detached behind it, to be attached again as it is next drawn into.
+   */
   outputs: number;
+  /** Whether it was ever attached as an extra colour output. */
+  output: boolean;
   /** TEXTURE_BASE_LEVEL: a streaming texture's finest level whole to the smallest. */
   base: number;
 }

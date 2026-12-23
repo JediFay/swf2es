@@ -15,6 +15,9 @@ export const NS_PackageInternal = 1;
 export const NS_Private = 5;
 
 export class Namespace {
+  /** The list of it alone, once a name has it (aloneIn). */
+  alone: readonly Namespace[] | null = null;
+
   constructor(
     readonly kind: number,
     /** null for a namespace without a URI (the any namespace). */
@@ -56,6 +59,26 @@ export function namespace(kind: number, uri: string | null): Namespace {
 export const publicNs = namespace(NS_Public, "");
 const PUBLIC_NAMESPACES: readonly Namespace[] = [publicNs];
 const ALL_VERSIONS: readonly number[] = [255];
+
+const ANY_NAMESPACE: readonly null[] = [null];
+
+/** The namespace list of a name in `ns` alone, one for all its names. */
+export function aloneIn(ns: Namespace | null): readonly (Namespace | null)[] {
+  if (ns === null) {
+    return ANY_NAMESPACE;
+  }
+
+  ns.alone ??= [ns];
+  return ns.alone;
+}
+
+/** The version list of a name in one namespace, by the version. */
+const versionsAlone: (readonly number[])[] = [];
+
+export function aloneAt(version: number): readonly number[] {
+  versionsAlone[version] ??= [version];
+  return versionsAlone[version];
+}
 
 /**
  * A public Namespace value of `uri` with `prefix`, as E4X makes one: with

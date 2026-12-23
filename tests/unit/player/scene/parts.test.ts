@@ -4,12 +4,13 @@ import { setImmediate } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { Tessellator } from "@swf2es/native/render";
+import { settleGradients } from "../../../../packages/player/dist/display/collapsed-gradients.js";
 import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import type { DisplayObject } from "../../../../packages/player/dist/display/displayobject.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import { morphAt } from "../../../../packages/player/dist/display/morph.js";
 import { axis, sliceLayers } from "../../../../packages/player/dist/display/scale9.js";
-import type { ShapeLayer } from "../../../../packages/player/dist/display/shapes.js";
+import { facing, type ShapeLayer } from "../../../../packages/player/dist/display/shapes.js";
 import {
   KeptParts,
   type KeptPartsOptions,
@@ -17,8 +18,10 @@ import {
   SLOW_PARTS_MS,
 } from "../../../../packages/player/dist/scene/kept-parts.js";
 import { LineCache } from "../../../../packages/player/dist/scene/lines.js";
+import { maskLayers } from "../../../../packages/player/dist/scene/mask-fills.js";
 import { Parts } from "../../../../packages/player/dist/scene/parts.js";
 import { Geometries, IDLE_FRAMES, RELEASE_FRAMES } from "../../../../packages/render/dist/index.js";
+import { copied, numbers, randomCommand } from "../display/random-drawing.ts";
 import { crossingMorph } from "./crossing-morph.ts";
 
 function drawing() {
@@ -66,7 +69,7 @@ function uploaded(geometries: Geometries): void {
 test("unchanged cached parts need no repeated handle validation, including after a frame", () => {
   const { tessellator, geometries, parts, d } = fixture();
   try {
-    const first = parts.partsOf(d.layers[0], d.version);
+    const first = parts.partsOf(d.layers[0]);
     assert.ok(first.length > 0);
     let checks = 0;
     const alive = geometries.alive.bind(geometries);
@@ -75,7 +78,7 @@ test("unchanged cached parts need no repeated handle validation, including after
       return alive(handle);
     };
     for (let i = 0; i < 10; i++) {
-      assert.equal(parts.partsOf(d.layers[0], d.version), first);
+      assert.equal(parts.partsOf(d.layers[0]), first);
       geometries.endFrame();
     }
     assert.equal(checks, 0);
@@ -85,9 +88,9 @@ test("unchanged cached parts need no repeated handle validation, including after
     assert.ok(geometry);
     const other = geometries.add(geometry);
     geometries.remove(other.id);
-    assert.equal(parts.partsOf(d.layers[0], d.version), first);
+    assert.equal(parts.partsOf(d.layers[0]), first);
     assert.equal(checks, first.length);
-    assert.equal(parts.partsOf(d.layers[0], d.version), first);
+    assert.equal(parts.partsOf(d.layers[0]), first);
     assert.equal(checks, first.length);
   } finally {
     tessellator.dispose();
@@ -98,7 +101,7 @@ for (const keeping of KEEPING) {
   test(`a removal and id reuse in the same frame cannot revive cached parts, keeping ${keeping}`, () => {
     const { tessellator, geometries, parts, d, calls } = fixture(keeping);
     try {
-      const first = parts.partsOf(d.layers[0], d.version);
+      const first = parts.partsOf(d.layers[0]);
       const old = first[0].handle;
       const geometry = geometries.get(old.id);
       assert.ok(geometry);
@@ -106,7 +109,7 @@ for (const keeping of KEEPING) {
       const replacement = geometries.add(geometry);
       assert.equal(replacement.id, old.id);
       assert.notEqual(replacement.generation, old.generation);
-      const next = parts.partsOf(d.layers[0], d.version);
+      const next = parts.partsOf(d.layers[0]);
       assert.notEqual(next, first);
       assert.ok(geometries.alive(next[0].handle));
       assert.ok(geometries.alive(replacement), "rebuild must not remove the id's new owner");
@@ -123,8 +126,8 @@ for (const keeping of KEEPING) {
     const { tessellator, geometries, parts, d, calls, kept } = fixture(keeping);
     try {
       const layer = d.layers[0];
-      let regular = parts.partsOf(layer, d.version);
-      const mask = parts.partsOf(layer, d.version, true);
+      let regular = parts.partsOf(layer);
+      const mask = parts.partsOf(layer, true);
       assert.notEqual(regular, mask);
       for (let i = 0; i <= IDLE_FRAMES + 1; i++) {
         geometries.endFrame();
@@ -132,7 +135,7 @@ for (const keeping of KEEPING) {
       }
       const expired = kept.bytes;
       assert.equal(expired > 0, keeping);
-      let next = parts.partsOf(layer, d.version);
+      let next = parts.partsOf(layer);
       // The drawn parts added again count no more; the mask's, still expired, do.
       assert.ok(keeping ? kept.bytes > 0 && kept.bytes < expired : kept.bytes === 0);
       assert.notEqual(next, regular);
@@ -142,16 +145,17 @@ for (const keeping of KEEPING) {
       // The backend copied them and the registry let go of their arrays, which a loss then takes.
       uploaded(geometries);
       geometries.lost();
-      next = parts.partsOf(layer, d.version);
+      next = parts.partsOf(layer);
       assert.notEqual(next, regular);
       assert.ok(next.every((p) => geometries.alive(p.handle)));
-      assert.notEqual(parts.partsOf(layer, d.version, true), mask);
+      assert.notEqual(parts.partsOf(layer, true), mask);
       regular = next;
 
       // Kept, the drawn and the mask's parts are added again after expiry and after a loss.
       assert.equal(calls.layers, keeping ? 2 : 5);
 
-      next = parts.partsOf(layer, d.version + 1);
+      layer.version = d.version + 1;
+      next = parts.partsOf(layer);
       assert.notEqual(next, regular);
       assert.ok(regular.every((p) => !geometries.alive(p.handle)));
       assert.ok(next.every((p) => geometries.alive(p.handle)));
@@ -169,7 +173,7 @@ test("idle shape layers release their geometry buffers between visits", async ()
   const layer = d.layers[0];
   try {
     const draw = (masking: boolean) => {
-      const [{ handle }] = parts.partsOf(layer, d.version, masking);
+      const [{ handle }] = parts.partsOf(layer, masking);
       const geometry = geometries.get(handle.id);
       assert.ok(geometry && geometry.positions.byteLength > 0);
       return new WeakRef(geometry.positions.buffer);
@@ -204,7 +208,8 @@ test("kept layers hold their buffers past expiry, till their drawing changes", a
   const layer = d.layers[0];
   try {
     const draw = (version: number) => {
-      const [{ handle }] = parts.partsOf(layer, version);
+      layer.version = version;
+      const [{ handle }] = parts.partsOf(layer);
       const geometry = geometries.get(handle.id);
       assert.ok(geometry);
       return new WeakRef(geometry.positions.buffer);
@@ -255,12 +260,12 @@ test("a kept layer whose parts expired in part adds them all again, none held tw
     d.drawRect(40, 0, 20, 20);
     d.endFill();
     const layer = d.layers[0];
-    const first = parts.partsOf(layer, d.version);
+    const first = parts.partsOf(layer);
     assert.equal(first.length, 2);
     const arrays = first.map((p) => geometries.get(p.handle.id)?.positions);
     geometries.remove(first[0].handle.id);
 
-    const next = parts.partsOf(layer, d.version);
+    const next = parts.partsOf(layer);
     assert.equal(calls.layers, 1);
     assert.ok(next.every((p) => geometries.alive(p.handle)));
     assert.ok(!geometries.alive(first[1].handle), "the part still held is let go of, not doubled");
@@ -308,14 +313,14 @@ test("a part of fills that meet is marked flat once it has stood, one of fills o
     const flatness = (x: number, y = 0) => {
       const d = squares(x, y);
       const o = {} as DisplayObject;
-      const [part] = parts.partsOf(d.layers[0], d.version);
+      const [part] = parts.partsOf(d.layers[0]);
       const before = geometries.flat(part.handle.id);
       // Not on the frame it was made.
       for (let frame = 0; frame < 1; frame++) {
         parts.markFlat(o, d.layers[0], part);
         assert.equal(geometries.flat(part.handle.id), before);
         geometries.endFrame();
-        parts.partsOf(d.layers[0], d.version);
+        parts.partsOf(d.layers[0]);
       }
 
       const made = calls.layers;
@@ -344,7 +349,7 @@ test("a part looked into after its arrays are let go of is weighed while they we
     // Two looks first, so that the object's next part must stand four frames.
     for (let k = 0; k < 2; k++) {
       const d = squares(20 + k);
-      const [part] = parts.partsOf(d.layers[0], d.version);
+      const [part] = parts.partsOf(d.layers[0]);
       for (let frame = 0; frame <= 2 ** k; frame++) {
         parts.markFlat(o, d.layers[0], part);
         geometries.endFrame();
@@ -353,7 +358,7 @@ test("a part looked into after its arrays are let go of is weighed while they we
 
     const d = squares(30);
     const layer = d.layers[0];
-    const [part] = parts.partsOf(layer, d.version);
+    const [part] = parts.partsOf(layer);
     const looked = calls.layers;
     for (let frame = 0; frame < RELEASE_FRAMES; frame++) {
       parts.markFlat(o, layer, part);
@@ -373,7 +378,7 @@ test("a part looked into after its arrays are let go of is weighed while they we
     assert.ok(geometries.flat(part.handle.id));
     // A drawing made anew each frame is never weighed: no arrays read, nothing looked into.
     const again = squares(40);
-    const [fresh] = parts.partsOf(again.layers[0], again.version);
+    const [fresh] = parts.partsOf(again.layers[0]);
     parts.markFlat(o, again.layers[0], fresh);
     assert.equal(fresh.area, null);
   } finally {
@@ -390,12 +395,12 @@ test("a part first asked about after its arrays are let go of is weighed again, 
       const o = {} as DisplayObject;
       const d = squares(20);
       const layer = d.layers[0];
-      let [part] = parts.partsOf(layer, d.version);
+      let [part] = parts.partsOf(layer);
       // Drawn as it is for frames, copied to the GPU and its arrays let go of, then alone in a
       // blend mode: asked about late.
       for (let frame = 0; frame <= RELEASE_FRAMES; frame++) {
         geometries.endFrame();
-        [part] = parts.partsOf(layer, d.version);
+        [part] = parts.partsOf(layer);
       }
 
       uploaded(geometries);
@@ -406,7 +411,7 @@ test("a part first asked about after its arrays are let go of is weighed again, 
       // or its layer tessellated again for that alone, then its fills together.
       assert.ok(geometries.flat(part.handle.id));
       assert.equal(part.fillsTo, part.fillsFrom);
-      assert.equal(parts.partsOf(layer, d.version)[0], part);
+      assert.equal(parts.partsOf(layer)[0], part);
       assert.equal(calls.layers, made + (slow ? 1 : 2));
     } finally {
       tessellator.dispose();
@@ -426,7 +431,7 @@ test("a drawing made again on every frame is never looked into", () => {
       d.beginFill({ type: "solid", color: 0xffff8800 });
       d.drawRect(frame + 20, 0, 20, 20);
       d.endFill();
-      const [part] = parts.partsOf(d.layers[0], d.version);
+      const [part] = parts.partsOf(d.layers[0]);
       const made = calls.layers;
       parts.markFlat(o, d.layers[0], part);
       assert.equal(calls.layers, made, `frame ${frame}`);
@@ -450,7 +455,7 @@ test("a drawing made again every second or third frame is looked into a few time
           d = squares(10 + frame / 10, 10);
         }
 
-        const [part] = parts.partsOf(d.layers[0], d.version);
+        const [part] = parts.partsOf(d.layers[0]);
         const made = calls.layers;
         parts.markFlat(o, d.layers[0], part);
         joint += calls.layers - made;
@@ -494,7 +499,7 @@ function tween(
       const { layers } = morphAt(morph, ratio);
       for (let frame = 0; frame < hold; frame++) {
         for (const layer of layers) {
-          for (const part of parts.partsOf(layer, 0)) {
+          for (const part of parts.partsOf(layer)) {
             assert.ok(geometries.alive(part.handle));
           }
         }
@@ -560,7 +565,7 @@ test("re-added triangles are the ones made, flat and looked into as they were", 
     const d = squares(20);
     const layer = d.layers[0];
     const o = {} as DisplayObject;
-    const [part] = parts.partsOf(layer, d.version);
+    const [part] = parts.partsOf(layer);
     const made = geometries.get(part.handle.id);
     assert.ok(made);
     const positions = made.positions.slice();
@@ -576,7 +581,7 @@ test("re-added triangles are the ones made, flat and looked into as they were", 
     assert.ok(!geometries.alive(part.handle));
     assert.ok(fixture.kept.bytes > 0);
     const looked = calls.layers;
-    const [again] = parts.partsOf(layer, d.version);
+    const [again] = parts.partsOf(layer);
     assert.notEqual(again.handle, part.handle);
     assert.equal(again.madeAt, geometries.frame);
     assert.equal(fixture.kept.bytes, 0, "added again, they count no more");
@@ -601,17 +606,17 @@ test("a layer kept as drawn and as a mask is added again as both", () => {
   const { parts, calls, tessellator } = fixture;
   try {
     const layer = squares(40).layers[0];
-    parts.partsOf(layer, 0);
-    parts.partsOf(layer, 0, true);
+    parts.partsOf(layer);
+    parts.partsOf(layer, true);
     assert.equal(calls.layers, 2);
     assert.equal(fixture.kept.size, 2);
 
     idle(fixture);
     const both = fixture.kept.bytes;
     assert.ok(both > 0);
-    parts.partsOf(layer, 0);
+    parts.partsOf(layer);
     assert.ok(fixture.kept.bytes > 0 && fixture.kept.bytes < both);
-    parts.partsOf(layer, 0, true);
+    parts.partsOf(layer, true);
     assert.equal(fixture.kept.bytes, 0);
     assert.equal(calls.layers, 2);
   } finally {
@@ -635,14 +640,14 @@ test("a layer with a fill refused keeps nothing, to be tried again", () => {
   const parts = new Parts(geometries, tessellate, new LineCache(geometries, tessellate), kept);
   try {
     const layer = squares(40).layers[0];
-    parts.partsOf(layer, 0);
+    parts.partsOf(layer);
     assert.equal(kept.size, 0);
     for (let frame = 0; frame <= IDLE_FRAMES + 1; frame++) {
       geometries.endFrame();
       parts.endFrame();
     }
 
-    parts.partsOf(layer, 0);
+    parts.partsOf(layer);
     assert.equal(calls, 2);
   } finally {
     tessellator.dispose();
@@ -653,7 +658,7 @@ test("a layer with a fill refused keeps nothing, to be tried again", () => {
 function blendBytes(count: number): number {
   const fixture = counting({ slowMs: 0 });
   try {
-    fixture.parts.partsOf(morphAt(crossingMorph(count), 32768).layers[0], 0);
+    fixture.parts.partsOf(morphAt(crossingMorph(count), 32768).layers[0]);
     idle(fixture);
     return fixture.kept.bytes;
   } finally {
@@ -694,7 +699,7 @@ test("expired triangles stay within their bytes: those worth more a byte push ou
     // Made in 1, 3, 2 and 1 milliseconds.
     for (const [i, layer] of layers.entries()) {
       readings = [0, [1, 3, 2, 1][i]];
-      parts.partsOf(layer, 0);
+      parts.partsOf(layer);
     }
 
     assert.equal(kept.size, 4);
@@ -703,17 +708,17 @@ test("expired triangles stay within their bytes: those worth more a byte push ou
     assert.equal(kept.size, 2);
     assert.ok(kept.bytes <= Math.floor(size * 2.5));
     const made = calls.layers;
-    parts.partsOf(layers[1], 0);
-    parts.partsOf(layers[2], 0);
+    parts.partsOf(layers[1]);
+    parts.partsOf(layers[2]);
     assert.equal(calls.layers, made);
-    parts.partsOf(layers[0], 0);
-    parts.partsOf(layers[3], 0);
+    parts.partsOf(layers[0]);
+    parts.partsOf(layers[3]);
     assert.equal(calls.layers, made + 2);
 
     // One larger than the budget is never kept.
     const small = counting({ slowMs: 0, bytes: Math.floor(size / 2) });
     try {
-      small.parts.partsOf(layers[0], 0);
+      small.parts.partsOf(layers[0]);
       assert.equal(small.kept.size, 0);
     } finally {
       small.tessellator.dispose();
@@ -741,9 +746,9 @@ test("a loop far longer than the idle frames, of more slow blends than fit, keep
 test("a layer of fewer than LEAST_KEPT_BYTES is never kept, however slow", () => {
   const fixture = counting({ slowMs: 0, leastBytes: LEAST_KEPT_BYTES });
   try {
-    fixture.parts.partsOf(squares(40).layers[0], 0);
+    fixture.parts.partsOf(squares(40).layers[0]);
     assert.equal(fixture.kept.size, 0);
-    fixture.parts.partsOf(morphAt(crossingMorph(40), 0).layers[0], 0);
+    fixture.parts.partsOf(morphAt(crossingMorph(40), 0).layers[0]);
     assert.equal(fixture.kept.size, 1);
   } finally {
     fixture.tessellator.dispose();
@@ -795,16 +800,16 @@ test("two views share one budget: one's triangles worth more push out the other'
   // Made in 1 ms in the first view, 5 ms in the second, with room for one.
   const { tessellator, kept, calls, a, b } = twoViews(Math.floor(size * 1.5), [1, 5]);
   try {
-    a.parts.partsOf(cheap, 0);
+    a.parts.partsOf(cheap);
     a.idle();
     assert.ok(kept.bytes > 0);
-    b.parts.partsOf(dear, 0);
+    b.parts.partsOf(dear);
     b.idle();
     assert.equal(kept.size, 1);
     const made = calls.layers;
-    b.parts.partsOf(dear, 0);
+    b.parts.partsOf(dear);
     assert.equal(calls.layers, made);
-    a.parts.partsOf(cheap, 0);
+    a.parts.partsOf(cheap);
     assert.equal(calls.layers, made + 1);
   } finally {
     tessellator.dispose();
@@ -814,7 +819,7 @@ test("two views share one budget: one's triangles worth more push out the other'
 test("a view's frames settle its own kept triangles, not another's", () => {
   const { tessellator, kept, a, b } = twoViews(1 << 30, []);
   try {
-    const [part] = a.parts.partsOf(squares(40).layers[0], 0);
+    const [part] = a.parts.partsOf(squares(40).layers[0]);
     for (let frame = 0; frame <= IDLE_FRAMES + 1; frame++) {
       a.geometries.endFrame();
       b.geometries.endFrame();
@@ -845,7 +850,7 @@ test("a collected view's kept triangles go with it, though their layers live on"
         new LineCache(geometries, tessellator.tessellate),
         kept,
       );
-      parts.partsOf(layer, 0);
+      parts.partsOf(layer);
       // Expired before the view goes, so that it counts.
       for (let frame = 0; frame <= IDLE_FRAMES + 1; frame++) {
         geometries.endFrame();
@@ -875,9 +880,9 @@ test("a collected view's kept triangles go with it, though their layers live on"
 test("a destroyed view's kept triangles go at once, though it is still held", () => {
   const { tessellator, kept, a, b } = twoViews(1 << 30, []);
   try {
-    a.parts.partsOf(squares(40).layers[0], 0);
+    a.parts.partsOf(squares(40).layers[0]);
     a.idle();
-    const [part] = b.parts.partsOf(squares(60).layers[0], 0);
+    const [part] = b.parts.partsOf(squares(60).layers[0]);
     assert.equal(kept.size, 2);
     assert.ok(kept.bytes > 0);
 
@@ -898,7 +903,7 @@ test("of two kept triangles worth the same, the one counted stays and the newcom
   const size = (() => {
     const fixture = counting({ slowMs: 0 });
     try {
-      fixture.parts.partsOf(squares(40).layers[0], 0);
+      fixture.parts.partsOf(squares(40).layers[0]);
       idle(fixture);
       return fixture.kept.bytes;
     } finally {
@@ -908,17 +913,17 @@ test("of two kept triangles worth the same, the one counted stays and the newcom
   const { tessellator, kept, calls, a } = twoViews(Math.floor(size * 1.5), [1, 1]);
   try {
     const [first, second] = [squares(40), squares(40)].map((d) => d.layers[0]);
-    a.parts.partsOf(first, 0);
+    a.parts.partsOf(first);
     a.idle();
-    a.parts.partsOf(second, 0);
+    a.parts.partsOf(second);
     a.idle();
     assert.equal(kept.size, 1);
     assert.equal(kept.bytes, size);
 
     const made = calls.layers;
-    a.parts.partsOf(first, 0);
+    a.parts.partsOf(first);
     assert.equal(calls.layers, made);
-    a.parts.partsOf(second, 0);
+    a.parts.partsOf(second);
     assert.equal(calls.layers, made + 1);
   } finally {
     tessellator.dispose();
@@ -931,8 +936,8 @@ test("a replacement drawing can start at the same version as its predecessor", (
     const o = new ShapeObject(null);
     o.drawing = d;
     parts.dropUndrawn(o, d.layers, d.version);
-    const [regular] = parts.partsOf(d.layers[0], d.version);
-    const [mask] = parts.partsOf(d.layers[0], d.version, true);
+    const [regular] = parts.partsOf(d.layers[0]);
+    const [mask] = parts.partsOf(d.layers[0], true);
 
     // An AVM1 load replaces a clip's contents but keeps the clip.
     const replacement = drawing();
@@ -957,7 +962,7 @@ test("resizing a nine-slice drawing lets old layers go while the drawing stays l
       const a = axis(0, 5, 15, 20, size);
       const layers = sliceLayers(d.layers, { x: a, y: a, key: String(size) }, null, d.version);
       parts.dropUndrawn(o, layers, d.version);
-      const [part] = parts.partsOf(layers[0], d.version);
+      const [part] = parts.partsOf(layers[0]);
       return { layer: new WeakRef(layers[0]), handle: part.handle };
     };
 
@@ -991,10 +996,11 @@ test("a drawing's next version, or a layer it no longer draws, lets its kept tri
     const d = squares(40);
     const o = {} as DisplayObject;
     parts.dropUndrawn(o, d.layers, d.version);
-    parts.partsOf(d.layers[0], d.version);
+    parts.partsOf(d.layers[0]);
     assert.equal(kept.size, 1);
     // Changed in place: the old version's let go of, the new one's kept in their stead.
-    parts.partsOf(d.layers[0], d.version + 1);
+    d.layers[0].version = d.version + 1;
+    parts.partsOf(d.layers[0]);
     assert.equal(kept.size, 1);
 
     const e = squares(60);
@@ -1012,7 +1018,7 @@ test("a collected layer's kept triangles go with it", async () => {
   try {
     const keep = (): WeakRef<ShapeLayer> => {
       const layer = squares(40).layers[0];
-      parts.partsOf(layer, 0);
+      parts.partsOf(layer);
       return new WeakRef(layer);
     };
     const layer = keep();
@@ -1025,6 +1031,81 @@ test("a collected layer's kept triangles go with it", async () => {
 
     assert.equal(layer.deref(), undefined);
     assert.equal(kept.size, 0);
+  } finally {
+    tessellator.dispose();
+  }
+});
+
+/** Every way a drawing's layers are drawn: as they are, or each made into others, as of a version. */
+const slice = { x: axis(0, 10, 40, 60, 2), y: axis(0, 10, 40, 60, 2), key: "2x2" };
+const WAYS: [string, (layers: ShapeLayer[], version: number) => ShapeLayer[]][] = [
+  ["plain", (layers) => layers],
+  ["mirrored", (layers, version) => facing(layers, true, version)],
+  ["settled", (layers, version) => settleGradients(layers, 2, 1, 0, 1, version)],
+  ["sliced", (layers, version) => sliceLayers(layers, slice, null, version)],
+  ["masking", (layers, version) => maskLayers(layers, version, 1, 0, 0, 1, 1)],
+];
+
+test("what is kept of a drawing as it changes is what is made of it anew, whichever way it is drawn", () => {
+  const tessellator = new Tessellator();
+  const { tessellate } = tessellator;
+  const key = Float64Array.of(1, 0, 0, 1, 1);
+  /** All that a view of its own keeps, and the numbers it would draw of `layers`. */
+  const view = () => {
+    const geometries = new Geometries();
+    const lines = new LineCache(geometries, tessellate);
+    const parts = new Parts(
+      geometries,
+      tessellate,
+      lines,
+      new KeptParts({ slowMs: 0, leastBytes: 0 }),
+    );
+    const read = (id: number) => {
+      geometries.use(id);
+      const data = geometries.get(id);
+      assert.ok(data);
+      const { positions, indices, colors, texels, depths } = data;
+      return [positions, indices, colors, texels ?? [], depths ?? []].map((a) => a.join());
+    };
+    const drawn = (layers: ShapeLayer[], masking: boolean) =>
+      layers.map((layer) => {
+        const ids = parts.partsOf(layer, masking).map((part) => part.handle.id);
+        if (!masking && layer.strokes.length > 0) {
+          const taken = lines.of(layer).painted
+            ? lines.pieces(layer, key, null, true)?.map((piece) => piece.handle)
+            : [lines.take(layer, key, null, true)];
+          ids.push(...(taken ?? []).flatMap((handle) => (handle ? [handle.id] : [])));
+        }
+
+        return ids.map(read);
+      });
+    return { geometries, parts, drawn };
+  };
+  try {
+    for (const [way, layersOf] of WAYS) {
+      const masking = way === "masking";
+      for (let seed = 1; seed <= 25; seed++) {
+        const random = numbers(seed);
+        const d = new Drawing();
+        const o = new ShapeObject(null, "script");
+        o.drawing = d;
+        const { geometries, parts, drawn } = view();
+        for (let i = 0; i < 50; i++) {
+          randomCommand(d, random);
+          if (random() < 0.4) {
+            continue;
+          }
+
+          const layers = layersOf(d.layers, d.version);
+          parts.dropUndrawn(o, layers, d.version);
+          const kept = drawn(layers, masking);
+          const fresh = view().drawn(layersOf(copied(d.layers), 1), masking);
+          assert.deepEqual(kept, fresh, `${way}, seed ${seed}, command ${i}`);
+          geometries.endFrame();
+          parts.endFrame();
+        }
+      }
+    }
   } finally {
     tessellator.dispose();
   }

@@ -53,6 +53,7 @@ export function pushMask(view: RenderView, mask: DisplayObject, w: Matrix): void
     view.scene,
     view.rows,
     view.snapshotting,
+    view.leastWidth,
     mask,
     w.a,
     w.b,

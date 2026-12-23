@@ -1,6 +1,6 @@
 {
   "name": "swf2es",
-  "version": "0.1.64",
+  "version": "0.1.66",
   "description": "Plays SWF files on a web page from one <script> tag: the <swf2es-player> element, replaceFlash and ExternalInterface, bundled for a CDN",
   "keywords": [
     "swf",

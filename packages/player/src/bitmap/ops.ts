@@ -302,7 +302,7 @@ export function scroll(store: BitmapStore, x: number, y: number): void {
     return;
   }
 
-  const pixels = store.pixels;
+  const pixels = store.movedPixels;
   if (moved) {
     // Each row a memmove, taken in the order that reads every row before it is written over:
     // from the bottom up for a move down. Rows as wide as the store follow one another, one move.

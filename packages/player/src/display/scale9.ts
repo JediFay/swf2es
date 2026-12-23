@@ -14,7 +14,15 @@ import {
 } from "./display.js";
 import { apply, concat, invert, type Rect, union } from "./geometry.js";
 import { ownBounds } from "./own-bounds.js";
-import { type LinePaint, MOVE, type Paint, pointsOf, type ShapeLayer } from "./shapes.js";
+import {
+  type LinePaint,
+  MOVE,
+  type Paint,
+  pointsOf,
+  type Remade,
+  remade,
+  type ShapeLayer,
+} from "./shapes.js";
 import { makeRoom, moveLast, same } from "./value-lists.js";
 
 /**
@@ -229,10 +237,10 @@ export function sliceLayers(
   // Compared as values, not by a key formatted from them on every draw and hit test: the slice
   // by its own key, made once with it, its matrix by its numbers.
   let kept = sliced.get(layers);
+  let before: Remade | null = null;
   for (let i = kept ? kept.length - 1 : -1; i >= 0; i--) {
     const e = (kept as SlicedLayers[])[i];
     if (
-      e.version === version &&
       (e.slice === slice || e.slice.key === slice.key) &&
       (e.m === null
         ? m === null
@@ -244,12 +252,24 @@ export function sliceLayers(
           same(e.m.tx, m.tx) &&
           same(e.m.ty, m.ty))
     ) {
-      return (i === (kept as SlicedLayers[]).length - 1 ? e : moveLast(kept as SlicedLayers[], i))
-        .layers;
+      if (e.made.version === version) {
+        return (i === (kept as SlicedLayers[]).length - 1 ? e : moveLast(kept as SlicedLayers[], i))
+          .made.layers;
+      }
+
+      // Of an earlier version: remade, in its own place among the latest.
+      before = e.made;
+      (kept as SlicedLayers[]).splice(i, 1);
+      break;
     }
   }
 
-  const made = moveLayers(layers, slice, m);
+  const inverse = m && invert(m);
+  if (m && !inverse) {
+    return layers;
+  }
+
+  const made = remade(before, layers, version, (layer) => moveLayer(layer, slice, m, inverse));
   if (!kept) {
     kept = [];
     sliced.set(layers, kept);
@@ -262,34 +282,34 @@ export function sliceLayers(
     () => false,
     () => {},
   );
-  kept.push({ slice, m: m && { ...m }, version, layers: made });
-  return made;
+  kept.push({ slice, m: m && { ...m }, made });
+  return made.layers;
 }
 
 /** Recent sizes of a layer list, also bounding the renderer's history of its variants. */
 export const SLICES_KEPT = 4;
 
 /**
- * The latest slices of each set of layers, with the slice, matrix and
- * version each was made for: a hit test asks on every pointer move, and
- * the renderer again on a redraw that is not a reslice.
+ * The latest slices of each set of layers, with the slice and matrix each
+ * was made for: a hit test asks on every pointer move, and the renderer
+ * again on a redraw that is not a reslice.
  */
 const sliced = new WeakMap<ShapeLayer[], SlicedLayers[]>();
 
-/** A set of layers as sliced, and the slice, matrix and version it was sliced for. */
+/** A set of layers as sliced, and the slice and matrix it was sliced for. */
 interface SlicedLayers {
   slice: Slice;
   m: Matrix | null;
-  version: number;
-  layers: ShapeLayer[];
+  made: Remade;
 }
 
-function moveLayers(layers: ShapeLayer[], slice: Slice, m: Matrix | null): ShapeLayer[] {
-  const inverse = m && invert(m);
-  if (m && !inverse) {
-    return layers;
-  }
-
+/** `layer` as `slice` moves it, through `m` to the owner's space and back by its `inverse`. */
+function moveLayer(
+  layer: ShapeLayer,
+  slice: Slice,
+  m: Matrix | null,
+  inverse: Matrix | null,
+): ShapeLayer {
   const move = (path: number[]): number[] => {
     const out = path.slice();
     for (let i = 0; i < out.length; ) {
@@ -309,7 +329,7 @@ function moveLayers(layers: ShapeLayer[], slice: Slice, m: Matrix | null): Shape
   };
 
   // drawTriangles' textured triangles stay where they were drawn.
-  return layers.map((layer) => ({
+  return {
     ...layer,
     fills: layer.fills.map((f) => ({
       ...f,
@@ -326,7 +346,7 @@ function moveLayers(layers: ShapeLayer[], slice: Slice, m: Matrix | null): Shape
         return { at: c.at, x, y };
       }),
     })),
-  }));
+  };
 }
 
 /**

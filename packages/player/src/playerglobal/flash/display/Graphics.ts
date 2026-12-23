@@ -8,7 +8,7 @@ import { BitmapStore } from "../../../bitmap/bitmap.js";
 import type { DisplayObject } from "../../../display/display.js";
 import { CONTENT, Container, ShapeObject } from "../../../display/display.js";
 import { Drawing } from "../../../display/drawing.js";
-import { concat } from "../../../display/geometry.js";
+import { concat, halfEven } from "../../../display/geometry.js";
 import { type GraphicsDatum, graphicsData } from "../../../display/graphicsdata.js";
 import type { GradientFill, ImageFill, Paint } from "../../../display/shapes.js";
 import type { Scripting } from "../../../scripting.js";
@@ -42,10 +42,19 @@ export function graphicsOf(s: Scripting, o: AsObject): AsObject {
   return o.$graphics;
 }
 
+/** The one colour beginFill takes for no fill. */
+const NO_FILL = 0xffffffff;
+
 /** 0xAARRGGBB of a color and an alpha in [0, 1], the alpha a byte floored as Flash stores it (0.5 is 127). */
 function argb(color: Value, alpha: Value): number {
   const a = Math.floor(Math.max(0, Math.min(1, Number(alpha))) * 255);
   return ((a << 24) | (Number(color) & 0xffffff)) >>> 0;
+}
+
+/** A focalPointRatio as Flash keeps it: in 255ths, taken for 256ths; NaN and past an int, -1. */
+function focalOf(ratio: number): number {
+  const n = halfEven(ratio * 255);
+  return Math.abs(n) < 2147483648 ? Math.max(-255, Math.min(255, n)) / 256 : -255 / 256;
 }
 
 export function graphicsNatives(s: Scripting): avm2.Natives {
@@ -123,7 +132,7 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
     const gradient: GradientFill = {
       type: "gradient",
       radial: kind === "radial",
-      focal: kind === "radial" ? num(focalPointRatio) : 0,
+      focal: kind === "radial" ? focalOf(Number(focalPointRatio)) : 0,
       stops: c.slice(0, 16).map((color, i) => ({ ratio: r[i], color: argb(color, a[i]) })),
       spread: spread === "reflect" ? 1 : spread === "repeat" ? 2 : 0,
       linearRgb: s.rt.toString(interpolationMethod) === "linearRGB",
@@ -139,10 +148,10 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
   /** The data of `display`'s drawing, a timeline shape's too, and with `recurse` its children's, each through `m`. */
   const gather = (display: DisplayObject, m: Matrix, recurse: boolean, out: GraphicsDatum[]) => {
     if (display instanceof ShapeObject) {
-      graphicsData(display.drawn()?.layers ?? [], m, unplaced, out);
+      graphicsData(display.drawn()?.layers ?? [], m, unplaced, s.air, out);
     }
 
-    graphicsData(display.drawing?.layers ?? [], m, unplaced, out);
+    graphicsData(display.drawing?.layers ?? [], m, unplaced, s.air, out);
     if (recurse && display instanceof Container) {
       for (const child of display.children) {
         gather(child, concat(child.matrix, m), true, out);
@@ -199,6 +208,19 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
 
         return make("GraphicsBitmapFill", bitmap, matrixOf(datum.matrix), true, false);
       }
+      case "stroke":
+        return datum.fill
+          ? make(
+              "GraphicsStroke",
+              datum.width,
+              false,
+              "normal",
+              "none",
+              "round",
+              3,
+              objectOf(datum.fill),
+            )
+          : make("GraphicsStroke");
       case "path":
         return make(
           "GraphicsPath",
@@ -218,6 +240,11 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
     "flash.display:Graphics::nativeGetGraphicsData"(target: Value, recurse: Value): void {
       const out: GraphicsDatum[] = [];
       gather(this.$display, IDENTITY, !!recurse, out);
+      // Flash Player's own end after a line, whatever fills there were before it.
+      if (out[out.length - 1]?.type === "stroke") {
+        out.push({ type: "end" });
+      }
+
       const list: Value[] = (target as AsObject).$a;
       for (const datum of out) {
         list.push(objectOf(datum));
@@ -228,7 +255,17 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
       drawing(this).clear();
     }
 
+    /**
+     * 0xffffffff, which -1 is as a uint, is no fill at any alpha, as endFill;
+     * other bits above the colour's are passed over, and a line or a gradient
+     * passes over them all (the `no-fill-colour` case).
+     */
     beginFill(color: Value, alpha: Value = 1): void {
+      if (Number(color) === NO_FILL) {
+        drawing(this).endFill();
+        return;
+      }
+
       drawing(this).beginFill({ type: "solid", color: argb(color, alpha) });
     }
 
@@ -335,8 +372,8 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
         endCap: cap,
         join: JOINTS[String(joints ?? "round")] ?? 0,
         miterLimit: num(miterLimit, 3),
-        noHScale: scaleMode === "none" || scaleMode === "vertical",
-        noVScale: scaleMode === "none" || scaleMode === "horizontal",
+        noHScale: scaleMode === "none" || scaleMode === "horizontal",
+        noVScale: scaleMode === "none" || scaleMode === "vertical",
         pixelHinting: !!pixelHinting,
         noClose: false,
         fill: null,

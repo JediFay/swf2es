@@ -1,0 +1,152 @@
+---
+// The page's hold on a movie: what @swf2es/web's scripting API does, a tab to each part of it.
+import { base } from "../../site.ts";
+import Arrow from "./Arrow.astro";
+import CodeTabs from "./CodeTabs.astro";
+
+const page = `${base}docs/scripting-a-movie/`;
+const snippets = [
+  {
+    id: "hook",
+    label: "Hook a method",
+    note: "Run your code in place of a class's own method. Call original to run the real one, before or after yours, or not at all.",
+    lang: "ts" as const,
+    guide: `${page}#hook-a-method`,
+    code: `import { scripting } from "@swf2es/web";
+
+await player.ready;
+const movie = scripting(player);
+
+/** Double every score the game awards. */
+const unhook = movie.hook("Game", "addScore", (call) => {
+  const [points] = call.args;
+  return call.original(points * 2);
+});`,
+  },
+  {
+    id: "clip",
+    label: "Control clips",
+    note: "Find named children, move them, drive their timelines and create new objects.",
+    lang: "ts" as const,
+    guide: `${page}#find-children-and-control-playback`,
+    code: `const hero = movie.root.getChildByName("hero");
+
+hero.x += 40;
+hero.gotoAndPlay("jump");
+
+/** Make something new and put it on stage. */
+const coin = movie.create("Coin");
+movie.root.addChild(coin);`,
+  },
+  {
+    id: "event",
+    label: "Listen to events",
+    note: "Subscribe to ActionScript events from the page. You get an unsubscribe function back.",
+    lang: "ts" as const,
+    guide: `${page}#listen-to-actionscript-events`,
+    code: `/** The callback gets the live ActionScript event. */
+const off = movie.on(movie.root, "click", (event) => {
+  event.stopPropagation();
+  console.log("clicked", event.target);
+});
+
+off(); /** Stop listening. */`,
+  },
+  {
+    id: "frame",
+    label: "Follow frames",
+    note: "Run your own code on every tick of the movie.",
+    lang: "ts" as const,
+    guide: `${page}#follow-movie-frames`,
+    code: `/** Runs once per tick. */
+const stop = movie.onFrame(() => {
+  hud.textContent = \`frame \${movie.root.currentFrame}\`;
+});`,
+  },
+];
+const points = [
+  "Hooks for ActionScript 3 methods, getters, setters and statics",
+  "Autocomplete and TypeScript declarations from the SWF's own classes",
+  "ActionScript 1 and 2 movies can be scripted and hooked too",
+  "The SWF needs no callbacks",
+];
+---
+
+<section id="scripting" class="band">
+  <div class="wrap split rise">
+    <div class="intro">
+      <p class="eyebrow">Scripting <span class="new">New</span></p>
+      <h2 class="title">Script and hook any movie.</h2>
+      <p class="lead">
+        Control a SWF from your page's JavaScript or TypeScript. Move clips, call methods, listen
+        to ActionScript events, and hook a class's methods to run your code before, after or in
+        place of the original.
+      </p>
+      <ul>
+        {
+          points.map((point) => (
+            <li>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <path d="M5 12l5 5 9-10" />
+              </svg>
+              {point}
+            </li>
+          ))
+        }
+      </ul>
+      <div class="actions">
+        <a class="button" href={`${base}playground/`}>Open the playground</a>
+        <a class="button quiet" href={page}>Scripting guide <Arrow /></a>
+      </div>
+    </div>
+    <CodeTabs label="Scripting examples" snippets={snippets} />
+  </div>
+</section>
+
+<style>
+  .band {
+    border-color: var(--swf2es-tint-border);
+    background: color-mix(in srgb, var(--swf2es-tint) 45%, var(--swf2es-bg));
+  }
+
+  .new {
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    background: var(--swf2es-button);
+    color: #fff;
+    font: 600 0.6875rem var(--__sl-font);
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .lead {
+    color: var(--swf2es-lead);
+  }
+
+  ul {
+    display: grid;
+    gap: 0.625rem;
+    margin-top: 0.25rem;
+    color: var(--swf2es-text);
+    font-size: 0.9375rem;
+  }
+
+  li {
+    display: flex;
+    gap: 0.625rem;
+  }
+
+  li svg {
+    flex: none;
+    margin-top: 0.3125rem;
+    fill: none;
+    stroke: var(--swf2es-brand);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .actions {
+    margin-top: 0.5rem;
+  }
+</style>

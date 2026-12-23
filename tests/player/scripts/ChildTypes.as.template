@@ -1,0 +1,91 @@
+package
+{
+	import flash.display.Loader;
+	import flash.display.MovieClip;
+	import flash.events.Event;
+	import flash.system.ApplicationDomain;
+	import flash.system.LoaderContext;
+	import flash.utils.ByteArray;
+
+	public class Main extends MovieClip
+	{
+		private static const CHILD:String = "@@CHILD@@";
+		private static const PARENT:String = "@@PARENT@@";
+
+		private var _domain:ApplicationDomain;
+
+		public function Main()
+		{
+			_domain = new ApplicationDomain(ApplicationDomain.currentDomain);
+			load(CHILD, _domain, function(e:Event):void
+				{
+					trace("child loaded");
+					make("PieceB");
+					make("PieceF");
+					make("SceneG");
+					load(PARENT, ApplicationDomain.currentDomain, function(e:Event):void
+						{
+							trace("parent loaded");
+							for each (var letter:String in ["A", "B", "C", "D", "E", "F", "G"])
+							{
+								make("Scene" + letter);
+								make("Piece" + letter);
+							}
+						});
+				});
+		}
+
+		private function make(name:String):void
+		{
+			trace(name);
+			try
+			{
+				const made:Object = new (_domain.getDefinition(name) as Class)();
+				if (name.indexOf("Piece") == 0)
+				{
+					trace("  is", made.where);
+				}
+			}
+			catch (error:Error)
+			{
+				trace("  threw", error.name, error.errorID);
+			}
+		}
+
+		private function load(bytes:String, domain:ApplicationDomain, done:Function):void
+		{
+			var loader:Loader = new Loader();
+			var context:LoaderContext = new LoaderContext(false, domain);
+			context.allowCodeImport = true;
+			loader.contentLoaderInfo.addEventListener(Event.INIT, done);
+			loader.loadBytes(decode(bytes), context);
+		}
+
+		private static function decode(text:String):ByteArray
+		{
+			const alphabet:String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+			var out:ByteArray = new ByteArray();
+			var bits:int = 0;
+			var have:int = 0;
+			for (var i:int = 0; i < text.length; i++)
+			{
+				var c:String = text.charAt(i);
+				if (c == "=")
+				{
+					break;
+				}
+
+				bits = ((bits << 6) | alphabet.indexOf(c)) & 0xffff;
+				have += 6;
+				if (have >= 8)
+				{
+					have -= 8;
+					out.writeByte((bits >> have) & 0xff);
+				}
+			}
+
+			out.position = 0;
+			return out;
+		}
+	}
+}

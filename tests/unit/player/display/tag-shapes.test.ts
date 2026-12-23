@@ -245,13 +245,14 @@ test("readGraphicsData, a 9-slice and lines stroked anew read a shape's paths ag
   const layers = shape.layers;
   const read = () => {
     const out: unknown[] = [];
-    graphicsData(layers, { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }, new WeakSet(), out as never);
+    const identity = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+    graphicsData(layers, identity, new WeakSet(), false, out as never);
     return out;
   };
   const data = read();
   const slice = { x: axis(0, 10, 40, 50, 2), y: axis(0, 10, 40, 50, 2), key: "2x2" };
   const sliced = sliceLayers(layers, slice, null);
-  assert.ok(lines.take(layers[0], 0, Float64Array.of(1, 0, 0, 1, 1), null, true));
+  assert.ok(lines.take(layers[0], Float64Array.of(1, 0, 0, 1, 1), null, true));
   const stroked = strokes;
   assert.ok(stroked > 0);
 
@@ -260,7 +261,7 @@ test("readGraphicsData, a 9-slice and lines stroked anew read a shape's paths ag
   // The slice kept for the layers, which are the same.
   assert.equal(sliceLayers(layers, slice, null), sliced);
   assert.equal(shapesHoldingPaths(), 0);
-  assert.ok(lines.take(layers[0], 0, Float64Array.of(2, 0, 0, 2, 1), null, true));
+  assert.ok(lines.take(layers[0], Float64Array.of(2, 0, 0, 2, 1), null, true));
   assert.ok(strokes > stroked);
   assert.equal(shapesHoldingPaths(), 1);
   assert.deepEqual(read(), data);
@@ -279,11 +280,11 @@ test("a shape drawn on, its paths let go of, is not tessellated again", () => {
   };
   const parts = new Parts(geometries, tessellate, new LineCache(geometries, tessellate));
   const shape = shapeIn(movie(0x789abc));
-  const made = parts.partsOf(shape.layers[0], 0);
+  const made = parts.partsOf(shape.layers[0]);
   assert.equal(calls, 1);
 
   for (let i = 0; i < 120; i++) {
-    for (const part of parts.partsOf(shape.layers[0], 0)) {
+    for (const part of parts.partsOf(shape.layers[0])) {
       geometries.use(part.handle.id);
     }
 
@@ -293,6 +294,6 @@ test("a shape drawn on, its paths let go of, is not tessellated again", () => {
   }
 
   assert.equal(shapesHoldingPaths(), 0);
-  assert.equal(parts.partsOf(shape.layers[0], 0), made);
+  assert.equal(parts.partsOf(shape.layers[0]), made);
   assert.equal(calls, 1);
 });

@@ -31,6 +31,7 @@ import { rampRecord } from "../display/gradients.js";
 import type { GradientFill } from "../display/shapes.js";
 import { moveLast } from "../display/value-lists.js";
 import type { DrawChoice } from "./choice.js";
+import { type ReadAhead, ReadsAhead, type TextureRead } from "./reads-ahead.js";
 import type { BitmapSampling, PartPaint } from "./shapes.js";
 
 /**
@@ -70,6 +71,8 @@ interface Kept {
 export interface StoreGpu {
   /** Texture `id`'s `width` by `height` texels read back, premultiplied RGBA. */
   read(id: number, width: number, height: number): Uint8Array | null;
+  /** Several textures' texels read back in one wait, as `read` does one's; null for none. */
+  readAll(reads: readonly TextureRead[]): readonly Uint8Array[] | null;
   /** A rectangle of texture `id` cleared to `pixel`, premultiplied ARGB. */
   fill(id: number, rect: PixelRect, pixel: number): boolean;
   /** A rectangle of texture `from` copied to (dx, dy) of `to`, as a memmove where they are one. */
@@ -77,29 +80,47 @@ export interface StoreGpu {
 }
 
 /** A store's texture as its GPU copy: what a draw left there, read back as a script reads the store. */
-class StoreCopy implements GpuCopy {
+class StoreCopy implements GpuCopy, ReadAhead {
   version = -1;
+  ahead: Uint8Array | null = null;
+  aheadOf = -1;
+  aheadMs = 0;
+  readonly ref: WeakRef<ReadAhead> = new WeakRef<ReadAhead>(this);
 
   constructor(
     private readonly paints: Paints,
-    private readonly store: BitmapStore,
+    readonly store: BitmapStore,
     readonly handle: TextureHandle,
   ) {}
+
+  get id(): number | null {
+    return this.paints.idOf(this.handle);
+  }
 
   read(): Uint32Array {
     // A read the view makes of its own (readAllBack) is no script's: the automatic drawer learns nothing from it.
     const choice = this.paints.readingAllBack ? null : this.paints.choice;
     const start = choice ? performance.now() : 0;
-    const bytes = this.paints.readStore(this.handle, this.store.width, this.store.height);
+    const { readsAhead } = this.paints;
+    const { taken } = readsAhead;
+    const together = readsAhead.take(this);
+    const bytes =
+      together ?? this.paints.readStore(this.handle, this.store.width, this.store.height);
     // Gone with a lost context: what the CPU held before the draws.
     if (!bytes) {
       return this.store.lostOnGpu(this);
     }
 
-    const readMs = choice ? performance.now() - start : 0;
+    const read = choice ? performance.now() : 0;
+    // Read with others, it is told its share of the wait, as each of them is.
+    const readMs = together ? this.aheadMs : read - start;
     this.unpin();
     const pixels = argbOf(bytes);
-    choice?.read(this.store, readMs, performance.now() - start);
+    if (choice) {
+      const totalMs = readMs + performance.now() - read;
+      choice.read(this.store, readMs, totalMs, readsAhead.taken === taken);
+    }
+
     return pixels;
   }
 
@@ -108,11 +129,19 @@ class StoreCopy implements GpuCopy {
   }
 
   copy(source: BitmapStore, rect: PixelRect, dx: number, dy: number): boolean {
-    return this.paints.copyStore(source, rect, this.handle, dx, dy);
+    return this.written(this.paints.copyStore(source, rect, this.handle, dx, dy));
   }
 
   fill(rect: PixelRect, pixel: number): boolean {
-    return this.paints.fillStore(this.handle, rect, pixel);
+    return this.written(this.paints.fillStore(this.handle, rect, pixel));
+  }
+
+  private written(done: boolean): boolean {
+    if (done) {
+      this.paints.readsAhead.drawn(this);
+    }
+
+    return done;
   }
 
   destroy(): void {
@@ -127,6 +156,8 @@ export class Paints {
   private readonly stores = new WeakMap<BitmapStore, Kept>();
   /** The stores whose textures are pinned (drawn), weakly, which readAllBack brings back. */
   private readonly pins = new Set<WeakRef<BitmapStore>>();
+  /** @internal The small stores' pixels, fetched with another's. */
+  readonly readsAhead = new ReadsAhead((reads) => this.gpu?.readAll(reads) ?? null);
   /** Whether readAllBack is reading, which no script asked for. */
   readingAllBack = false;
   /**
@@ -149,8 +180,10 @@ export class Paints {
   private readonly collected = new FinalizationRegistry<{
     handle: TextureHandle;
     pin: WeakRef<BitmapStore>;
-  }>(({ handle, pin }) => {
+    copy: WeakRef<ReadAhead>;
+  }>(({ handle, pin, copy }) => {
     this.pins.delete(pin);
+    this.readsAhead.forget(copy);
     if (this.textures.alive(handle)) {
       this.textures.remove(handle.id);
     }
@@ -274,13 +307,18 @@ export class Paints {
 
     this.textures.written(kept.handle.id);
     store.drawnOnGpu(kept.copy);
+    this.readsAhead.drawn(kept.copy);
     kept.version = store.version;
     if (!kept.pinned) {
       kept.pinned = true;
       kept.pin = new WeakRef(store);
       this.pins.add(kept.pin);
       this.textures.idleFor(kept.handle.id, Number.POSITIVE_INFINITY);
-      this.collected.register(store, { handle: kept.handle, pin: kept.pin }, kept);
+      this.collected.register(
+        store,
+        { handle: kept.handle, pin: kept.pin, copy: kept.copy.ref },
+        kept,
+      );
     }
   }
 
@@ -327,7 +365,16 @@ export class Paints {
     return this.pins.size;
   }
 
+  /** The id of texture `handle`, null once it is gone. */
+  idOf(handle: TextureHandle): number | null {
+    return this.textures.alive(handle) ? handle.id : null;
+  }
+
   private unpin(kept: Kept): void {
+    if (kept.copy) {
+      this.readsAhead.forget(kept.copy.ref);
+    }
+
     if (kept.pin) {
       this.pins.delete(kept.pin);
       kept.pin = null;

@@ -255,6 +255,33 @@ test("CSMTextSettings reads its flags and its little-endian floats", () => {
   assert.equal(readCsmTextSettings(bytes, tag).gridFit, 1);
 });
 
+test("a font reads its outlines as they are asked for, from bytes of its own", () => {
+  const bytes = font3({
+    id: 5,
+    name: "Boxes",
+    ascent: 18000,
+    descent: 2000,
+    glyphs: [
+      { char: "A", advance: 9000, boxes: [[1000, -10000, 9000, 0]] },
+      { char: "B", advance: 8000, boxes: [[1000, -9000, 7000, 0]] },
+    ],
+  });
+  const read = (from: Uint8Array) =>
+    readFont(from, { code: tags.DefineFont3, offset: 6, length: from.length - 6, long: true });
+  const expected = read(bytes).glyphs.map((glyph) => glyph.records);
+  assert.ok(expected[0].length > 0 && expected[1].length > 0);
+
+  // The SWF's bytes gone, as a registered font may outlive them; a Buffer's slice is a view.
+  const source = Buffer.from(bytes);
+  const font = read(source);
+  source.fill(0xff);
+  assert.deepEqual(
+    font.glyphs.map((glyph) => glyph.records),
+    expected,
+  );
+  assert.equal(font.glyphs[1].records, font.glyphs[1].records);
+});
+
 test("DefineFont3 caches shared glyph offsets and keeps malformed glyphs empty", () => {
   // Four glyphs with offsets [10, 12, 12, 12]: distinct offsets parsed once and shared.
   const emptyShape = new Uint8Array([0x00, 0x00]);

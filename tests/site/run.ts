@@ -1300,7 +1300,7 @@ async function check(): Promise<void> {
           "the licences are there",
           async () => {
             const found = await value<number[]>(
-              `Promise.all(['notices/', 'licenses/MPL-2.0.txt', 'licenses/ruffle-MIT.txt', 'licenses/libtess2-SGI.txt', 'licenses/jxrlib-BSD-2-Clause.txt', 'licenses/geist-OFL-1.1.txt', 'licenses/geist-mono-OFL-1.1.txt', 'player/swf2es.js', 'player/worker.js'].map((u) => fetch(${JSON.stringify(base)} + u).then((r) => r.status)))`,
+              `Promise.all(['notices/', 'licenses/MPL-2.0.txt', 'licenses/ruffle-MIT.txt', 'licenses/libtess2-SGI.txt', 'licenses/jxrlib-BSD-2-Clause.txt', 'licenses/inter-OFL-1.1.txt', 'licenses/jetbrains-mono-OFL-1.1.txt', 'player/swf2es.js', 'player/worker.js'].map((u) => fetch(${JSON.stringify(base)} + u).then((r) => r.status)))`,
             );
             assert.deepEqual(found, [200, 200, 200, 200, 200, 200, 200, 200, 200]);
             const notices = await value<string>(`fetch("${base}notices/").then((r) => r.text())`);
@@ -1311,7 +1311,7 @@ async function check(): Promise<void> {
             assert.match(notices, /github\.com\/swf2es\/avmplus\/tree\/[0-9a-f]{40}/);
             assert.match(notices, /licenses\/libtess2-SGI\.txt/);
             assert.match(notices, /licenses\/jxrlib-BSD-2-Clause\.txt/);
-            assert.match(notices, /licenses\/geist-OFL-1\.1\.txt/);
+            assert.match(notices, /licenses\/inter-OFL-1\.1\.txt/);
             assert.doesNotMatch(notices, /\{\{/);
           },
         ],
@@ -1363,7 +1363,7 @@ async function check(): Promise<void> {
           },
         ],
         [
-          "the home page shows the release and the repository's figures, plays its demo, and hands a dropped SWF to the player",
+          "the home page shows the release and the repository's figures, links its demo, and hands a dropped SWF to the player",
           async () => {
             await send("Page.navigate", { url: base });
             await until(
@@ -1377,6 +1377,11 @@ async function check(): Promise<void> {
               oldBookmark: boolean;
               races: number[];
               ratios: string[];
+              flash: string[];
+              footnotes: string[];
+              ruffle: { text: string; shown: string; bar: number; cut: boolean }[];
+              against: string[];
+              demo: string;
               title: string;
               ogTitle: string;
               description: string;
@@ -1397,6 +1402,21 @@ async function check(): Promise<void> {
                   oldBookmark: !!document.querySelector("#performance #speed"),
                   races: ["avm2", "avm1"].map((id) => document.querySelectorAll("#race-" + id + " li").length),
                   ratios: texts(document, "#performance .ratio"),
+                  flash: texts(document, "#performance .time:nth-child(-n + 2)").map((t) => t.replace(/\\s+/g, " ")),
+                  footnotes: texts(document, "#performance .footnote").map((t) => t.replace(/\\s+/g, " ")),
+                  ruffle: [...document.querySelectorAll("#performance li")].map((li) => {
+                    const bar = li.querySelector(".bars .ruffle");
+                    const seen = li.querySelector(".time:last-child").cloneNode(true);
+                    for (const hidden of seen.querySelectorAll(".sr-only")) hidden.remove();
+                    return {
+                      shown: seen.textContent.replace(/\\s+/g, " ").trim(),
+                      text: li.querySelector(".time:last-child").textContent.replace(/\\s+/g, " ").trim(),
+                      bar: bar ? parseFloat(bar.style.width) : 0,
+                      cut: !!bar?.classList.contains("cut"),
+                    };
+                  }),
+                  against: texts(document, "#performance .against").map((t) => t.replace(/\\s+/g, " ")),
+                  demo: document.querySelector(".hero a[href*='bounce.swf']")?.href,
                   title: document.title,
                   ogTitle: document.querySelector("meta[property='og:title']")?.content,
                   description: document.querySelector("meta[name=description]")?.content,
@@ -1433,6 +1453,74 @@ async function check(): Promise<void> {
             for (const ratio of page.ratios) {
               assert.match(ratio, /^\d+(\.\d+)?×$/);
             }
+            // Each row's figures, and in their accessible name which is faster, either way round.
+            const sorted = [published.avm2, published.avm1].flatMap((races) =>
+              [...races].sort((a, b) => b.ratio - a.ratio),
+            );
+            assert.deepEqual(
+              page.flash,
+              sorted.flatMap(({ swf2es, flash }) => {
+                const against =
+                  swf2es === flash ? "level with" : `${swf2es > flash ? "slower" : "faster"} than`;
+                const [mine, its] = [swf2es, flash].map((ms) => ms.toLocaleString("en-US"));
+                return [`swf2es ${mine} ms`, `Flash ${its} ms, swf2es ${against} Flash`];
+              }),
+            );
+            assert.ok(
+              page.footnotes.some((t) => t.includes(`Timed but not shown: ${published.untold}.`)),
+            );
+            assert.deepEqual(
+              page.footnotes.filter((t) => t.startsWith("*")).map((t) => t.trim()),
+              [published.run.avm2.brackets, published.run.avm1.brackets]
+                .filter((why) => why !== "")
+                .map((why) => `* Ruffle's time is not comparable: ${why}.`),
+            );
+            // Ruffle's line of each row: its time, and against swf2es' in its accessible name
+            // alone, its bar on the row's scale, on which the longer of the others' takes 70% of
+            // the track, cut at the track's end, or no bar where it has no figure; one not
+            // comparable has an asterisk, which a note below explains.
+            const ruffles = sorted.map(({ swf2es, flash, ruffle, bracketed }) => {
+              if (ruffle === null) {
+                return { text: "Ruffle – not timed", bar: 0, cut: false };
+              }
+
+              const against =
+                ruffle === swf2es ? "level with" : `${ruffle > swf2es ? "slower" : "faster"} than`;
+              const bar = (70 * ruffle) / Math.max(swf2es, flash);
+              return {
+                text: `Ruffle ${ruffle.toLocaleString("en-US")} ms${
+                  bracketed ? "*, not comparable, as the note below says" : `, ${against} swf2es`
+                }`,
+                bar: Math.min(100, bar),
+                cut: bar > 100,
+              };
+            });
+            assert.deepEqual(
+              page.ruffle.map(({ text, cut }) => ({ text, cut })),
+              ruffles.map(({ text, cut }) => ({ text, cut })),
+            );
+            for (const [i, { bar }] of page.ruffle.entries()) {
+              assert.ok(Math.abs(bar - ruffles[i].bar) < 0.01, `${ruffles[i].text}: ${bar}%`);
+            }
+            for (const { shown } of page.ruffle) {
+              assert.match(shown, /^Ruffle (–|[\d,]+ ms\*?)$/);
+            }
+            // Beside each row's name: how many times as fast, never rounded up.
+            assert.equal(page.against.length, sorted.length);
+            for (const [i, { swf2es, ruffle, bracketed, ratio }] of sorted.entries()) {
+              const text = page.against[i];
+              const start = `swf2es is ${ratio}× as fast as Flash`;
+              assert.ok(text.startsWith(start), text);
+              const rest = text.slice(start.length);
+              if (ruffle === null) {
+                assert.equal(rest, "");
+              } else if (bracketed) {
+                assert.equal(rest, " · Ruffle* not comparable");
+              } else {
+                const times = Number(/^ · ([\d.]+)× as fast as Ruffle$/.exec(rest)?.[1]);
+                assert.ok(times <= ruffle / swf2es && times > ruffle / swf2es - 0.1, text);
+              }
+            }
 
             // Its landmarks each have a name of their own, and the race's tabs take Home and End.
             const keys = await value<{ navs: string[][]; end: string; home: string }>(
@@ -1459,11 +1547,10 @@ async function check(): Promise<void> {
             }
             assert.deepEqual([keys.end, keys.home], ["tab-avm1", "tab-avm2"]);
 
-            // Its Bounce window plays the demo through the browser build the player page uses.
-            await value("document.querySelector('#plays .start')?.click()");
-            await until(
-              "!!customElements.get('swf2es-player') && !!document.querySelector('#plays swf2es-player') && document.querySelector('#plays .status').textContent === 'playing'",
-            );
+            // Its window's label opens the demo in the player.
+            const demo = new URL(page.demo);
+            assert.equal(demo.pathname, `${BASE}play/`);
+            assert.equal(demo.searchParams.get("swf"), "demos/bounce.swf");
 
             // A SWF dropped on its close goes to the player page, which plays it.
             await value(

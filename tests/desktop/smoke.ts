@@ -346,7 +346,7 @@ async function remote(through: TestProxy | null = null, credentials = ""): Promi
   const query = new URLSearchParams({
     allowed: `${allowed.origin}/data.txt`,
     denied: `${denied.origin}/data.txt`,
-    file: `swf2es://file/${token}/data.txt`,
+    file: `file:///${token}/data.txt`,
     good: String(good.port),
     bad: String(bad.port),
   });
@@ -1252,13 +1252,19 @@ try {
   await withApp(both, [link], async ({ stdout, stderr, until, evaluate, devtools, again }) => {
     const traced = (line: string) => stdout.filter((l) => l === line).length;
     const settled = (n: number) => () =>
-      ["beside", "outside", "socket"].every(
+      ["beside", "absolute", "outside", "above", "system", "socket"].every(
         (what) => stdout.filter((l) => l.startsWith(`smoke: ${what} `)).length >= n,
       );
     await until("the local SWF", settled(1));
     assert.equal(traced("smoke: started"), 1);
     assert.equal(traced("smoke: beside beside"), 1);
+    assert.equal(traced("smoke: absolute beside"), 1);
     assert.equal(traced("smoke: outside refused"), 1);
+    assert.equal(traced("smoke: above refused"), 1);
+    assert.equal(traced("smoke: system refused"), 1);
+    assert.equal(traced("smoke: loaderURL true"), 1);
+    assert.equal(traced("smoke: sandbox localWithFile"), 1);
+    assert.equal(traced("smoke: domain localhost"), 1);
     assert.equal(traced("smoke: socket refused"), 1);
     assert.match(
       stderr(),
@@ -1269,9 +1275,19 @@ try {
       new RegExp(`no socket to 127\\.0\\.0\\.1:${port}: the SWF has no network`),
     );
 
-    // Its URL names a token for its directory, not where it is.
+    // Its URL is a file's, as Flash's, but names a token for its directory, not where it is.
     const url = stdout.find((l) => l.startsWith("smoke: url "))?.slice("smoke: url ".length) ?? "";
-    assert.match(url, new RegExp(`^swf2es://file/[0-9a-f]{16}/local-${port}\\.swf$`));
+    assert.match(url, new RegExp(`^file:///[0-9a-f]{16}/local-${port}\\.swf$`));
+
+    /** Where the shell serves it to the page, which its scripts no longer see. */
+    const served = url.replace("file:///", "swf2es://file/");
+
+    // Its shared objects stay where they were under the URL the shell serves it at.
+    assert.equal(traced("smoke: plays 1"), 1);
+    const saves = await evaluate<string[]>(
+      `Object.keys(localStorage).filter((key) => key.startsWith("swf2es:so:"))`,
+    );
+    assert.deepEqual(saves, [`swf2es:so:${url.replace("file:///", "file/")}/smoke#amf3`]);
 
     // The stage, red all over, fills the window as showAll places it.
     const { data } = await devtools.send<{ data: string }>("Page.captureScreenshot", {
@@ -1384,18 +1400,18 @@ try {
     );
 
     // Nor may the page read past the SWF's directory.
-    const outside = new URL("../../smoke.ts", url).href;
+    const outside = new URL("../../smoke.ts", served).href;
     assert.equal(
       await evaluate<number>(`fetch(${JSON.stringify(outside)}).then((r) => r.status)`),
       404,
     );
     // A name in another case finds the file, as on Windows and macOS; above, it still does not.
-    const cased = new URL("DATA.txt", url).href;
+    const cased = new URL("DATA.txt", served).href;
     assert.equal(
       await evaluate<string>(`fetch(${JSON.stringify(cased)}).then((r) => r.text())`),
       "beside",
     );
-    const casedOutside = new URL("..%2FSECRET.TXT", url).href;
+    const casedOutside = new URL("..%2FSECRET.TXT", served).href;
     assert.equal(
       await evaluate<number>(`fetch(${JSON.stringify(casedOutside)}).then((r) => r.status)`),
       404,
@@ -1428,7 +1444,7 @@ try {
       ),
     );
     assert.equal(
-      await evaluate<number>(`fetch(${JSON.stringify(url)}).then((r) => r.status)`),
+      await evaluate<number>(`fetch(${JSON.stringify(served)}).then((r) => r.status)`),
       404,
     );
 

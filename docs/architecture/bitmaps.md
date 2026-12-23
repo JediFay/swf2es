@@ -374,11 +374,40 @@ the CPU would give. A synchronous readback waits for all the GPU's queued
 work, which on some systems takes tens of milliseconds however small the
 draw: an icon drawn tinted into a bitmap and only shown is then never
 read back. A tint whose multipliers or offsets pass 2²² draws through the
-snapshot (`tintFits`), as does a drawer without `drawTinted`. The texture is
+snapshot (`tintFits`), as does a drawer without `drawTinted`.
+
+A draw in any other blend mode goes that way too (`RenderView.drawBlended`):
+the over pass reads what is below from its copy, and blends by the formulas
+of `bitmap/composite.ts`, products in 255ths floored once, so that its bytes
+are the CPU's (`tests/player/blended-draws.ts` compares them in every mode).
+It is still a snapshot, read back at once and composited on the CPU, where
+
+- erase or alpha goes into an opaque store, which it leaves holding alpha;
+- the tint passes 2²², the store holds alpha or is larger than a texture;
+- the automatic drawer has seen a script read what it draws, but for large
+  draws WebGL is faster at, or knows nothing yet of so small a draw, or WebGL
+  itself runs on the CPU ([below](#choosing-where-to-draw)).
+
+However it was drawn, the texture is
 then the store's newest pixels, its GPU copy (`GpuCopy`): shown as it
 is, with nothing read back nor uploaded, and kept however long it goes
 undrawn. The CPU's pixels are behind it till an operation reads them,
-which brings the texture back once (`BitmapStore.readable`). A scroll, a
+which brings the texture back once (`BitmapStore.readable`).
+
+A read waits for all the GPU has queued, a busy frame's drawing often, and
+as long for a bitmap of 20 by 20 as for a large one. A game that draws its
+icons into some hundred small bitmaps and copies from each as it is first
+needed would wait once for each. So the first read of a bitmap of up to
+128 by 128 brings along the others whose newest pixels are on the GPU alone
+(`ReadsAhead` in `scene/reads-ahead.ts`): all go into one pixel buffer,
+4 MiB at most, and from there with one wait. Their bytes are kept beside the
+textures, which stay the newest pixels, and a later read takes them unless
+the bitmap was changed since. A script that reads few of what it draws loses
+little: 2,048 may be fetched for nothing, then at most one batch in nine reads,
+until reads find their bitmaps fetched again. Every drawer reads so, and each
+bitmap's share of a batch's wait is what the automatic one takes its read for.
+
+A scroll, a
 fill and a copy that only moves whole pixels or replaces them with a
 colour run on the texture too (`onGpu`), as copies and clears the GPU
 does exactly, so that a SWF that draws and then scrolls on every frame,
@@ -407,7 +436,9 @@ pixels without reading them costs an upload. After three consecutive
 readbacks for the same display object, the fastest sets how many
 samples the CPU may draw. Four successive uploads without a read send the work back to
 WebGL. A history across draws lets the choice work even for a script
-that creates a fresh display object every time. The
+that creates a fresh display object every time. A draw in a blend mode other
+than normal is left on WebGL while its pixels are not read, else goes by what
+is faster ([Draws in a blend mode](../cpu-raster.md#draws-in-a-blend-mode)). The
 [budget](../cpu-raster.md#2-where-it-plugs-in) caps the work at
 6 Mi samples per draw, or more where the host gives the view threads, as
 the desktop app's `--raster-threads` does, and WebGL is slow.
@@ -676,7 +707,10 @@ one's is floored, and a padded one centred on its circle reads entry 8
 at least: adl draws a disc of 8 at its centre, out to where t reaches
 it, the same in entries however large the gradient (`radialIndex`; the
 row carries that least entry, `Rows.radial`). At a focal point off the
-centre Flash draws the last stop, and reads down to 0 beside it.
+centre Flash draws the last stop, and reads down to 0 beside it. It
+keeps `focalPointRatio` in 255ths, a half to even, NaN and what is past
+an int as -1, takes them for the 256ths a SWF's are in, and draws none
+farther out than 250 of them (`focal-point-ratios`).
 Repeating and reflecting radials are not followed so closely: adl's
 samples lie some 0.2 pixels left and 0.4 up of the fill program's, and
 at the centre of one 8 pixels in radius adl reads entry 14 where the

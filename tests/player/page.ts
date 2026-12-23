@@ -71,6 +71,7 @@ import {
   walkCensus,
 } from "./census.ts";
 import { CheckingDrawer, type CpuCounts, type DrawChecks } from "./check-drawer.ts";
+import { type GlObjects, watchGlObjects } from "./gl-objects.ts";
 import {
   avm1Options,
   type Collections,
@@ -1124,8 +1125,9 @@ function morphMetrics(player: Player) {
  * What GL is asked in a frame, counted by wrapping its calls: draw calls
  * (a multi-draw one call, its draws apart), program, vertex array and
  * framebuffer binds, uniform calls, stencil state and clears, buffer and
- * texture uploads and their bytes, and readbacks. `read` gives the counts
- * since the last read.
+ * texture uploads and their bytes, and readbacks; and the tessellator: the
+ * contours it fills and the numbers of the lines it strokes. `read` gives
+ * the counts since the last read.
  */
 function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<string, number> } {
   let counts: Record<string, number> = {};
@@ -1151,6 +1153,13 @@ function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<str
       return out;
     };
   };
+  wrap(timedFills, "layer", ([fills]) => {
+    for (const contours of fills as unknown[][][]) {
+      // Not the pen's place alone, as is before a fill's first moveTo.
+      add("fillContours", contours.filter((contour) => contour.length > 3).length);
+    }
+  });
+  wrap(timedFills?.lines, "build", ([length]) => add("lineNumbers", length as number));
   wrap(gl, "drawElements", () => add("glDraws"));
   wrap(gl, "drawArrays", () => add("glDraws"));
   wrap(gl, "useProgram", () => add("programs"));
@@ -1176,8 +1185,20 @@ function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<str
     gl,
     "readPixels",
     (args, ms) => {
-      add("readbacks");
       add("readbackPixels", (args[2] as number) * (args[3] as number));
+      // Into a buffer it waits for nothing: the read of the buffer does.
+      if (typeof args[6] !== "number") {
+        add("readbacks");
+        add("readbackMs", ms);
+      }
+    },
+    true,
+  );
+  wrap(
+    gl,
+    "getBufferSubData",
+    (_args, ms) => {
+      add("readbacks");
       add("readbackMs", ms);
     },
     true,
@@ -1207,6 +1228,15 @@ function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<str
 
     return drawn;
   };
+  const blended = drawer.drawBlended?.bind(drawer);
+  drawer.drawBlended = (...args) => {
+    const drawn = blended?.(...args) ?? false;
+    if (drawn) {
+      samples(args[5], args[6], args[7]);
+    }
+
+    return drawn;
+  };
   const snapshot = drawer.snapshot.bind(drawer);
   drawer.snapshot = (...args) => {
     samples(args[2], args[3], args[4]);
@@ -1219,14 +1249,15 @@ function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<str
       // A WebGL 2 bufferSubData may take only `length` elements of its data.
       const length = method === "bufferSubData" ? (args[4] as number | undefined) : undefined;
       const view = data as ArrayBufferView & { BYTES_PER_ELEMENT?: number };
-      add(
-        "uploadBytes",
+      // A buffer made of a size alone is sent nothing.
+      const sent =
         typeof data === "number"
-          ? data
+          ? 0
           : length
             ? length * (view.BYTES_PER_ELEMENT ?? 1)
-            : view.byteLength,
-      );
+            : view.byteLength;
+      add("uploadBytes", typeof data === "number" ? data : sent);
+      add("sentBytes", sent);
     });
   }
 
@@ -3262,19 +3293,23 @@ let opened: {
   scripting: Scripting | null;
   trace: string[];
   uncaught: unknown[];
-  /** Its renderer, which draws each frame, where it was opened to show bitmaps at display resolution. */
+  /** Its renderer, which draws each frame, where it was opened with one, and what its context holds. */
   view: RenderView | null;
+  objects: (() => GlObjects) | null;
 } | null = null;
 
-/** Start a SWF, with no renderer, for stepSwf to play; any SWF opened before is let go. */
 /** The module cache openSwf's players share, made by the first that asks for one (leak.ts --cache). */
 let leakCache: ModuleCache | null = null;
 
+/**
+ * Start a SWF for stepSwf to play, with no renderer unless `shows` says what
+ * resolution one shows its bitmaps at; any SWF opened before is let go.
+ */
 async function openSwf(
   base64: string,
   url: string | null,
   cached = false,
-  display = false,
+  shows: "stage" | "display" | null = null,
 ): Promise<string | null> {
   opened?.view?.destroy();
   opened = null;
@@ -3291,18 +3326,21 @@ async function openSwf(
       moduleCache: cached ? leakCache : null,
     });
     const player = new Player(bytes, scripting);
-    // Shown on a canvas at twice the stage, its bitmaps at that resolution (leak.ts' bitmaps).
+    // Shown on a canvas at twice the stage, its bitmaps at that resolution (leak.ts' bitmaps) or
+    // at the stage's (its rooms).
     let view: RenderView | null = null;
-    if (display) {
-      view = await surfaceFor(player, 2, 1, 1, false, false, undefined, "display");
+    let objects: (() => GlObjects) | null = null;
+    if (shows) {
+      view = await surfaceFor(player, 2, 1, 1, false, false, undefined, shows);
       view.screenScale = null;
+      objects = watchGlObjects(view.gl);
       if (scripting) {
         scripting.drawer = view;
       }
     }
 
     await player.start();
-    opened = { player, scripting, trace, uncaught, view };
+    opened = { player, scripting, trace, uncaught, view, objects };
     return null;
   } catch (e) {
     return describe(e, scripting);
@@ -3312,7 +3350,8 @@ async function openSwf(
 /**
  * Play the opened SWF's frames until it has traced `lines` lines, or for
  * `frames` frames at most: the lines it has traced, the size of its
- * codegen's memory and what its live ABCs hold of it, and what stopped it.
+ * codegen's memory and what its live ABCs hold of it, what its renderer's
+ * context holds, and what stopped it.
  */
 async function stepSwf(
   lines: number,
@@ -3322,13 +3361,15 @@ async function stepSwf(
   codegen: number;
   live: number;
   display: number;
+  objects: GlObjects | null;
   error: string | null;
 }> {
+  const none = { codegen: 0, live: 0, display: 0, objects: null };
   if (!opened) {
-    return { lines: 0, codegen: 0, live: 0, display: 0, error: "no SWF is open" };
+    return { lines: 0, ...none, error: "no SWF is open" };
   }
 
-  const { player, scripting, trace, uncaught, view } = opened;
+  const { player, scripting, trace, uncaught, view, objects } = opened;
   try {
     for (let frame = 0; frame < frames && trace.length < lines; frame++) {
       await scripting?.settled();
@@ -3345,10 +3386,11 @@ async function stepSwf(
       codegen: scripting?.codegen.memoryBytes() ?? 0,
       live: scripting?.codegen.usage().live ?? 0,
       display: view?.displayBitmapBytes ?? 0,
+      objects: objects?.() ?? null,
       error: null,
     };
   } catch (e) {
-    return { lines: trace.length, codegen: 0, live: 0, display: 0, error: describe(e, scripting) };
+    return { lines: trace.length, ...none, error: describe(e, scripting) };
   }
 }
 

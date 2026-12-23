@@ -88,3 +88,48 @@ test("a filter that draws nothing reaches nowhere, and a far one stops at the bi
   s.filters = [{ ...filterDefaults("dropShadow"), distance: 1e9 }];
   assert.deepEqual(areaOf(s), [0, 0, 200, 200]);
 });
+
+test("a draw in a blend mode is the drawer's where it takes it, erase and alpha unsmoothed", () => {
+  const drawn: unknown[][] = [];
+  let snapshots = 0;
+  let takes = true;
+  const drawer: Drawer = {
+    snapshot: (_o, _m, width, height, samples) => {
+      snapshots++;
+      drawn.push(["snapshot", samples]);
+      return new Uint32Array(width * height).fill(0xff00aa00);
+    },
+    drawInto: () => {
+      throw new Error("not a plain draw");
+    },
+    drawBlended: (_store, _o, _m, x, y, width, height, samples, ct, blend) => {
+      drawn.push([x, y, width, height, samples, ct?.aMul ?? null, blend]);
+      return takes;
+    },
+  };
+  const draw = (blend: string, aMul = 1, by = drawer) => {
+    const store = new BitmapStore(200, 200, true, 0xff102030);
+    const ct = { rMul: 1, gMul: 1, bMul: 1, aMul, rAdd: 0, gAdd: 0, bAdd: 0, aAdd: 0 };
+    drawDisplayObject(by, store, square(80, 90), IDENTITY, ct, blend, null, 4);
+    return store.version;
+  };
+
+  assert.equal(draw("add"), 0);
+  assert.equal(draw("erase", 0.5), 0);
+  assert.deepEqual(drawn, [
+    [79, 89, 22, 22, 4, null, "add"],
+    [79, 89, 22, 22, 1, 0.5, "erase"],
+  ]);
+  assert.equal(snapshots, 0);
+
+  // Refused, or by a drawer that has none of it, it is a snapshot composited.
+  takes = false;
+  drawn.length = 0;
+  assert.equal(draw("alpha"), 1);
+  assert.deepEqual(drawn, [
+    [79, 89, 22, 22, 1, null, "alpha"],
+    ["snapshot", 1],
+  ]);
+  assert.equal(draw("add", 1, { snapshot: drawer.snapshot, drawInto: drawer.drawInto }), 1);
+  assert.equal(snapshots, 2);
+});

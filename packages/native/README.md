@@ -668,25 +668,41 @@ The absolute memory ceiling is 128 MiB, including static data, the C stack
 and the arena. Instances above 8 MiB are discarded after the call. Options
 can lower the limit or retained capacity. Coordinates that are not
 finite, malformed contours, more than one million input vertices and
-running out of memory return `null`. A fill of one convex contour, a
-triangle above all, is a fan from its first point, its points as given,
-with no sweep: convex as every turn goes one way and its edges go back
-along each axis at most twice, which a contour winding round more than
-once, as a pentagram, does not pass. A single simple concave contour of
-at most 64 vertices uses ear clipping (`src/render/earclip.zig`), keeping
-the input points too. One that goes once along an axis and once back, as a
-crescent of two curves does, is first shown simple in a pass along that
-axis (`src/render/monotone.zig`): each point strictly on its own side of
-the other chain's edge beside it, so the chains meet only at their ends,
-where ear clipping looks at every pair of edges. A thin one, its chains on
-average no more than four of its points' steps apart, of at most 4,096
-points, is then cut in a second pass into a strip of triangles between
-the chains; a wide one goes to ear clipping, which skips its own check,
-as a strip's triangles all reach across the contour and their long sides
-cost a rasteriser more than ears' short ones.
-Crossings, touches, overlapping edges and repeated
-points, or an ear search that stalls, leave the fill to libtess2. The
-fast paths stay within libtess2's coordinate range.
+running out of memory return `null`.
+
+Contours of a fill whose boxes do not touch, straight or through others',
+have nothing to do with each other under either rule, and
+`src/render/apart.zig` tells them apart in groups, each filled as a fill of
+its own and their triangles put one after another: libtess2's sorted list
+of active edges makes its time over all of them together go up with the
+square of their number, 47 ms for 2,000 circles that take 6 apart. The
+boxes are looked through in order along the longer way, at most 256 pairs a
+contour, past which the fill goes on whole, as one with a contour around
+all the others does at once.
+
+A convex group is cut into a strip of steep triangles from left to right,
+as libtess2 cuts it, and not into a fan: gradients in many small fans took
+the CPU's rasterizer a fifth to a half longer.
+
+A fill, or a group, of one convex contour, a triangle above all, is a
+fan from its first point, its points as given, with no sweep: convex as
+every turn goes one way and its edges go back along each axis at most
+twice, which a contour winding round more than once, as a pentagram,
+does not pass. A single simple concave contour of at most 64 vertices
+uses ear clipping (`src/render/earclip.zig`), keeping the input points
+too. One that goes once along an axis and once back, as a crescent of
+two curves does, is first shown simple in a pass along that axis
+(`src/render/monotone.zig`): each point strictly on its own side of the
+other chain's edge beside it, so the chains meet only at their ends,
+where ear clipping looks at every pair of edges. A thin one, its chains
+on average no more than four of its points' steps apart, of at most
+4,096 points, is then cut in a second pass into a strip of triangles
+between the chains; a wide one goes to ear clipping, which skips its own
+check, as a strip's triangles all reach across the contour and their
+long sides cost a rasteriser more than ears' short ones. Crossings,
+touches, overlapping edges and repeated points, or an ear search that
+stalls, leave the fill to libtess2. The fast paths stay within
+libtess2's coordinate range.
 
 libtess2's sweep keeps its active edges in a sorted list and gives each
 crossing a vertex, so a fill of many contours that cross each other

@@ -429,8 +429,22 @@ export class BitmapStore {
   private mipWindow: { x: number; y: number; factor: number; bitmap: BitmapStore } | null = null;
   /** Counts each change, so a texture of the store knows to upload again. */
   version = 0;
-  /** Version last read on the CPU, apart from texture uploads (DrawChoice). */
+  /**
+   * Version last read on the CPU by a script, or by an operation only the CPU
+   * does, apart from texture uploads (DrawChoice): one that would bring back
+   * what the GPU holds.
+   */
   lastRead = -1;
+  /**
+   * Version last taken on the CPU by what would not: an operation the GPU
+   * does itself where it holds the pixels (onGpu), or a draw as below.
+   */
+  lastTaken = -1;
+  /**
+   * Whether the CPU is drawing into the store what WebGL could, as the
+   * automatic drawer chose: no script reads what that does.
+   */
+  drawnByChoice = false;
   /**
    * An opaque store can hold pixels below alpha 255 after erase, alpha,
    * colorTransform and threshold.
@@ -523,8 +537,24 @@ export class BitmapStore {
     return pixels;
   }
 
+  /**
+   * `pixels` for a fill, a move or a copy of whole pixels, which the GPU does
+   * where it holds the newest (onGpu): no sign that a script reads them.
+   */
+  get movedPixels(): Uint32Array {
+    const pixels = this.fillable;
+    this.exposed = true;
+    return pixels;
+  }
+
   private get writable(): Uint32Array {
     const pixels = this.current;
+    return this.shared ? this.detach(pixels) : pixels;
+  }
+
+  private get fillable(): Uint32Array {
+    this.lastTaken = this.version;
+    const pixels = this.onCpu();
     return this.shared ? this.detach(pixels) : pixels;
   }
 
@@ -570,7 +600,16 @@ export class BitmapStore {
   }
 
   private get current(): Uint32Array {
-    this.lastRead = this.version;
+    if (this.drawnByChoice) {
+      this.lastTaken = this.version;
+    } else {
+      this.lastRead = this.version;
+    }
+
+    return this.onCpu();
+  }
+
+  private onCpu(): Uint32Array {
     return this.gpuNewer || this.solid !== null || this.released ? this.read(true) : this.cpu;
   }
 
@@ -663,6 +702,11 @@ export class BitmapStore {
   /** Whether the GPU's copy is newer than the CPU's, which a read of `pixels` would bring back. */
   get newerOnGpu(): boolean {
     return this.gpuNewer;
+  }
+
+  /** Whether using the pixels here reads them back from a GPU: one filled whole is known. */
+  get needsReadBack(): boolean {
+    return this.gpuNewer && this.gpuFill === null;
   }
 
   /** A draw wrote `copy`: the store changed, and the CPU's pixels and every other copy are behind it until read. */
@@ -854,7 +898,7 @@ export class BitmapStore {
       this.solid = pixel;
       this.changed();
     } else if (!this.gpuNewer || !this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
-      const pixels = this.writable;
+      const pixels = this.fillable;
       const width = this.width;
       if (c.width === width) {
         // Rows as wide as the store follow one another: one range.
@@ -1005,10 +1049,11 @@ export class BitmapStore {
     // writable pixels after copy-on-write. A plain copy between
     // opaque stores moves whole words. A mask or a transparent destination
     // reads an opaque source at alpha 255, as a draw does.
-    const into = this.pixels;
+    const into = replaces && !source.holdsAlpha && !smears ? this.movedPixels : this.pixels;
     const raw = replaces && !this.transparent && source.holdsAlpha;
     this.holdsAlpha ||= raw;
-    const pixels = source !== this && source.holdsAlpha && !raw ? source.drawable : source.readable;
+    const pixels =
+      source === this ? into : source.holdsAlpha && !raw ? source.drawable : source.readable;
     const mask = alpha?.readable ?? null;
     const maskWidth = alpha?.width ?? 0;
     const maskHeight = alpha?.height ?? 0;

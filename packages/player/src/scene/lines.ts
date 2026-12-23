@@ -43,7 +43,7 @@ function mixHash(h: number, x: number): number {
 }
 
 /**
- * A layer's lines as of its drawing's `version`: whether they all scale
+ * A layer's lines as of its `version`: whether they all scale
  * both ways (scalesEvenly), what the layer brings to its object's settled
  * stretch (evenWidth), whether any of a colour is of whole alpha, whether
  * any is filled with a paint, and their entries by their key's hash.
@@ -70,7 +70,7 @@ export interface LinePiece {
 /**
  * A layer's lines as stroked through the linear transform (a b c d), at
  * least `least` wide, as wide as `by` makes them (a 9-slice's line space)
- * or null; their geometry, and the drawing's version they were made for.
+ * or null; their geometry, and the layer's version they were made for.
  */
 interface LineEntry {
   a: number;
@@ -122,8 +122,9 @@ export class LineCache {
     return this.entries.length;
   }
 
-  /** `layer`'s lines as of its drawing's `version`, what is known of them worked out again for another. */
-  of(layer: ShapeLayer, version: number): LayerLines {
+  /** `layer`'s lines, what is known of them worked out again as the layer changes. */
+  of(layer: ShapeLayer): LayerLines {
+    const version = layer.version ?? 0;
     let lines = this.byLayer.get(layer);
     if (!lines) {
       lines = {
@@ -159,32 +160,30 @@ export class LineCache {
   /**
    * `layer`'s lines through the linear transform `key[0]` to `key[3]` (a b
    * c d), at least `key[4]` (least) wide, drawn opaque or not: stroked
-   * again for another transform, screen or version of its drawing, the old
+   * again for another transform, screen or version of the layer, the old
    * ones kept while drawn as the geometries keep them. A layer of no painted
    * line (LayerLines' painted); `layerLines`, where given, is what `of` gave
-   * for the layer and version.
+   * for the layer.
    */
   take(
     layer: ShapeLayer,
-    version: number,
     key: Float64Array,
     by: readonly number[] | null,
     drawnOpaque: boolean,
     layerLines?: LayerLines,
   ): GeometryHandle | null {
-    return this.entry(layer, version, key, by, drawnOpaque, layerLines)?.handle ?? null;
+    return this.entry(layer, key, by, drawnOpaque, layerLines)?.handle ?? null;
   }
 
   /** As take, a painted layer's lines in their pieces, in order; null for none. */
   pieces(
     layer: ShapeLayer,
-    version: number,
     key: Float64Array,
     by: readonly number[] | null,
     drawnOpaque: boolean,
     layerLines?: LayerLines,
   ): readonly LinePiece[] | null {
-    return this.entry(layer, version, key, by, drawnOpaque, layerLines)?.pieces ?? null;
+    return this.entry(layer, key, by, drawnOpaque, layerLines)?.pieces ?? null;
   }
 
   /**
@@ -194,7 +193,6 @@ export class LineCache {
    */
   private entry(
     layer: ShapeLayer,
-    version: number,
     key: Float64Array,
     by: readonly number[] | null,
     drawnOpaque: boolean,
@@ -210,7 +208,8 @@ export class LineCache {
       this.trim(frame);
     }
 
-    const lines = layerLines ?? this.of(layer, version);
+    const version = layer.version ?? 0;
+    const lines = layerLines ?? this.of(layer);
     // Only a line of whole alpha draws otherwise when opaque (layerStrokes): a layer of none keeps
     // one geometry through a fade.
     const opaque = drawnOpaque && lines.whole;

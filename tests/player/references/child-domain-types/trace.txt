@@ -1,0 +1,36 @@
+child loaded
+PieceB
+  is Child
+PieceF
+  is Child
+SceneG
+  Child SceneG null
+parent loaded
+SceneA
+  Child SceneA Child
+PieceA
+  is Child
+SceneB
+  Child SceneB Child
+PieceB
+  is Child
+SceneC
+  Parent SceneC null
+PieceC
+  is Child
+SceneD
+  threw TypeError 1034
+PieceD
+  is Parent
+SceneE
+  Parent SceneE null
+PieceE
+  is Parent
+SceneF
+  Parent SceneF null
+PieceF
+  is Child
+SceneG
+  Child SceneG null
+PieceG
+  is Parent

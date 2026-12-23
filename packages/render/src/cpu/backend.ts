@@ -1642,6 +1642,10 @@ export class CpuBackend implements Backend {
     return null;
   }
 
+  readTextures(): null {
+    return null;
+  }
+
   fillTexture(
     _textures: Textures,
     _id: number,

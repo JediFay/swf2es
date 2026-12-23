@@ -957,6 +957,7 @@ export class WebGLContext3D implements Context3D {
       samples: 0,
       antiAlias: 0,
       outputs: 0,
+      output: false,
       base: 0,
     };
     const texture: Texture3D = {
@@ -1048,6 +1049,9 @@ export class WebGLContext3D implements Context3D {
             this.outputsChanged = true;
             this.outputsBound = this.outputMask() !== 0;
           }
+        }
+        if (state.output) {
+          this.detachOutputs();
         }
         for (let i = 0; i < this.textureSlots.length; i++) {
           if (this.textureSlots[i] === texture) {
@@ -1561,19 +1565,44 @@ export class WebGLContext3D implements Context3D {
     const buffers: number[] = [gl.COLOR_ATTACHMENT0];
     for (let i = 0; i < this.outputs.length; i++) {
       const output = this.outputs[i];
-      const handle = output ? this.textureState(output).handle : null;
+      const attached = output ? this.textureState(output) : null;
       gl.framebufferTexture2D(
         gl.FRAMEBUFFER,
         gl.COLOR_ATTACHMENT1 + i,
         output?.cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + this.outputFaces[i] : gl.TEXTURE_2D,
-        handle,
+        attached?.handle ?? null,
         0,
       );
+      if (attached) {
+        attached.output = true;
+      }
+
       buffers.push(output ? gl.COLOR_ATTACHMENT1 + i : gl.NONE);
     }
     gl.drawBuffers(buffers);
     state.outputs = want;
     this.outputsChanged = false;
+  }
+
+  /**
+   * The extra colour outputs taken off every target drawn into with some, as one of them is
+   * disposed: a target not drawn into since would keep its storage, as WebGL does a deleted
+   * texture's while a framebuffer has it.
+   */
+  private detachOutputs(): void {
+    const gl = this.gl;
+    for (const state of this.textures.values()) {
+      if (state.outputs > 0 && state.framebuffer) {
+        this.bindFramebuffer(gl.FRAMEBUFFER, state.framebuffer);
+        for (let i = 0; i < this.outputs.length; i++) {
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1 + i, gl.TEXTURE_2D, null, 0);
+        }
+
+        state.outputs = -1;
+      }
+    }
+
+    this.restoreTargetFramebuffer();
   }
 
   /** The extra colour outputs bound, a bit each from output 1. */

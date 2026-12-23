@@ -1,7 +1,7 @@
 ---
-// How a SWF becomes what the page shows, a stage to a step along one line; the compiler, the
-// stage of its own, is the filled dot.
+// How a SWF becomes what the page shows, a stage to a cell.
 import { REPOSITORY } from "../../site.ts";
+import Arrow from "./Arrow.astro";
 
 const stages = [
   {
@@ -13,7 +13,6 @@ const stages = [
     name: "Compiler",
     code: "codegen.wasm",
     text: "Written in Zig. Verifies each method, then writes it out as JavaScript.",
-    filled: true,
   },
   {
     name: "JavaScript",
@@ -33,24 +32,21 @@ const stages = [
 ];
 ---
 
-<section id="pipeline" class="home-section">
-  <div class="head-row">
-    <div>
-      <span class="eyebrow">How it works</span>
+<section id="pipeline" class="band">
+  <div class="wrap rise">
+    <div class="intro above">
+      <p class="eyebrow">How it works</p>
       <h2 class="title">From SWF to JavaScript.</h2>
+      <p>
+        The same compiler runs in the page as a SWF loads and in the swf2es command, so both come
+        out the same.
+      </p>
     </div>
-    <p>
-      The same compiler runs in the page as a SWF loads and in the swf2es command, so both come
-      out the same.
-    </p>
-  </div>
 
-  <div class="scroll">
     <ol>
       {
         stages.map((stage, i) => (
           <li>
-            <span class:list={["mark", { filled: stage.filled }]} aria-hidden="true" />
             <p class="code">
               {String(i + 1).padStart(2, "0")} · {stage.code}
             </p>
@@ -60,79 +56,47 @@ const stages = [
         ))
       }
     </ol>
-  </div>
 
-  <a class="more" href={`${REPOSITORY}/blob/main/docs/architecture.md`}>
-    The architecture notes
-    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-      <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"></path>
-    </svg>
-  </a>
+    <a class="more" href={`${REPOSITORY}/blob/main/docs/architecture.md`}>
+      The architecture notes <Arrow />
+    </a>
+  </div>
 </section>
 
 <style>
-  .scroll {
-    margin-top: 4rem;
-    overflow-x: auto;
-  }
-
+  /* The rules between cells are the list's own ground, seen through the gaps. */
   ol {
-    position: relative;
-    display: flex;
-    min-width: 56rem;
-    padding: 0;
-    list-style: none;
-  }
-
-  /* The line the steps sit on. */
-  ol::before {
-    position: absolute;
-    inset: 0.4375rem 0 auto;
-    height: 1px;
-    background: var(--swf2es-line);
-    content: "";
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 1px;
+    overflow: hidden;
+    margin-bottom: 1.5rem;
+    border: 1px solid var(--swf2es-border);
+    border-radius: 0.625rem;
+    background: var(--swf2es-border);
   }
 
   li {
-    flex: 1 1 0;
-    min-width: 0;
-    padding-inline-end: 1.5rem;
-  }
-
-  .mark {
-    position: relative;
-    display: block;
-    width: 0.8125rem;
-    height: 0.8125rem;
-    border: 2px solid var(--swf2es-brand);
-    border-radius: 50%;
-    background: var(--swf2es-bg);
-    box-shadow: 0 0 0 6px var(--swf2es-bg);
-  }
-
-  .mark.filled {
-    background: var(--swf2es-brand);
+    padding: 1.5rem;
+    background: var(--swf2es-panel);
+    font-size: 0.875rem;
   }
 
   .code {
-    margin-top: 1.75rem;
-    color: var(--swf2es-muted);
+    margin-bottom: 0.875rem;
+    color: var(--swf2es-brand);
     font: 0.75rem var(--__sl-font-mono);
   }
 
   h3 {
-    margin: 0.625rem 0 0.5rem;
-    font-size: 1.25rem;
-    font-weight: 600;
-    letter-spacing: -0.02em;
+    margin-bottom: 0.375rem;
+    font-size: 1.125rem;
+    font-weight: 700;
   }
 
-  li > p:last-child {
-    font-size: 0.9375rem;
-    line-height: 1.6;
-  }
-
-  .more {
-    margin-top: 2.5rem;
+  @media (max-width: 64rem) {
+    ol {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

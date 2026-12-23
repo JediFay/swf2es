@@ -15,6 +15,7 @@ import {
   type MemoryUsage,
   type ModuleCache,
   playerglobalLibrary,
+  type SharedObjectStorage,
   type SocketHost,
   type WebSocketHost,
 } from "@swf2es/player";
@@ -112,6 +113,11 @@ export interface Configuration {
    * totalMemory passes a mark may act sooner than in Flash.
    */
   memory?: (() => MemoryUsage) | null;
+  /**
+   * Where the SWFs' local SharedObjects are kept, by key, in place of the
+   * page's localStorage: an embedder's own, such as a desktop app's.
+   */
+  storage?: SharedObjectStorage | null;
   /** Security.sandboxType of the SWFs the element plays next: "remote" by default. */
   sandboxType?: string;
   /**

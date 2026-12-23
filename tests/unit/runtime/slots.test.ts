@@ -20,7 +20,7 @@ function traits(slots: number[], fill?: SlotFill, base: Traits | null = null): T
 
 /** A fill as codegen writes one: slots `count - 1` to 0, each from `values`. */
 function fillOf(count: number, calls: number[] = []): SlotFill {
-  return (o: AsObject, values: Value[]) => {
+  return (o: AsObject, values: readonly Value[]) => {
     calls.push(count);
     for (let i = count - 1; i >= 0; i--) {
       o[`$${i}`] = values[i];

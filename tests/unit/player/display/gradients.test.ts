@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { unmultiply } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import {
+  drawnFocal,
   index,
   leastEntry,
   radialIndex,
@@ -256,6 +257,13 @@ test("a radial gradient's place is rounded to its entry, and a padded one centre
   assert.equal(leastEntry({ radial: true, spread: 1, focal: 0 }), 0);
   assert.equal(leastEntry({ radial: true, spread: 0, focal: 0.5 }), 0);
   assert.equal(leastEntry({ radial: false, spread: 0, focal: 0 }), 0);
+});
+
+test("a focal point is drawn 250 of 256 out at most, as adl draws one on the circle", () => {
+  assert.equal(drawnFocal(0.5), 0.5);
+  assert.equal(drawnFocal(250 / 256), 250 / 256);
+  assert.equal(drawnFocal(251 / 256), 250 / 256);
+  assert.equal(drawnFocal(-1), -250 / 256);
 });
 
 test("a radial gradient whose matrix collapses the plane is the colour at its centre throughout", () => {

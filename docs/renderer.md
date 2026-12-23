@@ -428,7 +428,7 @@ parts of a file each, which it owns and makes again with the context:
   once a context. The programs every frame draws with are linked as the
   context comes, begun together so that a driver that compiles in
   parallel compiles them at once; the filter passes and `compositeOver`'s
-  program after the first frame (`precompile.ts`): with
+  two after the first frame (`precompile.ts`): with
   `KHR_parallel_shader_compile` all begun at once and asked after only
   once complete, without it one a frame, then each drawn with once into a
   target of a texel, one a frame, so that what a driver builds at a
@@ -721,7 +721,8 @@ shared. A draw of a bitmap into itself sees the store as it was before
 the draw. At most 4 MiB of destination pixels go into the instance.
 When there is no room, or a draw needs clipping at composition time,
 the player composites a snapshot. A colour transform or an outer blend
-mode other than normal also uses the snapshot.
+mode other than normal also uses the snapshot in this drawer; a WebGL view
+composites both in the store's texture.
 
 A host can pass `threads` from `nodeRasterThreads` or
 `webRasterThreads` to spread large draws across workers. They share
@@ -751,7 +752,7 @@ copies of bitmaps.
 A snapshot already needs the pixels on the CPU. A plain source-over
 draw may keep them on the GPU until a script reads them. For the latter
 the view learns from readbacks and uploads, limiting CPU work by the
-cost of the fastest recent readback. The [choice and budget](cpu-raster.md#2-where-it-plugs-in)
+cost of the fastest recent readback and counting the parts drawn. The [choice and budget](cpu-raster.md#2-where-it-plugs-in)
 and [benchmark results](benchmarks.md#bitmap-draws-followed-by-a-read)
 describe when switching helps. Hardware GPUs vary in both speed and rounding. A checked view compares each CPU
 source to WebGL before composition. Use SwiftShader for this check.
@@ -774,7 +775,8 @@ source to WebGL before composition. Use SwiftShader for this check.
 - **WebAssembly** (`@swf2es/native/render`, [its
   README](../packages/native/README.md)): one module, in Zig, which each
   user instantiates apart. Its `Tessellator` fills with libtess2 in
-  double precision, a layer in one call, a single convex contour as a
+  double precision, a layer in one call, contours whose boxes do not
+  touch apart (`apart.zig`), a single convex contour as a
   fan, a thin one that goes once along an axis and back as a strip
   (`monotone.zig`), and any other simple concave contour of at most 64
   vertices by ear clipping after checking for crossings and touches

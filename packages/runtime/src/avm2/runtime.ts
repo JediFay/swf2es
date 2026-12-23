@@ -82,6 +82,8 @@ import {
 import { type HookedMember, hookMethod, type MethodHook } from "./method-hooks.js";
 import { Modules } from "./modules.js";
 import {
+  aloneAt,
+  aloneIn,
   arrayIndex,
   CONSTANT_Multiname,
   CONSTANT_MultinameA,
@@ -251,6 +253,12 @@ function dynamicValue(o: AsObject, name: string): Value {
   return value !== undefined || d.has(name) ? value : NOT_FOUND;
 }
 
+/** The namespaces of a set and the version each is seen at, which the names in it share. */
+interface NamespaceLists {
+  namespaces: readonly (Namespace | null)[];
+  versions: readonly number[];
+}
+
 export class Runtime {
   readonly print: (line: string) => void;
   readonly debugger: boolean;
@@ -289,8 +297,9 @@ export class Runtime {
   private loadingBuiltin = false;
   /** Whether a domain other than the root exists. */
   children = false;
-  /** Vector.<T>'s references, by T's. */
-  private readonly vectorRefs = new Map<TypeRef, VectorRef>();
+  /** Vector.<T>'s references, by T's: those of a T by its name, then, held by it alone, of a T by its reference. */
+  private readonly vectorRefs = new Map<string | null, VectorRef>();
+  private readonly vectorRefsByRef = new WeakMap<ClassRef | VectorRef, VectorRef>();
   /**
    * The domain memory the domain memory instructions use: the ByteArray set
    * as it, or, as avmplus' DomainEnv, 1024 bytes of scratch memory.
@@ -346,7 +355,6 @@ export class Runtime {
   enumIndex = 0;
   /** Special traits: an activation's or a catch scope's, by descriptor. */
   private readonly scopeTraits = new WeakMap<object, Traits>();
-  readonly specialized = new Map<AsObject, AsObject>();
   readonly empty: Scope = Object.assign([], { w: 0, found: undefined });
 
   /**
@@ -406,6 +414,9 @@ export class Runtime {
     return new Namespace(5, uri);
   }
 
+  /** Each namespace set's lists, by its indices, one array a module names it by. */
+  private readonly namespaceSets = new WeakMap<number[], NamespaceLists>();
+
   name(
     N: Namespace[],
     V: number[],
@@ -415,13 +426,21 @@ export class Runtime {
   ): Multiname {
     const attribute =
       kind === 0x0d || kind === 0x10 || kind === 0x12 || kind === 0x0e || kind === 0x1c;
-    const mn = new Multiname(
-      kind,
-      indices.map((i) => N[i]),
-      indices.map((i) => V[i]),
-      name,
-      attribute,
-    );
+    // The names of a namespace set share its lists, as those of one namespace alone do: a large
+    // SWF names tens of thousands of members in a few hundred sets.
+    let set: NamespaceLists | undefined;
+    if (indices.length === 1) {
+      const i = indices[0];
+      set = { namespaces: aloneIn(N[i]), versions: aloneAt(V[i]) };
+    } else {
+      set = this.namespaceSets.get(indices);
+      if (!set) {
+        set = { namespaces: indices.map((i) => N[i]), versions: indices.map((i) => V[i]) };
+        this.namespaceSets.set(indices, set);
+      }
+    }
+
+    const mn = new Multiname(kind, set.namespaces, set.versions, name, attribute);
     mn.domain = this.loading === this.root ? null : this.loading;
     mn.cache = UNFILLED;
     return mn;
@@ -661,10 +680,15 @@ export class Runtime {
   }
 
   vector(param: TypeRef): VectorRef {
-    let ref = this.vectorRefs.get(param);
+    const byName = param === null || typeof param === "string";
+    let ref = byName ? this.vectorRefs.get(param) : this.vectorRefsByRef.get(param);
     if (!ref) {
       ref = new VectorRef(param);
-      this.vectorRefs.set(param, ref);
+      if (byName) {
+        this.vectorRefs.set(param, ref);
+      } else {
+        this.vectorRefsByRef.set(param, ref);
+      }
     }
 
     return ref;
@@ -4022,8 +4046,13 @@ export class Runtime {
     return this.amfClasses.vectorClass(param);
   }
 
-  /** Each Vector class made, by its element class (null for *), kept by Vector's apply. */
-  readonly vectorClasses = new Map<AsObject | null, AsObject>();
+  /**
+   * Each Vector class made, by its element class, kept by Vector's apply;
+   * weakly, as an element class of an unloaded SWF's holds all of the SWF.
+   */
+  readonly vectorClasses = new WeakMap<AsObject, AsObject>();
+  /** Vector.<*>'s, once made. */
+  anyVectorClass: AsObject | null = null;
 
   /** An object's own names a for-in visits, in its order: its string names, not a Dictionary's object keys. */
   enumerableNames(o: AsObject): string[] {

@@ -414,8 +414,11 @@ export class Loads {
   /**
    * The Stage's LoaderInfo. Flash's is another object than the main SWF's
    * (Flash Player 32's projector: `stage.loaderInfo == loaderInfo` is
-   * false), which tells what that one knows, its content the main SWF's
-   * root, but hears none of its events, nor its uncaught errors.
+   * false), which tells the main SWF's URL, parameters, bytes and root, but
+   * hears none of its events, nor its uncaught errors. It is never loaded
+   * itself, so what comes of a SWF's header (its size, its version) is
+   * Error #2099 for good, also from an object put on the stage itself. A
+   * game reads the stage's size only once that has thrown.
    */
   stageLoaderInfo(main: AsObject): AsObject {
     const made = this.stageInfo;
@@ -428,6 +431,10 @@ export class Loads {
       Object.defineProperty(info, name, { get: () => main[name], configurable: true });
     }
 
+    info.$swf = null;
+    info.$image = null;
+    info.$typed = false;
+    info.$domain = this.s.mainDomain;
     this.stageInfo = { main, info };
     return info;
   }
@@ -610,7 +617,7 @@ export class Loads {
   /**
    * What an AVM1 SWF a Loader loads imports, at `url`: gathered by a VM's
    * Avm1Imports of its own, as its clips are its VM's alone, the bytes
-   * read once with AS3's imports.
+   * read once with AS3's imports. Their URLs resolve where that VM's loads do.
    */
   private avm1Imports(swf: Swf, url: string): Promise<Gathered[]> {
     if (!definesImports(swf)) {
@@ -619,6 +626,7 @@ export class Loads {
 
     return new Avm1Imports(
       (at) => this.s.imports.read(at),
+      this.s.base ?? url,
       this.s.decodeImage,
       this.s.captureSession,
       undefined,
@@ -1623,15 +1631,11 @@ const MIRRORED = [
   "$loader",
   "$content",
   "$bytes",
-  "$swf",
-  "$typed",
-  "$image",
   "$url",
   "$params",
   "$loaderURL",
   "$loaded",
   "$total",
-  "$domain",
 ];
 const NO_BYTES = new Uint8Array(0);
 

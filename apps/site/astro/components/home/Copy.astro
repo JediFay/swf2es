@@ -1,0 +1,21 @@
+---
+// A button that copies `text` (src/copy.ts), named by `label`.
+interface Props {
+  text: string;
+  label: string;
+}
+
+const { text, label } = Astro.props;
+---
+
+<button type="button" class="copy" data-copy={text} title={label}>
+  <svg class="sheets" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+    <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+    <path d="M5 15V6a2 2 0 0 1 2-2h9"></path>
+  </svg>
+  <svg class="done" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+    <path d="M5 12l5 5 9-10"></path>
+  </svg>
+  <span class="sr-only">{label}</span>
+  <span class="sr-only" role="status"></span>
+</button>

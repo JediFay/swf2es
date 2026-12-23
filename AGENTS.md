@@ -135,11 +135,16 @@ SWF2ES_FUZZ_STEPS=50000 SWF2ES_FUZZ_SEED=14 node --test tests/unit/player/player
                               # BitmapData's natives and filters fed odd numbers longer, or from
                               # another seed, than pnpm test's 2000 steps from 1; a failure names
                               # the two to reproduce it, SWF2ES_FUZZ_LOG=1 prints each step
-node tests/player/leak.ts [--loads N] [--snapshots DIR] [mode...]   # load SWFs over and over in
+node tests/player/leak.ts [--loads N] [--snapshots DIR] [--gpu] [mode...]   # load SWFs over and over in
                               # Chrome, unloaded or, as a game's gear, dropped (dropped, shared,
                               # churn), or bitmaps shown at the display's resolution dropped
-                              # (bitmaps); the heap after a full collection must stay bounded, and
-                              # codegen's memory must not grow (part of pnpm test)
+                              # (bitmaps), or rooms of bitmaps drawn into on the GPU left for others
+                              # (rooms: no framebuffer may hold a deleted texture); the heap after a
+                              # full collection must stay bounded, and codegen's memory must not
+                              # grow (part of pnpm test)
+node tests/player/leak-node.ts [weak|vectors|kept...]   # the same headless in node: weak frame
+                              # listeners' objects, SWFs naming Vectors, and what each SWF loaded
+                              # into one kept domain adds (part of pnpm test)
 node packages/cli/dist/main.js compile file.swf [-o dir] [--lib x.abc ...] [--emit-libraries] [--air]
                               [--api latest|root|<SWF version>]   # AOT: the player's modules for the
                               # SWF, their logs and a manifest (by default against the libraries the
@@ -210,6 +215,13 @@ node tests/player/raster-blends.ts [--gpu] [cases, 1500]   # and its layers: eve
                               # alpha masks, nested, masked, colour-transformed, drawn straight,
                               # halved and held, across the target's sides and bands, through the
                               # CPU backend byte for byte, each formula mutated (part of pnpm test)
+node tests/player/blended-draws.ts [cases, 1300] [seed, 1] [--gpu]   # BitmapData.draw's blend modes
+                              # composited on the GPU against the CPU's (bitmap/composite.ts), byte
+                              # for byte, each formula mutated; which the automatic drawer leaves
+                              # there (part of pnpm test)
+node tests/player/repeated-draws.ts [cases, 200] [seed, 1]   # one object drawn into a bitmap again
+                              # and again from pixels kept, as drawn anew, in every blend mode; which
+                              # stamps the automatic drawer keeps so (part of pnpm test)
 node tests/player/raster-filters.ts [--gpu] [cases, 600]   # and its filtered layers: random chains
                               # of every filter it runs, held and nested, against the GPU's: one
                               # filter's within the checking drawer's bounds, chains' measured
@@ -266,6 +278,15 @@ node tests/player/bench.ts --readback N [--drawer gpu|auto|cpu] [--readback-widt
 node tests/player/bench.ts --blended-draws N [--icons K] [--kept] [--backdrop B --pipelined] --drawer auto [--gpu]
                               # N heavy and K small new objects a frame drawn into bitmaps in add and
                               # read, which the automatic drawer knows by their kind alone
+node tests/player/stamp-bench.ts [<checkout> ...] [--gpu] [--counts 10,100,1000] [--modes add] ...
+                              # a small object stamped so many times a frame into one bitmap: by size,
+                              # mode, place, object kept or new, shown or read, in built checkouts in turn
+node tests/player/bench.ts --tiles N [--every K] [--tile-scale S] [--tile-size P] [--drawer gpu|auto|cpu] [--gpu]
+                              # a scene of N parts captured in tiles in one frame, each read, as a
+                              # page saves a large picture; each capture's tick
+node tests/player/bench.ts --small-draws N [--every K] [--at-once | --shown] [--backdrop B] [--pipelined] [--gpu]
+                              # N new objects drawn into small bitmaps at once, each read frames later
+                              # (or at once, or only shown), over a stage of B gradients drawn each frame
 node tests/player/bench.ts --avatar N [--filtered K] --node [--threads 0,1,3,7] [--digest]
                               # the CPU drawer alone with extra threads, checked by pixel hashes
 node tests/player/bench.ts --node --stage [--swf file.swf] [--resolution R] [--threads 0,3] [--digest]
@@ -296,6 +317,13 @@ node tests/player/bench.ts --deck N [--paint solid|gradient|bitmap] [--ratio-cha
 node tests/player/morph-bench.ts [--morphs N] [--edges N] [--loop N] [--phases] [--unique] [--gpu]
                               # animated morphs: frame time and cache work; --loop 0 visits fresh
                               # ratios, --allocs samples allocation, --counts counts native calls
+node tests/player/growing-bench.ts [<checkout>...] [--shape circles,trail...] [--as stage,mask]
+                              [--at 0,500,2000] [--frames N] [--runs N] [--gpu]   # a drawing that a
+                              # script adds a piece to on every frame, on the stage or as a mask:
+                              # frame times from the first piece and once it holds thousands
+node tests/player/growing-counts.ts [shape...]   # one more piece in a drawing of 2,000: contours
+                              # tessellated, lines stroked and bytes sent to GL, held to small
+                              # numbers (part of pnpm test)
 node tools/abc-surface/main.ts file.abc [--classes | --json]   # an ABC's classes, traits and
                               # signatures; how many methods are native and how many AS3
 node tools/abc-surface/as3.ts lib.abc out-dir [package...] [--names dir]   # AS3 skeletons of
@@ -394,6 +422,10 @@ node tests/bench/hooks/run.ts [--runs N] [--before DIR]   # a method called in a
                               # runtime's alone, then removed, with another class's untyped calls
                               # and method closures read and made; DIR, a built checkout, in turn
                               # with this one (one without hooks runs the same phases unhooked)
+node tests/bench/avm1-hooks.ts [runs, 7] [--before DIR]   # AVM1 calls, `new` and members while
+                              # another function of the same object is hooked from the page, against
+                              # none hooked and the hook removed, and the hooked one's own calls;
+                              # DIR, a built checkout, runs the unhooked case in turn
 node tests/bench/vector/run.ts [<dir A> <dir B>] [runs]   # indexed reads, writes, push and pop on
                               # Vectors of int, Number, String, Object and a class, and on Arrays,
                               # as the ones above
@@ -403,7 +435,7 @@ node tests/bench/primitives/run.ts [<dir A> <dir B>] [runs]   # the methods of S
 node tests/bench/bytearray/run.ts [<dir A> <dir B>] [runs]   # ByteArray's fixed-size reads and writes
                               # and copies between buffers on values typed ByteArray (each method,
                               # vertices, varints, growth, appends, an overriding subclass)
-node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash] [bench...]
+node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash] [--drawer gpu|cpu|auto] [bench...]
                               # the enumeration and dictionary benchmarks as SWFs, timed in swf2es
                               # and Ruffle's web build (DIR, or SWF2ES_RUFFLE) in Chrome and in adl
                               # -nodebug

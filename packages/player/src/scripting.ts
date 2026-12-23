@@ -904,6 +904,21 @@ export class Scripting {
     return targets;
   }
 
+  /**
+   * Whether a frame's broadcasts read objects weakly, which keeps those nothing else holds from
+   * the engine's collections (playInNode's node-collect.ts, "Orphans" in docs/architecture/player.md).
+   */
+  get broadcastsWeakly(): boolean {
+    const sets = this.broadcastSets;
+    for (let i = 0; i < sets.length; i++) {
+      if (sets[i].anyWeak) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   /** Embedding defaults apply until ActionScript sets the corresponding property. */
   setStageDefaults(scaleMode: StageScaleMode, align: string): void {
     if (!this.stageScaleModeSet) {

@@ -72,7 +72,12 @@ copyTree(player, join(pub, "player"), (file) => !file.endsWith(".map"));
 await bundleApp(here, join(pub, "app"), `${BASE}player/swf2es.js`);
 
 // Keep completions and hover help in sync with the public scripting API.
-const declarations = ["web/dist/scripting", "web/dist/avm1-scripting", "runtime/dist/avm2/inspect"];
+const declarations = [
+  "web/dist/scripting",
+  "web/dist/avm1-scripting",
+  "runtime/dist/avm2/inspect",
+  "player/dist/avm1/describe",
+];
 await bundlePlayground(
   here,
   join(pub, "app"),
@@ -152,8 +157,8 @@ copyFileSync(
 for (const file of ["LICENSE", "ThirdPartyNotices.txt"]) {
   copyFileSync(join(here, "node_modules/monaco-editor", file), join(licenses, `monaco-${file}`));
 }
-// The site's typefaces, Geist and Geist Mono, which the pages serve, each with its notice.
-for (const font of ["geist", "geist-mono"]) {
+// The site's typefaces, Inter and JetBrains Mono, which the pages serve, each with its notice.
+for (const font of ["inter", "jetbrains-mono"]) {
   copyFileSync(
     join(here, `node_modules/@fontsource-variable/${font}/LICENSE`),
     join(licenses, `${font}-OFL-1.1.txt`),

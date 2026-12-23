@@ -34,6 +34,7 @@ export function takeSnapshot(
   const choice = view.paints.choice;
   const timed = choice && !view.checked;
   const epoch = pickWork.changes;
+  const blended = choice?.startSnapshot() ?? false;
   if (timed && !view.backend.lost && !view.backend.stale) {
     const saved = choice.cache.get(o, m, width, height, samples, view.stageQuality);
     if (saved) {
@@ -53,13 +54,14 @@ export function takeSnapshot(
       if (cpu) {
         if (timed) {
           const ms = performance.now() - start;
-          choice.snapshotTime(o, area, entries, true, ms);
-          keep = ms >= 1;
+          choice.snapshotTime(o, area, entries, true, ms, blended);
+          // One drawn just so before is likely to be again.
+          keep = ms >= 1 || (blended && choice.stamps.repeated);
         }
         return cpu;
       }
-      // A refused CPU draw breaks the timing streak. Its fallback includes
-      // the failed CPU attempt and cannot measure an independent GPU trial.
+      // A refused CPU draw is not timed. Its fallback includes the failed
+      // CPU attempt and does not say what WebGL takes.
       if (timed) {
         choice.refusedSnapshot(o);
       }
@@ -68,7 +70,7 @@ export function takeSnapshot(
     const gpu = snapshotOnBackend(view, width, height, n);
     if (timed && !view.backend.lost && !view.backend.stale) {
       if (!companion) {
-        choice.snapshotTime(o, area, entries, false, performance.now() - start);
+        choice.snapshotTime(o, area, entries, false, performance.now() - start, blended);
       }
 
       // A changed source can move to WebGL and then settle again. A

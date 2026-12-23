@@ -72,9 +72,22 @@ export function definitionNamed(
   return rt.getProperty(rt.initScript(script, true), mn);
 }
 
-/** The module whose script defines `qualified` for `domain`, or null: by it a player keys what SymbolClass binds. */
+/**
+ * The module whose script defines `qualified` for `domain`, or null: by it a
+ * player keys what SymbolClass binds. The name is settled as a type too: Flash
+ * runs a bound class's script as the frame's tags load, which resolves the
+ * types of its members, so a slot typed as a bound class keeps the SWF's own
+ * class though the parent domain gains one of that name later (the
+ * `child-domain-types` case).
+ */
 export function definingAbc(rt: Runtime, qualified: string, domain: Domain): Abc | null {
-  return rt.findScript(qualifiedNameIn(rt, qualified, domain, null))?.abc ?? null;
+  const mn = qualifiedNameIn(rt, qualified, domain, null);
+  // In the root domain what is found first is found always.
+  if (domain.parent) {
+    rt.findScript(mn, true);
+  }
+
+  return rt.findScript(mn)?.abc ?? null;
 }
 
 /**

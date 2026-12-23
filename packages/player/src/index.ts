@@ -9,6 +9,7 @@ export { fileAttributes } from "@swf2es/format";
 export { nativeMemory } from "@swf2es/native/memory";
 export { AIR_DEFINITIONS } from "./air-definitions.js";
 export { Avm1, type Avm1Options } from "./avm1/avm1.js";
+export type { Avm1Type } from "./avm1/describe.js";
 export { type Certificate, type CertificateName, MAX_CERTIFICATE_BYTES } from "./certificates.js";
 export {
   Container,
@@ -81,7 +82,13 @@ export type {
   WorkerHost,
   WorkerThread,
 } from "./hosts.js";
-export { AMF3_KEY, browserClipboard, browserMemory, globalWebSocketHost } from "./hosts.js";
+export {
+  AMF3_KEY,
+  browserClipboard,
+  browserMemory,
+  defaultStorage,
+  globalWebSocketHost,
+} from "./hosts.js";
 export { bindActivation } from "./input/activation.js";
 export type { MenuItem } from "./input/context-menu.js";
 export type { FocusHighlight } from "./input/focus-highlight.js";

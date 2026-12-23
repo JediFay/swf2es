@@ -130,7 +130,7 @@ function build(
   input[5] = to - from;
   let at = 6;
   for (let s = from; s < to; s++) {
-    const { line, paths, closes, triangles, paint } = strokes[s];
+    const { line, paths, closes, triangles, path: joined, paint } = strokes[s];
     input[at] = by
       ? strokeWidth(line, by[0], by[1], by[2], by[3], least) / 2
       : strokeWidth(line, a, b, c, d, least) / 2;
@@ -142,7 +142,8 @@ function build(
     // paint may be translucent.
     input[at + 4] = paint ? WHITE : vertexColor(line.color);
     input[at + 5] =
-      (opaque && !paint && line.color >>> 24 === 255 ? OVERLAPS : 0) | (triangles ? TOGETHER : 0);
+      (opaque && !paint && line.color >>> 24 === 255 ? OVERLAPS : 0) |
+      (triangles || joined ? TOGETHER : 0);
     input[at + 6] = paths.length;
     at += 7;
     // Each path as strokePaths gives it.

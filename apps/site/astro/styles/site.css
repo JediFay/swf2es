@@ -1,6 +1,6 @@
 /*
- * The site's look over Starlight's: a near-black night with the logo's blue lifted for it, and a
- * near-white day in the logo's own blue, set in Geist. Starlight's dark theme is :root's, its light one
+ * The site's look over Starlight's: a near-black night and a near-white day in the logo's blue,
+ * set in Inter and JetBrains Mono. Starlight's dark theme is :root's, its light one
  * [data-theme="light"]'s; these rules are unlayered, so they win over Starlight's layers.
  * --swf2es-* are the site's own tokens, which the header and the home page use.
  */
@@ -10,40 +10,45 @@
 @layer starlight, swf2es;
 
 :root {
-  --sl-font: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  --sl-font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --sl-font: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --sl-font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
 
-  --sl-color-white: #eef0f6;
-  --sl-color-gray-1: #dde1ec;
-  --sl-color-gray-2: #b6bccd;
-  --sl-color-gray-3: #959bb0;
-  --sl-color-gray-4: #5d6378;
-  --sl-color-gray-5: #22263a;
-  --sl-color-gray-6: #10131f;
-  --sl-color-black: #0a0c14;
+  --sl-color-white: #f4f5f7;
+  --sl-color-gray-1: #e1e3e9;
+  --sl-color-gray-2: #b4b9c4;
+  --sl-color-gray-3: #a3a8b3;
+  --sl-color-gray-4: #5f6675;
+  --sl-color-gray-5: #24262e;
+  --sl-color-gray-6: #14151a;
+  --sl-color-black: #0d0e12;
 
-  --sl-color-accent-low: #172447;
+  --sl-color-accent-low: #161b2a;
   --sl-color-accent: #6e9bff;
   --sl-color-accent-high: #b4cbff;
 
-  --sl-color-bg-nav: rgb(10 12 20 / 0.82);
-  --sl-color-hairline-shade: #22263a;
+  --sl-color-bg-nav: rgb(13 14 18 / 0.82);
+  --sl-color-hairline-shade: #1c1e25;
 
-  --swf2es-text: #eef0f6;
-  --swf2es-muted: #959bb0;
-  --swf2es-faint: #959bb0;
-  --swf2es-line: #22263a;
-  --swf2es-border: #22263a;
-  --swf2es-bg: #0a0c14;
-  --swf2es-card: #10131f;
-  --swf2es-code: #0c0f1a;
-  --swf2es-code-text: #d5daea;
+  --swf2es-text: #f4f5f7;
+  --swf2es-lead: #b4b9c4;
+  --swf2es-muted: #a3a8b3;
+  --swf2es-line: #1c1e25;
+  --swf2es-border: #24262e;
+  --swf2es-edge: #2a2d36;
+  --swf2es-bg: #0d0e12;
+  --swf2es-panel: #121318;
+  --swf2es-card: #14151a;
+  --swf2es-code: #0d0e12;
+  --swf2es-code-text: #d7dae0;
   --swf2es-link: #6e9bff;
   --swf2es-brand: #6e9bff;
-  --swf2es-tint: rgb(110 155 255 / 0.12);
-  --swf2es-flash: #596584;
+  --swf2es-tint: #161b2a;
+  --swf2es-tint-border: #26314f;
+  --swf2es-flash: #4b5163;
+  --swf2es-ruffle: #a8794a;
   /* The buttons' blue, which white text sits on at 6:1 in both themes. */
   --swf2es-button: #1f5fbf;
+  --swf2es-button-hover: #2a6fd6;
 }
 
 :root[data-theme="light"] {
@@ -52,32 +57,35 @@
   --sl-color-gray-2: #353b4d;
   --sl-color-gray-3: #5a6073;
   --sl-color-gray-4: #7a8092;
-  --sl-color-gray-5: #e3e5ec;
+  --sl-color-gray-5: #dfe2ea;
   --sl-color-gray-6: #f0f1f5;
-  --sl-color-gray-7: #f7f8fa;
-  --sl-color-black: #fafafb;
+  --sl-color-gray-7: #f6f7fa;
+  --sl-color-black: #fdfdfe;
 
   --sl-color-accent-low: #d6e3fa;
   --sl-color-accent: #1f5fbf;
   --sl-color-accent-high: #123a78;
 
-  --sl-color-bg-nav: rgb(250 250 251 / 0.85);
-  --sl-color-hairline-shade: #e3e5ec;
+  --sl-color-bg-nav: rgb(253 253 254 / 0.85);
+  --sl-color-hairline-shade: #e7e9ef;
 
   --swf2es-text: #0e1220;
+  --swf2es-lead: #434a5e;
   --swf2es-muted: #5a6073;
-  --swf2es-faint: #5a6073;
-  --swf2es-line: #e3e5ec;
-  --swf2es-border: #e3e5ec;
-  --swf2es-bg: #fafafb;
+  --swf2es-line: #e7e9ef;
+  --swf2es-border: #dfe2ea;
+  --swf2es-edge: #cfd4e0;
+  --swf2es-bg: #fdfdfe;
+  --swf2es-panel: #f6f7fa;
   --swf2es-card: #fff;
-  --swf2es-code: #f5f6f9;
+  --swf2es-code: #fff;
   --swf2es-code-text: #1a2033;
   --swf2es-link: #1f5fbf;
   --swf2es-brand: #1f5fbf;
-  --swf2es-tint: rgb(31 95 191 / 0.09);
-  --swf2es-flash: #8491a8;
-  --swf2es-button: #1f5fbf;
+  --swf2es-tint: #ebf1fc;
+  --swf2es-tint-border: #c9d8f3;
+  --swf2es-flash: #9aa3b5;
+  --swf2es-ruffle: #b98a58;
 }
 
 /* Starlight centres the article and contents together beside the navigation. */
@@ -97,8 +105,8 @@
 
 :root[data-has-sidebar][data-theme="dark"],
 :root[data-theme="dark"]:has(.player-app) {
-  --sl-color-hairline: #22263a;
-  --sl-color-hairline-light: #22263a;
+  --sl-color-hairline: #24262e;
+  --sl-color-hairline-light: #24262e;
   --sl-color-bg-sidebar: var(--sl-color-black);
 }
 

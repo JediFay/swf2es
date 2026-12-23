@@ -971,9 +971,24 @@ then broadcasts `onChanged(field)`; a script's does not broadcast it.
 undefined clearing the mask, and a path that finds nothing giving false,
 the mask left as it was. The drawing API, from SWF 6, draws into the
 same `Drawing` as AS3's: coordinates cut to twips, line widths to whole
-pixels, alpha a percentage. Bounds take in paths without a style; before
+pixels, alpha a percentage, before SWF 8 a whole one, as an int
+(`avm1-alphas`). Bounds take in paths without a style; before
 SWF 8 they are the control points padded by the whole line width, from
 SWF 8 the curves' extremes padded by half of it, grown with each segment.
+
+`beginGradientFill`, from SWF 6, and `beginBitmapFill` and
+`lineGradientStyle`, from SWF 8, give it the paints of AS3's
+(`avm1/globals/fills.ts`; `avm1-gradients`, `avm1-fills` and
+`avm1-fill-reads`); there is no `lineBitmapStyle`. They read an object's
+own members alone, a getter's as undefined. A call Flash refuses leaves
+the fill or line before it: a type but `linear` and `radial` (none at all
+ends the fill), lists of different lengths, a ratio out of a byte,
+another count of arguments than 5 (to 8 from SWF 8), or a matrix that is
+no box, `flash.geom.Matrix` or, without a `matrixType`, 3 by 3 one with
+all of its members. Before SWF 8 a gradient takes 8 stops, not 16, only
+numbers in its lists, and whole percentages of alpha. A bitmap fill
+refuses only what is no `BitmapData`: a matrix short of a member is the
+identity, and a disposed bitmap draws nothing.
 
 `TextSnapshot` (as Ruffle's) is a clip's static texts' text, its own
 children's in the order they are drawn, as it was when made: `new
@@ -1652,6 +1667,55 @@ deleted. The wheel asks of `Mouse`, and a camera of `onActivity` and
 What stops a listener refers to it weakly, as the page may keep that past
 the clip and its closure often holds the clip's handle.
 
+A page's hook (`hooks.ts`) is on the function itself. Every call of a
+SWF's function, `new`, `super()` and accessors among them, goes through its
+`ScriptFunction`'s `call`, so a hooked one gets a `call` of its own, which
+runs the hooks and then the prototype's with the depth it was called at,
+and `super` works. The function stays the object the SWF knows, and
+nothing asks whether one is hooked.
+Natives are refused: the compiler writes `stop()` and others as
+instructions, which a hook would miss in silence.
+
+A hook has a target and a name. The target is the object it was given or,
+for a class by its name, what the path from `_global` leads to now
+(`game`, `Hero`, `prototype`), each step looked up as the name is, no
+getter called. It runs for a call whose `this` is the target, or was before
+the class was made anew, or inherits from one. While the name gives the
+target's own function, it also runs for a call of it with any other `this`,
+but an object that has the function under the same name. A function the
+name no longer gives keeps the first rule alone, and not for the object
+whose hook is running: one the SWF wraps in another runs it once.
+
+To follow the names, each object the lookup passes has a `watchers` list,
+an empty one where the SWF has no watch on it, with a `changed` that `set`,
+`delete`, `addProperty`, an unload and a placed clip's class call. A set
+looks at `watchers` once as it is, so an object no hook follows pays for a
+delete's null check alone. Not followed are `ASSetPropFlags`, which can hide a function from
+a SWF's version or show it, and what an array's natives (`shift`, `push`,
+`length`) do to its elements; the next set of the name finds the function
+there then.
+
+A name is looked up at the version of a clip's own SWF, and at the main
+one's for any other object, whose SWF is not known. The root holds its
+hooks, `_global` a class's by its name; functions and prototypes, which
+outlive a clip, refer to them weakly, and a hook added to a function drops
+those gone.
+
+What `original` throws is a JavaScript Error to the hook, as from any call
+of the page's. What stops the scripts for good or for the rest of the
+frame goes on after the hook whatever it catches.
+
+A hook that calls the function through `call.self` recurses. It ends as any
+recursion of the SWF's does, at the recursion limit or where JavaScript's
+stack runs out: the scripts are disabled and nothing is told, with hooks or
+without. Where the stack runs out in the page's own code, the page gets
+that RangeError instead, and it is reported as its other errors are.
+
+`describe.ts` reads the stored properties, never `get`, and finds a class's
+name by walking `_global` through plain objects to a function with that
+prototype. An array's elements are data and are left out, wherever it
+keeps them.
+
 ### The network: XML, LoadVars, loadVariables and XMLSocket
 
 Requests go through the host fetch AS3's `URLLoader` uses, resolved
@@ -1682,9 +1746,20 @@ keep a name's first value; `&nbsp;` decodes, and `&#0;` is nothing; the
 declaration and DOCTYPE are found in any case and toString writes them
 first; `new XML(undefined)` parses nothing; an `XMLNode` without a type
 and a value is no node; and the prototypes' properties are in Flash's
-for..in order, XMLSocket's hidden. Up to SWF 5, where a string is bytes,
-text loaded or received is its UTF-8's bytes, and `loadVariables` reads
-Windows-1252.
+for..in order, XMLSocket's hidden.
+
+The text `XML`, `LoadVars`, `StyleSheet` and `loadVariables` load is read
+by one rule (`loadedText`, `avm1/net.ts`; the `avm1-loaded-text-swf*`
+cases, and the projector the same): UTF-16 of either order or UTF-8 as
+its byte order mark says, whatever an XML declaration or `useCodepage`
+says, and that mark alone left out; without one UTF-8, read leniently as
+a string constant where it is not valid. The first zero ends it, so a
+UTF-32 file, or a UTF-16 one without a mark, is cut short, and a zero
+follows a UTF-16 file's odd last byte. Where the main SWF is up to
+version 5, whose strings are bytes, the text is the file's bytes to the
+first zero, a mark's among them (Flash Player 32's projector; a SWF 5 that
+AS3 loaded has the marks read, as adl has it), and `loadVariables` reads
+them as Windows-1252. What XMLSocket receives there is its UTF-8's bytes.
 
 ### NetConnection
 
@@ -1766,11 +1841,15 @@ takes nothing; one unloaded meanwhile tells onLoadStart as it arrives,
 and no more (adl's `load_cancel_*`, which Ruffle fails); one whose
 listener removes or unloads it is told no more after that listener.
 
-A clip's clip actions run by the version of the SWF that placed it, and
-its AS2 event methods by the SWF it shows, or where that has no version
-(an image, the error state, nothing) by the SWF that made it. Filling
-level 0 makes the SWF the main one, whose version and length the movie
-gives from then on.
+A clip's clip actions are the blocks of the SWF whose timeline placed it,
+and run by its version: an imported clip's are the importer's, or the
+library's that places what it imports itself, while its frames, the clips
+in it and an imported button's actions are its own SWF's (the
+`avm1-imported-clips-swf*` cases, and Flash Player 32's plug-in for the
+pointer's and the keys' events). Its AS2 event methods run by the version
+of the SWF it shows, or where that has none (an image, the error state,
+nothing) of the SWF that placed or made it. Filling level 0 makes the SWF
+the main one, whose version and length the movie gives from then on.
 
 A level is a clip on the stage at its number as depth; a load into a
 level that is not there makes it empty at once, of the SWF whose code
@@ -1795,6 +1874,12 @@ code's to attach, a clip of it plays its own SWF's actions, and its
 #initclip, every frame's, runs on the importer's root where the
 importer's first frame reaches its ImportAssets tag, after the
 importer's own before that tag (the corpus's `do_init_action_child`).
+An import's URL resolves against the movie's base as a load's does,
+whichever SWF asks: the main one, one loaded into a clip or a level, or
+a library that imports in turn from another directory. So Flash Player
+32 asks for them, its projector (SWF 5 to 9) against the main SWF, its
+plug-in against the page or its `base`; adl takes the asking SWF's URL,
+as for its loads.
 Each movie's import makes its own copy from bytes read once, as Ruffle
 makes a movie of each import, so the copy goes with the movie that
 imported it, and another movie's import of the same SWF runs its
@@ -2008,7 +2093,13 @@ AVM1, so nothing is expected from it.
   that imported, until another movie fills it; `onLoadProgress` while a
   SWF streams in, and
   "LoadNeverCompleted", which a fetch of all or nothing never gives;
-  `System.useCodepage`'s guess of a file's encoding.
+  `System.useCodepage`'s guess of a file's encoding; and attachMovie of
+  an imported symbol from a SWF 5, which attaches it here and nothing in
+  Flash (adl and the projector).
+- **Events.** `initialize` clip events and DoInitAction blocks of one frame
+  of a SWF without imports run in the order of their tags in Flash (adl),
+  and here all the `initialize` events first; a key's go to the clips the newest first in
+  Flash Player 32's plug-in, and here the lowest first, as in Ruffle.
 - **Classes and natives.** `System` has no `setClipboard`,
   `showSettings`, `privateBytes` or `Product`, and `useCodepage` changes
   nothing. `Accessibility` is a stub. Embedded video, `NetStream` playback
@@ -2018,7 +2109,8 @@ AVM1, so nothing is expected from it.
   `useHandCursor`, `getDepth` and, from SWF 8, `filters`, `blendMode`
   and `cacheAsBitmap`.
 - **Display.** `duplicateMovieClip` copies no drawing a script made and
-  no text field's properties. AVM1 does not expose `Stage.displayState`.
+  no text field's properties. AVM1 does not expose `Stage.displayState`,
+  nor MovieClip's undocumented `beginMeshFill`.
   Scale mode, alignment and resize events are shared with the host for
   AVM1 movies loaded by AS3.
 - **Input and text.** Touches reach only an AS3 movie's pointer.

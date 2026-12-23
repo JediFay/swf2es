@@ -598,13 +598,14 @@ writeFileSync(
 );
 // An AS2 SWF in sub/ that loads a child by a relative URL, which reports its _url and loads its
 // sibling from the directory _url names, as old clients find their files.
-const avm1Swf = (source: string) =>
+const avm1Swf = (source: string, before: Uint8Array[] = []) =>
   w.swf({
     version: 8,
     width: 20,
     height: 20,
     frameCount: 1,
     tags: [
+      ...before,
       w.doAction([...script(source, 8)(flashAssembler()).end().bytes()]),
       w.showFrame(),
       w.end(),
@@ -614,7 +615,10 @@ const report = `flash.external.ExternalInterface.call("report", _url);`;
 mkdirSync(`${site}sub`, { recursive: true });
 writeFileSync(
   `${site}sub/avm1-urls.swf`,
-  avm1Swf(`createEmptyMovieClip("child", 1).loadMovie("avm1-url-child.swf");`),
+  avm1Swf(`createEmptyMovieClip("child", 1).loadMovie("avm1-url-child.swf");`, [
+    w.importAssets("avm1-url-library.swf", [[9, "reporter"]]),
+    w.place({ depth: 1, character: 9 }),
+  ]),
 );
 writeFileSync(
   `${site}sub/as3-urls.swf`,
@@ -629,6 +633,17 @@ for (const dir of ["", "sub/", "assets/"]) {
 createEmptyMovieClip("sibling", 1).loadMovie(_url.substring(0, _url.lastIndexOf("/") + 1) + "avm1-url-sibling.swf");`),
   );
   writeFileSync(`${site}${dir}avm1-url-sibling.swf`, avm1Swf(report));
+  writeFileSync(
+    `${site}${dir}avm1-url-library.swf`,
+    avm1Swf("", [
+      w.sprite(1, 1, [
+        w.doAction([...script(report, 8)(flashAssembler()).end().bytes()]),
+        w.showFrame(),
+        w.end(),
+      ]),
+      w.exportAssets([[1, "reporter"]]),
+    ]),
+  );
 }
 // An AS2 input field, as the clipboard SWF's for AS3, which the page focuses and reads.
 const avm1Field = `_root.createTextField("field", 1, 0, 0, 140, 20);
@@ -1738,27 +1753,28 @@ check(
         )
       ).map((url) => (url.startsWith("as3 ") ? url : new URL(url).pathname));
     const avm1 = (attributes: Record<string, string>, page?: string, suffix?: string) =>
-      loads("/web-test/sub/avm1-urls.swf", attributes, 2, page, suffix);
+      loads("/web-test/sub/avm1-urls.swf", attributes, 3, page, suffix);
     const as3 = (attributes: Record<string, string>, page?: string, suffix?: string) =>
       loads("/web-test/sub/as3-urls.swf", attributes, 1, page, suffix);
     // The page is /web-test/index.html and the SWFs are in /web-test/sub/. As Flash's plug-in
     // (PepperFlash 32) resolved them, AS3's and AVM1's alike: against the page, or its base, "."
-    // the SWF's directory and any other value against the page. Each AVM1 child's _url is where
-    // it came from, which its sibling's load follows.
-    const pair = (dir: string) => [`${dir}avm1-url-child.swf`, `${dir}avm1-url-sibling.swf`];
-    assert.deepEqual(await avm1({}), pair("/web-test/"));
-    assert.deepEqual(await avm1({ base: "." }), pair("/web-test/sub/"));
-    assert.deepEqual(await avm1({ base: "assets/" }), pair("/web-test/assets/"));
-    assert.deepEqual(await avm1({ relativeurls: "movie" }), pair("/web-test/sub/"));
+    // the SWF's directory and any other value against the page. The library an AVM1 SWF imports
+    // from too. Each AVM1 child's _url is where it came from, which its sibling's load follows.
+    const avm1Urls = (dir: string) =>
+      ["library", "child", "sibling"].map((name) => `${dir}avm1-url-${name}.swf`);
+    assert.deepEqual(await avm1({}), avm1Urls("/web-test/"));
+    assert.deepEqual(await avm1({ base: "." }), avm1Urls("/web-test/sub/"));
+    assert.deepEqual(await avm1({ base: "assets/" }), avm1Urls("/web-test/assets/"));
+    assert.deepEqual(await avm1({ relativeurls: "movie" }), avm1Urls("/web-test/sub/"));
     assert.deepEqual(await as3({}), ["as3 /web-test/"]);
     assert.deepEqual(await as3({ base: "." }), ["as3 /web-test/sub/"]);
     assert.deepEqual(await as3({ base: "assets/" }), ["as3 /web-test/assets/"]);
     assert.deepEqual(await as3({ relativeurls: "movie" }), ["as3 /web-test/sub/"]);
     // A page URL's query and fragment are no directory.
-    assert.deepEqual(await avm1({}, undefined, "?x=/a/b#/c/d"), pair("/web-test/"));
+    assert.deepEqual(await avm1({}, undefined, "?x=/a/b#/c/d"), avm1Urls("/web-test/"));
     assert.deepEqual(await as3({}, undefined, "?x=/a/b#/c/d"), ["as3 /web-test/"]);
     // The page's choice for elements that make none, which the attribute overrides.
-    assert.deepEqual(await avm1({}, "movie"), pair("/web-test/sub/"));
+    assert.deepEqual(await avm1({}, "movie"), avm1Urls("/web-test/sub/"));
     assert.deepEqual(await as3({}, "movie"), ["as3 /web-test/sub/"]);
     assert.deepEqual(await as3({ relativeurls: "page" }, "movie"), ["as3 /web-test/"]);
   },

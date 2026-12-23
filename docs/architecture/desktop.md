@@ -83,11 +83,20 @@ it, so nothing accumulates over a run, and the next SWF's grant takes
 effect only as the page fetches it, which it does once the element has
 let the last player go, so that player never runs in the next one's
 sandbox. What the SWF loads, a child SWF among it, plays in its sandbox,
-which is the page's. The URL the page plays a SWF from, which is also
-its `loaderInfo.url`, names its directory by a token, a hash of the
-path, and the file by its name, so the SWF learns nothing of where it is
-or whose disk it is on, and the token, the same from run to run, keeps
-its SharedObjects.
+which is the page's. The URL the shell serves a SWF at names its directory
+by a token, a hash of the path, and the file by its name, so the SWF learns
+nothing of where it is or whose disk it is on.
+
+Its scripts see that URL as a file's (`src/renderer/local-movie.ts`):
+`loaderInfo.url`, `loaderURL` and AVM1's `_url` are
+`file:///<token>/name.swf`, as Flash gave a local SWF a file: URL, and a
+SWF locked to its own site or a local file asks for one. The page turns a
+file: URL of that directory back into the shell's as it fetches it, and the
+sandbox judges it as ever; any other file: URL is refused. Flash's had the
+real path, which a local-with-networking SWF could send away, and which any
+SWF it loaded from the network read in its `loaderURL`. SharedObjects keep
+the keys they had under the shell's URL (`configure({ storage })`), and the
+token, the same from run to run, keeps them.
 
 The page's Content-Security-Policy, a header the main process writes, is
 `default-src 'none'` and what the player needs: `script-src 'self'

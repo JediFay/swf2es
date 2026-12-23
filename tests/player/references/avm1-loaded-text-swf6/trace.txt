@@ -1,0 +1,47 @@
+v-utf8 LoadVars [26 76 3d e9 5c0f d83d de00 660e 26 77 3d 6f 6b]
+v-utf8 loadVariables [e9 5c0f d83d de00 660e] [6f 6b]
+v-utf8-mark LoadVars [26 76 3d e9 5c0f d83d de00 660e 26 77 3d 6f 6b]
+v-utf8-mark loadVariables [e9 5c0f d83d de00 660e] [6f 6b]
+v-utf8-marks LoadVars [feff 26 76 3d e9 5c0f d83d de00 660e 26 77 3d 6f 6b]
+v-utf8-marks loadVariables [e9 5c0f d83d de00 660e] [6f 6b]
+v-utf16le LoadVars [26 76 3d e9 5c0f d83d de00 660e 26 77 3d 6f 6b]
+v-utf16le loadVariables [e9 5c0f d83d de00 660e] [6f 6b]
+v-utf16be LoadVars [26 76 3d e9 5c0f d83d de00 660e 26 77 3d 6f 6b]
+v-utf16be loadVariables [e9 5c0f d83d de00 660e] [6f 6b]
+v-utf16le-marks LoadVars [feff 26 76 3d e9 5c0f d83d de00 660e 26 77 3d 6f 6b]
+v-utf16le-marks loadVariables [e9 5c0f d83d de00 660e] [6f 6b]
+v-utf16le-odd LoadVars [26 76 3d e9 5c0f d83d de00 660e 26 77 3d 6f 6b 41]
+v-utf16le-odd loadVariables [e9 5c0f d83d de00 660e] [6f 6b 41]
+v-utf16be-odd LoadVars [26 76 3d e9 5c0f d83d de00 660e 26 77 3d 6f 6b 4100]
+v-utf16be-odd loadVariables [e9 5c0f d83d de00 660e] [6f 6b 4100]
+v-utf16le-unmarked LoadVars [26]
+v-utf16le-unmarked loadVariables undefined undefined
+v-utf16be-unmarked LoadVars []
+v-utf16be-unmarked loadVariables undefined undefined
+v-utf16le-alone LoadVars []
+v-utf16le-alone loadVariables undefined undefined
+v-utf16le-surrogates LoadVars [26 76 3d 61 fffd 62 fffd 63 26 77 3d 31]
+v-utf16le-surrogates loadVariables [61 fffd 62 fffd 63] [31]
+v-utf16le-zero LoadVars [26 76 3d 61]
+v-utf16le-zero loadVariables [61] undefined
+v-utf32le LoadVars []
+v-utf32le loadVariables undefined undefined
+v-utf32be LoadVars []
+v-utf32be loadVariables undefined undefined
+v-utf8-zero LoadVars [26 76 3d 61]
+v-utf8-zero loadVariables [61] undefined
+v-latin1 LoadVars [26 76 3d 63 61 66 8fa6 77 3d 31]
+v-latin1 loadVariables [63 61 66 8fa6 77 3d 31] undefined
+x-utf8 XML true 0 [e9 5c0f d83d de00 660e]
+x-utf8-mark XML true 0 [e9 5c0f d83d de00 660e]
+x-utf16le XML true 0 [e9 5c0f d83d de00 660e]
+x-utf16be XML true 0 [e9 5c0f d83d de00 660e]
+x-utf16le-marks XML true 0 undefined
+x-utf16le-declared-utf8 XML true 0 [e9 5c0f d83d de00 660e]
+x-utf16be-declared-utf8 XML true 0 [e9 5c0f d83d de00 660e]
+x-utf8-declared-utf16 XML true 0 [e9 5c0f d83d de00 660e]
+p-utf16le LoadVars [26 76 3d e9 5c0f d83d de00 660e 26 77 3d 6f 6b]
+p-utf16le loadVariables [e9 5c0f d83d de00 660e] [6f 6b]
+p-utf8-mark LoadVars [26 76 3d e9 5c0f d83d de00 660e 26 77 3d 6f 6b]
+p-utf8-mark loadVariables [e9 5c0f d83d de00 660e] [6f 6b]
+done

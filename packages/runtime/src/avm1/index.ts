@@ -8,7 +8,7 @@ export {
   initializeBroadcaster,
 } from "./globals/broadcaster.js";
 export { DateCell } from "./globals/date.js";
-export { escapeAvm1, parseIntAvm1, unescapeAvm1 } from "./globals/global.js";
+export { decodeLenient, escapeAvm1, parseIntAvm1, unescapeAvm1 } from "./globals/global.js";
 export {
   ABSENT,
   type DisplayNative,
@@ -25,6 +25,7 @@ export {
   caseSensitive,
   DONT_DELETE,
   DONT_ENUM,
+  elementIndex,
   find,
   fold,
   foundDepth,

@@ -159,15 +159,18 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     const movie = (${control.toString()})(scripting, p);
     const {root} = movie, hero = root.hero;
     check(scripting(p, "avm1") === movie && hero === root.hero && hero._parent === root, "identity");
-    try {
-      movie.hook("Hero", "move", () => 0);
-      check(false, "AVM1 hooks refused");
-    } catch (e) {
-      check(/AVM1 movies cannot be hooked/.test(e.message), "AVM1 hooks refused: " + e.message);
-    }
+    fails(() => movie.hook(hero, "gotoAndStop", () => 0), "a native hooked");
+    let hooked = 0;
+    const unhook = movie.hook(hero, "move", (call) => {
+      hooked++;
+      return call.self === hero && call.original(...call.args);
+    });
+    check(movie.describe(hero).methods.some((m) => m.name === "move" && !m.native), "described");
     check(root.HERO === undefined && root.unknown === undefined, "case and missing member");
     check(hero._x === 10 && hero._currentframe === 2 && hero.walked, "goto and queued frame action");
     check(hero.move(5) === hero && hero._x === 15 && root.same(root, hero._parent), "receiver and arguments");
+    check(hooked === 1, "hooked");
+    unhook();
     check(root.child.value() === 42, "inherited method and super");
     check(root.child.value(root.child.alias) === 42, "super after reading a shallower alias");
     const state = root.state;

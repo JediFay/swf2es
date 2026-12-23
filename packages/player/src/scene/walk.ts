@@ -23,10 +23,11 @@ import {
 } from "@swf2es/render";
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import { BitmapObject } from "../display/bitmapobject.js";
+import { settleGradients } from "../display/collapsed-gradients.js";
 import { concatColorInto, IDENTITY_COLOR } from "../display/color.js";
 import { Container } from "../display/container.js";
 import { blendsBelow, CLEAN, type DisplayObject, LOCAL_MATRIX } from "../display/displayobject.js";
-import { leastEntry, transformsStops } from "../display/gradients.js";
+import { drawnFocal, leastEntry, transformsStops } from "../display/gradients.js";
 import { sliceDrawn, sliceLayers } from "../display/scale9.js";
 import { cached, ShapeObject } from "../display/shapeobject.js";
 import { facing, type GradientFill } from "../display/shapes.js";
@@ -368,9 +369,13 @@ export function walkObject(
     : null;
   // adl culls drawTriangles' triangles as they turn on the screen, or in a BitmapData's draw.
   const version = o.drawing ? o.drawing.version : 0;
-  const drawn = o.drawing
+  let drawn = o.drawing
     ? facing(o.drawing.layers, a * d - b * c < 0, version)
     : (shape?.layers ?? null);
+  if (drawn && o.drawing?.collapsed) {
+    drawn = settleGradients(drawn, a, b, c, d, version);
+  }
+
   const layers =
     hidden || !drawn
       ? null
@@ -395,8 +400,7 @@ export function walkObject(
   let stretch: Linear | null | undefined;
   let stretchRow = -1;
   if (layers) {
-    // A pixel of the screen, in the stage's pixels: the least a line is wide.
-    const least = 1 / (view.screenScale ?? view.scale * view.resolution);
+    const least = view.leastWidth;
     // Alpha left whole by the colour transform: a line's overlaps then draw nothing new.
     const opaque = !color || color.aMul + color.aAdd / 255 >= 1;
     // Read once for the object, not for each textured part.
@@ -415,7 +419,7 @@ export function walkObject(
       layers[0].strokes.length === 0;
 
     for (let i = 0; i < layers.length; i++) {
-      const parts = view.parts.partsOf(layers[i], version);
+      const parts = view.parts.partsOf(layers[i]);
       // A CPU stage capture must keep the same rounding when repeated.
       // Promoting a part to a direct blend after its first frame would
       // skip the intermediate layer's rounding to bytes.
@@ -492,13 +496,13 @@ export function walkObject(
         lineBy = ownSlice ? [pa, pb, pc, pd] : childLineSpace(view, o);
       }
 
-      const layerLines = view.lineCache.of(layers[i], version);
+      const layerLines = view.lineCache.of(layers[i]);
       const even = !lineBy && layerLines.even;
       if (even && stretch === undefined) {
         // Settled for the widest line of the object's layers that scale both ways (evenWidth).
         let widest = 0;
         for (let k = 0; k < layers.length; k++) {
-          widest = Math.max(widest, view.lineCache.of(layers[k], version).width);
+          widest = Math.max(widest, view.lineCache.of(layers[k]).width);
         }
 
         const m = view.stretchScratch;
@@ -522,10 +526,10 @@ export function walkObject(
       const painted = layerLines.painted;
       const lines = painted
         ? null
-        : view.lineCache.take(layers[i], version, key, by ? null : lineBy, opaque, layerLines);
+        : view.lineCache.take(layers[i], key, by ? null : lineBy, opaque, layerLines);
       const pieces = !painted
         ? null
-        : view.lineCache.pieces(layers[i], version, key, by ? null : lineBy, opaque, layerLines);
+        : view.lineCache.pieces(layers[i], key, by ? null : lineBy, opaque, layerLines);
       // Stroked to nothing, or not built, which a later frame tries again.
       if (!lines && !pieces?.length) {
         view.unkept++;
@@ -852,6 +856,7 @@ export function walkObject(
           view.scene,
           view.rows,
           view.snapshotting,
+          view.leastWidth,
           child,
           a,
           b,
@@ -991,7 +996,7 @@ function rampRow(view: RenderView, row: number, line: number, radial: GradientFi
   }
 
   if (radial) {
-    view.rows.radial(row, Math.max(-1, Math.min(1, radial.focal)), leastEntry(radial));
+    view.rows.radial(row, drawnFocal(radial.focal), leastEntry(radial));
   }
 }
 

@@ -50,9 +50,9 @@ host has told it as held as well as after, the SWF hearing it as ever.
 
 Relative URLs resolve as Flash Player's plug-in (PepperFlash 32)
 resolved them, one base for the whole player: AS3's and AVM1's, the
-loaded SWFs' as the main one's, their loads, network requests and
-getURL's windows alike (`attributes.ts`'s `relativeBase`). Without
-`base` it is the page's URL, not the SWF's: a page at /page/ playing
+loaded SWFs' as the main one's, their loads, network requests, AVM1's
+ImportAssets and getURL's windows alike (`attributes.ts`'s
+`relativeBase`). Without `base` it is the page's URL, not the SWF's: a page at /page/ playing
 /swf/main.swf has `loadMovie("child.swf")` and `new
 URLRequest("child.swf")` load /page/child.swf. `base="."` is the SWF's
 directory, and any other `base` resolves against the page's URL
@@ -178,7 +178,8 @@ an embedder's fetch in place of the browser's for what the SWFs load and
 for the SWF the element plays (purpose `movie`; `fetching.ts`), with
 `loadPolicyFile`
 and `sandboxType` for the player, as the desktop app judges requests by
-Flash's sandboxes and policy files rather than CORS; `relativeUrls`,
+Flash's sandboxes and policy files rather than CORS; `storage`, where
+SharedObjects are kept in place of the page's localStorage; `relativeUrls`,
 which the desktop app and the site's player set to `"movie"` (above); and
 `cache`. The page fetches and compiles codegen.wasm once and the
 libraries once, and each player instantiates the compiled module
@@ -287,8 +288,9 @@ in the player's top left corner. It shows the SWF's frames played a
 second against its frame rate ("fps"), how many of them a second reached
 the screen ("shown"), the player's ms in a frame (median and worst over
 the last second), draw calls, the readbacks since it showed (how many
-`readPixels` calls, their total wait and the longest; each waits for the
-GPU to finish what was queued before it), the JS heap where the browser
+`readPixels` calls into an array and `getBufferSubData` calls, their total
+wait and the longest; each waits for the GPU to finish what was queued
+before it, and small bitmaps read back together are one), the JS heap where the browser
 reports it, and the WebAssembly memories. The two frame figures part where the
 display or the drawing cannot keep up: a SWF faster than the display, or
 one whose drawing slows the display's frames, plays more than one frame

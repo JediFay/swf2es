@@ -17,16 +17,18 @@ declare const SCRIPTING_TYPES: { filePath: string; content: string }[];
 
 function theme(): void {
   const light = document.documentElement.dataset.theme === "light";
+  // Monaco refuses #fff, which the build's minifier makes of #ffffff.
   const background = getComputedStyle(document.documentElement)
     .getPropertyValue("--swf2es-code")
-    .trim();
+    .trim()
+    .replace(/^#(.)(.)(.)$/, "#$1$1$2$2$3$3");
   editor.defineTheme("swf2es", {
     base: light ? "vs" : "vs-dark",
     inherit: true,
     rules: [],
     colors: {
       "editor.background": background,
-      "editor.lineHighlightBackground": light ? "#e9ecf4" : "#161b2c",
+      "editor.lineHighlightBackground": light ? "#f0f2f7" : "#171922",
     },
   });
   editor.setTheme("swf2es");
@@ -67,7 +69,7 @@ export function scriptEditor(container: HTMLElement, base: string, run: () => vo
     lineHeight: 23,
     lineNumbersMinChars: 3,
     tabSize: 2,
-    fontFamily: '"Geist Mono Variable", monospace',
+    fontFamily: '"JetBrains Mono Variable", monospace',
     padding: { top: 16, bottom: 16 },
     folding: false,
     renderLineHighlight: "line",
@@ -166,6 +168,7 @@ export function scriptEditor(container: HTMLElement, base: string, run: () => vo
           }
           declare module "@swf2es/player" {
             interface Scripting { rt: { describeType(): import("./inspect").TypeDescription } }
+            export type Avm1Type = import("./describe").Avm1Type;
           }
         `,
         },
