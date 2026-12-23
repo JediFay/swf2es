@@ -5,8 +5,8 @@
 // may play several and show only its last), the player's ms in a frame
 // (its scripts and its drawing, as the frame listener tells them), the
 // draws of a frame the player drew and the WebGL calls that made them, the
-// readbacks since it showed (each readPixels waits for the GPU's queue, a
-// stall on some systems), the JS heap where the browser tells it
+// readbacks since it showed (each waits for the GPU's queue, a stall on
+// some systems; bitmaps read back together are one), the JS heap where the browser tells it
 // (Chromium's performance.memory), and the WebAssembly memories behind the
 // player. Off, it costs nothing: it is
 // not even made until first shown, and once hidden it hears no frames,
@@ -159,8 +159,9 @@ export function storeMeter(on: boolean): void {
  * context has its own functions back, its canvas none of the counter's
  * listeners, and the count costs nothing. A multi-draw is one call and the
  * draws it makes, as the GPU sees them. The renderer counts neither itself.
- * Its readPixels are counted and timed the same way: the time is the wait
- * for the GPU to finish what was queued before the read.
+ * Its reads are counted and timed the same way: the time is the wait for the
+ * GPU to finish what was queued before the read. Several textures read
+ * together, into a buffer and from there at once, are one read.
  */
 class DrawCounter {
   draws = 0;
@@ -232,7 +233,8 @@ class DrawCounter {
       this.patch(gl, name, drawcount);
     }
 
-    this.patchRead(gl);
+    this.patchRead(gl, "readPixels");
+    this.patchRead(gl, "getBufferSubData");
 
     const multi = gl.getExtension("WEBGL_multi_draw");
     if (multi) {
@@ -242,27 +244,27 @@ class DrawCounter {
     }
   }
 
-  /** Wrap `gl.readPixels`, as `patch` wraps a draw, to count and time each read. */
-  private patchRead(gl: GL): void {
+  /**
+   * Wrap `gl[name]` to count and time each call that waits for the GPU: a
+   * read into an array, and of a buffer read into before. One into a
+   * buffer waits for nothing. Called with the arguments it was given and no
+   * more, as WebGL 2 tells readPixels' forms apart by their number.
+   */
+  private patchRead(gl: GL, name: "readPixels" | "getBufferSubData"): void {
     const functions = gl as unknown as Record<string, unknown>;
-    const original = functions.readPixels as (...args: unknown[]) => unknown;
+    const original = functions[name] as (...args: unknown[]) => unknown;
     if (typeof original !== "function") {
       return;
     }
 
-    const own = Object.getOwnPropertyDescriptor(gl, "readPixels");
-    functions.readPixels = (
-      a: unknown,
-      b: unknown,
-      c: unknown,
-      d: unknown,
-      e: unknown,
-      f: unknown,
-      g: unknown,
-      h: unknown,
-    ) => {
+    const own = Object.getOwnPropertyDescriptor(gl, name);
+    functions[name] = (...args: unknown[]) => {
+      if (name === "readPixels" && typeof args[6] === "number") {
+        return original.apply(gl, args);
+      }
+
       const start = performance.now();
-      const result = original.call(gl, a, b, c, d, e, f, g, h);
+      const result = original.apply(gl, args);
       const ms = performance.now() - start;
       this.reads++;
       this.readMs += ms;
@@ -271,9 +273,9 @@ class DrawCounter {
     };
     this.restores.push(() => {
       if (own) {
-        Object.defineProperty(gl, "readPixels", own);
+        Object.defineProperty(gl, name, own);
       } else {
-        delete functions.readPixels;
+        delete functions[name];
       }
     });
   }

@@ -317,7 +317,7 @@ test("a second load of a morph tessellates none of the blends the first drew", (
     const morph = morphIn(bytes);
     for (const ratio of ratios) {
       for (const layer of morphAt(morph, ratio).layers) {
-        parts.partsOf(layer, 0);
+        parts.partsOf(layer);
       }
 
       geometries.endFrame();

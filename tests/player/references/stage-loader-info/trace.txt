@@ -1,0 +1,39 @@
+same false true true
+told true true true true true true true null
+root width 100
+root height 50
+root frameRate 24
+root swfVersion 10
+root actionScriptVersion 3
+root sameDomain true
+root childAllowsParent true
+root parentAllowsChild true
+root contentType application/x-shockwave-flash
+stage width threw 2099
+stage height threw 2099
+stage frameRate threw 2099
+stage swfVersion threw 2099
+stage actionScriptVersion threw 2099
+stage sameDomain threw 2099
+stage childAllowsParent threw 2099
+stage parentAllowsChild threw 2099
+stage contentType null
+on the stage width threw 2099
+on the stage height threw 2099
+on the stage frameRate threw 2099
+on the stage swfVersion threw 2099
+on the stage actionScriptVersion threw 2099
+on the stage sameDomain threw 2099
+on the stage childAllowsParent threw 2099
+on the stage parentAllowsChild threw 2099
+on the stage contentType null
+unloaded width threw 2099
+unloaded height threw 2099
+unloaded frameRate threw 2099
+unloaded swfVersion threw 2099
+unloaded actionScriptVersion threw 2099
+unloaded sameDomain threw 2099
+unloaded childAllowsParent threw 2099
+unloaded parentAllowsChild threw 2099
+unloaded contentType null
+size 100x50

@@ -1125,8 +1125,9 @@ function morphMetrics(player: Player) {
  * What GL is asked in a frame, counted by wrapping its calls: draw calls
  * (a multi-draw one call, its draws apart), program, vertex array and
  * framebuffer binds, uniform calls, stencil state and clears, buffer and
- * texture uploads and their bytes, and readbacks. `read` gives the counts
- * since the last read.
+ * texture uploads and their bytes, and readbacks; and the tessellator: the
+ * contours it fills and the numbers of the lines it strokes. `read` gives
+ * the counts since the last read.
  */
 function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<string, number> } {
   let counts: Record<string, number> = {};
@@ -1152,6 +1153,13 @@ function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<str
       return out;
     };
   };
+  wrap(timedFills, "layer", ([fills]) => {
+    for (const contours of fills as unknown[][][]) {
+      // Not the pen's place alone, as is before a fill's first moveTo.
+      add("fillContours", contours.filter((contour) => contour.length > 3).length);
+    }
+  });
+  wrap(timedFills?.lines, "build", ([length]) => add("lineNumbers", length as number));
   wrap(gl, "drawElements", () => add("glDraws"));
   wrap(gl, "drawArrays", () => add("glDraws"));
   wrap(gl, "useProgram", () => add("programs"));
@@ -1177,8 +1185,20 @@ function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<str
     gl,
     "readPixels",
     (args, ms) => {
-      add("readbacks");
       add("readbackPixels", (args[2] as number) * (args[3] as number));
+      // Into a buffer it waits for nothing: the read of the buffer does.
+      if (typeof args[6] !== "number") {
+        add("readbacks");
+        add("readbackMs", ms);
+      }
+    },
+    true,
+  );
+  wrap(
+    gl,
+    "getBufferSubData",
+    (_args, ms) => {
+      add("readbacks");
       add("readbackMs", ms);
     },
     true,
@@ -1229,14 +1249,15 @@ function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<str
       // A WebGL 2 bufferSubData may take only `length` elements of its data.
       const length = method === "bufferSubData" ? (args[4] as number | undefined) : undefined;
       const view = data as ArrayBufferView & { BYTES_PER_ELEMENT?: number };
-      add(
-        "uploadBytes",
+      // A buffer made of a size alone is sent nothing.
+      const sent =
         typeof data === "number"
-          ? data
+          ? 0
           : length
             ? length * (view.BYTES_PER_ELEMENT ?? 1)
-            : view.byteLength,
-      );
+            : view.byteLength;
+      add("uploadBytes", typeof data === "number" ? data : sent);
+      add("sentBytes", sent);
     });
   }
 

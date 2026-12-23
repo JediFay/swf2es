@@ -27,13 +27,15 @@
 // times onEnterFrame on many clips over frames rather than in one script.
 //
 //   node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash]
-//     [--write-swf OUT] [bench...]
+//     [--drawer gpu|cpu|auto] [--write-swf OUT] [bench...]
 //
 // DIR is Ruffle's self-hosted web build, unpacked (its ruffle.js inside),
 // or SWF2ES_RUFFLE names it; without one Ruffle is left out. Flash needs adl as
 // oracle/flash.ts does. The players take turns, in an order that changes
 // each run, so that none always runs after another; the table gives each
-// section's median in each, and the others against swf2es. --write-swf
+// section's median in each, and the others against swf2es. --drawer says
+// what draws BitmapData's draws of display objects in swf2es: WebGL (gpu,
+// the default), the CPU or the view's own choice (auto). --write-swf
 // writes each benchmark's SWF into OUT, as <bench>.swf, and plays none.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -118,10 +120,13 @@ const { values, positionals } = parseArgs({
     runs: { type: "string", default: "3" },
     ruffle: { type: "string", default: process.env.SWF2ES_RUFFLE },
     only: { type: "string", default: PLAYERS.join(",") },
+    drawer: { type: "string", default: "gpu" },
     "write-swf": { type: "string" },
   },
 });
 const runs = Number(values.runs);
+const drawer = drawerOf(values.drawer);
+
 const ruffle = values.ruffle ? resolve(values.ruffle) : undefined;
 const players = values.only
   .split(",")
@@ -400,6 +405,20 @@ function avm1Swf(bench: string): Uint8Array {
 
 const framesOf = (bench: string) => BENCHES[bench].frames?.[0] ?? BENCHES[bench].played ?? 2;
 
+/** --drawer as runPlayer takes it, which draws with WebGL unless told otherwise. */
+function drawerOf(name: string): "cpu" | "auto" | undefined {
+  switch (name) {
+    case "gpu":
+      return undefined;
+    case "cpu":
+    case "auto":
+      return name;
+    default:
+      console.log("--drawer takes gpu, cpu or auto");
+      process.exit(1);
+  }
+}
+
 // A benchmark of frames has them drawn, multisampled, as a host draws them: Flash draws its too.
 async function playSwf2es(swf: Uint8Array, bench: string): Promise<string[]> {
   const drawn = BENCHES[bench].frames !== undefined;
@@ -414,7 +433,7 @@ async function playSwf2es(swf: Uint8Array, bench: string): Promise<string[]> {
         realTime: BENCHES[bench].realTime,
       },
     ],
-    { timeout: SCRIPT_SECONDS * 1000 },
+    { timeout: SCRIPT_SECONDS * 1000, drawer },
   );
   if (result.error) {
     throw new Error(`swf2es: ${result.error}`);

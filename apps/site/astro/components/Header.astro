@@ -1,16 +1,17 @@
 ---
 // The site's header on every page: the logo and name, the site's parts, search, the GitHub
-// link, the theme picker, and the way to the player.
+// link, the theme switch, and the way to the player.
 import Search from "@astrojs/starlight/components/Search.astro";
 import SiteTitle from "@astrojs/starlight/components/SiteTitle.astro";
 import SocialIcons from "@astrojs/starlight/components/SocialIcons.astro";
-import ThemeSelect from "@astrojs/starlight/components/ThemeSelect.astro";
 import { base, guide } from "../site.ts";
+import ThemeSwitch from "./ThemeSwitch.astro";
 
 const here = Astro.url.pathname;
-// Each link is current anywhere under its part of the site; Performance is the home page's.
+// Each link is current anywhere under its part of the site; those without one are the home page's.
 const links = [
   { label: "Player", href: `${base}play/`, part: `${base}play/` },
+  { label: "Scripting", href: `${base}#scripting`, part: null },
   { label: "Playground", href: `${base}playground/`, part: `${base}playground/` },
   { label: "Guide", href: guide, part: `${base}docs/` },
   { label: "Compatibility", href: `${base}compatibility/`, part: `${base}compatibility/` },
@@ -38,7 +39,8 @@ const links = [
     <div class="sl-flex social-icons">
       <SocialIcons />
     </div>
-    <ThemeSelect />
+    <span class="divider" aria-hidden="true"></span>
+    <ThemeSwitch />
   </div>
   <a class="play print:hidden" href={`${base}play/`}>Play a SWF</a>
 </div>
@@ -47,8 +49,14 @@ const links = [
   .site-header {
     display: flex;
     align-items: center;
-    gap: var(--sl-nav-gap);
+    gap: 1rem;
     height: 100%;
+  }
+
+  /* The home page's header keeps to its column. */
+  :global(:root[data-has-hero]) .site-header {
+    max-width: 70rem;
+    margin: 0 auto;
   }
 
   .title-wrapper {
@@ -61,33 +69,35 @@ const links = [
   }
 
   .title-wrapper :global(.site-title) {
+    gap: 0.625rem;
     color: var(--sl-color-white);
-    font-size: 1.0625rem;
-    font-weight: 600;
+    font-size: 1.1875rem;
+    font-weight: 700;
     letter-spacing: -0.02em;
   }
 
   .title-wrapper :global(.site-title img) {
-    height: 1.625rem;
-    border-radius: 0.4375rem;
+    height: 1.75rem;
   }
 
   .site-links {
     display: none;
-    gap: 1.625rem;
-    margin-inline-start: 1.25rem;
+    gap: clamp(0.875rem, 1.9vw, 1.625rem);
+    margin-inline: auto;
   }
 
   .site-links a {
-    color: var(--swf2es-muted);
-    font-size: var(--sl-text-sm);
+    color: var(--sl-color-white);
+    font-size: 0.875rem;
+    font-weight: 500;
     text-decoration: none;
+    white-space: nowrap;
     transition: color 0.15s ease;
   }
 
   .site-links a:hover,
   .site-links a[aria-current="page"] {
-    color: var(--sl-color-white);
+    color: var(--swf2es-link);
   }
 
   .search {
@@ -97,12 +107,7 @@ const links = [
 
   .right-group {
     align-items: center;
-    gap: 1rem;
-  }
-
-  .social-icons {
-    align-items: center;
-    gap: 0.375rem;
+    gap: 0.25rem;
   }
 
   .social-icons :global(a) {
@@ -110,30 +115,36 @@ const links = [
     width: 2.5rem;
     height: 2.5rem;
     place-items: center;
-    color: var(--swf2es-muted);
+    color: var(--sl-color-white);
   }
 
   .social-icons :global(a:hover) {
-    color: var(--sl-color-white);
+    color: var(--swf2es-link);
+  }
+
+  .divider {
+    width: 1px;
+    height: 1.125rem;
+    background: var(--swf2es-edge);
   }
 
   .play {
     display: none;
     height: 2.25rem;
     align-items: center;
-    padding: 0 1rem;
+    padding: 0 0.875rem;
     border-radius: 0.5rem;
     background: var(--swf2es-button);
     color: #fff;
-    font-size: var(--sl-text-sm);
-    font-weight: 500;
+    font-size: 0.875rem;
+    font-weight: 600;
     text-decoration: none;
     white-space: nowrap;
-    transition: opacity 0.15s ease;
+    transition: background-color 0.15s ease;
   }
 
   .play:hover {
-    opacity: 0.88;
+    background: var(--swf2es-button-hover);
   }
 
   @media (width < 50rem) {
@@ -141,7 +152,8 @@ const links = [
       display: flex;
     }
 
-    .social-icons {
+    .social-icons,
+    .divider {
       display: none;
     }
   }
@@ -155,22 +167,24 @@ const links = [
       display: inline-flex;
     }
 
+    /* An icon like the ones beside it. */
     .search {
-      flex: 0 1 14rem;
-      margin-inline-start: auto;
+      flex: none;
+      margin-inline-end: -0.75rem;
     }
-  }
 
-  @media (50rem <= width < 68rem) {
-    .site-links {
-      gap: 1rem;
-      margin-inline-start: 0;
+    .search :global(button[data-open-modal]) {
+      width: 2.5rem;
+      justify-content: center;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--sl-color-white);
+      font-size: 1.125rem;
     }
-  }
 
-  @media (50rem <= width < 60rem) {
-    .search {
-      flex: 0 0 auto;
+    .search :global(button[data-open-modal]:hover) {
+      color: var(--swf2es-link);
     }
 
     .search :global(button[data-open-modal] > :is(span, kbd)) {

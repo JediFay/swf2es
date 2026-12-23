@@ -375,25 +375,27 @@ test("closing a TLS certificate question or ending the page prevents late accept
   await once(server, "listening");
   const port = (server.address() as { port: number }).port;
   try {
-    for (const pageEnd of [false, true]) {
-      const { connections, events, next } = recorded({ application: () => true });
-      connections.connect(1, "localhost", port, "127.0.0.1", true, {
-        certificates: [],
-        timeout: 500,
-      });
-      await next("certificateError");
-      if (pageEnd) {
-        connections.closeAll();
-      } else {
-        connections.close(1);
-        await next("close");
-      }
-      const before = events.length;
-      connections.certificate(1, true);
-      await new Promise((resolve) => setTimeout(resolve, 550));
-      assert.equal(events.length, before);
-      assert.equal(connections.size, 0);
-    }
+    // At once, as each waits out its timeout, which must leave a busy machine time to be asked in.
+    const timeout = 3000;
+    await Promise.all(
+      [false, true].map(async (pageEnd) => {
+        const { connections, events, next } = recorded({ application: () => true });
+        connections.connect(1, "localhost", port, "127.0.0.1", true, { certificates: [], timeout });
+        await next("certificateError");
+        if (pageEnd) {
+          connections.closeAll();
+        } else {
+          connections.close(1);
+          await next("close");
+        }
+
+        const before = events.length;
+        connections.certificate(1, true);
+        await new Promise((resolve) => setTimeout(resolve, timeout + 50));
+        assert.equal(events.length, before);
+        assert.equal(connections.size, 0);
+      }),
+    );
   } finally {
     for (const peer of peers) {
       peer.destroy();

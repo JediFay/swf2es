@@ -381,6 +381,77 @@ function symbolClassRebound(compile: Compile): Uint8Array {
   });
 }
 
+// A SWF loaded into a child domain, whose symbols' classes have members typed
+// as its other symbols' classes, and then one loaded into the parent domain
+// that defines classes of the same names (scripts/ChildTypes.as.template and
+// ChildTypesPair.as.template). Flash settles what SymbolClass binds as the
+// child loads, so a scene (A, B) made afterwards takes the piece its timeline
+// places, both the child's; what is not bound, nor found before, is the
+// parent's from then on. C binds the piece alone, D the scene alone, and E, F
+// and G neither, F's piece and G's scene made before the parent loads.
+function childTypes(compile: Compile): Uint8Array {
+  const letters = [..."ABCDEFG"];
+  const pair = readFileSync(
+    new URL("../scripts/ChildTypesPair.as.template", import.meta.url),
+    "utf8",
+  );
+  const library = (where: string, tags: Uint8Array[]) =>
+    w.swf({
+      width: 100,
+      height: 50,
+      frameRate: 24,
+      frameCount: 1,
+      tags: [
+        w.fileAttributes(true),
+        ...letters.map((letter) => {
+          const name = `ChildTypes${where}${letter}`;
+          const source = pair.replaceAll("@@WHERE", where).replaceAll("@@", letter);
+          return w.doAbc(compile(name, source), name, true);
+        }),
+        ...tags,
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+  const symbols: [number, string][] = [];
+  const child = library("Child", [
+    square(1, 0xff0000),
+    ...letters.flatMap((letter, i) => {
+      if (/[ABC]/.test(letter)) {
+        symbols.push([10 + i, `Piece${letter}`]);
+      }
+
+      if (/[ABD]/.test(letter)) {
+        symbols.push([20 + i, `Scene${letter}`]);
+      }
+
+      return [
+        w.sprite(10 + i, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
+        w.sprite(20 + i, 1, [
+          w.place({ depth: 1, character: 10 + i, name: "piece" }),
+          w.showFrame(),
+          w.end(),
+        ]),
+      ];
+    }),
+    w.symbolClass(symbols),
+  ]);
+  const template = readFileSync(
+    new URL("../scripts/ChildTypes.as.template", import.meta.url),
+    "utf8",
+  );
+  const base64 = (swf: Uint8Array) => Buffer.from(swf).toString("base64");
+  return bare(
+    compile(
+      "ChildTypes",
+      template
+        .replace("@@CHILD@@", base64(child))
+        .replace("@@PARENT@@", base64(library("Parent", []))),
+    ),
+    4,
+  );
+}
+
 // The same, unloading from INIT (scripts/LoadsInit.as.template). The inner
 // SWF has one frame: a clip taken off the display list plays on in Flash,
 // which is not this case's.
@@ -693,6 +764,17 @@ export const scriptingCases: PlayerCase[] = [
     swf: (abc) => bare(abc, 2, "Main", 100, 50, 12),
     script: "VersionedIsPlaying",
     frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // The root's Stage has a LoaderInfo of its own, which the harness's SWFs would share with it.
+    name: "stage-loader-info",
+    swf: (abc) => bare(abc, 4, "StageLoaderInfo", 100, 50),
+    script: "StageLoaderInfo",
+    frames: 4,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,
@@ -1151,6 +1233,24 @@ export const scriptingCases: PlayerCase[] = [
     alone: true,
   },
   {
+    name: "empty-child-bounds",
+    swf: (abc) => bare(abc, 1, "EmptyChildBounds", 100, 50),
+    script: "EmptyChildBounds",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "no-fill-colour",
+    swf: (abc) => bare(abc, 2, "NoFillColour", 100, 50),
+    script: "NoFillColour",
+    frames: 3,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "stage-hits",
     swf: (abc) => bare(abc, 2, "StageHits", 100, 50),
     script: "StageHits",
@@ -1208,6 +1308,14 @@ export const scriptingCases: PlayerCase[] = [
     build: symbolClassRebound,
     frames: 4,
     capture: [4],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "child-domain-types",
+    build: childTypes,
+    frames: 4,
+    capture: [],
     tolerance: 0,
     maxOutliers: 0,
   },

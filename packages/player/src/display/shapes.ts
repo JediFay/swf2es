@@ -303,20 +303,36 @@ export type LinePaint = GradientFill | ImageFill;
 
 /**
  * A line and the paths it strokes. `triangles` marks drawTriangles'
- * outlines: each path closed, joined at its start, and all read back as
- * one path, as Flash keeps them. A `paint` fills the line's outline, its
- * colour then unused.
+ * outlines, each path closed and joined at its start; `path` the lines of
+ * drawPath. Flash keeps either's paths as one, drawn once where they
+ * overlap, read back together, and counted in a mask, where every other
+ * line is left out (scene/mask-fills.ts). A `paint` fills the line's
+ * outline, its colour then unused.
  */
 export interface Stroke {
   line: Line;
   paths: Path[];
   closes?: Close[];
   triangles?: boolean;
+  path?: boolean;
   paint?: LinePaint;
 }
 
+/** A fill's contours, filled together with one paint by one rule. */
+export interface ShapeFill {
+  fill: Paint;
+  contours: Path[];
+  winding: Winding;
+}
+
 export interface ShapeLayer {
-  fills: { fill: Paint; contours: Path[]; winding: Winding }[];
+  /**
+   * The version of the drawing (Graphics) it is of as it last changed, what
+   * is made of the layer going by it; none for a layer that never changes,
+   * a SWF's or one made of another.
+   */
+  version?: number;
+  fills: ShapeFill[];
   strokes: Stroke[];
   /** drawTriangles' triangles textured through u, v and t, drawn after the fills, under the lines. */
   meshes?: TriangleMesh[];
@@ -341,8 +357,42 @@ export interface TriangleParts {
   stroke?: ShapeLayer["strokes"][number];
 }
 
-/** Layers as they draw mirrored, as of a version: the renderer and the hit tests ask on each redraw. */
-const mirroredLayers = new WeakMap<ShapeLayer[], { version: number; layers: ShapeLayer[] }>();
+/**
+ * A drawing's layers each made into another, as of a version of the drawing:
+ * the layers they were made of, as of what version of each (remade).
+ */
+export interface Remade {
+  version: number;
+  from: ShapeLayer[];
+  versions: (number | undefined)[];
+  layers: ShapeLayer[];
+}
+
+/**
+ * Each of `layers`, as of its drawing's `version`, made into another by
+ * `make`; one not changed since `before` as it was made then, so that what
+ * is kept of it, tessellated and uploaded, stays.
+ */
+export function remade(
+  before: Remade | null | undefined,
+  layers: ShapeLayer[],
+  version: number,
+  make: (layer: ShapeLayer) => ShapeLayer,
+): Remade {
+  return {
+    version,
+    from: layers.slice(),
+    versions: layers.map((layer) => layer.version),
+    layers: layers.map((layer, i) =>
+      before?.from[i] === layer && before.versions[i] === layer.version
+        ? before.layers[i]
+        : make(layer),
+    ),
+  };
+}
+
+/** Layers as they draw mirrored: the renderer and the hit tests ask on each redraw. */
+const mirroredLayers = new WeakMap<ShapeLayer[], Remade>();
 
 /**
  * `layers` as they draw where a transform turns them over (`mirrored`),
@@ -359,7 +409,7 @@ export function facing(layers: ShapeLayer[], mirrored: boolean, version = 0): Sh
     return kept.layers;
   }
 
-  const made = layers.map((layer): ShapeLayer => {
+  const made = remade(kept, layers, version, (layer) => {
     const parts = layer.mirrored;
     if (!parts) {
       return layer;
@@ -374,8 +424,8 @@ export function facing(layers: ShapeLayer[], mirrored: boolean, version = 0): Sh
       extent: layer.extent,
     };
   });
-  mirroredLayers.set(layers, { version, layers: made });
-  return made;
+  mirroredLayers.set(layers, made);
+  return made.layers;
 }
 
 /**

@@ -258,6 +258,7 @@ export class RenderView implements Drawer {
   /** @internal */
   readonly paints = new Paints(this.textures, {
     read: (id, width, height) => this.backend.readTexture(id, width, height),
+    readAll: (reads) => this.backend.readTextures(reads),
     fill: (id, r, pixel) =>
       this.backend.fillTexture(this.textures, id, r.x, r.y, r.width, r.height, pixel),
     copy: (from, r, to, dx, dy) =>
@@ -682,6 +683,11 @@ export class RenderView implements Drawer {
   viewX = 0;
   /** @internal */
   viewY = 0;
+
+  /** A pixel of the screen, in the stage's pixels: the least a line is wide. */
+  get leastWidth(): number {
+    return 1 / (this.screenScale ?? this.scale * this.resolution);
+  }
 
   /** Canvas pixels a stage pixel (resize). */
   get canvasResolution(): number {

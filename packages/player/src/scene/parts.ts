@@ -1,6 +1,6 @@
 // The geometries the view draws shapes, bitmaps and glyphs with (RenderView),
 // made once and kept while drawn: a shape layer's parts, each for its
-// drawing's version, a drawing used as a mask's apart; a bitmap's quad of
+// layer's version, a drawing used as a mask's apart; a bitmap's quad of
 // each size; a glyph's fill. A drawing drawn again lets go of the parts
 // of the layers it no longer draws (dropUndrawn). A layer slow to tessellate
 // keeps its triangles past its geometries' expiry, to add them again
@@ -12,6 +12,7 @@ import { SLICES_KEPT } from "../display/scale9.js";
 import { type ShapeLayer, shapeLayers } from "../display/shapes.js";
 import { moveLast } from "../display/value-lists.js";
 import { type FillTessellator, fillsApart, type PartArea, partArea } from "./fills.js";
+import { Grown, maskedApart } from "./grown-fills.js";
 import { type KeptEntry, type KeptParts, keptParts } from "./kept-parts.js";
 import type { LineCache } from "./lines.js";
 import { bitmapQuad, layerParts, type PartPaint } from "./shapes.js";
@@ -51,7 +52,7 @@ export interface MadePart extends PartPaint {
   flat: boolean;
 }
 
-/** A layer's parts as made, for its drawing's version, as a drawing changes its layers in place. */
+/** A layer's parts as made, for its version, as a drawing changes its last layer in place. */
 export interface Made {
   parts: MadePart[];
   version: number;
@@ -62,6 +63,12 @@ export interface Made {
    * expire, rather than tessellated again.
    */
   kept: KeptEntry | null;
+  /**
+   * Its last fill, where it is of many contours, to be kept apart once it
+   * grows, and the layers it is then drawn as, whose parts these are.
+   */
+  grown: Grown | null;
+  apart: ShapeLayer[] | null;
 }
 
 /**
@@ -127,17 +134,13 @@ export class Parts {
     const source = o.drawing?.layers ?? layers;
     let last = this.drawnLayers.get(o);
     if (!last || last.source !== source || last.version !== version) {
-      if (last) {
-        const now = new Set(layers);
-        if (last.plain) {
-          this.dropMissing(last.plain, now);
-        }
+      o.drawing?.shown();
+      if (last?.plain) {
+        this.dropMissing(last.plain, layers);
+      }
 
-        if (last.variants) {
-          for (const variant of last.variants) {
-            this.dropMissing(variant, now);
-          }
-        }
+      for (const variant of last?.variants ?? []) {
+        this.dropMissing(variant, layers);
       }
 
       last = { version, source, plain: null, variants: null };
@@ -166,9 +169,22 @@ export class Parts {
     }
   }
 
-  private dropMissing(layers: ShapeLayer[], now: Set<ShapeLayer>): void {
-    for (const layer of layers) {
-      if (!now.has(layer)) {
+  /** The parts of those of `layers` that are not in `now` let go of. */
+  private dropMissing(layers: ShapeLayer[], now: ShapeLayer[]): void {
+    // A drawing added to has all it had where it was, or all but its last layers.
+    let same = 0;
+    while (same < layers.length && layers[same] === now[same]) {
+      same++;
+    }
+
+    if (same === layers.length) {
+      return;
+    }
+
+    const left = new Set(now);
+    for (let i = same; i < layers.length; i++) {
+      const layer = layers[i];
+      if (!left.has(layer)) {
         this.dropParts(this.made, layer);
         this.dropParts(this.maskMade, layer);
         this.lineCache.drop(layer);
@@ -183,21 +199,33 @@ export class Parts {
       return;
     }
 
-    for (const { handle } of made.parts) {
-      if (this.geometries.alive(handle)) {
-        this.geometries.remove(handle.id);
+    if (made.apart) {
+      for (const own of made.apart) {
+        this.dropParts(cache, own);
       }
+    } else {
+      this.removeAll(made.parts);
     }
 
     this.kept.forget(made);
     cache.delete(layer);
   }
 
+  /** The geometries of `parts` let go of, those still kept. */
+  private removeAll(parts: MadePart[]): void {
+    for (const { handle } of parts) {
+      if (this.geometries.alive(handle)) {
+        this.geometries.remove(handle.id);
+      }
+    }
+  }
+
   /**
-   * `layer`'s parts, made if they were not, or one was let go of, or its
-   * drawing changed since; a drawing used as a mask's apart, filled non-zero.
+   * `layer`'s parts, made if they were not, or one was let go of, or it
+   * changed since; a drawing used as a mask's apart, filled non-zero.
    */
-  partsOf(layer: ShapeLayer, version: number, masking = false): Made["parts"] {
+  partsOf(layer: ShapeLayer, masking = false): Made["parts"] {
+    const version = layer.version ?? 0;
     const cache = masking ? this.maskMade : this.made;
     const made = cache.get(layer);
     // Additions and frame advances cannot invalidate handles; removals can, even mid-frame.
@@ -219,10 +247,15 @@ export class Parts {
       }
     }
 
-    for (const { handle } of made?.parts ?? []) {
-      if (this.geometries.alive(handle)) {
-        this.geometries.remove(handle.id);
-      }
+    const apart = made?.version === version ? made.apart : (made?.grown?.layers(layer) ?? null);
+    if (made && apart) {
+      return this.partsApart(cache, made, apart, version, masking);
+    }
+
+    if (made?.apart) {
+      this.dropParts(cache, layer);
+    } else {
+      this.removeAll(made?.parts ?? []);
     }
 
     if (made?.kept && made.version === version) {
@@ -248,7 +281,8 @@ export class Parts {
 
     const outcome = { refused: false };
     const started = this.kept.now();
-    const fresh = layerParts(layer, this.tessellator, masking, outcome);
+    const filled = masking ? maskedApart(layer) : layer;
+    const fresh = layerParts(filled, this.tessellator, masking, outcome);
     const ms = this.kept.now() - started;
     // The layer can outlive its handle. Let the registry release the tessellated buffers on expiry,
     // unless they were slow to make.
@@ -262,7 +296,15 @@ export class Parts {
       area: null,
       flat: false,
     }));
-    const entry: Made = { parts, version, checkedAt: this.geometries.removalVersion, kept: null };
+    const entry: Made = {
+      parts,
+      version,
+      checkedAt: this.geometries.removalVersion,
+      kept: null,
+      // A layer that never changes never grows.
+      grown: layer.version === undefined ? null : Grown.of(layer, masking),
+      apart: null,
+    };
     cache.set(layer, entry);
     // A fill refused is tried again when the geometries expire, as it would be otherwise.
     if (!outcome.refused) {
@@ -276,6 +318,38 @@ export class Parts {
     }
 
     return parts;
+  }
+
+  /**
+   * The parts of a layer, `made` in `cache` for a version of it before,
+   * whose last fill grew since: those of the layers it is now drawn as,
+   * `apart`, one after another, the ones it no longer is let go of.
+   */
+  private partsApart(
+    cache: WeakMap<ShapeLayer, Made>,
+    made: Made,
+    apart: ShapeLayer[],
+    version: number,
+    masking: boolean,
+  ): MadePart[] {
+    if (!made.apart) {
+      this.removeAll(made.parts);
+      this.kept.forget(made);
+      made.kept = null;
+    } else if (made.apart !== apart) {
+      const now = new Set(apart);
+      for (const own of made.apart) {
+        if (!now.has(own)) {
+          this.dropParts(cache, own);
+        }
+      }
+    }
+
+    made.parts = apart.flatMap((own) => this.partsOf(own, masking));
+    made.apart = apart;
+    made.version = version;
+    made.checkedAt = this.geometries.removalVersion;
+    return made.parts;
   }
 
   /**

@@ -942,6 +942,7 @@ export class Swf2esPlayerElement extends ElementBase {
           navigate: internal ? null : undefined,
           fileHost: configuration().fileHost,
           externalInterface: this.#externalInterface(session, objectID, allows),
+          storage: configuration().storage ?? undefined,
           sandboxType: session.air ? "application" : configuration().sandboxType,
         });
       }
@@ -1144,6 +1145,7 @@ export class Swf2esPlayerElement extends ElementBase {
       fetch: fetchFor(session, offline),
       loadPolicyFile: configuration().loadPolicyFile,
       memory: configuration().memory ?? null,
+      storage: configuration().storage ?? undefined,
       sandboxType: session.air ? "application" : configuration().sandboxType,
       // An AIR application's: AIR's API, its application and its file system.
       air: session.air !== null || !!configuration().air,

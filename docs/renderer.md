@@ -752,7 +752,7 @@ copies of bitmaps.
 A snapshot already needs the pixels on the CPU. A plain source-over
 draw may keep them on the GPU until a script reads them. For the latter
 the view learns from readbacks and uploads, limiting CPU work by the
-cost of the fastest recent readback. The [choice and budget](cpu-raster.md#2-where-it-plugs-in)
+cost of the fastest recent readback and counting the parts drawn. The [choice and budget](cpu-raster.md#2-where-it-plugs-in)
 and [benchmark results](benchmarks.md#bitmap-draws-followed-by-a-read)
 describe when switching helps. Hardware GPUs vary in both speed and rounding. A checked view compares each CPU
 source to WebGL before composition. Use SwiftShader for this check.
@@ -775,7 +775,8 @@ source to WebGL before composition. Use SwiftShader for this check.
 - **WebAssembly** (`@swf2es/native/render`, [its
   README](../packages/native/README.md)): one module, in Zig, which each
   user instantiates apart. Its `Tessellator` fills with libtess2 in
-  double precision, a layer in one call, a single convex contour as a
+  double precision, a layer in one call, contours whose boxes do not
+  touch apart (`apart.zig`), a single convex contour as a
   fan, a thin one that goes once along an axis and back as a strip
   (`monotone.zig`), and any other simple concave contour of at most 64
   vertices by ear clipping after checking for crossings and touches

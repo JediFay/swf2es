@@ -392,7 +392,22 @@ However it was drawn, the texture is
 then the store's newest pixels, its GPU copy (`GpuCopy`): shown as it
 is, with nothing read back nor uploaded, and kept however long it goes
 undrawn. The CPU's pixels are behind it till an operation reads them,
-which brings the texture back once (`BitmapStore.readable`). A scroll, a
+which brings the texture back once (`BitmapStore.readable`).
+
+A read waits for all the GPU has queued, a busy frame's drawing often, and
+as long for a bitmap of 20 by 20 as for a large one. A game that draws its
+icons into some hundred small bitmaps and copies from each as it is first
+needed would wait once for each. So the first read of a bitmap of up to
+128 by 128 brings along the others whose newest pixels are on the GPU alone
+(`ReadsAhead` in `scene/reads-ahead.ts`): all go into one pixel buffer,
+4 MiB at most, and from there with one wait. Their bytes are kept beside the
+textures, which stay the newest pixels, and a later read takes them unless
+the bitmap was changed since. A script that reads few of what it draws loses
+little: 2,048 may be fetched for nothing, then at most one batch in nine reads,
+until reads find their bitmaps fetched again. Every drawer reads so, and each
+bitmap's share of a batch's wait is what the automatic one takes its read for.
+
+A scroll, a
 fill and a copy that only moves whole pixels or replaces them with a
 colour run on the texture too (`onGpu`), as copies and clears the GPU
 does exactly, so that a SWF that draws and then scrolls on every frame,
@@ -692,7 +707,10 @@ one's is floored, and a padded one centred on its circle reads entry 8
 at least: adl draws a disc of 8 at its centre, out to where t reaches
 it, the same in entries however large the gradient (`radialIndex`; the
 row carries that least entry, `Rows.radial`). At a focal point off the
-centre Flash draws the last stop, and reads down to 0 beside it.
+centre Flash draws the last stop, and reads down to 0 beside it. It
+keeps `focalPointRatio` in 255ths, a half to even, NaN and what is past
+an int as -1, takes them for the 256ths a SWF's are in, and draws none
+farther out than 250 of them (`focal-point-ratios`).
 Repeating and reflecting radials are not followed so closely: adl's
 samples lie some 0.2 pixels left and 0.4 up of the fill program's, and
 at the centre of one 8 pixels in radius adl reads entry 14 where the

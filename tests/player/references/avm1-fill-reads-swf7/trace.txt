@@ -1,0 +1,26 @@
+beginGradientFill function
+beginBitmapFill undefined
+lineGradientStyle undefined
+lineBitmapStyle undefined
+beginGradientFill
+matrix undefined type' a b c d tx ty
+box undefined type' h r w x y matrixType'
+all undefined type' a b c d e g h r w x y tx ty matrixType'
+type undefined type' a b c d tx ty
+lists undefined type' a b c d tx ty
+part undefined type' y matrixType'
+eight undefined
+four undefined
+nine undefined
+lineGradientStyle
+matrix undefined
+box undefined
+all undefined
+type undefined
+lists undefined
+part undefined
+eight undefined
+four undefined
+nine undefined
+filled 0,0,20,20,20,20 true,false,false,true
+refused 0,0,20,20,20,20 false,false,false,true

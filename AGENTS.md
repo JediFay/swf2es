@@ -281,6 +281,12 @@ node tests/player/bench.ts --blended-draws N [--icons K] [--kept] [--backdrop B 
 node tests/player/stamp-bench.ts [<checkout> ...] [--gpu] [--counts 10,100,1000] [--modes add] ...
                               # a small object stamped so many times a frame into one bitmap: by size,
                               # mode, place, object kept or new, shown or read, in built checkouts in turn
+node tests/player/bench.ts --tiles N [--every K] [--tile-scale S] [--tile-size P] [--drawer gpu|auto|cpu] [--gpu]
+                              # a scene of N parts captured in tiles in one frame, each read, as a
+                              # page saves a large picture; each capture's tick
+node tests/player/bench.ts --small-draws N [--every K] [--at-once | --shown] [--backdrop B] [--pipelined] [--gpu]
+                              # N new objects drawn into small bitmaps at once, each read frames later
+                              # (or at once, or only shown), over a stage of B gradients drawn each frame
 node tests/player/bench.ts --avatar N [--filtered K] --node [--threads 0,1,3,7] [--digest]
                               # the CPU drawer alone with extra threads, checked by pixel hashes
 node tests/player/bench.ts --node --stage [--swf file.swf] [--resolution R] [--threads 0,3] [--digest]
@@ -311,6 +317,13 @@ node tests/player/bench.ts --deck N [--paint solid|gradient|bitmap] [--ratio-cha
 node tests/player/morph-bench.ts [--morphs N] [--edges N] [--loop N] [--phases] [--unique] [--gpu]
                               # animated morphs: frame time and cache work; --loop 0 visits fresh
                               # ratios, --allocs samples allocation, --counts counts native calls
+node tests/player/growing-bench.ts [<checkout>...] [--shape circles,trail...] [--as stage,mask]
+                              [--at 0,500,2000] [--frames N] [--runs N] [--gpu]   # a drawing that a
+                              # script adds a piece to on every frame, on the stage or as a mask:
+                              # frame times from the first piece and once it holds thousands
+node tests/player/growing-counts.ts [shape...]   # one more piece in a drawing of 2,000: contours
+                              # tessellated, lines stroked and bytes sent to GL, held to small
+                              # numbers (part of pnpm test)
 node tools/abc-surface/main.ts file.abc [--classes | --json]   # an ABC's classes, traits and
                               # signatures; how many methods are native and how many AS3
 node tools/abc-surface/as3.ts lib.abc out-dir [package...] [--names dir]   # AS3 skeletons of
@@ -422,7 +435,7 @@ node tests/bench/primitives/run.ts [<dir A> <dir B>] [runs]   # the methods of S
 node tests/bench/bytearray/run.ts [<dir A> <dir B>] [runs]   # ByteArray's fixed-size reads and writes
                               # and copies between buffers on values typed ByteArray (each method,
                               # vertices, varints, growth, appends, an overriding subclass)
-node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash] [bench...]
+node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash] [--drawer gpu|cpu|auto] [bench...]
                               # the enumeration and dictionary benchmarks as SWFs, timed in swf2es
                               # and Ruffle's web build (DIR, or SWF2ES_RUFFLE) in Chrome and in adl
                               # -nodebug

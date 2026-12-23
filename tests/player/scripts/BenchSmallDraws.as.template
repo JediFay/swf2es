@@ -1,0 +1,135 @@
+package
+{
+	import flash.display.Bitmap;
+	import flash.display.BitmapData;
+	import flash.display.GradientType;
+	import flash.display.Shape;
+	import flash.display.Sprite;
+	import flash.events.Event;
+	import flash.geom.Matrix;
+	import flash.geom.Point;
+
+	public class Main extends Sprite
+	{
+		private var backdrop:Sprite = new Sprite();
+		private var sheet:BitmapData = new BitmapData(256, 256, true, 0x20304050);
+		private var waiting:Vector.<BitmapData> = new Vector.<BitmapData>();
+		private var shown:Vector.<Bitmap> = new Vector.<Bitmap>();
+		private var place:Point = new Point();
+		private var made:int = 0;
+		private var frame:int = 0;
+
+		public function Main()
+		{
+			for (var i:int = 0; i < BACKDROP; i++)
+			{
+				var back:Shape = new Shape();
+				ellipse(back, i, 0, 0, 800, 600);
+				backdrop.addChild(back);
+			}
+
+			addChild(backdrop);
+			addEventListener(Event.ENTER_FRAME, step);
+		}
+
+		private function ellipse(part:Shape, i:int, x:Number, y:Number, width:Number, height:Number):void
+		{
+			var box:Matrix = new Matrix();
+			box.createGradientBox(width, height, i, x, y);
+			part.graphics.beginGradientFill(i % 2 ? GradientType.LINEAR : GradientType.RADIAL, [0xff8040, 0x204080 + i * 0x1101], [0.9, 0.6], [0, 255], box);
+			part.graphics.drawEllipse(x, y, width, height);
+			part.graphics.endFill();
+		}
+
+		/** An object no draw has seen, of some parts of its own. */
+		private function thing(size:int):Sprite
+		{
+			var parent:Sprite = new Sprite();
+			made++;
+			for (var i:int = 0; i < PARTS; i++)
+			{
+				var part:Shape = new Shape();
+				if (i % 3 == 0)
+				{
+					ellipse(part, made + i, 0, 0, size * 0.8, size * 0.6);
+				}
+				else
+				{
+					part.graphics.lineStyle(1, made * 0x050a07);
+					part.graphics.beginFill(made * 0x3a71c5, 0.9);
+					part.graphics.moveTo(0, size * 0.2);
+					part.graphics.curveTo(size * 0.4, -size * 0.1, size * 0.6, size * 0.3);
+					part.graphics.curveTo(size * 0.5, size * 0.7, size * 0.1, size * 0.5);
+					part.graphics.endFill();
+				}
+
+				part.x = (i * 5) % (size * 0.3);
+				part.y = (i * 3) % (size * 0.3);
+				parent.addChild(part);
+			}
+
+			return parent;
+		}
+
+		private function step(e:Event):void
+		{
+			backdrop.x = frame % 7;
+			if (frame % BURST == 0)
+			{
+				for (var i:int = 0; i < DRAWS; i++)
+				{
+					var size:int = 15 + (i * 7) % 40;
+					var data:BitmapData = new BitmapData(size, size, true, 0);
+					data.draw(thing(size));
+					if (SHOWN)
+					{
+						show(data, i);
+					}
+					else if (AT_ONCE)
+					{
+						take(data);
+					}
+					else
+					{
+						waiting.push(data);
+					}
+				}
+			}
+
+			if (frame % EVERY == 0 && waiting.length > 0)
+			{
+				take(waiting.shift());
+			}
+
+			frame++;
+		}
+
+		/** Copied onto a sheet of others, for which the CPU needs its pixels. */
+		private function take(data:BitmapData):void
+		{
+			place.x = (made * 16) % 200;
+			place.y = (made * 11) % 200;
+			sheet.copyPixels(data, data.rect, place, null, null, true);
+			data.dispose();
+		}
+
+		private function show(data:BitmapData, i:int):void
+		{
+			if (i >= shown.length)
+			{
+				var bitmap:Bitmap = new Bitmap();
+				bitmap.x = (i * 24) % 780;
+				bitmap.y = int(i / 32) * 24 % 580;
+				shown.push(bitmap);
+				addChild(bitmap);
+			}
+
+			var last:BitmapData = shown[i].bitmapData;
+			shown[i].bitmapData = data;
+			if (last)
+			{
+				last.dispose();
+			}
+		}
+	}
+}

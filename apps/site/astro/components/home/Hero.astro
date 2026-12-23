@@ -1,16 +1,11 @@
 ---
 // Starlight's hero, which only the home page has: the release the site ships, the title, the
-// tagline, the player and guide links and install commands, over streaks of dithered dots in
-// the accent that drift across it, and under them the repository's figures as the site builds.
-import { benchmarks, compatibility, facts, guide, percent, REPOSITORY } from "../../site.ts";
+// tagline, the install commands and the ways on, beside balls that bounce as the Bounce demo's do,
+// which a link on their stage plays; and under them the repository's figures as the site builds.
+import { base, benchmarks, compatibility, facts, guide, percent } from "../../site.ts";
+import Copy from "./Copy.astro";
 
-const {
-  title = "",
-  tagline = "",
-  actions = [],
-} = Astro.locals.starlightRoute.entry.data.hero ?? {};
-const href = (link: string) => (/^(https?:)?\//.test(link) ? link : `${facts.base}${link}`);
-const play = actions.find((action) => action.variant === "primary") ?? actions[0];
+const { title = "", tagline = "" } = Astro.locals.starlightRoute.entry.data.hero ?? {};
 
 const { tamarin, api } = compatibility;
 const ahead = benchmarks.avm2.filter((race) => race.ratio > 1).length;
@@ -20,52 +15,118 @@ const stats = [
   { figure: `${ahead} of ${benchmarks.avm2.length}`, text: "AS3 benchmarks ahead of Flash" },
   { figure: "Apache-2.0", text: "licensed" },
 ];
-const commands = ["npm install @swf2es/web", "npx @swf2es/desktop", "npm install -g @swf2es/cli"];
+
+const installs = [
+  { id: "web", label: "Web", command: "npm install @swf2es/web" },
+  { id: "cli", label: "CLI", command: "npm install -g @swf2es/cli" },
+  { id: "desktop", label: "Desktop", command: "npx @swf2es/desktop movie.swf" },
+];
+
+/** Each ball: how far across and down the stage it starts, in percent, its size in pixels, and its fall. */
+const balls = [
+  { left: 30, top: 12, size: 84, seconds: 1.05, colour: "#1f5fbf", glow: "#6e9bff" },
+  { left: 52, top: 30, size: 52, seconds: 0.9, colour: "#f0a868", glow: "#f0a868" },
+  { left: 66, top: 8, size: 110, seconds: 1.15, colour: "#7c6cf5", glow: "#7c6cf5" },
+  { left: 84, top: 36, size: 40, seconds: 0.85, colour: "#58c9a3", glow: "#58c9a3" },
+  { left: 42, top: 46, size: 34, seconds: 0.75, colour: "#e87aa6", glow: "#e87aa6" },
+];
 ---
 
-<section class="hero">
-  <canvas class="streaks" aria-hidden="true"></canvas>
-  <div class="copy">
-    <a class="release" href={`${REPOSITORY}/tags`}>
-      <span class="badge">New</span>
-      <span>swf2es {facts.version} is out</span>
-      <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-        <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"></path>
+<section class="band hero">
+  <div class="stage">
+    <span class="floor" aria-hidden="true"></span>
+    {
+      balls.map((ball) => (
+        <span
+          class="ball"
+          aria-hidden="true"
+          style={`--left: ${ball.left}%; --from: ${ball.top}cqh; --size: ${ball.size}px; --fall: ${ball.seconds}s; --colour: ${ball.colour}; --glow: ${ball.glow}`}
+        />
+      ))
+    }
+    <a class="demo" href={`${base}play/?swf=demos%2Fbounce.swf`}>
+      <svg viewBox="0 0 24 24" width="10" height="10" aria-hidden="true">
+        <path d="M6 4l14 8-14 8z" fill="currentColor"></path>
       </svg>
+      Bounce.as · ActionScript 3
     </a>
-    <h1 id="_top" set:html={title} />
-    {tagline && <p class="tagline" set:html={tagline} />}
-    <div class="actions">
-      {
-        play && (
-          <a class="button" href={href(play.link)}>
-            {play.text}
-            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-              <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" />
-            </svg>
-          </a>
-        )
-      }
-      <a class="button quiet" href={guide}>Read the guide</a>
-      <button type="button" class="install">
-        <span class="prompt" aria-hidden="true">$</span>
-        <span class="sr-only">Copy</span>
-        <span class="commands">
+  </div>
+
+  <div class="wrap">
+    <div class="copy-column">
+      <a class="release" href="#scripting">
+        <span class="dot" aria-hidden="true"></span>
+        swf2es {facts.version} is out · now with script hooks
+        <span class="chevron" aria-hidden="true">›</span>
+      </a>
+      <h1 id="_top" set:html={title} />
+      <p class="tagline" set:html={tagline} />
+
+      <div class="install">
+        {
+          installs.map((install, i) => (
+            <div
+              class="command"
+              id={`install-${install.id}`}
+              role="tabpanel"
+              aria-labelledby={`tab-install-${install.id}`}
+              hidden={i !== 0}
+            >
+              <code>
+                <span class="prompt" aria-hidden="true">$ </span>
+                {install.command}
+              </code>
+              <Copy text={install.command} label={`Copy the command: ${install.label}`} />
+            </div>
+          ))
+        }
+        <div class="installs" role="tablist" aria-label="Ways to install">
           {
-            commands.map((command, i) => (
-              <span class="command" aria-hidden={i !== 0}>{command}</span>
+            installs.map((install, i) => (
+              <button
+                type="button"
+                role="tab"
+                id={`tab-install-${install.id}`}
+                aria-selected={i === 0 ? "true" : "false"}
+                aria-controls={`install-${install.id}`}
+                tabindex={i === 0 ? 0 : -1}
+              >
+                {install.label}
+              </button>
             ))
           }
-        </span>
-        <span class="copied" aria-live="polite"></span>
-      </button>
+        </div>
+      </div>
+
+      <div class="actions">
+        <a class="button" href={`${base}play/`}>
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <path d="M6 4l14 8-14 8z" fill="currentColor"></path>
+          </svg>
+          Play a SWF
+        </a>
+        <a class="button quiet" href={guide}>
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path
+              d="M4 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h6z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"></path>
+          </svg>
+          Read the guide
+        </a>
+      </div>
     </div>
   </div>
-  <ul class="stats">
+</section>
+
+<section class="band" aria-label="In figures">
+  <ul class="wrap fours stats">
     {
       stats.map((stat) => (
         <li>
-          <b>{stat.figure}</b> {stat.text}
+          <b>{stat.figure}</b>
+          {stat.text}
         </li>
       ))
     }
@@ -73,238 +134,70 @@ const commands = ["npm install @swf2es/web", "npx @swf2es/desktop", "npm install
 </section>
 
 <script>
-  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const button = document.querySelector<HTMLButtonElement>(".hero .install");
-  if (button) {
-    const commands = button.querySelectorAll<HTMLElement>(".command");
-    const said = button.querySelector<HTMLElement>(".copied");
-    let current = 0;
-    let stopped = false;
-    let timer: number | undefined;
+  import { copyButtons } from "../../../src/copy.ts";
+  import { tabLists } from "../../../src/tabs.ts";
 
-    // Give each command a full turn after the reader leaves the button.
-    const schedule = (): void => {
-      clearTimeout(timer);
-      if (stopped || reducedMotion.matches || document.hidden || button.matches(":hover, :focus")) {
-        return;
-      }
-
-      timer = window.setTimeout(() => {
-        const outgoing = commands[current];
-        current = (current + 1) % commands.length;
-        const incoming = commands[current];
-        outgoing.ariaHidden = "true";
-        incoming.ariaHidden = "false";
-
-        const timing = { duration: 320, easing: "ease-in-out" };
-        outgoing.animate(
-          { transform: ["translateY(0)", "translateY(100%)"], visibility: ["visible", "visible"] },
-          timing,
-        );
-        incoming.animate({ transform: ["translateY(-100%)", "translateY(0)"] }, timing);
-        schedule();
-      }, 6000);
-    };
-
-    for (const event of ["pointerenter", "pointerleave", "focus", "blur"]) {
-      button.addEventListener(event, schedule);
-    }
-    reducedMotion.addEventListener("change", schedule);
-    document.addEventListener("visibilitychange", schedule);
-    schedule();
-
-    button.addEventListener("click", async () => {
-      // Keep the command stable even if clipboard access fails and the user needs to select it.
-      stopped = true;
-      clearTimeout(timer);
-      try {
-        await navigator.clipboard.writeText(commands[current].textContent ?? "");
-        if (said) {
-          said.textContent = "Copied";
-        }
-      } catch {
-        if (said) {
-          said.textContent = "Select it to copy";
-        }
-      }
-
-      setTimeout(() => {
-        if (said) {
-          said.textContent = "";
-        }
-      }, 1600);
-    });
-  }
-
-  // The streaks: each a band of dots in the accent, swaying, its head sweeping across, drawn
-  // through a 4 by 4 ordered dither on a grid of 5-pixel cells, clear of the words in the
-  // middle. 30 frames a second while visible, one still frame for reduced motion.
-  const canvas = document.querySelector<HTMLCanvasElement>(".hero .streaks");
-  const context = canvas?.getContext("2d");
-  if (canvas && context) {
-    const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-    const CELL = 5;
-    // Each: its height as a share of the hero's, its width, its direction and its strength.
-    const STREAKS: [number, number, number, number][] = [
-      [0.1, 0.05, -1, 0.9],
-      [0.24, 0.07, 1, 1],
-      [0.33, 0.035, 1, 0.7],
-      [0.62, 0.06, -1, 0.9],
-      [0.74, 0.04, 1, 0.8],
-      [0.86, 0.03, -1, 0.6],
-    ];
-    // Where it starts: each band's head already part way in.
-    let t = 4.6;
-    let shown = true;
-    let last = 0;
-
-    const draw = (): void => {
-      const width = canvas.clientWidth;
-      const height = canvas.clientHeight;
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-      }
-
-      const narrow = width < 1024;
-      const padding = 80;
-      const accent = getComputedStyle(canvas).getPropertyValue("--swf2es-brand").trim();
-      context.clearRect(0, 0, width, height);
-      context.fillStyle = accent || "#6e9bff";
-      for (let y = 0; y < height; y += CELL) {
-        // On small screens the text can span the whole width. Draw only in the top
-        // and bottom padding, fading the dots before they reach the content.
-        const edge = Math.min(y, height - y);
-        if (narrow && edge >= padding) {
-          continue;
-        }
-
-        let ny = y / height;
-        let fade = 1;
-        if (narrow) {
-          // Fit the first and last quarter of the pattern into the two margins.
-          const offset = edge / (4 * padding);
-          ny = y < height / 2 ? offset : 1 - offset;
-          fade = Math.min(1, (padding - edge) / (padding / 2));
-        }
-
-        for (let x = 0; x < width; x += CELL) {
-          const nx = x / width;
-          let level = 0;
-          for (const [yc, band, dir, strength] of STREAKS) {
-            const centre = yc + Math.sin(nx * 5 + t * 0.6 * dir + yc * 9) * 0.035;
-            const d = (ny - centre) / band;
-            if (d > -2.5 && d < 2.5) {
-              const head = (dir > 0 ? nx : 1 - nx) - ((t * 0.05 * strength + yc) % 1.4) + 0.2;
-              const ramp = head < 0 ? Math.max(0, 1 + head * 2.2) : Math.max(0, 1 - head * 9);
-              level += Math.exp(-d * d) * ramp * strength;
-            }
-          }
-
-          // On wide screens, fade the dots around the centre of the hero.
-          if (!narrow) {
-            const cx = (nx - 0.5) / 0.36;
-            const cy = (ny - 0.45) / 0.42;
-            level *= Math.min(1, Math.max(0, (Math.hypot(cx, cy) - 0.8) / 0.5));
-          }
-
-          const threshold = ((BAYER[((y / CELL) % 4) * 4 + ((x / CELL) % 4)] ?? 0) + 0.5) / 16;
-          if (level * fade > threshold) {
-            context.fillRect(x, y, CELL - 1, CELL - 1);
-          }
-        }
-      }
-    };
-
-    const tick = (time: number): void => {
-      requestAnimationFrame(tick);
-      if (!shown || time - last < 1000 / 30) {
-        return;
-      }
-
-      last = time;
-      t += 1 / 30;
-      draw();
-    };
-
-    new IntersectionObserver((entries) => {
-      shown = entries.some((entry) => entry.isIntersecting);
-    }).observe(canvas);
-    new ResizeObserver(draw).observe(canvas);
-    // The accent is the theme's: a switch redraws it at once.
-    new MutationObserver(draw).observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
-    draw();
-    if (!reducedMotion.matches) {
-      requestAnimationFrame(tick);
-    }
-  }
+  tabLists();
+  copyButtons();
 </script>
 
 <style>
   .hero {
-    display: grid;
     position: relative;
     overflow: hidden;
-    border-bottom: 1px solid var(--swf2es-line);
   }
 
-  /* Keep the moving dots above the stats, even when the figures wrap. */
-  .streaks {
-    grid-row: 1 / 2;
-    position: absolute;
-    inset: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-
-  .copy {
+  .hero .wrap {
     position: relative;
+    width: 100%;
+    padding-block: 0;
+    pointer-events: none;
+  }
+
+  .copy-column {
     display: flex;
-    max-width: var(--home-width);
+    max-width: 31.25rem;
     flex-direction: column;
-    align-items: center;
-    margin: 0 auto;
-    padding: clamp(5rem, 12vw, 8rem) var(--home-pad) clamp(5rem, 14vw, 10rem);
-    text-align: center;
+    align-items: flex-start;
+    gap: 1.5rem;
+    padding: 5.5rem 0 6rem;
+    pointer-events: auto;
   }
 
   .release {
     display: inline-flex;
-    height: 2rem;
     align-items: center;
-    gap: 0.625rem;
-    padding: 0 0.875rem 0 0.3125rem;
-    border: 1px solid var(--swf2es-line);
+    gap: 0.5rem;
+    padding: 0.3125rem 0.75rem;
+    border: 1px solid var(--swf2es-tint-border);
     border-radius: 999px;
-    background: var(--swf2es-card);
-    color: var(--swf2es-muted);
+    background: var(--swf2es-tint);
     font-size: 0.8125rem;
+    font-weight: 500;
     transition: border-color 0.15s ease;
   }
 
   .release:hover {
-    border-color: var(--swf2es-muted);
+    border-color: var(--swf2es-brand);
   }
 
-  .badge {
-    padding: 0.1875rem 0.625rem;
-    border-radius: 999px;
-    background: var(--swf2es-tint);
-    color: var(--swf2es-brand);
-    font-weight: 500;
+  .dot {
+    width: 0.375rem;
+    height: 0.375rem;
+    flex: none;
+    border-radius: 50%;
+    background: var(--swf2es-button);
+  }
+
+  .chevron {
+    color: var(--swf2es-muted);
   }
 
   h1 {
-    max-width: 56rem;
-    margin-top: 1.75rem;
-    font-size: clamp(2.75rem, 7vw, 5.25rem);
-    font-weight: 600;
-    letter-spacing: -0.045em;
-    line-height: 1;
+    font-size: clamp(2.5rem, 5.4vw, 3.875rem);
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    line-height: 1.05;
   }
 
   h1 :global(span) {
@@ -312,97 +205,165 @@ const commands = ["npm install @swf2es/web", "npx @swf2es/desktop", "npm install
   }
 
   .tagline {
-    text-wrap: balance;
-    max-width: 37.5rem;
-    margin-top: 1.625rem;
-    color: var(--swf2es-muted);
-    font-size: clamp(1.0625rem, 1.6vw, 1.1875rem);
-    line-height: 1.6;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.75rem;
-    margin-top: 2.25rem;
-  }
-
-  @media (max-width: 24rem) {
-    .actions .button {
-      padding-inline: 0.75rem;
-    }
+    color: var(--swf2es-lead);
+    font-size: 1.125rem;
   }
 
   .install {
-    position: relative;
-    display: inline-flex;
-    height: 3rem;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0 1.125rem;
-    border: 1px solid var(--swf2es-line);
-    border-radius: 0.625rem;
-    background: var(--swf2es-card);
-    color: var(--swf2es-text);
-    font: 0.875rem var(--__sl-font-mono);
-    cursor: copy;
-    transition: border-color 0.15s ease;
-  }
-
-  /* Sharing a grid cell reserves the width of the longest command. */
-  .commands {
-    display: grid;
-    overflow: clip;
-    line-height: 1.75;
+    width: 100%;
+    max-width: 26.25rem;
   }
 
   .command {
-    grid-area: 1 / 1;
-    justify-self: start;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 3rem;
+    padding-inline: 1rem 0.125rem;
+    border: 1px solid var(--swf2es-border);
+    border-radius: 0.5rem;
+    background: var(--swf2es-card);
+  }
+
+  .command[hidden] {
+    display: none;
+  }
+
+  .command code {
+    overflow-x: auto;
+    color: var(--swf2es-text);
+    font-size: 0.8125rem;
+    scrollbar-width: none;
     white-space: nowrap;
-    user-select: text;
   }
 
-  .command[aria-hidden="true"] {
-    visibility: hidden;
-  }
-
-  .install:hover {
-    border-color: var(--swf2es-muted);
-  }
-
-  .copied {
-    position: absolute;
-    top: calc(100% + 0.375rem);
-    inset-inline: 0;
-  }
-
-  .prompt,
-  .copied {
+  .prompt {
     color: var(--swf2es-muted);
+    user-select: none;
+  }
+
+  .installs {
+    display: flex;
+    gap: 1.125rem;
+    margin-top: 0.625rem;
+  }
+
+  .installs button {
+    padding: 0.375rem 0.125rem;
+  }
+
+  /* A size container, for the balls to fall its height. */
+  .stage {
+    --floor: 3.5rem;
+    --ground: #0b1020;
+    --grid: #27386a;
+
+    position: absolute;
+    inset: 0 0 0 48%;
+    container-type: size;
+    background: radial-gradient(var(--grid) 1.2px, transparent 1.6px) 0 0 / 16px 16px var(--ground);
+    mask-image: linear-gradient(to right, transparent, #000 38%);
+  }
+
+  :global(:root[data-theme="light"]) .stage {
+    --ground: #edf2fc;
+    --grid: #bccbeb;
+  }
+
+  .floor {
+    position: absolute;
+    inset: auto 0 var(--floor);
+    height: 1px;
+    background: #33488a;
+  }
+
+  :global(:root[data-theme="light"]) .floor {
+    background: #a9bbe2;
+  }
+
+  .ball {
+    position: absolute;
+    top: var(--from);
+    left: var(--left);
+    width: var(--size);
+    height: var(--size);
+    border-radius: 50%;
+    background: radial-gradient(circle at 34% 30%, #fff, var(--colour) 62%);
+    box-shadow: 0 0 calc(var(--size) / 2) var(--glow);
+    animation: drop var(--fall) cubic-bezier(0.45, 0, 0.9, 0.45) infinite alternate;
+  }
+
+  @keyframes drop {
+    to {
+      transform: translateY(calc(100cqh - var(--floor) - var(--size) - var(--from)));
+    }
+  }
+
+  .demo {
+    position: absolute;
+    right: 1.75rem;
+    bottom: 0.875rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0.625rem;
+    border: 1px solid var(--swf2es-tint-border);
+    border-radius: 0.375rem;
+    background: var(--swf2es-tint);
+    color: var(--swf2es-brand);
+    font: 0.75rem var(--__sl-font-mono);
+  }
+
+  .demo:hover {
+    border-color: var(--swf2es-brand);
   }
 
   .stats {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.75rem 3rem;
-    padding: clamp(2rem, 3vw, 2.5rem) var(--home-pad) 1.75rem;
-    text-align: center;
-    list-style: none;
-    color: var(--swf2es-muted);
+    padding-block: 2.25rem;
     font-size: 0.875rem;
   }
 
   .stats b {
+    display: block;
+    margin-bottom: 0.25rem;
     color: var(--swf2es-text);
-    font-weight: 600;
+    font-size: clamp(1.5rem, 6.4vw, 1.875rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
+  /* The stage under the words, where there is no room beside them. */
+  @media (max-width: 56rem) {
+    .hero {
+      display: flex;
+      flex-direction: column-reverse;
+    }
+
+    .copy-column {
+      padding: 3.5rem 0 2.5rem;
+    }
+
+    .stage {
+      position: relative;
+      inset: auto;
+      height: 18.75rem;
+      mask-image: linear-gradient(transparent, #000 38%);
+    }
+
+    .stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.5rem;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .release,
-    .install {
+    .ball {
+      animation: none;
+    }
+
+    .release {
       transition: none;
     }
   }

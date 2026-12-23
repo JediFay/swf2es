@@ -1,6 +1,6 @@
 ---
-// The home page: its hero (components/home/Hero.astro, Starlight's hero overridden), then one
-// column of sections, the close and the site's footer. Every figure on it comes from the
+// The home page: its hero (components/home/Hero.astro, Starlight's hero overridden), then a band
+// to each section, the close and the site's footer. Every figure on it comes from the
 // repository as the site builds: the release from packages/swf2es/package.json, the
 // compatibility figures from the baselines (compatibility.ts), and the times against Flash
 // from docs/benchmarks.md (benchmarks.ts).
@@ -8,17 +8,18 @@ import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import Closing from "../components/home/Closing.astro";
 import Features from "../components/home/Features.astro";
 import Pipeline from "../components/home/Pipeline.astro";
+import Promises from "../components/home/Promises.astro";
 import Race from "../components/home/Race.astro";
+import Script from "../components/home/Script.astro";
 import Standing from "../components/home/Standing.astro";
 import Usage from "../components/home/Usage.astro";
-import { base } from "../site.ts";
 import "../styles/home.css";
 
-const headline = "Flash, compiled<br>to <span>JavaScript</span>";
+const headline = "Flash, compiled to <span>JavaScript.</span>";
 const tagline =
   "Play SWF files as-is in your browser, with support for ActionScript 1, 2 and 3. No plug-in required. Your files stay in your browser, never uploaded.";
 // The tab names the site once, with the hero's headline, not Starlight's "swf2es | swf2es".
-const tab = `swf2es: ${headline.replace(/<br\s*\/?>/g, " ").replace(/<[^>]+>/g, "")}`;
+const tab = `swf2es: ${headline.replace(/<[^>]+>/g, "").replace(/\.$/, "")}`;
 ---
 
 <StarlightPage
@@ -37,19 +38,15 @@ const tab = `swf2es: ${headline.replace(/<br\s*\/?>/g, " ").replace(/<[^>]+>/g, 
           'if (new URLSearchParams(location.search).has("swf")) location.replace("play/" + location.search + location.hash);',
       },
     ],
-    hero: {
-      title: headline,
-      tagline,
-      actions: [{ text: "Play a SWF", link: `${base}play/`, variant: "primary" }],
-    },
+    hero: { title: headline, tagline },
   }}
 >
-  <div class="home-main">
-    <Features />
-    <Usage />
-    <Pipeline />
-    <Standing />
-    <Race />
-    <Closing />
-  </div>
+  <Promises />
+  <Features />
+  <Script />
+  <Usage />
+  <Pipeline />
+  <Standing />
+  <Race />
+  <Closing />
 </StarlightPage>

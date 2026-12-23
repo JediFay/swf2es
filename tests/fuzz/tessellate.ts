@@ -1,6 +1,7 @@
 // Independent ray crossings check both fill rules, including self-intersecting contours and
 // convex ones, some far larger, which the module fills by a fan within libtess2's range, small
-// concave stars, crescents and combs, and contours that almost cross or touch themselves; and
+// concave stars, crescents and combs, contours that almost cross or touch themselves, and many
+// small ones scattered, which the module fills a group that touches at a time (apart.zig); and
 // every eight fills tessellated as a layer must give each what it gave alone: by libtess2, and
 // by the bands the module fills by where libtess2 fails (bands.zig). Then curved fills:
 // the layer call's flattening must match a JS one, as the player's was, the same points where
@@ -219,6 +220,15 @@ for (const by of [tessellator, banded]) {
 
     if (!convex && i % 32 < 16) {
       contours.push(concave(Math.floor(i / 4) % 5));
+    }
+
+    // Many of those small, over all of the box: apart, side by side, over and within each other.
+    if (!convex && i % 32 >= 24) {
+      const size = 0.02 + random() * 0.2;
+      for (let j = 2 + Math.floor(random() * 40); j > 0; j--) {
+        const [x, y] = [0, 0].map(() => Math.floor(random() * 20) * 5 * (1 - size));
+        contours.push(concave(Math.floor(random() * 5)).map((v, k) => v * size + (k % 2 ? y : x)));
+      }
     }
 
     for (
