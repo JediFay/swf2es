@@ -1026,6 +1026,42 @@ test("where lyon's sweep along y fails the check and along x fails outright, lib
   checkCoverage(deck, false, fill, 60);
 });
 
+test("convex contours apart from each other are cut along steep lines", async () => {
+  // The CPU's rasterizer shades a gradient slower beside a shallow cut: a fan's cuts go every way,
+  // some twenty times as far across a circle of 40 points as it is wide.
+  const x = await rawRender();
+  const contours: number[][] = [];
+  for (let i = 0; i < 60; i++) {
+    const [cx, cy, points] = [i * 30, (i % 7) * 5, 3 + (i % 38)];
+    const contour = Array.from({ length: points }, (_, k) => {
+      const angle = ((i & 1 ? k : -k) * 2 * Math.PI) / points + i;
+      return [cx + 10 * Math.cos(angle), cy + 10 * Math.sin(angle)];
+    });
+    // A point twice, and one on an edge.
+    const [[ax, ay], [bx, by]] = contour;
+    contour.splice(1, 0, [ax, ay], [(ax + bx) / 2, (ay + by) / 2]);
+    contours.push(contour.flat());
+  }
+
+  const fill = rawFill(x, contours, false);
+  assert.deepEqual([fill.status, fill.by], [0, APART]);
+  checkCoverage(contours, false, fill, 400);
+
+  const across = contours.map(() => 0);
+  for (let t = 0; t < fill.indices.length; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => fill.vertices[fill.indices[t + k] * 2]);
+    across[Math.round((a + b + c) / 90)] += Math.abs(b - a) + Math.abs(c - b) + Math.abs(a - c);
+  }
+
+  for (const [i, contour] of contours.entries()) {
+    const xs = contour.filter((_, k) => !(k & 1));
+    const width = Math.max(...xs) - Math.min(...xs);
+    // The contour goes there and back, and each cut is a side of two triangles.
+    const cuts = (across[i] / width - 2) / 2;
+    assert.ok(cuts < 2, `${cuts.toFixed(1)} times across, of ${xs.length} points`);
+  }
+});
+
 test("contours apart from each other are filled group by group, as together, and in little time", async () => {
   const x = await rawRender();
   const ring = (cx: number, cy: number, radius: number, points: number) =>
